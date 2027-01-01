@@ -355,3 +355,67 @@ TesseraRecords class >> journalRegistrationOf: someOutboxItems [
 	first := items first.
 	^ { 33. first at: 2. first at: 3. first at: 5. first at: 4. (items collect: [ :each | { (each at: 6) at: 1. (each at: 6) at: 3. each at: 7 } ]) asArray }
 ]
+
+{ #category : #restoration }
+TesseraRecords class >> keyFrom: someBytes [
+	"The KEY (edition 18, R6) that someBytes are, [10, timeline, home, caller, session, token], or nil, as a home reads one (TesseraHome keyFrom:)."
+	| key |
+	(someBytes class == ByteArray and: [ someBytes size <= TesseraProfile keyBound ]) ifFalse: [ ^ nil ].
+	key := self decoded: someBytes.
+	^ (self is: key tagged: 10 size: 6) ifFalse: [ nil ] ifTrue: [
+		((key at: 2) isInteger and: [ (key at: 3) isInteger and: [ (key at: 5) isInteger and: [ (key at: 4) class == ByteArray and: [ (key at: 6) class == ByteArray ] ] ] ]) ifTrue: [ key ] ifFalse: [ nil ] ]
+]
+
+{ #category : #restoration }
+TesseraRecords class >> decoded: someBytes [
+	"The structure that someBytes encode, or nil."
+	^ someBytes class == ByteArray
+		ifTrue: [ [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ] ]
+		ifFalse: [ nil ]
+]
+
+{ #category : #restoration }
+TesseraRecords class >> is: aStructure tagged: aNumber size: aSize [
+	^ aStructure isArray and: [ aStructure size = aSize and: [ aStructure first = aNumber ] ]
+]
+
+{ #category : #restoration }
+TesseraRecords class >> isReport: aStructure [
+	"Whether aStructure is a report about a home as a reconciliation makes it (TesseraReconciliation reportOn:issuedIn:from:through:evidence:since:): the lineage that issued the sessions, the settled runs, { low. high } each, the KEYs proved never admitted, as bytes, the digest of the evidence, the findings (isFinding:), and { session. digest of its table } each."
+	^ aStructure isArray and: [ aStructure size = 6 and: [
+		(aStructure first isInteger and: [ aStructure first > 0 ])
+			and: [ (self arePairs: (aStructure at: 2) first: #isInteger last: #isInteger)
+			and: [ ((aStructure at: 3) isArray and: [ (aStructure at: 3) allSatisfy: [ :each | each class == ByteArray ] ])
+			and: [ (aStructure at: 4) class == ByteArray
+			and: [ (self arePairs: (aStructure at: 6) first: #isInteger last: #isBytes)
+			and: [ (aStructure at: 5) isArray and: [ (aStructure at: 5) allSatisfy: [ :each | self isFinding: each ] ] ] ] ] ] ] ] ]
+]
+
+{ #category : #restoration }
+TesseraRecords class >> arePairs: aStructure first: aKind last: anotherKind [
+	"Whether aStructure is an array of pairs of these kinds: #isInteger, #isBytes, or #isCoded for the bytes of something encoded."
+	^ aStructure isArray and: [ aStructure allSatisfy: [ :each |
+		each isArray and: [ each size = 2 and: [ (self is: each first of: aKind) and: [ self is: each last of: anotherKind ] ] ] ] ]
+]
+
+{ #category : #restoration }
+TesseraRecords class >> is: aStructure of: aKind [
+	aKind == #isInteger ifTrue: [ ^ aStructure isInteger ].
+	aKind == #isBytes ifTrue: [ ^ aStructure class == ByteArray ].
+	^ (self decoded: aStructure) notNil
+]
+
+{ #category : #restoration }
+TesseraRecords class >> isFinding: aStructure [
+	"Whether aStructure tells of a request that completed, { KEY. the binding's digest. the outcome, RES or REJ. the receipt of that KEY. the effects held, { effect ID. item } each. the binding, BIND, or nil }, each but the digest as its encoding. A home commits it, and every replica has to be able to apply it and to tell it, and a later reconciliation to read it again."
+	| key outcome receipt |
+	(aStructure isArray and: [ aStructure size = 6 and: [ (aStructure at: 2) class == ByteArray ] ]) ifFalse: [ ^ false ].
+	key := self keyFrom: aStructure first.
+	outcome := self decoded: (aStructure at: 3).
+	receipt := self decoded: (aStructure at: 4).
+	^ key notNil
+		and: [ ((self is: outcome tagged: 20 size: 4) or: [ self is: outcome tagged: 21 size: 3 ])
+		and: [ ((self is: receipt tagged: 22 size: 7) and: [ (TesseraTce encode: (receipt at: 2)) = aStructure first and: [ self arePairs: receipt last first: #isInteger last: #isBytes ] ])
+		and: [ (self arePairs: (aStructure at: 5) first: #isBytes last: #isCoded)
+		and: [ aStructure last isNil or: [ self is: (self decoded: aStructure last) tagged: 11 size: 6 ] ] ] ] ]
+]

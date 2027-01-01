@@ -2,12 +2,19 @@
 Class {
 	#name : #TesseraBackupTest,
 	#superclass : #TestCase,
-	#instVars : [ 'authority', 'log', 'homes', 'configurations', 'session', 'copies' ],
+	#instVars : [ 'authority', 'log', 'homes', 'configurations', 'session', 'copies', 'timeline' ],
 	#category : 'Tessera-Recovery-Tests'
 }
 
 { #category : #running }
 TesseraBackupTest >> setUp [
+	super setUp.
+	timeline := 1.
+	self prepare
+]
+
+{ #category : #running }
+TesseraBackupTest >> prepare [
 	"Homes 1 and 2 of one group, each with a request, then a checkpoint of each at another cut, then two more requests at each."
 	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'deployment-1' utf8Encoded ])) reference.
 	self tell: #restores: with: { true }.
@@ -18,7 +25,7 @@ TesseraBackupTest >> setUp [
 		ranges := self tell: #rangesOf: with: { home }.
 		TesseraHomeConfiguration
 			home: home
-			timeline: 1
+			timeline: timeline
 			group: 'group-1' utf8Encoded
 			root: #TesseraShopFixture
 			classes: #(#TesseraShopFixture #TesseraItemFixture)
@@ -60,7 +67,7 @@ TesseraBackupTest >> stock: aCount at: aHome token: aToken [
 	statement := TesseraStatement fromSigned: session.
 	root := ((homes at: aHome) request: #rootReference) observation value.
 	self assert: ((homes at: aHome) request: #submit: with: (TesseraAttempt
-		key: (TesseraTce encode: (TesseraRecords keyTimeline: 1 home: aHome caller: 'alice' utf8Encoded session: statement body first token: aToken utf8Encoded))
+		key: (TesseraTce encode: (TesseraRecords keyTimeline: timeline home: aHome caller: 'alice' utf8Encoded session: statement body first token: aToken utf8Encoded))
 		binding: (TesseraTce encode: (TesseraRecords bindingReceiver: root operation: (TesseraRecords sendOperation: #stock:count:) arguments: { 'widget'. aCount } preconditions: #() declared: (TesseraRecords declared: #())))
 		statement: session
 		attempt: 1)) observation value isCommitted
@@ -111,7 +118,7 @@ TesseraBackupTest >> newStore [
 
 { #category : #fixtures }
 TesseraBackupTest >> backupOf: aStore [
-	^ TesseraBackup of: aStore through: self last deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: 1 suite: 0
+	^ TesseraBackup of: aStore through: self last deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: timeline suite: 0
 ]
 
 { #category : #fixtures }
@@ -160,7 +167,7 @@ TesseraBackupTest >> testNoBackupOfWhatTheVoterDoesNotHold [
 	self voterOn: store with: { copies first }.
 	self assert: ((self refusalOf: [ self backupOf: store ]) beginsWith: 'home 2 has no checkpoint yet').
 	store putCheckpoint: copies last last home: 2 cut: (copies last at: 2) by: 1.
-	make := [ :index | self refusalOf: [ TesseraBackup of: store through: index deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: 1 suite: 0 ] ].
+	make := [ :index | self refusalOf: [ TesseraBackup of: store through: index deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: timeline suite: 0 ] ].
 	self assert: ((make value: self last + 1) beginsWith: 'the log does not reach entry').
 	self assert: ((make value: (copies last at: 2) - 1) beginsWith: 'home 2 has no checkpoint yet').
 	self assert: (make value: (copies last at: 2)) isNil
@@ -171,7 +178,7 @@ TesseraBackupTest >> testAHomeWithoutACheckpointGetsItsCopyFromTheLog [
 	"One that was opened and never used gets no checkpoint; its entries all lie in the log. The copy made of them is what a checkpoint would have been at its last entry, and the backup ends in the same state. A home that lost its checkpoint, or whose configuration is not at hand, still keeps its group from having a backup."
 	| var store make var backup copy |
 	store := self voterOn: self newStore with: { copies first }.
-	make := [ :its | TesseraBackup of: store through: self last making: its deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: 1 suite: 0 ].
+	make := [ :its | TesseraBackup of: store through: self last making: its deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: timeline suite: 0 ].
 	self assert: ((self refusalOf: [ make value: { configurations first } ]) beginsWith: 'home 2 has no checkpoint yet').
 	backup := make value: configurations.
 	copy := backup copies last.
@@ -180,7 +187,7 @@ TesseraBackupTest >> testAHomeWithoutACheckpointGetsItsCopyFromTheLog [
 	self assert: backup copies first last equals: copies first last.
 	self assert: { backup description base first. backup description position } equals: { 0. { self last. self term } }.
 	store := self voterOn: self newStore with: { }.
-	backup := TesseraBackup of: store through: self last making: configurations reverse deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: 1 suite: 0.
+	backup := TesseraBackup of: store through: self last making: configurations reverse deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: timeline suite: 0.
 	self assert: (backup description homes collect: [ :each | each first ]) asArray equals: { 1. 2 }.
 	self assert: ((backup description homes first at: 3) between: 1 and: self last - 1) description: 'cut at the last entry of home 1, before those of home 2'.
 	self assert: ((backup copiesAtMyEndFor: configurations) collect: [ :each | each last ]) asArray equals: { self stateOf: 1. self stateOf: 2 }.
@@ -197,7 +204,7 @@ TesseraBackupTest >> testNoBackupOfALogThatNobodyCouldRestore [
 	entry := store entryAt: self last.
 	self assert: entry term > 1.
 	store append: (TesseraLogEntry group: entry group term: entry term - 1 index: self last + 1 home: 1 type: #noOp payload: #[1]) by: 1.
-	self assert: ((self refusalOf: [ TesseraBackup of: store through: self last + 1 deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: 1 suite: 0 ]) includesSubstring: 'damaged, of another log or out of order').
+	self assert: ((self refusalOf: [ TesseraBackup of: store through: self last + 1 deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: timeline suite: 0 ]) includesSubstring: 'damaged, of another log or out of order').
 	self assert: (self refusalOf: [ self backupOf: store ]) isNil
 ]
 
@@ -357,7 +364,7 @@ TesseraBackupTest >> ship [
 	statement := TesseraStatement fromSigned: session.
 	root := ((homes at: 1) request: #rootReference) observation value.
 	self assert: ((homes at: 1) request: #submit: with: (TesseraAttempt
-		key: (TesseraTce encode: (TesseraRecords keyTimeline: 1 home: 1 caller: 'alice' utf8Encoded session: statement body first token: 'ship' utf8Encoded))
+		key: (TesseraTce encode: (TesseraRecords keyTimeline: timeline home: 1 caller: 'alice' utf8Encoded session: statement body first token: 'ship' utf8Encoded))
 		binding: (TesseraTce encode: (TesseraRecords bindingReceiver: root operation: (TesseraRecords sendOperation: #ship:of:) arguments: { 1. 'widget' } preconditions: #() declared: (TesseraRecords declared: #())))
 		statement: session
 		attempt: 1)) observation value isCommitted

@@ -1,6 +1,6 @@
-"I ask the identity authority for the steps of a restoration, on behalf of a deployment's operator (TESSERA §6.4.3; TM9's slice 9g1), as TesseraAdministrator asks for its acts: over a channel of the machine whose directories this process holds, in the role of a caller to whom the deployment gave the right (TesseraAuthorityMain; TesseraAuthority restoredBy:bodiesGivenUpBy:). An administrator has it not by being one.
+"I ask the identity authority for the steps of a restoration, on behalf of a deployment's operator (TESSERA §6.4.3; TM9's slice 9g1), as TesseraAdministrator asks for its acts: over a channel of the machine whose directories this process holds, in the role of a caller to whom the deployment gave the right (TesseraAuthorityMain; TesseraAuthority restoredBy:bodiesGivenUpBy:lossesDecidedBy:oneHolder:). An administrator has it not by being one.
 
-In their order: standing says what there is, the usable backups with their digests among it; reserve:lineage: names the new groups, the machines of each and the backup it starts from, and answers which homes no backup holds; makeIssuer writes the request for the trust root on the authority's machine, and beginIssuer takes what the root certified there; endLineage:for: fences the present lineage. That cannot be taken back, so it names both lineages, as standing and reserve:lineage: gave them, and is refused where another was reserved since. It ends every channel, mine too: the authority provisions this machine for the new lineage in the same step, and its answer names the two files that are carried here (TesseraTrustSetup takeIn:) before anything else is asked.
+In their order: standing says what there is, the usable backups with their digests among it; reserve:lineage: names the new groups, the machines of each and the backup it starts from, and answers which homes no backup holds (unreserve: takes that back before the fence); makeIssuer writes the request for the trust root on the authority's machine, and beginIssuer takes what the root certified there; endLineage:for: fences the present lineage. That cannot be taken back, so it names both lineages, as standing and reserve:lineage: gave them, and is refused where another was reserved since. It ends every channel, mine too: the authority provisions this machine for the new lineage in the same step, and its answer names the two files that are carried here (TesseraTrustSetup takeIn:) before anything else is asked.
 
 keep:of:lineage:in:as: and lost:of:lineage: say of each old voter what became of its state: a reconciliation reads what was recorded so, and nothing else. recover:from:reading:like: brings back with it what the backup lacks, and has the new group begin from that. No machine of it may begin before. Once the machines of the new groups have their backups and run, returnToService:accepting: declares the baseline, with the empty places by name. After that settle:from:reading:like: has each home commit what the old voters show about the requests of before; and at the end giveUpBodyOf:, by a right of its own, says that what they retained is no longer kept.
 
@@ -41,7 +41,8 @@ TesseraRestorer >> standing [
 			nextPutAll: ', homes '; nextPutAll: (self listOf: (each at: 6)); cr ].
 	(what at: 7) isEmpty ifFalse: [ stream nextPutAll: 'homes that no usable backup holds: '; nextPutAll: (self listOf: (what at: 7)); cr ].
 	(what at: 8) > 0 ifTrue: [ stream nextPutAll: 'a lease of a fenced lineage may last another '; nextPutAll: ((what at: 8) + 999999 // 1000000) printString; nextPutAll: ' s'; cr ].
-	self putOrders: (what at: 13) of: what last on: stream.
+	what last ifTrue: [ stream nextPutAll: 'this deployment has declared that one person may restore and decide about what was lost'; cr ].
+	self putOrders: (what at: 13) of: (what at: 14) on: stream.
 	^ stream contents
 ]
 
@@ -56,7 +57,12 @@ TesseraRestorer >> putOrders: someOrders of: aCount on: aStream [
 		aStream nextPutAll: '  '; nextPutAll: each first utf8Decoded; nextPutAll: ', home '; print: (each at: 4); nextPutAll: ' of group '; print: (each at: 3); nextPutAll: ' in lineage '; print: (each at: 2).
 		(each at: 5) = 1
 			ifTrue: [ aStream nextPutAll: ': what the old machines show, evidence '; nextPutAll: (TesseraTce hexOf: (each at: 7)) ]
-			ifFalse: [ aStream nextPutAll: ': decided about the request whose key has the digest '; nextPutAll: (TesseraTce hexOf: (each at: 6)); nextPutAll: ', for the reason with the digest '; nextPutAll: (TesseraTce hexOf: (each at: 7)) ].
+			ifFalse: [
+				aStream nextPutAll: ': decided about a request'.
+				self putKey: (TesseraTce decode: (each at: 6)) on: aStream.
+				aStream nextPutAll: ', for the reason with the digest '; nextPutAll: (TesseraTce hexOf: (each at: 7)).
+				(each at: 9) ifTrue: [ aStream nextPutAll: ', having had a part in the restoration, as declared' ].
+				aStream nextPutAll: (each last ifTrue: [ '; the home has carried it out' ] ifFalse: [ '; NO HOME HAS CONFIRMED IT' ]) ].
 		aStream cr ]
 ]
 
@@ -151,6 +157,13 @@ TesseraRestorer >> look: aFileName [
 	^ aFileName , ' reads whole: lineage ' , its lineage printString , ', group ' , its group printString , ', through entry ' , its position first printString
 		, ', homes ' , (self listOf: (its homes collect: [ :each | each first ])) , '; digest ' , (TesseraTce hexOf: its digest)
 		, (isListed ifTrue: [ '; registered' ] ifFalse: [ (what at: 5) > (what at: 4) size ifTrue: [ '; not among the newest ' , (what at: 4) size printString , ' registered ones: reserve:lineage: says whether it is registered' ] ifFalse: [ '; NOT REGISTERED, and no group can begin from it' ] ])
+]
+
+{ #category : #steps }
+TesseraRestorer >> unreserve: aLineage [
+	"The reservation of aLineage is withdrawn before any fence: the present lineage goes on, and a body may be given up again. The number is not used again."
+	self step: #unreserve argument: aLineage.
+	^ 'lineage ' , aLineage printString , ' is not reserved any more'
 ]
 
 { #category : #steps }
@@ -293,7 +306,7 @@ TesseraRestorer >> settle: aHome of: aGroup by: aRecovery on: aStream [
 	last isNil ifFalse: [ self putOpen: (TesseraIdRuns fromRuns: (last at: 5)) doubtful: doubtful discarded: (aRecovery discardedAt: aHome) by: aRecovery isWhole: refusals isEmpty on: aStream ].
 	ended := aRecovery endedAt: aHome.
 	self putEnded: ended on: aStream.
-	(last notNil and: [ last last > 0 ]) ifTrue: [ aStream nextPutAll: '  requests that ended after the state that this group began from, and about which nobody has decided: '; print: last last; nextPutAll: ' (late:home:)'; cr ]
+	(last notNil and: [ (last at: 6) > 0 ]) ifTrue: [ aStream nextPutAll: '  requests that ended after the state that this group began from, and about which this home knows no decision: '; print: (last at: 6); nextPutAll: ' (late:home:)'; cr ]
 ]
 
 { #category : #private }
@@ -378,46 +391,138 @@ TesseraRestorer >> putStructure: aStructure on: aStream [
 
 { #category : #private }
 TesseraRestorer >> putLate: someFindings on: aStream [
-	"The findings that nobody has decided about yet (TesseraHome lateReport), as the approved formats have the deployment's list: the key, the old lineage and the revision, what became of it, what it asked for, and the effects that are held. One that was refused changed nothing, and lacks nothing."
-	someFindings do: [ :each | | late receipt isRefused |
+	"The findings of the deployment's list (TesseraHome lateList), one that was decided in one line, and of the others, as the approved formats have it: the key, the old lineage and the revision, what became of it, what it asked for, and the effects that are held. One that was refused changed nothing, and lacks nothing."
+	someFindings do: [ :each | each last isNil ifTrue: [ self putOpenFinding: each on: aStream ] ifFalse: [ | late |
 		late := TesseraTce decode: each first.
-		receipt := TesseraTce decode: (each at: 3).
-		isRefused := (TesseraTce decode: (each at: 2)) first = 21.
-		aStream nextPutAll: (isRefused ifTrue: [ '  refused, and nothing is missing: a request' ] ifFalse: [ '  CARRIED OUT, AND ITS CHANGE IS MISSING: a request' ]).
+		aStream nextPutAll: '  decided: a request'.
 		self putKey: (late at: 2) on: aStream.
-		aStream nextPutAll: ', in lineage '; print: (late at: 3); cr.
-		self putWork: each last on: aStream.
-		isRefused ifFalse: [
-			aStream nextPutAll: '    its result: '; nextPutAll: (self textOf: (TesseraTce decode: (each at: 2))); cr.
-			(each at: 4) do: [ :effect | aStream nextPutAll: '    AN EFFECT IS HELD HERE AND NOT SENT AGAIN; look for it at the recipient first: '; nextPutAll: (TesseraTce hexOf: effect first); nextPutAll: ', '; nextPutAll: (self textOf: (TesseraTce decode: effect last)); cr ] ].
-		aStream nextPutAll: '    its receipt: '; nextPutAll: (self textOf: receipt); cr.
-		aStream nextPutAll: '    to decide about it: '; nextPutAll: (TesseraTce hexOf: (TesseraTce encode: (late at: 2))); cr ]
+		aStream nextPutAll: ', in lineage '; print: (late at: 3); nextPutAll: '; at revision '; print: each last first; nextPutAll: ', for the reason with the digest '; nextPutAll: (TesseraTce hexOf: each last last); cr ] ]
+]
+
+{ #category : #private }
+TesseraRestorer >> putOpenFinding: each on: aStream [
+	"One that nobody has decided about yet."
+	| late receipt isRefused |
+	late := TesseraTce decode: each first.
+	receipt := TesseraTce decode: (each at: 3).
+	isRefused := (TesseraTce decode: (each at: 2)) first = 21.
+	aStream nextPutAll: (isRefused ifTrue: [ '  refused, and nothing is missing: a request' ] ifFalse: [ '  CARRIED OUT, AND ITS CHANGE IS MISSING: a request' ]).
+	self putKey: (late at: 2) on: aStream.
+	aStream nextPutAll: ', in lineage '; print: (late at: 3); cr.
+	self putWork: (each at: 5) on: aStream.
+	isRefused ifFalse: [
+		aStream nextPutAll: '    its result: '; nextPutAll: (self textOf: (TesseraTce decode: (each at: 2))); cr.
+		(each at: 4) do: [ :effect | aStream nextPutAll: '    AN EFFECT IS HELD HERE AND NOT SENT AGAIN; look for it at the recipient first: '; nextPutAll: (TesseraTce hexOf: effect first); nextPutAll: ', '; nextPutAll: (self textOf: (TesseraTce decode: effect last)); cr ] ].
+	aStream nextPutAll: '    its receipt: '; nextPutAll: (self textOf: receipt); cr.
+	aStream nextPutAll: '    to decide about it: '; nextPutAll: (TesseraTce hexOf: (TesseraTce encode: (late at: 2))); cr
 ]
 
 { #category : #steps }
 TesseraRestorer >> late: aGroup home: aHome [
-	"The requests of before that were found to have ended after the group had gone on without them, and about which nobody has decided; asked for page by page."
-	| stream var from var count |
-	stream := WriteStream on: String new.
+	"The deployment's list: the requests of before that were found to have ended after the group had gone on without them. First those about which nobody has decided, then those that were decided, which stay on it. The home tells what it found, page by page, and the identity authority what was decided, also in an earlier lineage, whose end took the home's note of it along."
+	| stream var from var count found |
 	from := 1.
 	count := 1.
+	found := Dictionary new.
 	[ from <= count ] whileTrue: [ | result |
 		result := self order: (TesseraTce encode: { 0. self newKey. from }) home: aHome of: aGroup.
 		result first = 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: (result at: 2) utf8Decoded ].
 		count := result last.
 		from := (result at: 4) isEmpty ifTrue: [ count + 1 ] ifFalse: [ from + (result at: 4) size ].
-		self putLate: (result at: 4) on: stream ].
-	count = 0 ifTrue: [ stream nextPutAll: 'none'; cr ].
+		(result at: 4) do: [ :each | found at: (self keyOf: each) put: each ] ].
+	stream := WriteStream on: String new.
+	self putList: found values asArray decided: (self decisionsAbout: aHome) on: stream.
 	^ stream contents
+]
+
+{ #category : #private }
+TesseraRestorer >> decisionsAbout: aHome [
+	"Every decision about a request of aHome that was ordered of the identity authority (TesseraLineages decisionsAbout:from:)."
+	| found var from |
+	found := OrderedCollection new.
+	from := 1.
+	[ from isNil ] whileFalse: [ | page |
+		page := self step: #decisions argument: { aHome. from }.
+		found addAll: page first.
+		from := page last ].
+	^ found asArray
+]
+
+{ #category : #private }
+TesseraRestorer >> standingOf: someDecisions [
+	"The first decision about each request that its home is known to have carried out, by the KEY's bytes."
+	| found |
+	found := Dictionary new.
+	someDecisions do: [ :each | each last ifTrue: [ found at: each first ifAbsentPut: [ each ] ] ].
+	^ found
+]
+
+{ #category : #private }
+TesseraRestorer >> putList: someFindings decided: someDecisions on: aStream [
+	"What a home found (TesseraHome lateList) and what was decided by the authority's record, as one list, each request once. A decision that was ordered and that no home is known to have carried out is none yet: the request stays open, and the order is told with it."
+	| standing known |
+	standing := self standingOf: someDecisions.
+	(someFindings isEmpty and: [ standing isEmpty ]) ifTrue: [ aStream nextPutAll: 'none'; cr. ^ self ].
+	known := Dictionary new.
+	someFindings do: [ :each | known at: (self keyOf: each) put: each ].
+	someFindings do: [ :each | (each last isNil and: [ (standing includesKey: (self keyOf: each)) not ]) ifTrue: [
+		self putOpenFinding: each on: aStream.
+		self putOrdersAbout: (self keyOf: each) of: someDecisions on: aStream ] ].
+	someFindings do: [ :each | each last isNil ifFalse: [
+		self putLate: { each } on: aStream.
+		(standing includesKey: (self keyOf: each)) ifFalse: [ aStream nextPutAll: '    THE AUTHORITY HAS NOT CONFIRMED IT: a restoration from an older backup would open it again'; cr ] ] ].
+	someDecisions do: [ :each | (standing at: each first ifAbsent: [ nil ]) == each ifTrue: [ | its |
+		its := known at: each first ifAbsent: [ nil ].
+		its isNil
+			ifTrue: [ self putDecision: each words: 'the home does not hold the request among its findings' on: aStream ]
+			ifFalse: [ its last isNil ifTrue: [ self putDecision: each words: 'the home began from a state before that, and decidedAsBefore:of:home: gives it the decision' on: aStream ] ] ] ]
+]
+
+{ #category : #private }
+TesseraRestorer >> putOrdersAbout: someKeyBytes of: someDecisions on: aStream [
+	"Decisions about an open finding that were ordered, each reason once; that their home carried one out is not known."
+	| told |
+	told := Set new.
+	someDecisions do: [ :each | (each first = someKeyBytes and: [ (told includes: (each at: 4)) not ]) ifTrue: [
+		told add: (each at: 4).
+		aStream nextPutAll: '    a decision was ordered by '; nextPutAll: (each at: 2) utf8Decoded; nextPutAll: ' in lineage '; print: (each at: 3); nextPutAll: ', for the reason with the digest '; nextPutAll: (TesseraTce hexOf: (each at: 4)); nextPutAll: ', AND NO HOME HAS CONFIRMED IT'; cr ] ]
+]
+
+{ #category : #private }
+TesseraRestorer >> keyOf: aFinding [
+	"The bytes of the KEY that a finding of a home is about."
+	^ TesseraTce encode: ((TesseraTce decode: aFinding first) at: 2)
+]
+
+{ #category : #private }
+TesseraRestorer >> putDecision: aRow words: aText on: aStream [
+	aStream nextPutAll: '  decided: a request'.
+	self putKey: (TesseraTce decode: aRow first) on: aStream.
+	aStream nextPutAll: '; by '; nextPutAll: (aRow at: 2) utf8Decoded; nextPutAll: ' in lineage '; print: (aRow at: 3); nextPutAll: ', for the reason with the digest '; nextPutAll: (TesseraTce hexOf: (aRow at: 4)); nextPutAll: '; '; nextPutAll: aText; cr.
+	aStream nextPutAll: '    its key: '; nextPutAll: (TesseraTce hexOf: aRow first); cr
+]
+
+{ #category : #steps }
+TesseraRestorer >> decidedAsBefore: aKeyInHex of: aGroup home: aHome [
+	"Give aHome, which began from a state before it, the decision about that request which stands at the identity authority."
+	| key its |
+	key := TesseraTce bytesFromHex: aKeyInHex.
+	its := (self standingOf: (self decisionsAbout: aHome)) at: key ifAbsent: [ ^ TesseraAuthorityRefused new signal: 'no decision about that request stands' ].
+	^ self decide: key as: (its at: 4) of: aGroup home: aHome
 ]
 
 { #category : #steps }
 TesseraRestorer >> decided: aKeyInHex of: aGroup home: aHome because: aText [
-	"A person has decided about that finding, by a right of its own (TesseraAuthority restoredBy:bodiesGivenUpBy:lossesDecidedBy:): whether the work is done again as a new request, and that its effects are not sent from here. It leaves the list; its answer stays what it is. aText is for the deployment's own books; its digest stands in the home's log."
+	"A person has decided about that finding, by a right of its own, and not one who had a part in the restoration (TesseraAuthority restoredBy:bodiesGivenUpBy:lossesDecidedBy:oneHolder:): whether the work is done again as a new request, and that its effects are not sent from here. It stays on the list, marked as decided; its answer stays what it is. aText is for the deployment's own books; its digest stands in the home's log."
+	^ self decide: (TesseraTce bytesFromHex: aKeyInHex) as: (TesseraSha384 digestOf: aText utf8Encoded) of: aGroup home: aHome
+]
+
+{ #category : #private }
+TesseraRestorer >> decide: someKeyBytes as: aDigest of: aGroup home: aHome [
 	| result |
-	result := self order: (TesseraTce encode: { 2. TesseraTce bytesFromHex: aKeyInHex. TesseraSha384 digestOf: aText utf8Encoded }) home: aHome of: aGroup.
+	result := self order: (TesseraTce encode: { 2. someKeyBytes. aDigest }) home: aHome of: aGroup.
 	result first = 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: (result at: 2) utf8Decoded ].
-	^ 'decided; still open: ' , result last printString
+	^ 'decided; still open: ' , (result at: 6) printString
 ]
 
 { #category : #private }

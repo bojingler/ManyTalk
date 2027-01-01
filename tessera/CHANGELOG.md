@@ -15,13 +15,16 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 Restoring stays switched off. What a deployment will need when it is switched on:
 
-- **Taking a lost change from the list needs a right of its own** (`lossesDecidedBy:`), which nobody has unless told. Until now the right to restore was enough, so one person could bring back an old state
-  and strike what it lost.
-- **The authority records who had a home say what became of earlier requests,** before the home does it, and keeps that for good; `standing` shows it. A home's log had the evidence's digest alone.
+- **Deciding about a lost change needs a right of its own** (`lossesDecidedBy:`), which nobody has unless told, and whoever had a part in the restoration is refused even with it. Until now the right to restore was
+  enough, so one person could bring back an old state and settle alone what it lost. A deployment that a single person runs says so when its authority is started (`oneHolder: true`), and the record of a decision shows it.
+- **What was decided stays on the list,** marked so, also when the request's session is long gone, and in a group that began from a backup made before the decision. Until now it was taken from the list, and lost with the session.
+  Nobody decides a second time. A decision stands once the home has carried it out; until then the list shows the request as open, and who ordered what about it.
+- **The authority records who had a home say what became of earlier requests,** before the home does it, under each request key, and keeps that for good; `standing` shows it. A home's log had the evidence's digest alone.
 - **Whoever has one of the three rights may look.** So the checked way to give old data up (`giveUpBodyOf:`) no longer needs the right to restore, which is best given for the time of a restoration only.
-- **Old data can be given up only while the present group is in service.** Until now it was enough that some later group had once been: in the middle of a second restoration the disks
-  could be given up that alone still showed acknowledged work.
+- **Old data cannot be given up while a restoration is under way,** from the reservation of the new group until it is in service. Until now it was enough that some later group had once been in service: in the middle of a
+  second restoration the disks could be given up that alone still showed acknowledged work. A reservation can be taken back before the old group has ended (`unreserve:`).
 - **An old machine's checkpoint counts for that machine** when it is judged whether a request never ran. Where the others had shortened their logs, such a request stayed unknown for good. A majority has to lack it, as before.
+  A checkpoint of another timeline of the home, as a fork will have, or of another lineage, says nothing here. A home of a timeline that is not the first names it in its checkpoint from now on; no such home exists yet.
 - **A checkpoint that lacks what is shown to have ended is refused,** and nothing is concluded from any of the machines. By itself it would have passed a request that ran for one that never did.
 
 ### A caller goes to the node that leads (2026-12-31)

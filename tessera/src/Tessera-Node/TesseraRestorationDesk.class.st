@@ -1,4 +1,4 @@
-"I carry out, in the identity authority's process, the steps of a restoration that are asked over its channels (TESSERA §6.4.3; TM9's slice 9g1): TesseraAuthorityLoop hands me each with its channel, and I answer what the wire carries (TesseraAuthorityWire stepBytes:result:). The wire's roles were looked at before (TesseraWireRoles refusalOfStep:by:group:); which caller may order a restoration, which may give a body up and which may decide about lost changes, the authority knows, and so whether it restores at all (TesseraAuthority restoredBy:bodiesGivenUpBy:lossesDecidedBy:, checkRestores).
+"I carry out, in the identity authority's process, the steps of a restoration that are asked over its channels (TESSERA §6.4.3; TM9's slice 9g1): TesseraAuthorityLoop hands me each with its channel, and I answer what the wire carries (TesseraAuthorityWire stepBytes:result:). The wire's roles were looked at before (TesseraWireRoles refusalOfStep:by:group:); which caller may order a restoration, which may give a body up and which may decide about lost changes, the authority knows, and so whether it restores at all (TesseraAuthority restoredBy:bodiesGivenUpBy:lossesDecidedBy:oneHolder:, checkRestores).
 
 An operator's steps are keyed requests of the channel's caller (§6.3). A machine is the one that the channel names, never one that a message names.
 
@@ -63,8 +63,12 @@ TesseraRestorationDesk >> carryOut: aName with: anArgument key: aKey by: aCaller
 	aName == #standing ifTrue: [
 		authority checkLooker: aCaller.
 		^ authority standingOfLineages ].
+	aName == #decisions ifTrue: [
+		authority checkLooker: aCaller.
+		^ authority decisionsAbout: anArgument first from: anArgument last ].
 	authority checkRestorer: aCaller.
 	aName == #reserve ifTrue: [ ^ authority reserveLineageFor: anArgument first groups: anArgument last caller: aCaller key: aKey ].
+	aName == #unreserve ifTrue: [ ^ authority withdrawReservationOf: anArgument caller: aCaller key: aKey ].
 	aName == #makeIssuer ifTrue: [ ^ (self filesOf: [ :steps | steps makeNextIssuerBy: authority ]) utf8Encoded ].
 	aName == #beginIssuer ifTrue: [ ^ (self filesOf: [ :steps | steps beginNextIssuerBy: authority ]) utf8Encoded ].
 	aName == #fence ifTrue: [ ^ self fence: anArgument first for: anArgument last caller: aCaller key: aKey on: aChannel ].
@@ -94,9 +98,12 @@ TesseraRestorationDesk >> takeResult: aResultOrNil andOrderFor: aGroup [
 	"aResultOrNil, { home. an order's digest. the result's bytes }, comes from a machine of the group, and is kept for the operator where that order still stands. Answers { home. its bytes } of an order that has no result yet, the one that was handed out longest ago, so that a home that cannot answer holds up no other; or nil."
 	| var waiting place order |
 	aResultOrNil isNil ifFalse: [ | its held |
+		"What was done is recorded whatever order stands there now."
+		self noteResult: aResultOrNil last of: (aResultOrNil at: 2) by: aResultOrNil first in: aGroup.
 		its := { authority lineage. aGroup. aResultOrNil first } asReadOnlyCopy.
 		held := orders at: its ifAbsent: [ nil ].
-		(held notNil and: [ held first = (aResultOrNil at: 2) ]) ifTrue: [ orders at: its put: { held first. nil. aResultOrNil last. 0. held last } ] ].
+		(held notNil and: [ held first = (aResultOrNil at: 2) ]) ifTrue: [
+			orders at: its put: { held first. nil. aResultOrNil last. 0. held last } ] ].
 	waiting := orders keys asArray select: [ :each | each first = authority lineage and: [ (each at: 2) = aGroup and: [ ((orders at: each) at: 3) isNil ] ] ].
 	waiting isEmpty ifTrue: [ ^ nil ].
 	waiting := waiting sorted: [ :a :b | | one other |
@@ -107,6 +114,26 @@ TesseraRestorationDesk >> takeResult: aResultOrNil andOrderFor: aGroup [
 	order := orders at: place.
 	orders at: place put: { order first. order at: 2. nil. 1 + (orders values inject: 0 into: [ :high :each | high max: (each at: 4) ]). order last }.
 	^ { place last. order at: 2 }
+]
+
+{ #category : #private }
+TesseraRestorationDesk >> noteResult: someBytes of: aDigest by: aHome in: aGroup [
+	"someBytes are what aHome says to the order with that digest (TesseraHome carryOut:): where it carried a decision out, that stands from now on. Its list of findings says which decisions it holds, one among them perhaps whose result was never brought, since the node that led died, or since another order had its place here by then. What has another form is passed over: it comes from another process, and mine has to go on."
+	| result |
+	result := TesseraRecords decoded: someBytes.
+	(result isArray and: [ result size = 7 and: [ result first = 1 ] ]) ifFalse: [ ^ self ].
+	authority wasCarriedOut: aDigest by: aHome in: aGroup.
+	(result at: 4) isArray ifFalse: [ ^ self ].
+	(result at: 4) do: [ :each | (self isDecidedFinding: each) ifTrue: [
+		authority wasDecided: (TesseraTce encode: ((TesseraTce decode: each first) at: 2)) because: each last last by: aHome ] ]
+]
+
+{ #category : #private }
+TesseraRestorationDesk >> isDecidedFinding: aStructure [
+	"Whether it is a row of a home's list about which somebody has decided, { LATE. nil. nil. #(). nil. { revision. digest of the reason } } (TesseraHome lateList)."
+	^ aStructure isArray and: [ aStructure size = 6 and: [
+		(TesseraRecords is: (TesseraRecords decoded: aStructure first) tagged: 51 size: 5) and: [
+			aStructure last isArray and: [ aStructure last size = 2 and: [ aStructure last last class == ByteArray ] ] ] ] ]
 ]
 
 { #category : #private }

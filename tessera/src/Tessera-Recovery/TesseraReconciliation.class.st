@@ -28,7 +28,7 @@ TesseraReconciliation class >> of: aBackup verdicts: someVerdicts lineage: aLine
 TesseraReconciliation >> setBackup: aBackup verdicts: someVerdicts origin: aPair configurations: someConfigurations through: anIndexOrNil [
 	limit := anIndexOrNil.
 	backup := aBackup.
-	verdicts := someVerdicts withWitness: aBackup description position.
+	verdicts := (someVerdicts withWitness: aBackup description position) inLineage: aPair first timelines: (self timelinesOf: someConfigurations).
 	origin := (verdicts voters anySatisfy: [ :each | each isRead ]) ifTrue: [ aPair ] ifFalse: [ { aBackup description lineage. aBackup description group } ].
 	configurations := someConfigurations.
 	homes := Dictionary new.
@@ -44,6 +44,14 @@ TesseraReconciliation >> checkBackup [
 		shown := verdicts committedTermAt: entry index.
 		(shown isNil or: [ shown = entry term ]) ifFalse: [
 			^ TesseraEvidenceConflict new signal: 'the backup holds entry ' , entry index printString , ' of term ' , entry term printString , ', and the voters show one of term ' , shown printString , ' committed there' ] ]
+]
+
+{ #category : #private }
+TesseraReconciliation >> timelinesOf: someConfigurations [
+	| found |
+	found := Dictionary new.
+	someConfigurations do: [ :each | found at: each home put: each timeline ].
+	^ found
 ]
 
 { #category : #checking }
@@ -142,12 +150,12 @@ TesseraReconciliation >> checkHomes: someHomes [
 
 { #category : #recovering }
 TesseraReconciliation >> images [
-	"{ the index that an image begins after. its last cut. the voter, or nil. its copies, { home. cut. content } each }: the backup's, and those of every voter that was read. A voter's log begins after its base, and its checkpoints hold every home that has an entry before that."
+	"{ the index that an image begins after. its last cut. the voter, or nil. its copies, { home. cut. content } each }: the backup's, and those of every voter that was read. A voter's log begins after its base, and its checkpoints hold every home that has an entry before that. No image is a voter that holds a checkpoint of another timeline than a home's: that is no state of the home."
 	| found |
 	found := OrderedCollection new.
 	found add: { backup description base first. (backup copies inject: 0 into: [ :high :each | high max: (each at: 2) ]). nil. backup copies }.
 	verdicts voters do: [ :voter |
-		voter isRead ifTrue: [ found add: {
+		(voter isRead and: [ configurations noneSatisfy: [ :each | (verdicts keysOf: each home) isForeignAt: voter node ] ]) ifTrue: [ found add: {
 			voter base.
 			voter copies inject: voter base into: [ :high :each | high max: (each at: 2) ].
 			voter.

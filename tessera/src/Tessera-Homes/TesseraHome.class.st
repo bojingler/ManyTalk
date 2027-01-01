@@ -1482,13 +1482,35 @@ TesseraHome >> checkpointContent [
 		table publications.
 		(rangeClosures collect: [ :each | { (each at: 1) tce. each at: 2. each at: 3 } ]) asArray.
 		coverage tce.
-		retiredRanges tce } , (recovery ifNil: [ #() ] ifNotNil: [ :its | { its tce } ])
+		retiredRanges tce } , self checkpointEnd
+]
+
+{ #category : #checkpoints }
+TesseraHome >> checkpointEnd [
+	"What ends a checkpoint's content where there is anything to say: what a restoration left in my control state (TesseraRecovery tce), nil in the first lineage where more follows; and my timeline, unless it is the first one. A fork keeps its parent's home ID (§1.1.2, §5.2), so that its checkpoint would pass for one of the parent otherwise (§6.4.4, finding 52)."
+	| left |
+	left := recovery ifNotNil: [ :its | its tce ].
+	configuration timeline = 1 ifFalse: [ ^ { left. configuration timeline } ].
+	^ left isNil ifTrue: [ #() ] ifFalse: [ { left } ]
+]
+
+{ #category : #checkpoints }
+TesseraHome class >> timelineOfCheckpoint: aContent [
+	"The timeline of the home whose checkpoint's content that is (checkpointEnd)."
+	^ aContent size >= 30 ifTrue: [ aContent at: 30 ] ifFalse: [ 1 ]
+]
+
+{ #category : #checkpoints }
+TesseraHome class >> lineageOfCheckpoint: aContent [
+	"The recovery lineage in which the home served that made the checkpoint with that content."
+	^ (aContent size >= 29 and: [ (aContent at: 29) notNil ]) ifTrue: [ (aContent at: 29) first ] ifFalse: [ 1 ]
 ]
 
 { #category : #checkpoints }
 TesseraHome >> restoreFrom: aContent [
 	"Install a checkpoint's content (CKC, checkpointContent) into this replica, which has applied nothing yet, in one transaction: from then on it holds the home's state as of the cut and applies only the committed entries after it (§5.1: 'Recovery loads a verified checkpoint and replays only committed suffixes'). Answers the cut's index. What is kept of the decoded content that may cross actors (the last tick, the qualifying checkpoint) is made read-only at every level, and so are the delays, the closures, the records (restoredRecord:) and the further ranges. The objects' publications are the content's (position 25); a content written before it had them dates every object to the cut's revision, the latest it can have been published at. The range closures and the certified coverage are the content's (positions 26 and 27; TM6's slice 6a), and so are the retired ranges (position 28; TM6's slice 6d); a content written before them has none. An outbox item's attempt is its row's fourth element (TM6's slice 6h), 0 in a row written before it."
 	revision = 0 ifFalse: [ ^ TesseraLogFault new signal: 'a checkpoint is restored only into a replica that applied nothing' ].
+	(self class timelineOfCheckpoint: aContent) = configuration timeline ifFalse: [ ^ TesseraLogFault new signal: 'a checkpoint of another timeline' ].
 	(aContent first = 71 and: [ (aContent at: 2) = configuration home ]) ifFalse: [ ^ TesseraEncodingError new signal: 'not a checkpoint of this home' ].
 	Transaction atomic: [
 		appliedIndex := aContent at: 3.
@@ -1528,7 +1550,7 @@ TesseraHome >> restoreFrom: aContent [
 			(aContent at: 26) do: [ :each | rangeClosures add: { TesseraIdRuns fromRuns: each first. each at: 2. each at: 3 } asReadOnlyCopy ].
 			coverage := TesseraIdRuns fromRuns: (aContent at: 27) ].
 		aContent size >= 28 ifTrue: [ retiredRanges := TesseraIdRuns fromRuns: (aContent at: 28) ].
-		aContent size >= 29 ifTrue: [ recovery := TesseraRecovery fromTce: (aContent at: 29) ] ].
+		(aContent size >= 29 and: [ (aContent at: 29) notNil ]) ifTrue: [ recovery := TesseraRecovery fromTce: (aContent at: 29) ] ].
 	^ appliedIndex
 ]
 
@@ -1902,7 +1924,6 @@ TesseraHome >> applySessionCompact: anEntry at: aPosition [
 	sessions removeKey: session ifAbsent: [ nil ].
 	closed removeKey: session ifAbsent: [ nil ].
 	markers at: session put: revision.
-	recovery ifNotNil: [ :its | recovery := its withoutLateOf: (TesseraIdRuns from: session to: session) ].
 	self keepRecord: { revision. aPosition first. session. anEntry at: 4. nil } asReadOnlyCopy.
 	^ revision
 ]
@@ -3752,7 +3773,6 @@ TesseraHome >> applyRetiredRange: anEntry at: aPosition [
 		collect: [ :each | { (each at: 1) difference: range. each at: 2. each at: 3 } asReadOnlyCopy ])
 		reject: [ :each | each first isEmpty ].
 	retiredRanges := retiredRanges union: range.
-	recovery ifNotNil: [ :its | recovery := its withoutLateOf: range ].
 	coverage := coverage difference: range.
 	run isEmpty ifFalse: [ self keepRecord: { revision. aPosition first. run tce. (anEntry at: 5) asArray asReadOnlyCopy. nil } asReadOnlyCopy ].
 	^ revision
@@ -4448,7 +4468,7 @@ TesseraHome >> worldOrdered: someBytes [
 
 { #category : #restoration }
 TesseraHome >> carryOut: someBytes [
-	"Carry out an order, a TCE-1 item: { 0. any bytes. n }, tell the late findings from the n-th on; { 1. a report }, commit what it settles (reconcileBy:); { 2. a KEY's bytes. a digest }, a person has decided about that finding (decideLate:evidence:). Answers the bytes of { 1. the runs that a report leaves open because this home holds other keys. why findings of it were refused, in words. findings. the runs of sessions of before of which this home does not know everything now (openRuns). how many findings there are }, or of { 2. why the order is refused }; nil where I do not lead, or stopped leading before it was done.
+	"Carry out an order, a TCE-1 item: { 0. any bytes. n }, tell the late findings from the n-th on; { 1. a report }, commit what it settles (reconcileBy:); { 2. a KEY's bytes. a digest }, a person has decided about that finding (decideLate:evidence:). Answers the bytes of { 1. the runs that a report leaves open because this home holds other keys. why findings of it were refused, in words. findings. the runs of sessions of before of which this home does not know everything now (openRuns). how many findings nobody has decided about. how many there are in all }, or of { 2. why the order is refused }; nil where I do not lead, or stopped leading before it was done.
 
 	The findings are told on demand alone, and a page at a time (lateFrom:): a result has to fit a frame, or the node that brings it could not go on."
 	| order term |
@@ -4459,12 +4479,15 @@ TesseraHome >> carryOut: someBytes [
 		outcome := { #(). #() }.
 		page := #().
 		order first = 0 ifTrue: [ page := self lateFrom: order last ].
-		order first = 1 ifTrue: [ outcome := (self reconcileBy: (order at: 2)) ifNil: [ ^ nil ] ].
+		order first = 1 ifTrue: [
+			(TesseraRecords isReport: (order at: 2)) ifFalse: [ ^ TesseraTce encode: { 2. 'no report about a home' utf8Encoded } ].
+			outcome := (self reconcileBy: (order at: 2)) ifNil: [ ^ nil ] ].
 		order first = 2 ifTrue: [
-			(self decisionAbout: (order at: 2)) ifNotNil: [ :at | ^ TesseraTce encode: { 2. ('a person decided about that finding already, at revision ' , at printString , ': where that was not this decision, this one is recorded nowhere') utf8Encoded } ].
+			(self decisionAbout: (order at: 2)) ifNotNil: [ :its | its last = (order at: 3) ifFalse: [
+				^ TesseraTce encode: { 2. ('a person decided about that finding already, at revision ' , its first printString , ', for another reason: this decision is recorded nowhere here') utf8Encoded } ] ].
 			self decideLate: (order at: 2) evidence: (order at: 3) ].
 		self ensureReady = term ifFalse: [ ^ nil ].
-		TesseraTce encode: { 1. outcome first. outcome last. page. self openRuns. self lateReport size } ]
+		TesseraTce encode: { 1. outcome first. outcome last. page. self openRuns. self lateReport size. self lateList size } ]
 		on: TesseraTrustRefused
 		do: [ :e | e return: (TesseraTce encode: { 2. (e messageText ifNil: [ 'refused' ]) utf8Encoded }) ]
 ]
@@ -4487,18 +4510,18 @@ TesseraHome class >> first: aCount of: someRuns [
 
 { #category : #restoration }
 TesseraHome >> decisionAbout: someKeyBytes [
-	"The revision at which a person's decision about the finding of that key was recorded, or nil."
+	"{ the revision at which a person's decision about the finding of that key was recorded. the digest of its reason }, or nil."
 	| key |
 	recovery isNil ifTrue: [ ^ nil ].
 	key := self keyFrom: someKeyBytes.
-	^ key ifNotNil: [ (recovery lateOf: (TesseraRecords digestOf: key)) ifNotNil: [ :found | found at: 5 ] ]
+	^ key ifNotNil: [ (recovery lateOf: (TesseraRecords digestOf: key)) ifNotNil: [ :found | (found at: 5) ifNotNil: [ :at | { at. found at: 7 } ] ] ]
 ]
 
 { #category : #restoration }
 TesseraHome >> lateFrom: aNumber [
-	"The findings of lateReport from the aNumber-th on, as many as together stay below 4 MiB, and one at least. One alone is no larger than the entry that recorded it."
+	"The findings of lateList from the aNumber-th on, as many as together stay below 4 MiB, and one at least. One alone is no larger than the entry that recorded it."
 	| all found var size |
-	all := self lateReport.
+	all := self lateList.
 	found := OrderedCollection new.
 	size := 0.
 	aNumber to: all size do: [ :i |
@@ -4517,7 +4540,7 @@ TesseraHome >> recordLate: aFinding issuedIn: aLineage evidence: aDigest [
 	key ifNil: [ ^ TesseraTrustRefused new signal: 'a key that is malformed or not of this home' ].
 	self checkIssuer: aLineage of: (key at: 5).
 	digest := TesseraRecords digestOf: key.
-	(self records: digest) ifTrue: [ ^ revision ].
+	((self records: digest) or: [ (recovery lateOf: digest) notNil ]) ifTrue: [ ^ revision ].
 	((recovery isIncomplete: (key at: 5)) and: [ (recovery hasProofOf: digest session: (key at: 5)) not ]) ifFalse: [
 		^ TesseraTrustRefused new signal: 'the home holds proof that this key was never admitted, and it is shown completed' ].
 	content := TesseraTce encode: (TesseraHomeEntries reconciledHome: configuration home lineage: self lineage kind: 3 issuer: aLineage content: { key. aFinding at: 2. aFinding at: 3. aFinding at: 4. aFinding at: 5. aFinding at: 6 } evidence: aDigest).
@@ -4566,7 +4589,7 @@ TesseraHome >> applyDecision: anEntry at: aPosition [
 	| completion |
 	completion := completions at: (anEntry at: 6).
 	completion revision <= includedRevision ifTrue: [ delays at: aPosition first put: { completion revision. creditedTime } asReadOnlyCopy ].
-	^ recovery deciding: (anEntry at: 6) at: revision
+	^ recovery deciding: (anEntry at: 6) at: revision because: (anEntry at: 7)
 ]
 
 { #category : #restoration }
@@ -4579,8 +4602,20 @@ TesseraHome >> lateReport [
 ]
 
 { #category : #restoration }
+TesseraHome >> lateList [
+	"What I know of the deployment's list (finding 54, T107), in the order of the keys' digests, so that a list told page by page leaves none out where one is decided about meanwhile: what nobody has decided about, as lateReport has it, with nil behind it; and what was decided, marked so and never taken away, also when its session is compacted: { the bytes of LATE. nil. nil. #(). nil. { the revision of the decision. the digest of its reason } }. The identity authority knows the decisions that were made after the state I began from (TesseraRestorer late:home:)."
+	| open |
+	recovery isNil ifTrue: [ ^ #() asReadOnlyCopy ].
+	open := ReadStream on: self lateReport.
+	^ ((recovery late collect: [ :each |
+		(each at: 5) isNil
+			ifTrue: [ (open next asArray copyWith: nil) asReadOnlyCopy ]
+			ifFalse: [ { each at: 3. nil. nil. #() asReadOnlyCopy. nil. { each at: 5. each at: 7 } asReadOnlyCopy } asReadOnlyCopy ] ]) asArray) asReadOnlyCopy
+]
+
+{ #category : #restoration }
 TesseraHome >> decideLate: someKeyBytes evidence: aDigest [
-	"A person has decided about the finding of the key: it leaves the list (lateReport), with its binding and the effects held, which this home never sends; its answer stays as it is (RCN, kind 4). aDigest is that of what was decided, which the deployment keeps with the list's item. Refused where there is no such finding; nothing to do where it was decided. Answers the revision."
+	"A person has decided about the finding of the key: it stays on the list (lateList), marked as decided, without its binding and the effects held, which this home never sends; its answer stays as it is (RCN, kind 4). aDigest is that of what was decided, which the deployment keeps with the list's item. Refused where there is no such finding; nothing to do where it was decided. Answers the revision."
 	| key found |
 	self checkReconciling ifNotNil: [ :response | ^ response ].
 	key := self keyFrom: someKeyBytes.

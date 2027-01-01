@@ -13,7 +13,7 @@ I read nothing from a store and write nothing; the same voters give the same ans
 Class {
 	#name : #TesseraVerdicts,
 	#superclass : #IdentityObject,
-	#instVars : [ 'voters', 'mechanism', 'witnesses', 'own', 'stale', 'keysOfHomes', 'gaps' ],
+	#instVars : [ 'voters', 'mechanism', 'witnesses', 'own', 'stale', 'keysOfHomes', 'gaps', 'lineage', 'timelines' ],
 	#category : 'Tessera-Recovery'
 }
 
@@ -39,7 +39,21 @@ TesseraVerdicts class >> of: someVoters mechanism: aMechanism beganAt: anIndex [
 { #category : #'instance creation' }
 TesseraVerdicts >> withWitness: aPosition [
 	"I, with one more entry shown committed, { index. term }: where a backup ends (TesseraReconciliation), whose maker knew that entry to be committed."
-	^ self class of: voters mechanism: mechanism witnesses: (witnesses copyWith: aPosition)
+	^ (self class of: voters mechanism: mechanism witnesses: (witnesses copyWith: aPosition)) inLineage: lineage timelines: timelines
+]
+
+{ #category : #'instance creation' }
+TesseraVerdicts >> inLineage: aNumberOrNil timelines: aDictionary [
+	"The recovery lineage of which my voters are, nil where it is not known, and each home's timeline by its ID, the first one where nothing is said: a checkpoint shows what a voter does not hold only where it is of the key's home and timeline, in the entry's lineage (§6.4.4; finding 52, T106). The group is that of the directory that a voter is read from, which the identity authority knows by its storage."
+	lineage := aNumberOrNil.
+	timelines := aDictionary.
+	keysOfHomes := Dictionary new.
+	gaps := Dictionary new
+]
+
+{ #category : #accessing }
+TesseraVerdicts >> timelineOf: aHome [
+	^ timelines at: aHome ifAbsent: [ 1 ]
 ]
 
 { #category : #entries }
@@ -137,13 +151,14 @@ TesseraVerdicts >> voters [
 { #category : #keys }
 TesseraVerdicts >> keysOf: aHome [
 	"What the voters hold of aHome's keys (TesseraRetainedKeys), read from their logs and checkpoints once."
-	^ keysOfHomes at: aHome ifAbsentPut: [ TesseraRetainedKeys home: aHome voters: voters ]
+	^ keysOfHomes at: aHome ifAbsentPut: [ TesseraRetainedKeys home: aHome timeline: (self timelineOf: aHome) lineage: lineage voters: voters ]
 ]
 
 { #category : #keys }
 TesseraVerdicts >> verdictOnKey: aKey [
-	"#completed, #sessionRetired, #notAdmitted or #open for aKey, a KEY record's structure (edition 18, R6), at the home it names (§6.4.4, 'From entries to keys')."
+	"#completed, #sessionRetired, #notAdmitted or #open for aKey, a KEY record's structure (edition 18, R6), at the home it names (§6.4.4, 'From entries to keys'); nothing is known here of a key of another timeline than the home's."
 	| keys |
+	(aKey at: 2) = (self timelineOf: (aKey at: 3)) ifFalse: [ ^ #open ].
 	keys := self keysOf: (aKey at: 3).
 	^ self verdictOnDigest: (TesseraRecords digestOf: aKey) session: (aKey at: 5) in: keys
 ]
@@ -175,16 +190,52 @@ TesseraVerdicts >> verdictOnCarrierAt: anIndex term: aTerm of: aKeyDigest sessio
 { #category : #keys }
 TesseraVerdicts >> checkCopiesOf: aHome with: someCopies entries: someEntries [
 	"The checkpoints of aHome, the voters' and someCopies, { its cut. its content } each, those of a backup that was registered while the lineage served, are states of one history: each voter's tells of every key that completed by an entry up to its cut, as a committed entry, one of the backup's entries or another checkpoint shows, or shows the key's session compacted. Where one does not, a disk is not what the deployment's record says, and nobody can say here which one: all is refused (TesseraEvidenceConflict), or what such a checkpoint lacks would be taken for what never ran."
-	| keys told |
+	| keys told conflicts tellings backup |
 	keys := self keysOf: aHome.
-	told := [ :digest :session :through | (keys lackingCopyOf: digest session: session before: through) ifNotNil: [ :node |
-		^ TesseraEvidenceConflict new signal: 'the checkpoint of voter ' , node printString , ' of home ' , aHome printString , ' lacks a request that is shown to have ended by entry ' , through printString , ', before that checkpoint: one of the voters is not a voter of this lineage as it stood at its fence' ] ].
+	conflicts := OrderedCollection new.
+	tellings := someCopies collect: [ :copy | { copy first. (keys tellingsOf: copy last) ifNil: [ #() ] ifNotNil: [ :its | its first ] } ].
+	backup := Set new.
+	tellings do: [ :each | backup addAll: each last ].
+	someEntries do: [ :entry | (keys keyIn: entry) ifNotNil: [ :key | backup add: (TesseraRecords digestOf: key) ] ].
+	told := [ :digest :session :through | | lacking |
+		lacking := keys lackingCopiesOf: digest session: session before: through.
+		lacking isEmpty ifFalse: [ | shown |
+			shown := (self witnessesOf: digest in: keys lackedBy: lacking) , ((backup includes: digest) ifTrue: [ { 'the backup' } ] ifFalse: [ #() ]).
+			(conflicts anySatisfy: [ :each | each first = lacking and: [ (each at: 2) = shown ] ]) ifFalse: [ conflicts add: { lacking. shown. through } ] ] ].
 	keys carried do: [ :each |
 		(keys positionsOf: each first) do: [ :position |
 			(self verdictAt: position first term: position last) = #committed ifTrue: [ told value: each first value: each last value: position first ] ] ].
 	keys copies do: [ :copy | (copy at: 3) do: [ :digest | told value: digest value: (keys knownSessionOf: digest) value: (copy at: 2) ] ].
-	someCopies do: [ :copy | (keys tellingsOf: copy last) first do: [ :digest | told value: digest value: (keys knownSessionOf: digest) value: copy first ] ].
-	someEntries do: [ :entry | (keys keyIn: entry) ifNotNil: [ :key | told value: (TesseraRecords digestOf: key) value: (key at: 5) value: entry index ] ]
+	tellings do: [ :each | each last do: [ :digest | told value: digest value: (keys knownSessionOf: digest) value: each first ] ].
+	someEntries do: [ :entry | (keys keyIn: entry) ifNotNil: [ :key | told value: (TesseraRecords digestOf: key) value: (key at: 5) value: entry index ] ].
+	conflicts isEmpty ifFalse: [
+		^ TesseraEvidenceConflict new signal: (self listOf: (conflicts collect: [ :each |
+			'the checkpoint of ' , (self listOf: (each first collect: [ :node | 'voter ' , node printString ])) , ' of home ' , aHome printString , ' lacks a request that is shown to have ended by entry ' , each last printString , ', before that checkpoint, by ' , (self listOf: (each at: 2)) ])) , ': these do not fit together, and one of them is not what it was at the fence of this lineage' ]
+]
+
+{ #category : #private }
+TesseraVerdicts >> witnessesOf: aKeyDigest in: someKeys lackedBy: someNodes [
+	"Who of my voters shows the key completed, by its checkpoint or by an entry of its log that is shown committed; of one whose own checkpoint lacks it, the log."
+	| found |
+	found := OrderedCollection new.
+	voters do: [ :voter |
+		(someKeys doesCopyOf: voter node show: aKeyDigest)
+			ifTrue: [ found add: 'voter ' , voter node printString ]
+			ifFalse: [
+				((someKeys positionsOf: aKeyDigest) anySatisfy: [ :each |
+					(voter hasEntryAt: each first) and: [ (voter termAt: each first) = each last and: [ (self verdictAt: each first term: each last) = #committed ] ] ])
+						ifTrue: [ found add: ((someNodes includes: voter node) ifTrue: [ 'the log of voter ' ] ifFalse: [ 'voter ' ]) , voter node printString ] ] ].
+	^ found asArray
+]
+
+{ #category : #private }
+TesseraVerdicts >> listOf: someNames [
+	| stream |
+	stream := WriteStream on: String new.
+	someNames asArray withIndexDo: [ :each :i |
+		i > 1 ifTrue: [ stream nextPutAll: (i = someNames size ifTrue: [ ' and ' ] ifFalse: [ ', ' ]) ].
+		stream nextPutAll: each ].
+	^ stream contents
 ]
 
 { #category : #keys }
@@ -199,11 +250,13 @@ TesseraVerdicts >> openSessionsOf: aHome [
 
 { #category : #keys }
 TesseraVerdicts >> hasGapFor: aHome [
-	"Whether an entry may be committed that no log shows and no checkpoint of aHome contains: at an index known to be committed, a majority may have held one that they have now only in another home's checkpoint, or that those could tell of who were not read. Such an entry may carry any key of aHome. A voter without a checkpoint of aHome has all of the home's entries after its base."
-	^ gaps at: aHome ifAbsentPut: [ | from |
+	"Whether an entry may be committed that no log shows and no checkpoint of aHome contains: at an index known to be committed, a majority may have held one that they have now only in another home's checkpoint, or that those could tell of who were not read. Such an entry may carry any key of aHome. A voter without a checkpoint of aHome has all of the home's entries after its base; one that has a checkpoint of another timeline of it says nothing of what is before its log."
+	^ gaps at: aHome ifAbsentPut: [ | from keys theirs |
+		keys := self keysOf: aHome.
+		theirs := keys copies.
 		from := voters inject: 0 into: [ :high :voter |
-			voter isRead
-				ifTrue: [ high max: ((voter copies detect: [ :copy | copy first = aHome ] ifNone: [ nil ]) ifNil: [ voter base ] ifNotNil: [ :copy | copy at: 2 ]) ]
+			(voter isRead and: [ (keys isForeignAt: voter node) not ])
+				ifTrue: [ high max: ((theirs detect: [ :copy | copy first = voter node ] ifNone: [ nil ]) ifNil: [ voter base ] ifNotNil: [ :copy | copy at: 2 ]) ]
 				ifFalse: [ high ] ].
 		(from + 1 to: self committedThrough) anySatisfy: [ :index |
 			(voters inject: self unreadCount into: [ :count :voter |
@@ -219,6 +272,7 @@ TesseraVerdicts >> setVoters: someVoters mechanism: aMechanism witnesses: someTr
 	witnesses := someTransitions.
 	keysOfHomes := Dictionary new.
 	gaps := Dictionary new.
+	timelines := Dictionary new.
 	own := (voters collect: [ :each | each shownThrough ]) asArray.
 	self noteWitnesses.
 	self noteMajority.

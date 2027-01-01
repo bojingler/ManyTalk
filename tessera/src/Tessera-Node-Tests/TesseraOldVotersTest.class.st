@@ -319,7 +319,7 @@ TesseraOldVotersTest >> testTheOperatorIsToldWhatStaysOpen [
 	self deny: (words includesSubstring: 'every request of before is answered') description: words.
 	self keep: #(2 3).
 	words := self settleReading: #(2 3) lineage: nil answering: [ :home :order | home = 1 ifTrue: [ { 1. #(). #(). #(). #(). 0 } ] ifFalse: [ { 1. { { 5. 7 }. { 9. 9 } }. #(). #(). { { 5. 7 }. { 9. 9 }. { 5000. 5001 } }. 1 } ] ].
-	self assert: words equals: 'home 1   every request of before is answered as what became of it home 2   STILL UNKNOWN, since this home holds other requests under them than the old voters show: those under the sessions 5 to 7, 9   STILL UNKNOWN, and issued by another lineage than the one read now (settle:lineage:from:reading:like:): those under the sessions 5000 to 5001   requests that ended after the state that this group began from, and about which nobody has decided: 1 (late:home:) '
+	self assert: words equals: 'home 1   every request of before is answered as what became of it home 2   STILL UNKNOWN, since this home holds other requests under them than the old voters show: those under the sessions 5 to 7, 9   STILL UNKNOWN, and issued by another lineage than the one read now (settle:lineage:from:reading:like:): those under the sessions 5000 to 5001   requests that ended after the state that this group began from, and about which this home knows no decision: 1 (late:home:) '
 ]
 
 { #category : #tests }

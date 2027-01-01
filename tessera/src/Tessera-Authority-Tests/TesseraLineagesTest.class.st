@@ -21,7 +21,7 @@ TesseraLineagesTest >> authority [
 	^ TesseraAuthority new
 		setDeployment: 'deployment-1' utf8Encoded machines: TesseraAuthority defaultMachines lease: TesseraProfile leaseDurationMicros journal: (TesseraAuthorityJournal on: store incarnation: incarnation);
 		restores: true;
-		restoredBy: #('operator') bodiesGivenUpBy: #('keeper') lossesDecidedBy: #('judge');
+		restoredBy: #('operator') bodiesGivenUpBy: #('keeper') lossesDecidedBy: #('judge') oneHolder: false;
 		yourself
 ]
 
@@ -573,10 +573,21 @@ TesseraLineagesTest >> testNoMachineBeginsBeforeTheOldVotersWereLookedAt [
 
 { #category : #tests }
 TesseraLineagesTest >> orderOfKind: aKind named: aByte [
-	"An order for a home (TesseraHome carryOut:): the list of findings, 0, a report that settles nothing, 1, or a decision about the key 7, 2."
+	"An order for a home (TesseraHome carryOut:): the list of findings, 0, a report that settles nothing, 1, or a decision about a key of session 1001, 2."
 	aKind = 0 ifTrue: [ ^ TesseraTce encode: { 0. #[]. aByte } ].
 	aKind = 1 ifTrue: [ ^ TesseraTce encode: { 1. { 1. #(). #(). self bytes: aByte. #(). #() } } ].
-	^ TesseraTce encode: { 2. #[7]. self bytes: aByte }
+	^ self decisionOn: (self keyIn: 1001) named: aByte
+]
+
+{ #category : #fixtures }
+TesseraLineagesTest >> keyIn: aSession [
+	"The bytes of a KEY of home 1 in that session."
+	^ TesseraTce encode: { 10. 1. 1. 'alice' utf8Encoded. aSession. #[7] }
+]
+
+{ #category : #fixtures }
+TesseraLineagesTest >> decisionOn: someKeyBytes named: aByte [
+	^ TesseraTce encode: { 2. someKeyBytes. self bytes: aByte }
 ]
 
 { #category : #fixtures }
@@ -616,7 +627,7 @@ TesseraLineagesTest >> testWhoOrdersWhatAHomeCommits [
 
 { #category : #tests }
 TesseraLineagesTest >> testWhoOrderedStaysRecorded [
-	"T102. An order is recorded before a home gets it, with the caller, the home, what it is about and the digests of its evidence and of itself; once, however often it is given; the record is there after the authority started again, and the giving up of the old body leaves it."
+	"T102. An order is recorded before a home gets it, with the caller, the home, what it is about and the digests of its evidence and of itself; once under each request key, however often it comes with that; the record is there after the authority started again, and the giving up of the old body leaves it."
 	| var authority report decision expected size |
 	authority := self restored.
 	report := self orderOfKind: 1 named: 4.
@@ -627,17 +638,121 @@ TesseraLineagesTest >> testWhoOrderedStaysRecorded [
 	authority take: report for: 1 in: 2 caller: self operator key: (self bytes: 61).
 	self assert: (self refusalOf: [ authority take: (self orderOfKind: 1 named: 6) for: 1 in: 2 caller: self operator key: (self bytes: 60) ]) equals: 'the key names another request'.
 	authority take: decision for: 1 in: 2 caller: self judge key: (self bytes: 60).
-	self assert: authority journal size - size equals: 2.
+	self assert: authority journal size - size equals: 3.
 	expected := {
-		{ self operator. 2. 2. 1. 1. nil. self bytes: 4. TesseraSha384 digestOf: report }.
-		{ self judge. 2. 2. 1. 2. TesseraSha384 digestOf: #[7]. self bytes: 5. TesseraSha384 digestOf: decision } }.
+		{ self operator. 2. 2. 1. 1. nil. self bytes: 4. TesseraSha384 digestOf: report. false. false }.
+		{ self operator. 2. 2. 1. 1. nil. self bytes: 4. TesseraSha384 digestOf: report. false. false }.
+		{ self judge. 2. 2. 1. 2. self keyIn: 1001. self bytes: 5. TesseraSha384 digestOf: decision. false. false } }.
 	self assert: (authority lineages orders collect: [ :each | each asArray ]) asArray equals: expected.
 	authority giveUpBodyOf: 1 caller: self keeper key: (self bytes: 62).
 	authority := self authority.
 	self assert: (authority lineages orders collect: [ :each | each asArray ]) asArray equals: expected.
-	self assert: { (authority standingOfLineages at: 13) size. (authority standingOfLineages at: 14) } equals: { 2. 2 }.
+	self assert: { (authority standingOfLineages at: 13) size. (authority standingOfLineages at: 14) } equals: { 3. 3 }.
 	authority take: report for: 1 in: 2 caller: self operator key: (self bytes: 60).
-	self assert: authority lineages orders size equals: 2
+	self assert: authority lineages orders size equals: 3
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testWhoRestoredDoesNotDecideAboutWhatWasLost [
+	"Finding 54 (T107). The operator ordered the restoration, and holds the right to decide as well: refused all the same, unless the deployment has declared that one person holds both, and then the record says so. Somebody else decides without that. A key of another home, and a session never issued, are refused."
+	| var authority decide |
+	authority := self restored.
+	decide := [ :caller :session :byte | self refusalOf: [ authority take: (self decisionOn: (self keyIn: session) named: byte) for: 1 in: 2 caller: caller key: (self bytes: byte) ] ].
+	authority restoredBy: #('operator') bodiesGivenUpBy: #() lossesDecidedBy: #('operator' 'judge') oneHolder: false.
+	self assert: (decide value: self operator value: 1001 value: 80) equals: 'this caller had a part in the restoration that lost that change, and somebody else has to decide about it'.
+	self assert: authority lineages orders isEmpty.
+	self assert: (decide value: self judge value: 1001 value: 81) isNil.
+	authority wasCarriedOut: (TesseraSha384 digestOf: (self decisionOn: (self keyIn: 1001) named: 81)) by: 1 in: 2.
+	self assert: (decide value: self judge value: 9999 value: 82) equals: 'no session 9999'.
+	self assert: (self refusalOf: [ authority take: (self decisionOn: (TesseraTce encode: { 10. 1. 2. #[1]. 1001. #[7] }) named: 1) for: 1 in: 2 caller: self judge key: (self bytes: 83) ]) equals: 'that request is of home 2'.
+	authority restoredBy: #('operator') bodiesGivenUpBy: #() lossesDecidedBy: #('operator') oneHolder: true.
+	self assert: (authority standingOfLineages at: 15).
+	self assert: (decide value: self operator value: 1001 value: 84) equals: 'it was decided about that request already, by judge in lineage 2'.
+	self assert: (decide value: self operator value: 1002 value: 84) isNil.
+	self assert: (authority lineages orders collect: [ :each | { each first. each at: 9 } ]) asArray equals: { { self judge. false }. { self operator. true } }.
+	authority := self authority.
+	authority restoredBy: #('operator') bodiesGivenUpBy: #() lossesDecidedBy: #('operator') oneHolder: false.
+	self assert: (self refusalOf: [ authority take: (self decisionOn: (self keyIn: 1002) named: 85) for: 1 in: 2 caller: self operator key: (self bytes: 85) ])
+		equals: 'this caller had a part in the restoration that lost that change, and somebody else has to decide about it'
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testWhoHadAPartInARestoration [
+	"Finding 54 (T107): whoever reserved the lineage that came to be, fenced, said what was kept, declared the baseline, or had a home commit a reconciliation; not whoever reserved one that another took the place of, or that was withdrawn; and only as to the lineages before."
+	| var authority digest had other |
+	other := 'second' utf8Encoded.
+	authority := self readyToFence.
+	authority restoredBy: #('operator' 'second') bodiesGivenUpBy: #() lossesDecidedBy: #() oneHolder: false.
+	had := [ :since | { self operator. other } collect: [ :each | authority lineages restored: each since: since ] ].
+	self assert: (had value: 1) asArray = { false. false } description: 'a lineage that is only reserved has lost nothing'.
+	digest := (authority lineages at: 2) groups first last last.
+	authority reserveLineageFor: 1 groups: { { 2. self machinesOf: 2. digest } } caller: other key: (self bytes: 90).
+	self assert: authority lineages reserved equals: 3.
+	authority fenceLineage: 1 caller: other key: (self bytes: 91).
+	self assert: (had value: 1) asArray = { false. true } description: 'the operator''s reservation was replaced'.
+	self assert: (had value: 3) asArray equals: { false. false }.
+	authority := self authority.
+	self assert: (had value: 1) asArray equals: { false. true }
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testEachPartInARestorationCounts [
+	"Finding 54 (T107): each act under the right to restore by a caller of its own, and the same after the authority started again; who only said a backup destroyed, or whose reservation was withdrawn, had none."
+	| var authority names bytes had digest recovered |
+	names := #('takes back' 'reserves' 'fences' 'keeps' 'recovers' 'declares' 'settles' 'destroys').
+	bytes := (names collect: [ :each | each utf8Encoded ]) asArray.
+	authority := self authority.
+	authority restoredBy: names bodiesGivenUpBy: #() lossesDecidedBy: #('settles') oneHolder: false.
+	authority ensureGenesisHome.
+	authority issueSessionTo: 'alice' utf8Encoded.
+	digest := self register: (self backupOf: #(1) group: 1 lineage: 1 at: 5) at: authority.
+	authority requestLease: (self lease: (self machine: 1 of: 1) group: 1 storage: 1 id: 1) at: 1000000.
+	authority commitGrants: (authority proposeGrantsAt: 1000000) at: 1000000.
+	authority reserveLineageFor: 1 groups: { { 2. self machinesOf: 3. digest } } caller: bytes first key: (self bytes: 1).
+	authority withdrawReservationOf: 2 caller: bytes first key: (self bytes: 2).
+	authority reserveLineageFor: 1 groups: { { 2. self machinesOf: 2. digest } } caller: (bytes at: 2) key: (self bytes: 1).
+	authority fenceLineage: 1 caller: (bytes at: 3) key: (self bytes: 1).
+	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 2.
+	authority keep: (self machine: 1 of: 1) of: 1 in: 1 as: 2 digest: (TesseraSha384 digestOf: #[1]) caller: (bytes at: 4) key: (self bytes: 1).
+	recovered := self backupOf: #(1) group: 1 lineage: 1 at: 9.
+	authority recoverGroup: 2 in: 3 from: recovered bytes reading: 1 as: (self readOf: 1 at: authority) caller: (bytes at: 5) key: (self bytes: 1).
+	1 to: 3 do: [ :each |
+		authority confirmBackupTo: (self machine: each of: 2) in: 2 storage: (self bytes: 20 + each).
+		authority showStorage: (self bytes: 20 + each) of: (self machine: each of: 2) in: 2 ].
+	authority declareBaselineOf: 3 accepting: #() caller: (bytes at: 6) key: (self bytes: 1).
+	had := [ (bytes select: [ :each | authority lineages restored: each since: 1 ]) collect: [ :each | each utf8Decoded ] ].
+	self assert: had value asArray equals: { 'reserves'. 'fences'. 'keeps'. 'recovers'. 'declares' }.
+	authority take: (self orderOfKind: 0 named: 1) for: 1 in: 2 caller: (bytes at: 7) key: (self bytes: 1).
+	authority take: (self decisionOn: (self keyIn: 1001) named: 1) for: 1 in: 2 caller: (bytes at: 7) key: (self bytes: 1).
+	self assert: had value size = 5 description: 'to look, and to decide, are no part'.
+	authority take: (self orderOfKind: 1 named: 1) for: 1 in: 2 caller: (bytes at: 7) key: (self bytes: 2).
+	authority destroyBackup: digest caller: (bytes at: 8) key: (self bytes: 1).
+	self assert: had value asArray equals: { 'reserves'. 'fences'. 'keeps'. 'recovers'. 'declares'. 'settles' }.
+	authority := self authority.
+	self assert: had value asArray equals: { 'reserves'. 'fences'. 'keeps'. 'recovers'. 'declares'. 'settles' }
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testNoBodyIsGivenUpWhileALineageIsReserved [
+	"Finding 51 (T105): a restoration is under way from the reservation of its lineage, when the lineage before is still the current one and in service. Withdrawn before any fence, the present lineage goes on, the body may be given up, and the number is spent."
+	| var authority digest give |
+	authority := self restored.
+	digest := (authority lineages at: 2) groups first last last.
+	give := [ :byte | self refusalOf: [ authority giveUpBodyOf: 1 caller: self keeper key: (self bytes: byte) ] ].
+	self assert: (authority reserveLineageFor: 2 groups: { { 3. self machinesOf: 3. digest } } caller: self operator key: (self bytes: 165)) first equals: 3.
+	self assert: (give value: 166) equals: 'lineage 3 is reserved, and may still need what the machines of lineage 1 kept: withdraw the reservation, or wait until that lineage is in service'.
+	self assert: (self refusalOf: [ authority withdrawReservationOf: 3 caller: self keeper key: (self bytes: 167) ]) equals: 'this caller is not authorized to order a restoration'.
+	self assert: (self refusalOf: [ authority withdrawReservationOf: 2 caller: self operator key: (self bytes: 167) ]) equals: 'lineage 2 is not reserved'.
+	self assert: (authority withdrawReservationOf: 3 caller: self operator key: (self bytes: 167)) equals: 3.
+	self assert: (authority withdrawReservationOf: 3 caller: self operator key: (self bytes: 167)) equals: 3.
+	self assert: (self refusalOf: [ authority withdrawReservationOf: 3 caller: self operator key: (self bytes: 168) ]) equals: 'lineage 3 is not reserved'.
+	authority := self authority.
+	self assert: { authority lineage. authority lineages reserved } equals: { 2. nil }.
+	self assert: (self refusalOf: [ authority fenceLineage: 2 caller: self operator key: (self bytes: 169) ]) equals: 'no lineage is reserved to take the place of lineage 2'.
+	self assert: (authority reserveLineageFor: 2 groups: { { 3. self machinesOf: 3. digest } } caller: self operator key: (self bytes: 170)) first equals: 4.
+	self assert: (give value: 166) isNil not.
+	self assert: (authority withdrawReservationOf: 4 caller: self operator key: (self bytes: 171)) equals: 4.
+	self assert: (give value: 166) isNil
 ]
 
 { #category : #tests }
@@ -648,6 +763,8 @@ TesseraLineagesTest >> testWhatIsNoOrderIsRefused [
 	{ #[]. #[1 2 3]. TesseraTce encode: 1. TesseraTce encode: { 3. #[]. 1 }. TesseraTce encode: { 1. #[1] }. TesseraTce encode: { 1. { 1. 2. 3 } }. TesseraTce encode: { 1. { 1. #(). #(). 7. #(). #() } }.
 		TesseraTce encode: { 2. #[1] }. TesseraTce encode: { 2. 1. #[1] }. TesseraTce encode: { 2. #[1]. 1 }. TesseraTce encode: { 0. #[] }. TesseraTce encode: { 0. 1. 1 } } do: [ :bytes |
 			self assert: (self refusalOf: [ authority take: bytes for: 1 in: 2 caller: self operator key: (self bytes: 70) ]) equals: 'these bytes are no order for a home' ].
+	{ #[1]. TesseraTce encode: 7. TesseraTce encode: { 10. 1. 1. #[1]. 1001 }. TesseraTce encode: { 11. 1. 1. #[1]. 1001. #[7] }. TesseraTce encode: { 10. 1. 1. #[1]. 'x' utf8Encoded. #[7] } } do: [ :bytes |
+		self assert: (self refusalOf: [ authority take: (self decisionOn: bytes named: 1) for: 1 in: 2 caller: self judge key: (self bytes: 70) ]) equals: 'these bytes are no order for a home' ].
 	self assert: authority lineages orders equals: #() asArray
 ]
 
@@ -917,4 +1034,242 @@ TesseraLineagesTest >> testARecoveredStateMayBeNamedInAReservation [
 	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 9.
 	self sayKept: 1 of: 2 in: 2 at: authority.
 	self assert: (self refusalOf: [ authority recoverGroup: 3 in: 3 from: (self backupOf: #(1) group: 2 lineage: 2 at: 40) bytes reading: 2 as: (self readOf: 2 at: authority) caller: self operator key: (self bytes: 17) ]) isNil
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testEachOrderIsRecordedWithItsRequestKey [
+	"Finding 54: each order, and each decision, is recorded with the caller, its request key and the digest. The same one ordered anew under another key is given to the home again (TesseraRestorationDesk settle:as:home:group:by:key:), so that key has to name it from then on."
+	| authority refused |
+	authority := self restored.
+	authority take: (self orderOfKind: 2 named: 5) for: 1 in: 2 caller: self judge key: (self bytes: 60).
+	authority take: (self orderOfKind: 2 named: 5) for: 1 in: 2 caller: self judge key: (self bytes: 61).
+	refused := [ :byte | self refusalOf: [ authority take: (self orderOfKind: 2 named: 6) for: 1 in: 2 caller: self judge key: (self bytes: byte) ] ].
+	self assert: (refused value: 60) equals: 'the key names another request'.
+	self assert: (refused value: 61) equals: 'the key names another request'
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testADecisionStandsOnceItsHomeCarriedItOut [
+	"Finding 54: nobody decides anew about a request, in a later lineage neither, and the same decision may be given again. One that was only ordered is none yet, since its home may refuse it; who gave it stays recorded."
+	| var authority first decide var told size |
+	authority := self restored.
+	first := self orderOfKind: 2 named: 5.
+	decide := [ :byte :key | self refusalOf: [ authority take: (self orderOfKind: 2 named: byte) for: 1 in: 2 caller: self judge key: (self bytes: key) ] ].
+	told := [ ((authority decisionsAbout: 1 from: 1) first collect: [ :each | { (each at: 4) first. each last } ]) asArray ].
+	self assert: (decide value: 5 value: 60) isNil.
+	self assert: (decide value: 6 value: 61) isNil.
+	size := authority journal size.
+	authority wasCarriedOut: (TesseraSha384 digestOf: #[1]) by: 1 in: 2.
+	authority wasCarriedOut: (TesseraSha384 digestOf: first) by: 2 in: 2.
+	authority wasCarriedOut: (TesseraSha384 digestOf: first) by: 1 in: 3.
+	self assert: told value equals: { { 5. false }. { 6. false } }.
+	self assert: authority journal size = size description: 'a word about nothing that was ordered is not recorded'.
+	authority take: (self orderOfKind: 1 named: 4) for: 1 in: 2 caller: self operator key: (self bytes: 65).
+	authority wasCarriedOut: (TesseraSha384 digestOf: (self orderOfKind: 1 named: 4)) by: 1 in: 2.
+	authority wasCarriedOut: (TesseraSha384 digestOf: first) by: 1 in: 2.
+	told := [ | before |
+		before := authority journal size.
+		authority wasCarriedOut: (TesseraSha384 digestOf: first) by: 1 in: 2.
+		{ authority journal size - before. ((authority decisionsAbout: 1 from: 1) first collect: [ :each | each last ]) asArray } ].
+	self assert: told value equals: { 0. { true. false } }.
+	self assert: (decide value: 6 value: 62) equals: 'it was decided about that request already, by judge in lineage 2'.
+	self assert: (decide value: 5 value: 63) isNil.
+	authority := self authority.
+	self assert: told value equals: { 0. { true. false. false } }.
+	self assert: (authority lineages orders collect: [ :each | each last ]) asArray equals: { true. false. false. false }.
+	self assert: (authority decisionsAbout: 2 from: 1) asArray equals: { #() asArray. nil }.
+	self assert: (decide value: 6 value: 64) equals: 'it was decided about that request already, by judge in lineage 2'
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testNoDecisionAboutWhatIsNoKey [
+	"Bytes that no home can take for a KEY of its own are recorded for good as a decision, and standing lists them so: a caller and a token that are no bytes, a timeline that the deployment has not."
+	| authority told |
+	authority := self restored.
+	told := ({ { 10. 1. 1. nil. 1001. nil }. { 10. 99. 1. #[1]. 1001. #[7] } } collect: [ :key |
+		self refusalOf: [ authority take: (self decisionOn: (TesseraTce encode: key) named: 1) for: 1 in: 2 caller: self judge key: (self bytes: 70 + (key at: 2)) ] ]) asArray.
+	self assert: { told. (authority standingOfLineages at: 14) } equals: { { 'these bytes are no order for a home'. 'these bytes are no order for a home' }. 0 }
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testThreeLineagesAndTheirRestorers [
+	"'operator' restores into lineage 2 and 'second' into lineage 3: about a request of lineage 1 neither decides, about one of lineage 2 'operator' may and 'second' may not; the same after a start. No body is given up from the reservation of lineage 3 to its baseline, at whatever moment the authority starts again, and the withdrawal of a reservation before that baseline changes nothing."
+	| var authority digest second decide give |
+	second := 'second' utf8Encoded.
+	authority := self restored.
+	authority issueSessionTo: 'carol' utf8Encoded.
+	digest := (authority lineages at: 2) groups first last last.
+	give := [ :byte | self refusalOf: [ authority giveUpBodyOf: 1 caller: self keeper key: (self bytes: byte) ] ].
+	authority restoredBy: #('operator' 'second') bodiesGivenUpBy: #('keeper') lossesDecidedBy: #('operator' 'second' 'judge') oneHolder: false.
+	authority reserveLineageFor: 2 groups: { { 3. self machinesOf: 3. digest } } caller: second key: (self bytes: 100).
+	self assert: (give value: 101) notNil.
+	authority fenceLineage: 2 caller: second key: (self bytes: 102).
+	self assert: (give value: 101) notNil.
+	authority reserveLineageFor: 3 groups: { { 4. self machinesOf: 4. digest } } caller: second key: (self bytes: 103).
+	authority := self authority.
+	authority restoredBy: #('operator' 'second') bodiesGivenUpBy: #('keeper') lossesDecidedBy: #('operator' 'second' 'judge') oneHolder: false.
+	self assert: (give value: 101) notNil.
+	authority withdrawReservationOf: 4 caller: second key: (self bytes: 104).
+	self assert: (give value: 101) equals: 'lineage 3 has not declared its baseline yet, and may still need what the machines of lineage 1 kept'.
+	{ 1. 2 } do: [ :old | 1 to: 3 do: [ :each | authority keep: (self machine: each of: old) of: old in: old as: 0 digest: nil caller: second key: (self bytes: old * 10 + 110 + each) ] ].
+	authority advanceTo: 1000000 + (TesseraProfile leaseDurationMicros * 9).
+	1 to: 3 do: [ :each |
+		authority confirmBackupTo: (self machine: each of: 3) in: 3 storage: (self bytes: 30 + each).
+		authority showStorage: (self bytes: 30 + each) of: (self machine: each of: 3) in: 3 ].
+	authority declareBaselineOf: 3 accepting: #() caller: second key: (self bytes: 105).
+	decide := [ :caller :session :byte | (self refusalOf: [ authority take: (self decisionOn: (self keyIn: session) named: byte) for: 1 in: 3 caller: caller key: (self bytes: byte) ]) isNil ].
+	self assert: { authority lineageOfSession: 1002. authority lineageOfSession: 1003 } equals: { 1. 2 }.
+	self assert: { decide value: self operator value: 1002 value: 140. decide value: second value: 1002 value: 141. decide value: self judge value: 1002 value: 142 } equals: { false. false. true }.
+	self assert: { decide value: self operator value: 1003 value: 143. decide value: second value: 1003 value: 144 } equals: { true. false }.
+	self assert: (give value: 101) isNil
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> numberedDecision: aNumber [
+	^ self decisionOn: (TesseraTce encode: { 10. 1. 1. 'alice' utf8Encoded. 1001. aNumber printString utf8Encoded }) named: 1
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testAListOfDecisionsToldInPagesIsWhole [
+	"1,001 decisions, told 500 at a time; between the pages one is carried out, and another is ordered."
+	| authority told var from |
+	authority := self restored.
+	1 to: 1001 do: [ :i | authority take: (self numberedDecision: i) for: 1 in: 2 caller: self judge key: i printString utf8Encoded ].
+	told := OrderedCollection new.
+	from := 1.
+	[ from isNil ] whileFalse: [ | page |
+		page := authority decisionsAbout: 1 from: from.
+		told add: page first size.
+		from := page last.
+		told size = 1 ifTrue: [
+			authority wasCarriedOut: (TesseraSha384 digestOf: (self numberedDecision: 1)) by: 1 in: 2.
+			authority take: (self numberedDecision: 1002) for: 1 in: 2 caller: self judge key: '1002' utf8Encoded ] ].
+	self assert: told asArray equals: { 500. 500. 2 }
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testAPageFarBehindTheListIsEmpty [
+	"The number comes from the wire as it is (TesseraAuthorityWire isStep:), and the authority's loop handles a refusal alone."
+	| authority told |
+	authority := self restored.
+	authority take: (self numberedDecision: 1) for: 1 in: 2 caller: self judge key: #[1].
+	told := #(0 1 2 3 1000000) collect: [ :from | [ (authority decisionsAbout: 1 from: from) first size ] on: Error do: [ :e | e return: e class name asString ] ].
+	self assert: told asArray equals: { 1. 1. 0. 0. 0 }
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testADecisionStandsInALaterLineage [
+	"Decided and carried out in lineage 2; and given to lineage 3's home again: that of lineage 2 stands, also after a start, and no other reason is taken."
+	| var authority digest |
+	authority := self restored.
+	authority take: (self numberedDecision: 1) for: 1 in: 2 caller: self judge key: #[1].
+	authority wasCarriedOut: (TesseraSha384 digestOf: (self numberedDecision: 1)) by: 1 in: 2.
+	digest := (authority lineages at: 2) groups first last last.
+	authority reserveLineageFor: 2 groups: { { 3. self machinesOf: 3. digest } } caller: self operator key: (self bytes: 150).
+	authority fenceLineage: 2 caller: self operator key: (self bytes: 152).
+	self sayLost: 2 at: authority.
+	authority advanceTo: 1000000 + (TesseraProfile leaseDurationMicros * 9).
+	1 to: 3 do: [ :each |
+		authority confirmBackupTo: (self machine: each of: 3) in: 3 storage: (self bytes: 30 + each).
+		authority showStorage: (self bytes: 30 + each) of: (self machine: each of: 3) in: 3 ].
+	authority declareBaselineOf: 3 accepting: #() caller: self operator key: (self bytes: 155).
+	authority take: (self numberedDecision: 1) for: 1 in: 3 caller: self judge key: #[2].
+	authority := self authority.
+	authority wasCarriedOut: (TesseraSha384 digestOf: (self numberedDecision: 1)) by: 1 in: 3.
+	self assert: ((authority lineages decisionAbout: (TesseraTce encode: { 10. 1. 1. 'alice' utf8Encoded. 1001. '1' utf8Encoded })) at: 2) equals: 2.
+	self assert: (authority lineages orders collect: [ :each | each last ]) asArray equals: { true. true }.
+	self assert: ((authority decisionsAbout: 1 from: 1) first collect: [ :each | { each at: 3. each last } ]) asArray equals: { { 2. true }. { 3. true } }.
+	self assert: (self refusalOf: [ authority take: (self decisionOn: (TesseraTce encode: { 10. 1. 1. 'alice' utf8Encoded. 1001. '1' utf8Encoded }) named: 2) for: 1 in: 3 caller: self judge key: #[3] ]) equals: 'it was decided about that request already, by judge in lineage 2'
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testADecisionStandsInTheNameOfWhoGaveItLast [
+	"The judge's decision was refused by the home, which had no such finding. The judge then ordered a reconciliation, which brought it, and may not decide any more. Somebody else decides for the same reason, and the home carries that out."
+	| var authority digest decision |
+	authority := self restored.
+	authority restoredBy: #('operator' 'judge') bodiesGivenUpBy: #() lossesDecidedBy: #('judge' 'second') oneHolder: false.
+	decision := self decisionOn: (self keyIn: 1001) named: 7.
+	digest := TesseraSha384 digestOf: decision.
+	authority take: decision for: 1 in: 2 caller: self judge key: #[1].
+	authority take: (self orderOfKind: 1 named: 4) for: 1 in: 2 caller: self judge key: #[2].
+	self assert: (self refusalOf: [ authority take: decision for: 1 in: 2 caller: self judge key: #[3] ]) notNil.
+	authority take: decision for: 1 in: 2 caller: 'second' utf8Encoded key: #[1].
+	authority wasCarriedOut: digest by: 1 in: 2.
+	self assert: (authority lineages decisionAbout: (self keyIn: 1001)) first utf8Decoded equals: 'second'.
+	self assert: (authority lineages orders collect: [ :each | { each first utf8Decoded. each at: 5. each last } ]) asArray equals: { { 'judge'. 2. false }. { 'judge'. 1. false }. { 'second'. 2. true } }
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testNoPageLeavesADecisionOut [
+	"As testAListOfDecisionsToldInPagesIsWhole, by what is told and not by how much."
+	| authority told var from |
+	authority := self restored.
+	1 to: 1001 do: [ :i | authority take: (self numberedDecision: i) for: 1 in: 2 caller: self judge key: i printString utf8Encoded ].
+	told := OrderedCollection new.
+	from := 1.
+	[ from isNil ] whileFalse: [ | page |
+		page := authority decisionsAbout: 1 from: from.
+		told addAll: (page first collect: [ :each | (((TesseraTce decode: each first) at: 6) utf8Decoded) asInteger ]).
+		from isNil ifFalse: [ authority wasCarriedOut: (TesseraSha384 digestOf: (self numberedDecision: from)) by: 1 in: 2 ].
+		from := page last ].
+	self assert: told asArray equals: (1 to: 1001) asArray
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testAWordThatComesTwiceConfirmsNobodyElse [
+	"As testADecisionStandsInTheNameOfWhoGaveItLast was, and the word that the home carried it out comes twice, as it does where two machines led one after the other. The first confirms the last order; the second the one before, which is the judge's, and the first confirmed is the one that stands."
+	| var authority digest decision told |
+	authority := self restored.
+	authority restoredBy: #('operator' 'judge') bodiesGivenUpBy: #() lossesDecidedBy: #('judge' 'second') oneHolder: false.
+	decision := self decisionOn: (self keyIn: 1001) named: 7.
+	digest := TesseraSha384 digestOf: decision.
+	authority take: decision for: 1 in: 2 caller: self judge key: #[1].
+	authority take: (self orderOfKind: 1 named: 4) for: 1 in: 2 caller: self judge key: #[2].
+	authority take: decision for: 1 in: 2 caller: 'second' utf8Encoded key: #[1].
+	told := (1 to: 2) collect: [ :i |
+		authority wasCarriedOut: digest by: 1 in: 2.
+		(authority lineages decisionAbout: (self keyIn: 1001)) first utf8Decoded ].
+	authority := self authority.
+	self assert: (told asArray copyWith: (authority lineages decisionAbout: (self keyIn: 1001)) first utf8Decoded) equals: { 'second'. 'second'. 'second' }
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testAHomesListMakesNoDecisionOfItsOwn [
+	"For another reason, of another home, about another request, or where only a report was ordered: nothing stands. Once it does, telling it again records nothing; the same after a start."
+	| var authority key reason size |
+	authority := self restored.
+	key := self keyIn: 1001.
+	reason := self bytes: 7.
+	authority take: (self orderOfKind: 1 named: 7) for: 1 in: 2 caller: self operator key: #[1].
+	authority wasDecided: key because: reason by: 1.
+	authority take: (self decisionOn: key named: 7) for: 1 in: 2 caller: self judge key: #[1].
+	authority wasDecided: key because: (self bytes: 8) by: 1.
+	authority wasDecided: key because: reason by: 2.
+	authority wasDecided: (self keyIn: 1002) because: reason by: 1.
+	self assert: (authority lineages decisionAbout: key) isNil.
+	authority wasDecided: key because: reason by: 1.
+	self assert: (authority lineages decisionAbout: key) first equals: self judge.
+	size := authority journal size.
+	authority wasDecided: key because: reason by: 1.
+	self assert: authority journal size equals: size.
+	authority := self authority.
+	self assert: (authority lineages decisionAbout: key) first equals: self judge
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testALongListIsNoted [
+	"At every look the desk asks about every decided request that the home tells (TesseraRestorationDesk noteResult:of:by:in:). Of 300 decisions that stand nothing is recorded again, however often the list is looked at."
+	| authority keys size |
+	store := TesseraMemoryStore node: 0 quota: 10000000.
+	incarnation := 0.
+	authority := self restored.
+	keys := (1 to: 300) collect: [ :i | | key |
+		authority take: (self numberedDecision: i) for: 1 in: 2 caller: self judge key: i printString utf8Encoded.
+		key := TesseraTce encode: { 10. 1. 1. 'alice' utf8Encoded. 1001. i printString utf8Encoded }.
+		authority wasDecided: key because: (self bytes: 1) by: 1.
+		key ].
+	size := authority journal size.
+	3 timesRepeat: [ keys do: [ :each | authority wasDecided: each because: (self bytes: 1) by: 1 ] ].
+	self assert: authority journal size equals: size.
+	self assert: (authority lineages decisionAbout: keys last) notNil
 ]

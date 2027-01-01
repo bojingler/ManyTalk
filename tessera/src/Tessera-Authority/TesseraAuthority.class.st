@@ -10,13 +10,13 @@ Every act that changes my state is one record of my journal (TesseraAuthorityJou
 
 A simulated world stops me and starts me again in place, so that the references to me stay good (TM4's slice 4f3; §7.2 L2402, §7.6 L2722, L2726): crash detaches my journal, what it holds staying, forgets what waits and what is outstanding, and refuses every act with TesseraAuthorityUnavailable until restart (checkAvailable), which starts me on my journal's store under its writer's next incarnation (TesseraAuthorityJournal reopened) and replays it; isStopped says which. What only inspects me (my clock, my journal, the counts, the trust and lease values a world already holds) stays answered while I am down. leaseFacts answers what a world needs of my genesis to hold my leases: { groupNumber. servingEpoch. machines. leaseDuration. leaseGuard }.
 
-I keep the deployment's recovery lineages and its registered backups (TesseraLineages; TM9's slices 9a2 and 9e2; records 120 to 129), and my own lineage, serving epoch, group and lease are the current one's of them. registerBackup:statement:credential: registers a backup when it is made. A restoration (§6.4.3) is reserveLineageFor:groups:caller:key:, fenceLineage:caller:key:, which passes to the new lineage in one record (passTo:fencing:), confirmBackupTo:in:storage: for each machine, and declareBaselineOf:accepting:caller:key:; giveUpBodyOf:caller:key: ends the retention of what an old lineage's voters hold; take:for:in:caller:key: takes an operator's order for a home. The profile disables it (checkRestores), and nobody may order any of it unless named (restoredBy:bodiesGivenUpBy:lossesDecidedBy:).
+I keep the deployment's recovery lineages and its registered backups (TesseraLineages; TM9's slices 9a2 and 9e2; records 120 to 131), and my own lineage, serving epoch, group and lease are the current one's of them. registerBackup:statement:credential: registers a backup when it is made. A restoration (§6.4.3) is reserveLineageFor:groups:caller:key:, fenceLineage:caller:key:, which passes to the new lineage in one record (passTo:fencing:), confirmBackupTo:in:storage: for each machine, and declareBaselineOf:accepting:caller:key:; giveUpBodyOf:caller:key: ends the retention of what an old lineage's voters hold; take:for:in:caller:key: takes an operator's order for a home. The profile disables it (checkRestores), and nobody may order any of it unless named (restoredBy:bodiesGivenUpBy:lossesDecidedBy:oneHolder:).
 
 addToOutstanding: is a broken variant for the tests (§7.6 L2730, its first): a request that arrives while a transition is outstanding is added to it, which the run's oracle must catch."
 Class {
 	#name : #TesseraAuthority,
 	#superclass : #IdentityObject,
-	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'openSessions', 'openOrder', 'closedSessions', 'openSessionsBound', 'sessionRate', 'issuedLately', 'issuedTo', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding', 'rangeSizes', 'kept', 'keptUnder', 'lineages', 'restores', 'restorers', 'relinquishers', 'deciders', 'reservedAt' ],
+	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'openSessions', 'openOrder', 'closedSessions', 'openSessionsBound', 'sessionRate', 'issuedLately', 'issuedTo', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding', 'rangeSizes', 'kept', 'keptUnder', 'lineages', 'restores', 'restorers', 'relinquishers', 'deciders', 'oneHolder', 'reservedAt' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -278,7 +278,7 @@ TesseraAuthority >> apply: aRecord [
 	number = 89 ifTrue: [ rangeSizes := { aRecord at: 2. aRecord at: 3 } asReadOnlyCopy. ^ self ].
 	number = 90 ifTrue: [ openSessionsBound := aRecord at: 2. ^ self ].
 	number = 105 ifTrue: [ sessionRate := aRecord at: 2. ^ self ].
-	(number between: 120 and: 129) ifTrue: [ ^ self applyLineage: aRecord ].
+	(number between: 120 and: 131) ifTrue: [ ^ self applyLineage: aRecord ].
 	^ TesseraLogFault new signal: 'no authority record ' , number printString
 ]
 
@@ -856,16 +856,17 @@ TesseraAuthority >> restores: aBoolean [
 
 { #category : #restoring }
 TesseraAuthority >> restoredBy: someCallers bodiesGivenUpBy: moreCallers [
-	"restoredBy:bodiesGivenUpBy:lossesDecidedBy: where nobody decides about lost changes."
-	self restoredBy: someCallers bodiesGivenUpBy: moreCallers lossesDecidedBy: #()
+	"restoredBy:bodiesGivenUpBy:lossesDecidedBy:oneHolder: where nobody decides about lost changes."
+	self restoredBy: someCallers bodiesGivenUpBy: moreCallers lossesDecidedBy: #() oneHolder: false
 ]
 
 { #category : #restoring }
-TesseraAuthority >> restoredBy: someCallers bodiesGivenUpBy: moreCallers lossesDecidedBy: otherCallers [
-	"The callers whom the deployment authorizes for what a restoration needs, each act by a right of its own (§6.3): someCallers order a restoration, whose fence ends the old lineage for good, and have the homes commit what the old voters show; moreCallers give up what the old lineage's voters retained; otherCallers decide about a request whose change the restored state lacks, which takes it from the deployment's list. Otherwise one person could bring back an old state and strike what it lost. No right includes another, nor does an administrator's; nobody has one unless told. Whoever has any of the three may look (checkLooker:)."
+TesseraAuthority >> restoredBy: someCallers bodiesGivenUpBy: moreCallers lossesDecidedBy: otherCallers oneHolder: aBoolean [
+	"The callers whom the deployment authorizes for what a restoration needs, each act by a right of its own (§6.3; finding 54): someCallers order a restoration, whose fence ends the old lineage for good, and have the homes commit what the old voters show; moreCallers give up what the old lineage's voters retained; otherCallers decide about a request whose change the restored state lacks. Whoever had a part in the restoration does not decide about what it lost, though named in both, or one person could bring back an old state and settle alone what it lost; aBoolean is the deployment's declaration that one person holds both rights, for one that a single person runs. No right includes another, nor does an administrator's; nobody has one unless told. Whoever has any of the three may look (checkLooker:)."
 	restorers := (someCallers collect: [ :each | each utf8Encoded ]) asArray.
 	relinquishers := (moreCallers collect: [ :each | each utf8Encoded ]) asArray.
-	deciders := (otherCallers collect: [ :each | each utf8Encoded ]) asArray
+	deciders := (otherCallers collect: [ :each | each utf8Encoded ]) asArray.
+	oneHolder := aBoolean
 ]
 
 { #category : #restoring }
@@ -1021,16 +1022,53 @@ TesseraAuthority >> keep: aMachineId of: aGroup in: aLineage as: aKind digest: a
 
 { #category : #restoring }
 TesseraAuthority >> checkLooker: aCallerIdentity [
-	"Refused unless I restore and that caller has one of the three rights (restoredBy:bodiesGivenUpBy:lossesDecidedBy:): each needs to see how the restoration stands and what the homes do not know yet, which changes nothing."
+	"Refused unless I restore and that caller has one of the three rights (restoredBy:bodiesGivenUpBy:lossesDecidedBy:oneHolder:): each needs to see how the restoration stands and what the homes do not know yet, which changes nothing."
 	self checkAvailable.
 	self checkRestores.
 	({ restorers. relinquishers. deciders } anySatisfy: [ :some | (some ifNil: [ #() ]) includes: aCallerIdentity ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'this caller has no right in a restoration' ]
 ]
 
 { #category : #restoring }
+TesseraAuthority >> decides: aKey of: aHome byWhoRestored: aCallerIdentity [
+	"Whether the caller who decides about the lost change of aKey had a part in a restoration since the lineage in which it was admitted, which issued its session (TesseraLineages restored:since:). Refused then, unless the deployment has declared that one person holds both rights; refused too for bytes that are no KEY of my timeline, for one of another home, and for a session that I never issued."
+	(aKey notNil and: [ (aKey at: 2) = timeline ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'these bytes are no order for a home' ].
+	(aKey at: 3) = aHome ifFalse: [ ^ TesseraAuthorityRefused new signal: 'that request is of home ' , (aKey at: 3) printString ].
+	(lineages restored: aCallerIdentity since: (self lineageOfSession: (aKey at: 5))) ifFalse: [ ^ false ].
+	(oneHolder ifNil: [ false ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'this caller had a part in the restoration that lost that change, and somebody else has to decide about it' ].
+	^ true
+]
+
+{ #category : #restoring }
+TesseraAuthority >> wasCarriedOut: aDigest by: aHome in: aGroup [
+	"aHome of group aGroup carried the order with that digest out, as a machine of the group says that leads it: where it was a decision, it stands from now on (TesseraLineages decisionAbout:)."
+	(lineages confirmationOfOrder: aDigest for: aHome in: aGroup at: clock) ifNotNil: [ :record | self record: record ]
+]
+
+{ #category : #restoring }
+TesseraAuthority >> wasDecided: someKeyBytes because: aDigest by: aHome [
+	"The findings that aHome told say that it decided so about that request (TesseraLineages confirmationOfDecision:because:by:at:)."
+	(lineages confirmationOfDecision: someKeyBytes because: aDigest by: aHome at: clock) ifNotNil: [ :record | self record: record ]
+]
+
+{ #category : #restoring }
+TesseraAuthority >> decisionsAbout: aHome from: aNumber [
+	"A page of the decisions about lost changes of aHome that were ordered of me (TesseraLineages decisionsAbout:from:): with the findings that the home tells, the deployment's list (finding 54)."
+	self checkAvailable.
+	^ self readOnly: (lineages decisionsAbout: aHome from: aNumber)
+]
+
+{ #category : #restoring }
+TesseraAuthority >> withdrawReservationOf: aLineage caller: aCallerIdentity key: aKey [
+	"The reservation of aLineage is withdrawn before any fence, and my present lineage goes on (TesseraLineages withdrawalOf:caller:key:at:). Answers aLineage."
+	self checkRestorer: aCallerIdentity.
+	(lineages withdrawalOf: aLineage caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ].
+	^ aLineage
+]
+
+{ #category : #restoring }
 TesseraAuthority >> take: someBytes for: aHome in: aGroup caller: aCallerIdentity key: aKey [
-	"someBytes are an order of that caller for aHome, of group aGroup of my lineage, once that is in service (TesseraHome carryOut:). What a reconciliation settles, whoever may order a restoration orders; that a person decided about a lost change, whoever may decide that; to be told the findings, which changes nothing, whoever may look. The first two are recorded for good before any home is given them, with who ordered them: a home's log holds the evidence's digest alone, and a report that says falsely that a request never ran has it run twice."
-	| order its |
+	"someBytes are an order of that caller for aHome, of group aGroup of my lineage, once that is in service (TesseraHome carryOut:). What a reconciliation settles, whoever may order a restoration orders; that a person decided about a lost change, whoever may decide that; to be told the findings, which changes nothing, whoever may look. The first two are recorded for good before any home is given them, with who ordered them, so that a decision is on the deployment's list as decided whatever the home drops later: a home's log holds the evidence's digest alone, and a report that says falsely that a request never ran has it run twice."
+	| order its both |
 	self checkLooker: aCallerIdentity.
 	order := TesseraLineages orderFrom: someBytes.
 	order first = 1 ifTrue: [ self checkRestorer: aCallerIdentity ].
@@ -1039,7 +1077,8 @@ TesseraAuthority >> take: someBytes for: aHome in: aGroup caller: aCallerIdentit
 	(its notNil and: [ (its at: 3) notNil ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no group ' , aGroup printString , ' of lineage ' , lineage printString , ' was restored' ].
 	(incarnations includesKey: aHome) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no home ' , aHome printString ].
 	lineages current isDeclared ifFalse: [ ^ TesseraAuthorityRefused new signal: 'lineage ' , lineage printString , ' is not in service yet' ].
-	(lineages orderOf: order bytes: someBytes for: aHome in: aGroup caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ]
+	both := order first = 2 and: [ self decides: (TesseraRecords keyFrom: (order at: 2)) of: aHome byWhoRestored: aCallerIdentity ].
+	(lineages orderOf: order bytes: someBytes for: aHome in: aGroup caller: aCallerIdentity key: aKey byBothRights: both at: clock) ifNotNil: [ :record | self record: record ]
 ]
 
 { #category : #restoring }
@@ -1068,7 +1107,7 @@ TesseraAuthority >> lineages [
 
 { #category : #journal }
 TesseraAuthority >> applyLineage: aRecord [
-	"A record of the lineages, 120 to 129, is theirs to apply; with 123 my own state passes from the lineage it fences to the one that takes its place."
+	"A record of the lineages, 120 to 131, is theirs to apply; with 123 my own state passes from the lineage it fences to the one that takes its place."
 	| guard |
 	guard := self guardEndsAt.
 	self observe: (aRecord at: 2).
@@ -1112,7 +1151,7 @@ TesseraAuthority >> lineageBegan [
 
 { #category : #restoring }
 TesseraAuthority >> standingOfLineages [
-	"What an operator is told before and between the steps of a restoration: { my lineage. the one reserved, or nil. every lineage { number. serving epoch. fence or nil. whether its baseline is declared. whether its body is kept. its groups { number. machines. digest of the backup it starts from, or nil } each }. the usable backups, the newest at most that number (TesseraLineages usableBackups). how many there are. the empty places of my lineage, { group. machine } each. the homes that no usable backup holds. how many microseconds it takes until nothing of a fenced lineage can hold a lease. whether a fence for the reserved lineage would not be refused for a home created since the reservation. of each fenced lineage, ascending, { number. what is kept of its voters (TesseraLineages keptOf:). { group. the index after which its log began. what it began from, { lineage. group. digest }, or nil } each }. of each group of my lineage { number. what it began from, or nil. why no machine of it may begin yet, in words, or nil. the lineages from whose voters it could go on and of which one at least is kept, { number. whether they were read since } each. the index at which what it began from ends, or nil. the voters it could go on from of which nobody said what became of them, in words }. every home's number. the orders that homes were given (TesseraLineages orders), the newest 64, oldest first. how many there are }."
+	"What an operator is told before and between the steps of a restoration: { my lineage. the one reserved, or nil. every lineage { number. serving epoch. fence or nil. whether its baseline is declared. whether its body is kept. its groups { number. machines. digest of the backup it starts from, or nil } each }. the usable backups, the newest at most that number (TesseraLineages usableBackups). how many there are. the empty places of my lineage, { group. machine } each. the homes that no usable backup holds. how many microseconds it takes until nothing of a fenced lineage can hold a lease. whether a fence for the reserved lineage would not be refused for a home created since the reservation. of each fenced lineage, ascending, { number. what is kept of its voters (TesseraLineages keptOf:). { group. the index after which its log began. what it began from, { lineage. group. digest }, or nil } each }. of each group of my lineage { number. what it began from, or nil. why no machine of it may begin yet, in words, or nil. the lineages from whose voters it could go on and of which one at least is kept, { number. whether they were read since } each. the index at which what it began from ends, or nil. the voters it could go on from of which nobody said what became of them, in words }. every home's number. the orders that homes were given (TesseraLineages orders), the newest 64, oldest first. how many there are. whether the deployment has declared that one person holds the rights to restore and to decide about what was lost }."
 	| usable held orders |
 	self checkAvailable.
 	usable := lineages usableBackups.
@@ -1139,7 +1178,8 @@ TesseraAuthority >> standingOfLineages [
 		(lineages current groups collect: [ :each | { each first. each at: 3. ((each at: 3) isNil or: [ lineages current isDeclared ]) ifTrue: [ nil ] ifFalse: [ (lineages obstacleFor: each first) ifNotNil: [ :why | why utf8Encoded ] ]. (each at: 3) isNil ifTrue: [ #() ] ifFalse: [ lineages keptSourcesOf: each first ]. (each at: 3) isNil ifTrue: [ nil ] ifFalse: [ (lineages stateOf: (each at: 3)) at: 3 ]. (each at: 3) isNil ifTrue: [ #() ] ifFalse: [ (lineages unsaidOf: each first) collect: [ :words | words utf8Encoded ] ] } ]) asArray.
 		incarnations keys asArray sorted: [ :a :b | a <= b ].
 		orders copyFrom: 1 + (0 max: orders size - 64) to: orders size.
-		orders size }
+		orders size.
+		oneHolder ifNil: [ false ] }
 ]
 
 { #category : #private }

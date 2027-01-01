@@ -85,6 +85,90 @@ TesseraVerdictsTest >> testACheckpointOfAnotherHomeTellsNothingOfTheKey [
 ]
 
 { #category : #fixtures }
+TesseraVerdictsTest >> ending: aCopy with: someElements [
+	"aCopy, its content with someElements at its end: what a restoration left, and the timeline (TesseraHome checkpointEnd)."
+	| told bytes |
+	told := TesseraTce decode: aCopy last.
+	bytes := TesseraTce encode: ((1 to: 28) collect: [ :i | told at: i ]) asArray , someElements.
+	^ { self home. aCopy at: 2. TesseraMemoryStore checksumOf: bytes. bytes } asReadOnlyCopy
+]
+
+{ #category : #fixtures }
+TesseraVerdictsTest >> servingLineage: aNumber [
+	^ { aNumber. { { 1. 1. 9 } }. 1. #(). #(). nil. #() }
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testACheckpointOfAForkTellsNothingOfTheKey [
+	"Finding 52 (T106). A fork keeps its parent's home ID. Voter 1 alone has the entry of key b, at index 3; the checkpoints of voters 2 and 3 go through there and lack it, so that it never ran. Where voter 2's is of a fork, it says nothing about the key: neither that the key never ran, nor that it did, nor that its session is gone; and it contradicts nothing."
+	| one three plain judged |
+	one := self voter: 1 from: '0.0:1/1a,1/1_,1/1b:3.1:0:-'.
+	three := self voter: 3 after: 1 copies: { self checkpointAt: 3 term: 1 completing: 'a' }.
+	plain := self checkpointAt: 3 term: 1 completing: 'a'.
+	judged := [ :copy | (TesseraVerdicts of: { one. self voter: 2 after: 1 copies: { copy }. three } mechanism: 3) verdictOnKey: (self keyOf: $b) ].
+	self assert: (judged value: plain) equals: #notAdmitted.
+	self assert: (judged value: (self ending: plain with: { nil. 1 })) equals: #notAdmitted.
+	self assert: (judged value: (self ending: plain with: { nil. 2 })) equals: #open.
+	self assert: (judged value: (self ending: (self checkpointAt: 3 term: 1 completing: 'ab') with: { nil. 2 })) equals: #open.
+	self assert: (judged value: (self ending: (self compacting: plain) with: { nil. 2 })) equals: #open.
+	(TesseraVerdicts of: { self voter: 1 from: '0.0:1/1a,1/1b:2.1:2:-'. self voter: 2 after: 2 copies: { self ending: (self checkpointAt: 2 term: 1 completing: '') with: { nil. 2 } }. TesseraRetainedVoter node: 3 unread: #notRetained } mechanism: 3)
+		checkCopiesOf: self home with: #() entries: #()
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testACheckpointOfAnotherLineageTellsNothingOfTheKey [
+	"Finding 52 (T106). The voters are of lineage 2, and so is the entry: a checkpoint made in lineage 1, or in a later one, does not show that its voter lacks it. Where the voters' lineage is not said, nothing is asked."
+	| one copy judged gone |
+	one := self voter: 1 from: '0.0:1/1a,1/1_,1/1b:3.1:0:-'.
+	copy := [ :number | self ending: (self checkpointAt: 3 term: 1 completing: 'a') with: { self servingLineage: number } ].
+	judged := [ :number :other | ((TesseraVerdicts of: { one. self voter: 2 after: 1 copies: { copy value: other }. self voter: 3 after: 1 copies: { copy value: 2 } } mechanism: 3)
+		inLineage: number timelines: Dictionary new) verdictOnKey: (self keyOf: $b) ].
+	self assert: (judged value: 2 value: 2) equals: #notAdmitted.
+	self assert: (judged value: 2 value: 1) equals: #open.
+	self assert: (judged value: 2 value: 3) equals: #open.
+	self assert: (judged value: nil value: 1) equals: #notAdmitted.
+	"Entries 2 and 3 are committed, and no log has them any more: one of the voters' own lineage would tell of any key that they carry."
+	gone := [ :number | ((TesseraVerdicts of: { self voter: 1 from: '0.0:1/1a:1.1:0:-'. self voter: 2 after: 1 copies: { copy value: number }. self voter: 3 after: 1 copies: { copy value: number } } mechanism: 3)
+		inLineage: 2 timelines: Dictionary new) verdictOnKey: (self keyOf: $b) ].
+	self assert: { gone value: 2. gone value: 1 } equals: { #notAdmitted. #open }
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testAForksCheckpointClosesNoGap [
+	"Entries 2 and 3 are shown committed, and no log has them any more. A checkpoint of the home through there would tell of any key that they carry; where the voters have a fork's alone, any key may be theirs."
+	| judged |
+	judged := [ :some | | copy |
+		copy := self ending: (self checkpointAt: 3 term: 1 completing: 'a') with: some.
+		(TesseraVerdicts of: { self voter: 1 from: '0.0:1/1a:1.1:0:-'. self voter: 2 after: 1 copies: { copy }. self voter: 3 after: 1 copies: { copy } } mechanism: 3) verdictOnKey: (self keyOf: $b) ].
+	self assert: (judged value: { nil. 1 }) equals: #notAdmitted.
+	self assert: (judged value: { nil. 2 }) equals: #open
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testAnotherWitnessLeavesLineageAndTimelines [
+	| one copies timelines judged |
+	one := self voter: 1 from: '0.0:1/1a,1/1_,1/1b:3.1:0:-'.
+	copies := { self ending: (self checkpointAt: 3 term: 1 completing: 'a') with: { self servingLineage: 2 } }.
+	timelines := Dictionary new.
+	judged := [ :number | (((TesseraVerdicts of: { one. self voter: 2 after: 1 copies: copies. self voter: 3 after: 1 copies: copies } mechanism: 3)
+		inLineage: number timelines: timelines) withWitness: { 1. 1 }) verdictOnKey: (self keyOf: $b) ].
+	self assert: { judged value: 2. judged value: 1 } equals: { #notAdmitted. #open }.
+	timelines at: self home put: 2.
+	self assert: (judged value: 2) equals: #open
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testAKeyOfAnotherTimelineIsOpen [
+	"The home's timeline is what its configuration says (inLineage:timelines:); of a key of another one nothing is known here."
+	| verdicts other |
+	verdicts := [ :timelines | (TesseraVerdicts of: { self voter: 1 from: '0.0:1/1a:1.1:1:-'. self voter: 2 from: '0.0:1/1a:1.1:0:-'. self voter: 3 from: '-' } mechanism: 3) inLineage: 1 timelines: timelines ].
+	other := Dictionary new.
+	other at: self home put: 2.
+	self assert: ((verdicts value: Dictionary new) verdictOnKey: (self keyOf: $a)) equals: #completed.
+	self assert: ((verdicts value: other) verdictOnKey: (self keyOf: $a)) equals: #open
+]
+
+{ #category : #fixtures }
 TesseraVerdictsTest >> compacting: aCopy [
 	"aCopy, which shows the session of the letters' keys compacted as well."
 	| told content bytes |
@@ -448,4 +532,102 @@ TesseraVerdictsTest >> testAWitnessedEntryThatAMajorityLacks [
 	self should: [ TesseraVerdicts of: voters mechanism: 3 witnesses: { { 2. 1 } } ] raise: TesseraEvidenceConflict.
 	voters at: 2 put: (self voter: 2 from: '-').
 	self assert: (TesseraVerdicts of: voters mechanism: 3 witnesses: { { 2. 1 } }) committedThrough equals: 2
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testAForksCheckpointUnderACompactedLogClosesNoGap [
+	"testAForksCheckpointClosesNoGap with the logs of voters 2 and 3 compacted through the checkpoint's cut, as a voter's log is: entries 2 and 3 are committed, no log has them, and the home's only checkpoints are a fork's. Any key may be theirs (§6.4.4, 'From entries to keys')."
+	| judged |
+	judged := [ :base :some | | copy |
+		copy := self ending: (self checkpointAt: 3 term: 1 completing: 'a') with: some.
+		(TesseraVerdicts of: { self voter: 1 from: '0.0:1/1a:1.1:0:-'. self voter: 2 after: base copies: { copy }. self voter: 3 after: base copies: { copy } } mechanism: 3) verdictOnKey: (self keyOf: $b) ].
+	self assert: (judged value: 3 value: { nil. 1 }) equals: #notAdmitted.
+	self assert: (judged value: 1 value: { nil. 2 }) equals: #open.
+	self assert: (judged value: 3 value: { nil. 2 }) equals: #open
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testAContradictionNamesBothSides [
+	"'the deployment is told which ones do not fit together': the checkpoints of voters 1 and 3 show key b, and voter 2's lacks it."
+	| words |
+	words := [
+		(TesseraVerdicts of: { self voter: 1 from: '2.1::-:0:2ab'. self voter: 2 from: '2.1::-:0:2a'. self voter: 3 from: '2.1::-:0:2ab' } mechanism: 3) checkCopiesOf: self home with: #() entries: #().
+		'taken' ] on: TesseraEvidenceConflict do: [ :e | e return: e messageText ].
+	self assert: (words includesSubstring: 'voter 2') description: words.
+	self assert: ((words includesSubstring: 'voter 1') or: [ words includesSubstring: 'voter 3' ]) description: words
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testAnEntryOfAForkContradictsNoCheckpointOfItsParent [
+	"The checkpoint has to be of the key's home and timeline: entry 2, committed, carries a key of timeline 2 of the same home ID, and voter 2's checkpoint is of timeline 1."
+	| key record entry one |
+	key := TesseraRecords keyTimeline: 2 home: self home caller: 'alice' utf8Encoded session: 1001 token: 'b' utf8Encoded.
+	record := TesseraHomeEntries transitionKey: key binding: #() outcome: { 20. 2 } versions: #() effects: #() nextSerial: 1 nextEffect: 1 expected: #().
+	entry := TesseraLogEntry group: self group term: 1 index: 2 home: self home type: #mutationCompletion payload: (TesseraTce encode: record).
+	one := TesseraRetainedVoter node: 1 base: 0 term: 0 entries: { self entryAt: 1 term: 1 letter: $a. entry } accepted: #(1 1) eligibility: nil committed: 2 copies: #() restoring: false.
+	self assert: ([
+		(TesseraVerdicts of: { one. self voter: 2 from: '2.1::-:0:2a'. self voter: 3 from: '-' } mechanism: 3) checkCopiesOf: self home with: #() entries: #().
+		'taken' ] on: TesseraEvidenceConflict do: [ :e | e return: e messageText ]) equals: 'taken'
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testWhatALogShowsIsHeldAndARetiredRangeTells [
+	"Voter 1's log holds the entry of key b at index 1 though its own checkpoint, through 2, lacks it: it counts as holding it, and with voter 2, whose log holds it too, a majority may have it. And a checkpoint that shows the session in a retired range, the horizon among them, is no lack of the key."
+	| told content bytes ranged judged |
+	self assert: (self judge: 'm3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- 2.2::-:0:2a') equals: 'c2 1.1? 2.1- | a+ b- c-'.
+	self assert: (self judge: 'm3 0.0:1/1b,1/1c:-:0:2a 0.0:1/1b,1/1c:-:0:- 2.2::-:0:2a') equals: 'c2 1.1? 2.1- | a+ b? c-'.
+	told := TesseraTce decode: (self checkpointAt: 3 term: 1 completing: 'a') last.
+	content := ((1 to: 28) collect: [ :i | i = 28 ifTrue: [ { { 1. 1001 } } ] ifFalse: [ told at: i ] ]) asArray.
+	bytes := TesseraTce encode: content.
+	ranged := { self home. 3. TesseraMemoryStore checksumOf: bytes. bytes } asReadOnlyCopy.
+	judged := (TesseraVerdicts of: { self voter: 1 from: '0.0:1/1a,1/1_,1/1b:3.1:0:-'. self voter: 2 after: 1 copies: { ranged }. self voter: 3 after: 1 copies: { self checkpointAt: 3 term: 1 completing: 'a' } } mechanism: 3) verdictOnKey: (self keyOf: $b).
+	self assert: judged equals: #sessionRetired
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> conflictOf: someFields [
+	^ [
+		(TesseraVerdicts of: ((1 to: someFields size) collect: [ :i | self voter: i from: (someFields at: i) ]) asArray mechanism: 3) checkCopiesOf: self home with: #() entries: #().
+		'taken' ] on: TesseraEvidenceConflict do: [ :e | e return: e messageText ]
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testAContradictionAmongSeveralNamesThemAll [
+	"Voter 2 lacks key a, and voter 3 key b, both of which voter 1 shows."
+	| var told |
+	"Voter 3's log holds another entry with key b, which is not shown committed: it shows nothing."
+	told := self conflictOf: #('2.1::-:0:2ab' '2.1::-:0:2a' '0.0:1/1a,1/1c,2/2b:-:0:-').
+	self assert: (told includesSubstring: ', by voter 1: these do not fit together') description: told.
+	told := self conflictOf: #('2.1::-:0:2ab' '2.1::-:0:2b' '2.1::-:0:2a').
+	self assert: ((told includesSubstring: 'voter 2 of') and: [ told includesSubstring: 'voter 3 of' ]) | (told includesSubstring: 'voter 2 and voter 3 of') description: told
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testAVoterThatContradictsItselfIsNamedOnBothSides [
+	"Voter 1's own log shows key b's entry committed, and its own checkpoint, through there, lacks the key; the others were not read."
+	| told |
+	told := self conflictOf: #('0.0:1/1a,1/1b:2.1:2:2a' '-' '-').
+	self assert: (told includesSubstring: 'lacks a request').
+	self assert: (told includesSubstring: ', by the log of voter 1: these do not fit together') description: told
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> checkpointOfKeys: aCount [
+	"A checkpoint through 2 that shows that many keys completed."
+	| content bytes |
+	content := (TesseraTce decode: (self checkpointAt: 2 term: 1 completing: '') last) asArray copy.
+	content at: 11 put: ((1 to: aCount) collect: [ :i | { TesseraSha384 digestOf: i printString utf8Encoded. #[]. #[]. 1. #[] } ]) asArray.
+	bytes := TesseraTce encode: content.
+	^ { self home. 2. TesseraMemoryStore checksumOf: bytes. bytes } asReadOnlyCopy
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testAContradictionAboutManyKeysIsTold [
+	"Voter 1's checkpoint and the backup's show 3,000 keys, and voter 2's, a wrong disk, none of them. What the backup shows is decoded once: once for each key would take far more than the steps of a test."
+	| copy told |
+	copy := self checkpointOfKeys: 3000.
+	told := [
+		(TesseraVerdicts of: { self voter: 1 after: 2 copies: { copy }. self voter: 2 after: 2 copies: { self checkpointAt: 2 term: 1 completing: '' }. TesseraRetainedVoter node: 3 unread: #notRetained } mechanism: 3) checkCopiesOf: self home with: { { 2. copy last } } entries: #().
+		'taken' ] on: TesseraEvidenceConflict do: [ :e | e return: e messageText ].
+	self assert: told equals: 'the checkpoint of voter 2 of home ' , self home printString , ' lacks a request that is shown to have ended by entry 2, before that checkpoint, by voter 1 and the backup: these do not fit together, and one of them is not what it was at the fence of this lineage'
 ]

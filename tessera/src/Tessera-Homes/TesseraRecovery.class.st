@@ -2,7 +2,7 @@
 
 A session at or below the last fence was issued in an earlier lineage: the first whose fence is not below it issued it (issuerOf:). Its table is incomplete (isIncomplete:) until something proves, for the lineage that issued it and through that one's fence, that the home holds all that was admitted under it. What the image says of it already, a session retired among it, is the home's to know. A later restoration makes the sessions of the lineage that it fences incomplete, and changes nothing that was settled.
 
-I am a value: fencedBy:in:from:isNew:, settling:, proving:session:, declaredAt:, finding:session:late:items:binding:, deciding:at: and withoutLateOf: answer what I become."
+I am a value: fencedBy:in:from:isNew:, settling:, proving:session:, declaredAt:, finding:session:late:items:binding: and deciding:at:because: answer what I become."
 Class {
 	#name : #TesseraRecovery,
 	#superclass : #ValueObject,
@@ -142,12 +142,12 @@ TesseraRecovery >> setLineage: aLineage fences: someFences lowSerial: aSerial se
 	settled := (someRuns collect: [ :each | each asReadOnlyCopy ]) asArray asReadOnlyCopy.
 	proofs := (someProofs collect: [ :each | { each first. each last asReadOnlyCopy } asReadOnlyCopy ]) asArray asReadOnlyCopy.
 	baseline := aRevisionOrNil.
-	late := (someFindings collect: [ :each | { each first. each at: 2. each at: 3. ((each at: 4) collect: [ :item | item asReadOnlyCopy ]) asArray asReadOnlyCopy. each at: 5. each at: 6 } asReadOnlyCopy ]) asArray asReadOnlyCopy
+	late := (someFindings collect: [ :each | { each first. each at: 2. each at: 3. ((each at: 4) collect: [ :item | item asReadOnlyCopy ]) asArray asReadOnlyCopy. each at: 5. each at: 6. each at: 7 } asReadOnlyCopy ]) asArray asReadOnlyCopy
 ]
 
 { #category : #late }
 TesseraRecovery >> late [
-	"What was found completed in an earlier lineage once this one went on without it (T93), in the order of the keys' digests: { key digest. session. the bytes of LATE. the effects held, { effect ID. item } each. the revision at which a person's decision was recorded, or nil. the bytes of the binding, or nil }."
+	"What was found completed in an earlier lineage once this one went on without it (T93), in the order of the keys' digests: { key digest. session. the bytes of LATE. the effects held, { effect ID. item } each. the revision at which a person's decision was recorded, or nil. the bytes of the binding, or nil. the digest of the decision's reason, or nil }. None ever goes: one that was decided is marked so."
 	^ late
 ]
 
@@ -159,20 +159,13 @@ TesseraRecovery >> lateOf: aKeyDigest [
 
 { #category : #late }
 TesseraRecovery >> finding: aKeyDigest session: aSession late: lateBytes items: someItems binding: bytesOrNil [
-	^ self withLate: ((late reject: [ :each | each first = aKeyDigest ]) asArray copyWith: { aKeyDigest. aSession. lateBytes. someItems. nil. bytesOrNil })
+	^ self withLate: ((late reject: [ :each | each first = aKeyDigest ]) asArray copyWith: { aKeyDigest. aSession. lateBytes. someItems. nil. bytesOrNil. nil })
 ]
 
 { #category : #late }
-TesseraRecovery >> deciding: aKeyDigest at: aRevision [
-	"A person has decided what becomes of a finding: it leaves the deployment's list with what the list alone needed, its binding and its effects, and goes on standing beside the key's answer."
-	^ self withLate: (late collect: [ :each | each first = aKeyDigest ifTrue: [ { each first. each at: 2. each at: 3. #(). aRevision. nil } ] ifFalse: [ each ] ]) asArray
-]
-
-{ #category : #late }
-TesseraRecovery >> withoutLateOf: someRuns [
-	"The sessions of someRuns are compacted, and no key of theirs is answered singly any more: their findings go. Each was decided, since a finding that waits for a decision keeps its session from compaction (TesseraHome awaitsDecision:)."
-	(late anySatisfy: [ :each | someRuns includes: (each at: 2) ]) ifFalse: [ ^ self ].
-	^ self withLate: (late reject: [ :each | someRuns includes: (each at: 2) ]) asArray
+TesseraRecovery >> deciding: aKeyDigest at: aRevision because: aDigest [
+	"A person has decided what becomes of a finding, aDigest that of the reason: it is marked so, without its binding and its effects, which were for the decision alone, and stays on the list and beside the key's answer."
+	^ self withLate: (late collect: [ :each | each first = aKeyDigest ifTrue: [ { each first. each at: 2. each at: 3. #(). aRevision. nil. aDigest } ] ifFalse: [ each ] ]) asArray
 ]
 
 { #category : #late }

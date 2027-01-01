@@ -390,3 +390,29 @@ TesseraRecordsTest >> testLateNamesTheLineageAndTheRecordBesideIt [
 		late at: 4 put: each key.
 		self assert: (TesseraTce encode: late) equals: (self bytes: '851833860a01074863616c6c65722d411903e942e942015830' , each value , '8202190192') ]
 ]
+
+{ #category : #tests }
+TesseraRecordsTest >> testWhatAReportIs [
+	"Every part of a report about a home, good once and then each part wrong by itself."
+	| good finding with key receipt |
+	key := { 10. 1. 1. #[1]. 1001. #[7] }.
+	receipt := [ :its :effects | TesseraTce encode: { 22. its. #[1]. 9. #[2]. 1. effects } ].
+	finding := { TesseraTce encode: key. #[2]. TesseraTce encode: { 20. 1. 1. 5 }. receipt value: key value: { { 1. #[5] } }. { { #[5]. TesseraTce encode: 6 } }. nil }.
+	good := { 1. { { 1. 9 }. { 12. 12 } }. { #[1]. #[2] }. #[7]. { finding }. { { 5. #[8] } } }.
+	with := [ :some :place :value | | changed |
+		changed := some asArray copy.
+		changed at: place put: value.
+		changed ].
+	self assert: (TesseraRecords isReport: good).
+	self assert: (TesseraRecords isReport: { 1. #(). #(). #[7]. #(). #() }).
+	self assert: (TesseraRecords isReport: (with value: good value: 5 value: { with value: finding value: 6 value: (TesseraTce encode: { 11. nil. 1. #(). #(). nil }) })).
+	self assert: (TesseraRecords isReport: (with value: good value: 5 value: { with value: finding value: 3 value: (TesseraTce encode: { 21. 1. nil }) })).
+	{ nil. 7. #(). good copyFrom: 1 to: 5. good asArray copyWith: nil } do: [ :each | self deny: (TesseraRecords isReport: each) ].
+	{ 1 -> nil. 1 -> 0. 2 -> nil. 2 -> { 1. 9 }. 2 -> { { 1 } }. 2 -> { { 1. #[1] } }. 2 -> { { nil. 1 } }. 3 -> #[1]. 3 -> { 1 }. 4 -> nil. 4 -> 5.
+		5 -> 7. 5 -> { 7 }. 5 -> { #() }. 6 -> nil. 6 -> { 7 }. 6 -> { { 5. 8 } }. 6 -> { { #[5]. #[8] } } } do: [ :each |
+			self deny: (TesseraRecords isReport: (with value: good value: each key value: each value)) ].
+	"A KEY that is none, with a receipt that names the same."
+	self deny: (TesseraRecords isReport: (with value: good value: 5 value: { with value: (with value: finding value: 1 value: (TesseraTce encode: { 10. 1. 1. 1. 1001. #[7] })) value: 4 value: (receipt value: { 10. 1. 1. 1. 1001. #[7] } value: #()) })).
+	{ 1 -> 1. 1 -> #[]. 1 -> (TesseraTce encode: { 20. 1 }). 1 -> (TesseraTce encode: 10). 1 -> (TesseraTce encode: { 10. 1. 1. 1. 1001. #[7] }). 3 -> (TesseraTce encode: { 20 }). 3 -> (TesseraTce encode: { 21. 1 }). 4 -> (TesseraTce encode: 7). 4 -> (TesseraTce encode: { 22. key }). 4 -> (receipt value: { 10. 1. 1. #[1]. 1001. #[8] } value: #()). 4 -> (receipt value: key value: 7). 4 -> (receipt value: key value: { 7 }). 6 -> (TesseraTce encode: 9). 2 -> nil. 3 -> #(). 3 -> #[]. 3 -> #[255]. 3 -> (TesseraTce encode: { 30. 1 }). 3 -> (TesseraTce encode: #()). 4 -> nil. 4 -> #[]. 5 -> { { #[5]. #[] } }. 6 -> #[]. 5 -> nil. 5 -> #[1]. 5 -> { #[5] }. 5 -> { { 5. #[6] } }. 5 -> { { #[5]. nil } }. 6 -> 7 } do: [ :each |
+		self deny: (TesseraRecords isReport: (with value: good value: 5 value: { with value: finding value: each key value: each value })) ]
+]

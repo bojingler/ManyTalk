@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraToldRestorer,
 	#superclass : #TesseraRestorer,
-	#instVars : [ 'told', 'homes', 'answer', 'steps', 'disk' ],
+	#instVars : [ 'told', 'homes', 'answer', 'steps', 'disk', 'decisions' ],
 	#category : 'Tessera-Node-Tests'
 }
 
@@ -17,6 +17,10 @@ TesseraToldRestorer >> standing: aStructure homes: someConfigurations answering:
 { #category : #private }
 TesseraToldRestorer >> step: aName argument: anArgument [
 	aName == #standing ifTrue: [ ^ told ].
+	aName == #decisions ifTrue: [ | all from |
+		all := decisions ifNil: [ #() ].
+		from := anArgument last.
+		^ { all copyFrom: from to: (from + 1 min: all size). from + 2 <= all size ifTrue: [ from + 2 ] ifFalse: [ nil ] } ].
 	steps := (steps ifNil: [ #() asArray ]) copyWith: { aName. anArgument }.
 	^ nil
 ]
@@ -30,6 +34,11 @@ TesseraToldRestorer >> steps [
 { #category : #initialization }
 TesseraToldRestorer >> disk: aDisk [
 	disk := aDisk
+]
+
+{ #category : #initialization }
+TesseraToldRestorer >> decisions: someRows [
+	decisions := someRows
 ]
 
 { #category : #private }

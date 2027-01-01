@@ -36,14 +36,15 @@ An operator's machine takes the steps, as a caller to whom the authority's proce
 | Given with | The right to |
 |---|---|
 | `restoredBy:` | take the steps below, `settle:` among them |
-| `lossesDecidedBy:` | take a lost change from the list (`decided:`, [below](#what-becomes-of-the-requests-of-before)) |
+| `lossesDecidedBy:` | say that a lost change is dealt with (`decided:`, [below](#what-becomes-of-the-requests-of-before)) |
 | `bodiesGivenUpBy:` | give the old machines' data up for good (`giveUpBodyOf:`) |
 
 Whoever has one of them may look: `standing`, and `late:`.
 
 - **Give the right to restore for the time of a restoration only.** Start the authority without it afterwards. As long as somebody has it, they can tell the homes that a request
   never ran, and a caller who believes that runs it again.
-- **Give the right to decide about losses to somebody else,** where you can. Otherwise one person can bring back an old state and strike from the list what it lost.
+- **Somebody else decides about losses.** Whoever had a part in a restoration is refused to decide about what it lost, also where they have both rights: otherwise one person could
+  bring back an old state and settle alone what became of the rest. Where a single person runs the deployment, say so with `oneHolder: true` as you start the authority. Each such decision is recorded as one of that kind.
 - **Who had the homes say what stays recorded at the authority,** for as long as the deployment lives. `standing` shows it.
 
 Each step is a process on that machine, with your application's classes in the project:
@@ -64,6 +65,7 @@ begin. It does not know what the homes were told: for that run step 10 again.
 |---|---|---|
 | 1 | `look: 'g1.n1.l1.000000001234'` | reads a backup's file whole, and says what is in it and whether it is registered. Take the one with the highest entry that reads whole |
 | 2 | `reserve: #(#(2 #('next-1' 'next-2' 'next-3') 'g1.n1.l1.000000001234')) lineage: 1` | names the new group, its machines and the backup's file. The group can begin from this backup and no other. It names the homes that are not in it: they come back only if a disk of an old machine shows them |
+| | `unreserve: 2` | takes the reservation back, as long as the old group has not ended. It goes on as before, and the next reservation gets number 3 |
 | 3 | `makeIssuer` | writes `issuer.l2.req` on the authority's machine. Carry it to the root, which runs `certifyIssuer: 'issuer.l2.req'`; compare the digests, and carry `issuer.l2.cert` back |
 | 4 | `beginIssuer` | takes the certificate in |
 | 5 | `endLineage: 1 for: 2` | **ends the old group for ever.** Then let the operator's own machine enroll again, or no further step is answered: [see below](#after-the-old-group-has-ended) |
@@ -127,7 +129,7 @@ that show what it held writes it again.
 
 - **One more disk turns up before a node has begun:** `keep:` it, and run `recover:` again from the file that it wrote, with every kept machine in `reading:`.
 - **One turns up after that:** go on, and use it in step 10. The new nodes begin with what the first one began with.
-- **The old machines contradict each other or the backup:** the step says so and names them. One of them was started again, is an older copy, or was changed. Find out which, and say `lost:` of that one.
+- **The old machines contradict each other or the backup:** the step says so, and names which lack something and which show it. One of them was started again, is an older copy, or was changed. Find out which, and say `lost:` of that one.
 - **Two attempts:** where machines of two lineages are kept, the group can go on from one of them. `recover:` asks you to name it
   (`recover:lineage:from:reading:like:`), once you have said of every machine of both what became of it. What the others show can be listed later: step 10 with
   `settle:lineage:from:reading:like:` says which file it needs for that, the last state that both histories have in common.
@@ -145,13 +147,15 @@ what the logs hold took 17 seconds for 10,000 requests, measured on a Linux mach
 group began from. Then:
 
 - `late: 2 home: 1` lists each request that was carried out by the old group and whose change is missing, with what it asked for, and the effects that the old
-  group may have sent. Look for an effect at its recipient before you do the work again: it could be sent twice. TESSERA never sends it.
-- `decided: '<key>' of: 2 home: 1 because: '…'` takes one from the list when a person has decided about it, by the right that `lossesDecidedBy:` gives. Keep the reason: the authority and the home keep its digest alone. Until then the home keeps its
-  result, and its session with it.
+  group may have sent. Look for an effect at its recipient before you do the work again: it could be sent twice. TESSERA never sends it. Below them stand those that were decided.
+  Where the group began from a backup that was made before a decision, the authority still knows that, and the list says so. `decidedAsBefore: '<key>' of: 2 home: 1` gives the home that decision, by the same right.
+- `decided: '<key>' of: 2 home: 1 because: '…'` marks one as decided, by the right that `lossesDecidedBy:` gives. It stays on the list for good, and the authority keeps who decided. Keep the reason yourself: of that
+  there is a digest alone. Until somebody has decided, the home keeps the request's result, and its session with it. Where the list says that no home has confirmed a decision, it isn't known to have been
+  carried out, and the request is still open.
 - `settle:` also names requests whose results the old group had already thrown away, a day after they ended. They stand nowhere else, so keep what it prints.
 - For a machine of an earlier lineage there is `settle: 3 lineage: 1 from: … reading: … like: …`.
 
 **When you need the old disks no more,** `giveUpBodyOf: 1` says so, by a right of its own (`bodiesGivenUpBy:`), and only after it may you destroy them. What is unknown then
-stays unknown for good. Wait until the new group has a backup of its own that reads whole: should that group be lost too, the old disks may be all there is. It is refused while the
-present lineage is not in service, thus also in the middle of a second restoration. It asks the homes first, and is refused while one of them could still learn something from a disk that is kept.
+stays unknown for good. Wait until the new group has a backup of its own that reads whole: should that group be lost too, the old disks may be all there is. Keep them also as long as
+you might still restore a backup that was made before step 10: a group that begins from it needs them again. It is refused while a restoration is under way, from `reserve:` until the new lineage is in service, or until you take the reservation back (`unreserve:`). It asks the homes first, and is refused while one of them could still learn something from a disk that is kept.
 Where step 10 was done and has shown all that there is, `giveUpUnaskedTheBodyOf: 1` goes ahead.

@@ -36,12 +36,18 @@ TesseraRestorerTest >> prepare [
 
 { #category : #helpers }
 TesseraRestorerTest >> rootSigns [
+	self rootSigns: 2
+]
+
+{ #category : #helpers }
+TesseraRestorerTest >> rootSigns: aLineage [
 	"The operator carries the request to the trust root's machine, and the certificate back."
-	| root |
+	| root name |
 	root := TesseraMemoryDisk empty.
-	root replace: 'issuer.l2.req' bytes: (disk bytesOf: 'issuer.l2.req').
-	(TesseraTrustSetup disk: root suite: self suite) certifyIssuer: 'issuer.l2.req'.
-	disk replace: 'issuer.l2.cert' bytes: (root bytesOf: 'issuer.l2.cert')
+	name := 'issuer.l' , aLineage printString.
+	root replace: name , '.req' bytes: (disk bytesOf: name , '.req').
+	(TesseraTrustSetup disk: root suite: self suite) certifyIssuer: name , '.req'.
+	disk replace: name , '.cert' bytes: (root bytesOf: name , '.cert')
 ]
 
 { #category : #helpers }
@@ -136,7 +142,7 @@ TesseraRestorerTest >> testWhatIsKeptOfTheOldVotersIsSaid [
 
 { #category : #tests }
 TesseraRestorerTest >> testAnOrderReachesAHomeAndItsResultTheOperator [
-	"The operator's order waits at the authority until a machine of the group fetches it, and the home's result until the operator asks again; another order takes its place. Nobody else orders or fetches, and nothing before the lineage is in service. Who gave an order is recorded once, before a home gets it (T102); asking for the result, or the same order again, records nothing."
+	"The operator's order waits at the authority until a machine of the group fetches it, and the home's result until the operator asks again; another order takes its place. Nobody else orders or fetches, and nothing before the lineage is in service. Who gave an order is recorded under each request key, before a home gets it (T102); asking for the result, or the same order again, records nothing."
 	| link var chief node var order one two digest fetch size other |
 	one := self reportNamed: #[1 2 3].
 	two := self reportNamed: #[4].
@@ -186,9 +192,13 @@ TesseraRestorerTest >> testAnOrderReachesAHomeAndItsResultTheOperator [
 	self assert: (self step: #settle argument: { 2. 1. two. #[1] } on: node) equals: 'a step that only a caller asks for'.
 	self assert: (self step: #settle argument: { 2. 1. two. #[1] } on: (self nextNamed: 'ops' roles: { TesseraTrustRecords caller: 'ops' utf8Encoded })) equals: 'this caller has no right in a restoration'.
 	self assert: (order value: 1 value: #[1 2 3]) equals: 'these bytes are no order for a home'.
-	self assert: authority journal size - size <= 6 description: 'two orders and two enrollments are recorded'.
-	self assert: (authority lineages orders collect: [ :each | (each copyFrom: 1 to: 7) asArray ]) asArray equals: { { 'chief' utf8Encoded. 2. 2. 1. 1. nil. #[1 2 3] }. { 'chief' utf8Encoded. 2. 2. 1. 1. nil. #[4] } }.
-	self assert: (chief standing includesSubstring: 'orders that homes were given: 2').
+	self assert: authority journal size - size <= 7 description: 'three orders, one of them under two keys, and two enrollments are recorded'.
+	self assert: (authority lineages orders collect: [ :each | (each copyFrom: 1 to: 7) asArray ]) asArray equals: { { 'chief' utf8Encoded. 2. 2. 1. 1. nil. #[1 2 3] }. { 'chief' utf8Encoded. 2. 2. 1. 1. nil. #[1 2 3] }. { 'chief' utf8Encoded. 2. 2. 1. 1. nil. #[4] } }.
+	self assert: (authority lineages orders collect: [ :each | each last ]) asArray equals: { false. false. false }.
+	self assert: (fetch value: { 1. TesseraSha384 digestOf: two. TesseraTce encode: { 2. 'no report' utf8Encoded } }) isNil.
+	self assert: (order value: 1 value: two) equals: (TesseraTce encode: { 2. 'no report' utf8Encoded }).
+	self assert: (self step: #decisions argument: { 1. 1 } on: other) asArray equals: { #() asArray. nil }.
+	self assert: (chief standing includesSubstring: 'orders that homes were given: 3').
 	self assert: (chief standing includesSubstring: '  chief, home 1 of group 2 in lineage 2: what the old machines show, evidence 010203')
 ]
 
@@ -217,27 +227,29 @@ TesseraRestorerTest >> sayLostBy: aRestorer [
 
 { #category : #tests }
 TesseraRestorerTest >> testTheListOfFindingsIsToldPageByPage [
-	"Three findings, of which a home tells two at a time; and what a person decided is ordered of the home with the digest of the reason."
-	| findings asked told restorer key |
-	key := { 10. 1. 1. 'alice' utf8Encoded. 1001. 'r1' utf8Encoded }.
+	"Three findings, of which a home tells two at a time, the second decided already; and what a person decided is ordered of the home with the digest of the reason."
+	| var findings asked told restorer key |
+	key := [ :i | { 10. 1. 1. 'alice' utf8Encoded. 1001. ('r' , i printString) utf8Encoded } ].
 	findings := (1 to: 3) collect: [ :i | {
-		TesseraTce encode: { 51. key. 1. TesseraSha384 digestOf: #[1]. { 2. i } }.
+		TesseraTce encode: { 51. key value: i. 1. TesseraSha384 digestOf: #[1]. { 2. i } }.
 		TesseraTce encode: { 20. i }.
 		TesseraTce encode: { 30. i }.
 		i = 3 ifTrue: [ { { #[1 2]. TesseraTce encode: 'post' utf8Encoded } } ] ifFalse: [ #() ].
-		TesseraTce encode: { 11. nil. { 1. 'replenish:' utf8Encoded }. { i }. #(). nil } } ].
+		TesseraTce encode: { 11. nil. { 1. 'replenish:' utf8Encoded }. { i }. #(). nil }.
+		nil } ].
+	findings := { findings first. { (findings at: 2) first. nil. nil. #(). nil. { 17. #[171 205] } }. findings last }.
 	asked := OrderedCollection new.
 	restorer := TesseraToldRestorer new.
 	restorer standing: nil homes: nil answering: [ :home :order |
 		asked add: { home. order first. order last }.
-		order first = 2 ifTrue: [ { 1. #(). #(). #(). #(). 2 } ] ifFalse: [ { 1. #(). #(). findings copyFrom: order last to: (order last + 1 min: 3). #(). 3 } ] ].
+		order first = 2 ifTrue: [ { 1. #(). #(). #(). #(). 1. 3 } ] ifFalse: [ { 1. #(). #(). findings copyFrom: order last to: (order last + 1 min: 3). #(). 2. 3 } ] ].
 	told := (restorer late: 2 home: 7) collect: [ :each | each isSeparator ifTrue: [ Character space ] ifFalse: [ each ] ].
 	self assert: (asked collect: [ :each | each asArray ]) asArray equals: { { 7. 0. 1 }. { 7. 0. 3 } }.
-	#('with (1)' 'with (2)' 'with (3)' 'AN EFFECT IS HELD HERE AND NOT SENT AGAIN; look for it at the recipient first: 0102, post') do: [ :each | self assert: (told includesSubstring: each) description: each , ' in ' , told ].
-	self assert: (told includesSubstring: 'to decide about it: ' , (TesseraTce hexOf: (TesseraTce encode: key))).
-	self assert: (restorer decided: (TesseraTce hexOf: (TesseraTce encode: key)) of: 2 home: 7 because: 'done again') equals: 'decided; still open: 2'.
+	#('with (1)' 'decided: a request' 'at revision 17, for the reason with the digest abcd' 'with (3)' 'AN EFFECT IS HELD HERE AND NOT SENT AGAIN; look for it at the recipient first: 0102, post') do: [ :each | self assert: (told includesSubstring: each) description: each , ' in ' , told ].
+	self assert: (told includesSubstring: 'to decide about it: ' , (TesseraTce hexOf: (TesseraTce encode: (key value: 1)))).
+	self assert: (restorer decided: (TesseraTce hexOf: (TesseraTce encode: (key value: 1))) of: 2 home: 7 because: 'done again') equals: 'decided; still open: 1'.
 	self assert: asked last equals: { 7. 2. TesseraSha384 digestOf: 'done again' utf8Encoded }.
-	restorer standing: nil homes: nil answering: [ :home :order | { 1. #(). #(). #(). #(). 0 } ].
+	restorer standing: nil homes: nil answering: [ :home :order | { 1. #(). #(). #(). #(). 0. 0 } ].
 	self assert: ((restorer late: 2 home: 7) beginsWith: 'none').
 	restorer standing: nil homes: nil answering: [ :home :order | { 2. 'this home was not restored' utf8Encoded } ].
 	self should: [ restorer late: 2 home: 7 ] raise: TesseraAuthorityRefused.
@@ -376,13 +388,13 @@ TesseraRestorerTest >> testNobodyElseTakesAStep [
 	size := authority journal size.
 	steps := {
 		{ #reserve. { 1. #() } }. { #makeIssuer. nil }. { #beginIssuer. nil }. { #fence. { 1. 2 } }. { #recover. { 2. 2. #[1]. 1. #[2] } }.
-		{ #declare. { 2. #() } }. { #destroy. digest }. { #keep. { 1. 1. #[1]. 0. nil } } }.
+		{ #declare. { 2. #() } }. { #destroy. digest }. { #keep. { 1. 1. #[1]. 0. nil } }. { #unreserve. 2 } }.
 	steps do: [ :each |
 		self assert: (self step: each first argument: each last on: ops) equals: 'this caller is not authorized to order a restoration'.
 		self assert: (self step: each first argument: each last on: keeper) equals: 'this caller is not authorized to order a restoration'.
 		self assert: (self step: each first argument: each last on: node) equals: 'a step that only a caller asks for' ].
 	self assert: (self step: #surrender argument: 1 on: ops) equals: 'this caller is not authorized to give up a lineage''s body'.
-	{ { #standing. nil }. { #settle. { 1. 1. self reportNamed: #[1]. #[2] } } } do: [ :each |
+	{ { #standing. nil }. { #settle. { 1. 1. self reportNamed: #[1]. #[2] } }. { #decisions. { 1. 1 } } } do: [ :each |
 		self assert: (self step: each first argument: each last on: ops) equals: 'this caller has no right in a restoration'.
 		self assert: (self step: each first argument: each last on: node) equals: 'a step that only a caller asks for' ].
 	self assert: (self step: #settle argument: { 1. 1. self reportNamed: #[1]. #[2] } on: keeper) equals: 'this caller is not authorized to order a restoration'.
@@ -545,6 +557,31 @@ TesseraRestorerTest >> testAReservationIsMadeAgainAfterAHomeWasCreated [
 	self assert: authority lineages reserved = 3 description: 'the operator is told: ' , again
 ]
 
+{ #category : #tests }
+TesseraRestorerTest >> testAReservationIsTakenBack [
+	"Finding 51 (T105): before the fence, when the next lineage's issuer has begun already. The present lineage goes on, nothing can be fenced or certified for the one that was reserved, and its number is not given again."
+	| var chief link words refused |
+	self prepare; backUp.
+	link := self callerNamed: 'chief'.
+	chief := self restorerOver: link.
+	refused := [ :block | [ block value. 'not refused' ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ] ].
+	self assert: (refused value: [ chief unreserve: 2 ]) equals: 'lineage 2 is not reserved'.
+	self upToTheFence: chief.
+	self assert: (chief unreserve: 2) equals: 'lineage 2 is not reserved any more'.
+	words := chief standing.
+	self assert: (words beginsWith: 'lineage 1, in service').
+	self deny: (words includesSubstring: 'reserved').
+	self assert: (refused value: [ chief endLineage: 1 for: 2 ]) equals: 'lineage 2 is not the one reserved to take the place of lineage 1'.
+	self assert: (refused value: [ chief makeIssuer ]) equals: 'no lineage is reserved'.
+	self assert: (refused value: [ chief beginIssuer ]) equals: 'no lineage is reserved'.
+	self assert: authority lineage equals: 1.
+	self assert: link isClosed not.
+	self assert: ((chief reserve: self newGroup lineage: 1) beginsWith: 'lineage 3 is reserved').
+	chief makeIssuer.
+	self rootSigns: 3.
+	self assert: chief beginIssuer equals: 'the issuer of lineage 3 has begun; the present lineage may be fenced'
+]
+
 { #category : #helpers }
 TesseraRestorerTest >> recoveredThrough: anIndex [
 	| copy |
@@ -611,4 +648,187 @@ TesseraRestorerTest >> testABackupIsRegisteredWhereNothingIsRestored [
 	self assert: authority journal size equals: size + 1.
 	said := { backup bytes. self wordOf: backup under: store trust credential signed key: store trust keyName. store trust credential signed }.
 	self assert: ((self step: #register argument: said on: (self callerNamed: 'chief')) beginsWith: 'restoring is disabled in profile ')
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testWhatTheAuthorityKnowsAsDecidedStaysOnTheList [
+	"Finding 54: the home began from a state before the decision about r1, and has no finding about r2; the authority knows both. One about r3 was ordered, and no home has confirmed it, and one about r4, which is no finding. The same decision is given to the home by the digest that stands there."
+	| key row restorer told asked refused |
+	key := [ :i | TesseraTce encode: { 10. 1. 1. 'alice' utf8Encoded. 1001. ('r' , i printString) utf8Encoded } ].
+	row := [ :i | { TesseraTce encode: { 51. TesseraTce decode: (key value: i). 1. TesseraSha384 digestOf: #[1]. { 2. i } }. TesseraTce encode: { 20. i }. TesseraTce encode: { 30. i }. #(). nil. nil } ].
+	asked := OrderedCollection new.
+	restorer := TesseraToldRestorer new.
+	restorer decisions: { { key value: 3. 'judge' utf8Encoded. 2. #[18]. false. false }. { key value: 3. 'second' utf8Encoded. 2. #[18]. false. false }. { key value: 1. 'judge' utf8Encoded. 2. #[186]. false. false }. { key value: 1. 'judge' utf8Encoded. 2. #[171 205]. false. true }. { key value: 4. 'judge' utf8Encoded. 2. #[1]. false. false }. { key value: 2. 'judge' utf8Encoded. 2. #[239]. false. true }. { key value: 2. 'judge' utf8Encoded. 3. #[239]. false. true } }.
+	restorer standing: nil homes: nil answering: [ :home :order |
+		asked add: order.
+		order first = 2 ifTrue: [ { 1. #(). #(). #(). #(). 1. 2 } ] ifFalse: [ { 1. #(). #(). { row value: 1. row value: 3 }. #(). 2. 2 } ] ].
+	told := (restorer late: 2 home: 7) collect: [ :each | each isSeparator ifTrue: [ Character space ] ifFalse: [ each ] ].
+	#('CARRIED OUT, AND ITS CHANGE IS MISSING: a request of alice, session 1001, token r3'
+	'decided: a request of alice, session 1001, token r1; by judge in lineage 2, for the reason with the digest abcd; the home began from a state before that, and decidedAsBefore:of:home: gives it the decision'
+	'decided: a request of alice, session 1001, token r2; by judge in lineage 2, for the reason with the digest ef; the home does not hold the request among its findings') do: [ :each |
+		self assert: (told includesSubstring: each) description: each , ' in ' , told ].
+	self deny: (told includesSubstring: 'MISSING: a request of alice, session 1001, token r1').
+	self assert: (told includesSubstring: '    a decision was ordered by judge in lineage 2, for the reason with the digest 12, AND NO HOME HAS CONFIRMED IT') description: told.
+	#('token r4' 'digest ba' 'in lineage 3' 'ordered by second') do: [ :each | self deny: (told includesSubstring: each) ].
+	self assert: (restorer decidedAsBefore: (TesseraTce hexOf: (key value: 1)) of: 2 home: 7) equals: 'decided; still open: 1'.
+	self assert: (TesseraTce encode: asked last) equals: (TesseraTce encode: { 2. key value: 1. #[171 205] }).
+	refused := [ restorer decidedAsBefore: (TesseraTce hexOf: (key value: 3)) of: 2 home: 7. 'given' ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ].
+	self assert: refused equals: 'no decision about that request stands'
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testAnOpenFindingIsListedThoughAnotherIsDecidedMeanwhile [
+	"Three findings nobody has decided about, told two at a time; the first is decided by somebody else between the two pages. It keeps its place (TesseraHome lateList), and what the second page says is the newer."
+	| open decided var list restorer told row |
+	row := [ :i | {
+		TesseraTce encode: { 51. { 10. 1. 1. 'alice' utf8Encoded. 1001. ('r' , i printString) utf8Encoded }. 1. TesseraSha384 digestOf: #[1]. { 2. i } }.
+		TesseraTce encode: { 20. i }. TesseraTce encode: { 30. i }. #(). nil. nil } ].
+	open := (1 to: 3) collect: [ :i | row value: i ].
+	decided := { open first first. nil. nil. #(). nil. { 17. #[171 205] } }.
+	list := open asArray.
+	restorer := TesseraToldRestorer new.
+	restorer standing: nil homes: nil answering: [ :home :order | | page |
+		page := list copyFrom: order last to: (order last + 1 min: 3).
+		list := { decided. open at: 2. open at: 3 }.
+		{ 1. #(). #(). page. #(). 2. 3 } ].
+	told := restorer late: 2 home: 7.
+	#('token r1' 'token r2' 'token r3') do: [ :each | self assert: (told includesSubstring: each) description: each , ' is not in the list: ' , told ]
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> deskInService [
+	"{ a desk of an authority whose lineage 2 is in service, and where chief may restore and judge decide. the bytes of a KEY of home 1 in a session of lineage 1. the bytes of a decision about it }."
+	| link var chief session key |
+	self prepare; backUp.
+	session := (TesseraStatement fromSigned: (authority issueSessionTo: 'alice' utf8Encoded)) body first.
+	self grantALeaseOn: (self storageOf: 'node-2').
+	link := self callerNamed: 'chief'.
+	chief := self restorerOver: link.
+	self upToTheFence: chief.
+	chief endLineage: 1 for: 2.
+	self untilEnded: link.
+	chief := self restorerOver: (self nextNamed: 'chief' roles: nil).
+	loop letPass: 20000000.
+	self sayLostBy: chief.
+	#('node-4' 'node-5' 'node-6') do: [ :each |
+		authority advanceTo: loop reading.
+		authority confirmBackupTo: each utf8Encoded in: 2 storage: (self storageOf: each); showStorage: (self storageOf: each) of: each utf8Encoded in: 2 ].
+	chief returnToService: 2 accepting: #().
+	authority restoredBy: #('chief') bodiesGivenUpBy: #('keeper') lossesDecidedBy: #('judge') oneHolder: false.
+	key := TesseraTce encode: { 10. 1. 1. 'alice' utf8Encoded. session. 'r1' utf8Encoded }.
+	^ { (TesseraRestorationDesk authority: authority setup: nil provisioning: nil) orders: Dictionary new; yourself. key. TesseraTce encode: { 2. key. TesseraSha384 digestOf: #[1] } }
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> resultOfKind: aKind of: someBytes [
+	"What a machine brings of home 1: 1 that it carried the order out, 2 that it refused it."
+	^ { 1. TesseraSha384 digestOf: someBytes. TesseraTce encode: (aKind = 1 ifTrue: [ { 1. #(). #(). #(). #(). 0. 1 } ] ifFalse: [ { 2. 'no finding about that key' utf8Encoded } ]) }
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testALateRefusalUndoesNoDecision [
+	"Two machines that led one after the other were given the order before the home had the finding, and each brings its refusal, the second late. Meanwhile the finding was recorded, and the judge ordered the same again, under another key, which the home carried out."
+	| its desk judge |
+	its := self deskInService.
+	desk := its first.
+	judge := 'judge' utf8Encoded.
+	desk settle: its last as: #[1] home: 1 group: 2 by: judge key: #[1].
+	desk takeResult: nil andOrderFor: 2.
+	self assert: (desk takeResult: nil andOrderFor: 2) equals: { 1. its last }.
+	desk takeResult: (self resultOfKind: 2 of: its last) andOrderFor: 2.
+	self assert: (authority lineages decisionAbout: (its at: 2)) isNil.
+	desk settle: its last as: #[2] home: 1 group: 2 by: judge key: #[2].
+	self assert: (desk takeResult: nil andOrderFor: 2) equals: { 1. its last }.
+	desk takeResult: (self resultOfKind: 1 of: its last) andOrderFor: 2.
+	self assert: (authority lineages decisionAbout: (its at: 2)) notNil.
+	desk takeResult: (self resultOfKind: 2 of: its last) andOrderFor: 2.
+	self assert: (authority lineages decisionAbout: (its at: 2)) notNil description: 'the home decided, and the authority says that it refused'
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testADecisionNotCarriedOutIsNone [
+	"The home refuses a decision, or its result is never brought: chief's reconciliation takes the order's place at the desk, or the authority's process starts again, whose desk is empty then. The request is not decided, and somebody may decide about it. What was carried out is recorded, whatever stands at the desk by then."
+	| its |
+	its := self deskInService.
+	#(#replaced #restarted) do: [ :what | | var desk order key |
+		desk := its first.
+		key := TesseraTce encode: { 10. 1. 1. 'alice' utf8Encoded. ((TesseraTce decode: (its at: 2)) at: 5). what asString utf8Encoded }.
+		order := TesseraTce encode: { 2. key. TesseraSha384 digestOf: #[1] }.
+		desk settle: order as: #[1] home: 1 group: 2 by: 'judge' utf8Encoded key: what asString utf8Encoded.
+		self assert: (desk takeResult: nil andOrderFor: 2) equals: { 1. order }.
+		what = #replaced
+			ifTrue: [ desk settle: (self reportNamed: #[1 2 3]) as: #[1] home: 1 group: 2 by: 'chief' utf8Encoded key: #[3] ]
+			ifFalse: [ desk := (TesseraRestorationDesk authority: authority setup: nil provisioning: nil) orders: Dictionary new; yourself ].
+		desk takeResult: (self resultOfKind: 2 of: order) andOrderFor: 2.
+		self assert: (authority lineages decisionAbout: key) isNil.
+		desk takeResult: { 1. TesseraSha384 digestOf: order. #[1 2 3] } andOrderFor: 2.
+		self assert: (authority lineages decisionAbout: key) isNil.
+		desk takeResult: (self resultOfKind: 1 of: order) andOrderFor: 2.
+		self assert: (authority lineages decisionAbout: key) first equals: 'judge' utf8Encoded ]
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testADecisionCarriedOutUnderTheKeyOfARefusedOneStands [
+	"The judge's client asks for the result under one key until it has it. The refusal was brought and recorded, and before the client asked, chief's reconciliation took the place at the desk and brought the finding. Asked again under the same key, the home is given the decision once more and carries it out."
+	| its desk judge |
+	its := self deskInService.
+	desk := its first.
+	judge := 'judge' utf8Encoded.
+	desk settle: its last as: #[1] home: 1 group: 2 by: judge key: #[1].
+	desk takeResult: nil andOrderFor: 2.
+	desk takeResult: (self resultOfKind: 2 of: its last) andOrderFor: 2.
+	desk settle: (self reportNamed: #[1 2 3]) as: #[1] home: 1 group: 2 by: 'chief' utf8Encoded key: #[3].
+	desk takeResult: (self resultOfKind: 1 of: (self reportNamed: #[1 2 3])) andOrderFor: 2.
+	self assert: (desk settle: its last as: #[1] home: 1 group: 2 by: judge key: #[1]) isNil.
+	self assert: (desk takeResult: nil andOrderFor: 2) equals: { 1. its last }.
+	desk takeResult: (self resultOfKind: 1 of: its last) andOrderFor: 2.
+	self assert: (authority lineages decisionAbout: (its at: 2)) notNil description: 'the home decided, and the authority says that it refused'
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testADecisionCarriedOutAndNeverReportedIsToldToSomebody [
+	"The leader carries the decision out and dies before it brings the result; chief's reconciliation has taken the order's place at the desk, so that no later leader is handed the decision again, and the judge's client has given up. The operator's list says that the authority does not know of it; and as the home's findings pass the desk, for that list or another, the authority hears it after all."
+	| its desk judge handed restorer told finding size |
+	its := self deskInService.
+	desk := its first.
+	judge := 'judge' utf8Encoded.
+	desk settle: its last as: #[1] home: 1 group: 2 by: judge key: #[1].
+	self assert: (desk takeResult: nil andOrderFor: 2) equals: { 1. its last }.
+	desk settle: (self reportNamed: #[1 2 3]) as: #[1] home: 1 group: 2 by: 'chief' utf8Encoded key: #[3].
+	handed := (1 to: 3) collect: [ :i | (desk takeResult: nil andOrderFor: 2) last ].
+	self assert: (handed includes: its last) not description: 'nobody is handed the decision any more'.
+	self assert: (authority lineages decisionAbout: (its at: 2)) isNil.
+	finding := { TesseraTce encode: { 51. TesseraTce decode: (its at: 2). 1. TesseraSha384 digestOf: #[1]. { 2. 1 } }. nil. nil. #(). nil. { 17. TesseraSha384 digestOf: #[1] } }.
+	restorer := TesseraToldRestorer new.
+	restorer decisions: ((authority decisionsAbout: 1 from: 1) first collect: [ :each | each asArray ]) asArray.
+	restorer standing: nil homes: nil answering: [ :home :order | { 1. #(). #(). { finding }. #(). 0. 1 } ].
+	told := restorer late: 2 home: 1.
+	self assert: (told includesSubstring: 'decided: a request').
+	self assert: (told includesSubstring: 'THE AUTHORITY HAS NOT CONFIRMED IT') description: told.
+	desk takeResult: { 1. #[9]. TesseraTce encode: { 1. #(). #(). { { finding first. nil. nil. #(). nil. { 17. #[9] } } }. #(). 0. 1 } } andOrderFor: 2.
+	self assert: (authority lineages decisionAbout: (its at: 2)) isNil description: 'for another reason than the one that was ordered'.
+	size := authority journal size.
+	desk takeResult: { 2. #[9]. TesseraTce encode: { 1. #(). #(). { finding }. #(). 0. 1 } } andOrderFor: 2.
+	self assert: (authority lineages decisionAbout: (its at: 2)) isNil description: 'of another home'.
+	self assert: authority journal size equals: size.
+	2 timesRepeat: [ desk takeResult: { 1. #[9]. TesseraTce encode: { 1. #(). #(). { finding }. #(). 0. 1 } } andOrderFor: 2 ].
+	self assert: (authority lineages decisionAbout: (its at: 2)) first equals: judge.
+	restorer decisions: ((authority decisionsAbout: 1 from: 1) first collect: [ :each | each asArray ]) asArray.
+	self deny: ((restorer late: 2 home: 1) includesSubstring: 'CONFIRMED')
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testAResultOfAnotherFormIsNoFault [
+	"A result is bytes by the wire's rule (TesseraAuthorityWire isResult:), and the authority's loop handles a refusal alone: what ends in another error ends the process."
+	| its desk late told |
+	its := self deskInService.
+	desk := its first.
+	late := TesseraTce encode: { 51. TesseraTce decode: (its at: 2). 1. #[1]. { 2. 1 } }.
+	told := ({
+		{ 1. #(). #(). 5. #(). 0. 0 }. { 1. #(). #(). { #() }. #(). 0. 0 }. { 1. #(). #(). { 7 }. #(). 0. 0 }. { 1. #(). #(). { { #[1]. 2 } }. #(). 0. 0 }.
+		{ 1. #(). #(). { { late. nil. nil. #(). nil. 5 } }. #(). 0. 0 }. { 1. #(). #(). { { TesseraTce encode: 7. nil. nil. #(). nil. { 1. #[2] } } }. #(). 0. 0 }.
+		{ 1. #(). #(). { { late. nil. nil. #(). nil. { 1. 2 } } }. #(). 0. 0 }. { 1 }. 7 } collect: [ :result |
+			[ desk takeResult: { 1. TesseraSha384 digestOf: its last. TesseraTce encode: result } andOrderFor: 2. 'taken' ]
+				on: Error do: [ :e | e return: ((e isKindOf: TesseraAuthorityRefused) ifTrue: [ 'refused' ] ifFalse: [ e class name asString ]) ] ]) asArray.
+	self assert: (told allSatisfy: [ :each | #('taken' 'refused') includes: each ]) description: told printString
 ]

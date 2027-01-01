@@ -163,12 +163,13 @@ TesseraReconciledGroupTest >> testWhatIsFoundLateIsAnsweredAndChangesNothing [
 	self assert: (self lastResult at: 2) isEmpty.
 	self assert: (self lastResult at: 3) isEmpty.
 	self assert: (self lastResult at: 4) isEmpty description: 'the findings are told on demand'.
-	self assert: self lastResult last equals: 1.
+	self assert: (self lastResult copyFrom: 6 to: 7) asArray equals: { 1. 1 }.
 	self assert: (self order: { 2. TesseraTce encode: { 10. 1. 1. 'alice' utf8Encoded. 1. #[9] }. TesseraSha384 digestOf: #[1] }) equals: { 2. 'no finding about that key' utf8Encoded }.
 	self assert: ((self order: { 0. #[1]. 1 }) at: 4) size equals: 1.
 	self assert: ((self order: { 0. #[1]. 2 }) at: 4) isEmpty.
-	self assert: (self order: { 2. TesseraTce encode: key. TesseraSha384 digestOf: 'done again by hand' utf8Encoded }) last equals: 0.
-	self assert: (((self order: { 2. TesseraTce encode: key. TesseraSha384 digestOf: 'by nobody' utf8Encoded }) at: 2) utf8Decoded endsWith: ': where that was not this decision, this one is recorded nowhere').
+	self assert: ((self order: { 2. TesseraTce encode: key. TesseraSha384 digestOf: 'done again by hand' utf8Encoded }) copyFrom: 6 to: 7) asArray equals: { 0. 1 }.
+	self assert: ((self order: { 0. #[1]. 1 }) at: 4) first last last equals: (TesseraSha384 digestOf: 'done again by hand' utf8Encoded).
+	self assert: (((self order: { 2. TesseraTce encode: key. TesseraSha384 digestOf: 'by nobody' utf8Encoded }) at: 2) utf8Decoded endsWith: ', for another reason: this decision is recorded nowhere here').
 	self assert: ((self homeOf: self leader) request: #lateReport) observation value isEmpty.
 	self runFor: 20000.
 	self assertReplicasAgree.
@@ -239,7 +240,7 @@ TesseraReconciledGroupTest >> testARefusedFindingHoldsUpNoOther [
 	self readLater: #(1 2 3).
 	report := self reportOn: configuration home.
 	self assert: (report at: 5) size equals: 2.
-	bad := ((report at: 5) first copyFrom: 1 to: 5) asArray copyWith: (ByteArray new: TesseraProfile entryBound).
+	bad := ((report at: 5) first copyFrom: 1 to: 5) asArray copyWith: (TesseraTce encode: { 11. nil. 1. { ByteArray new: TesseraProfile entryBound }. #(). nil }).
 	result := self order: { 1. { report first. #(). #(). report at: 4. { bad. (report at: 5) last }. #() } }.
 	self assert: result first equals: 1.
 	self assert: (result at: 3) size equals: 1.
@@ -346,4 +347,99 @@ TesseraReconciledGroupTest >> testAFindingOfTheLineageBeforeIsNoneOfTheReport [
 	self reconcile.
 	again := self replenish: 7 token: 'c1' as: found last.
 	self assert: { again isCommitted. again isLate } equals: { true. true }
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testADecidedRequestStaysDecidedThroughAnotherRestoration [
+	"Finding 54: a decided request is marked as decided and is never removed from the list. Lineage 2 found r2 late and made a backup; then a person decided about r2, and the authority recorded it. Lineage 2's voters are lost, and lineage 3 begins from that backup."
+	| first old firstWorld key bytes list |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	first := backup.
+	old := configurations asArray.
+	firstWorld := world.
+	self assert: (self replenish: 5 token: 'r2' as: alice) isCommitted.
+	self restore.
+	self activate.
+	self tell: #restoredBy:bodiesGivenUpBy:lossesDecidedBy:oneHolder: with: { #('operator'). #(). #('judge'). false }.
+	reconciliation := TesseraReconciliation of: first verdicts: (TesseraVerdicts of: (firstWorld request: #retainedVoters) observation value mechanism: 3) lineage: 1 group: 1 configurations: old.
+	installed := first.
+	self reconcile.
+	self assert: (self replenish: 5 token: 'r2' as: alice) isLate.
+	self backUp.
+	key := (self attempt: #replenish: with: #(5) token: 'r2' session: alice attempt: 1) key.
+	bytes := TesseraTce encode: { 2. key. TesseraSha384 digestOf: 'done again by hand' utf8Encoded }.
+	self tell: #take:for:in:caller:key: with: { bytes. 1. 2. 'judge' utf8Encoded. #[1] }.
+	self assert: ((self order: (TesseraTce decode: bytes)) copyFrom: 6 to: 7) asArray equals: { 0. 1 }.
+	self assert: self lastResult size = 7 description: 'by which the desk knows one that was carried out (TesseraRestorationDesk noteResult:of:by:in:)'.
+	self tell: #wasCarriedOut:by:in: with: { TesseraSha384 digestOf: bytes. 1. 2 }.
+	self restoreReading: #().
+	self activate.
+	self assert: ((self tell: #standingOfLineages with: #()) at: 13) first last description: 'the authority knows that the decision was carried out'.
+	list := [ self toldOf: [ :restorer :stream | restorer putList: ((self order: { 0. #[1]. 1 }) at: 4) decided: (self tell: #decisionsAbout:from: with: { 1. 1 }) first on: stream ] ].
+	self deny: (list value includesSubstring: 'MISSING').
+	self assert: (list value includesSubstring: '; by judge in lineage 2, for the reason with the digest ') description: list value.
+	"Nobody decides anew, and the home is given the decision that stands."
+	self assert: ((self tell: #decisionsAbout:from: with: { 1. 1 }) first first at: 4) equals: (TesseraSha384 digestOf: 'done again by hand' utf8Encoded).
+	self tell: #take:for:in:caller:key: with: { bytes. 1. 3. 'judge' utf8Encoded. #[2] }.
+	self assert: ((self order: (TesseraTce decode: bytes)) copyFrom: 6 to: 7) asArray equals: { 0. 1 }.
+	self assert: ((self order: (TesseraTce decode: bytes)) copyFrom: 6 to: 7) asArray = { 0. 1 } description: 'the same decision once more is no other'.
+	self assert: ((self order: { 2. key. #[9] }) at: 2) utf8Decoded equals: 'a person decided about that finding already, at revision ' , (((self order: { 0. #[1]. 1 }) at: 4) first last first printString) , ', for another reason: this decision is recorded nowhere here'.
+	self assert: (list value includesSubstring: 'decided: a request of alice') description: list value
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testAHomeOutlivesAMalformedReport [
+	"Settled runs that are no runs. A home that is given them all the same refuses them, gives that as its result, and serves on."
+	| bytes before dave |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	self restoreReading: #().
+	self activate.
+	bytes := TesseraTce encode: { 1. { 1. 5. #(). TesseraSha384 digestOf: #[1]. #(). #() } }.
+	before := (world request: #settled) observation value size.
+	(world request: #order:by: withArguments: { 1. bytes } asReadOnlyCopy) observation value.
+	self runFor: 10000.
+	self assert: (world request: #settled) observation value size equals: before + 1.
+	dave := self sessionOf: 'dave'.
+	self assert: (self submit: (self attempt: #replenish: with: #(5) token: 'd1' session: dave attempt: 1) at: self leader) isCommitted
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testWhatAHomeRefusedIsNotListedAsDecided [
+	"'A decided request is marked as decided.' The judge names a request that no finding is about; the home refuses, and the authority, which the result passes (TesseraRestorationDesk), does not tell it as decided."
+	| bytes told |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	self restoreReading: #().
+	self activate.
+	self tell: #restoredBy:bodiesGivenUpBy:lossesDecidedBy:oneHolder: with: { #('operator'). #(). #('judge'). false }.
+	bytes := TesseraTce encode: { 2. (self attempt: #replenish: with: #(5) token: 'r9' session: alice attempt: 1) key. TesseraSha384 digestOf: 'done again by hand' utf8Encoded }.
+	self tell: #take:for:in:caller:key: with: { bytes. 1. 2. 'judge' utf8Encoded. #[1] }.
+	self assert: (self order: (TesseraTce decode: bytes)) equals: { 2. 'no finding about that key' utf8Encoded }.
+	told := self toldOf: [ :restorer :stream | | orders |
+		orders := (self tell: #standingOfLineages with: #()) at: 13.
+		restorer putOrders: orders of: orders size on: stream ].
+	self assert: (told includesSubstring: '; NO HOME HAS CONFIRMED IT') description: told.
+	self assert: (self tell: #decisionsAbout:from: with: { 1. 1 }) first first last equals: false
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testAFindingWithoutAReceiptIsNotTaken [
+	"A finding whose outcome is { 20 } and whose receipt is the number 7. Had the home committed it, no reconciliation of its voters could have read it, where TesseraReconciliation latesOf:since:from:through: looks for the KEY in every receipt."
+	| key result answer report |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	self restoreReading: #().
+	self activate.
+	self backUp.
+	key := (self attempt: #replenish: with: #(5) token: 'bad' session: alice attempt: 1) key.
+	result := self order: { 1. { 1. #(). #(). TesseraSha384 digestOf: #[1]. { { key. TesseraSha384 digestOf: #[2]. TesseraTce encode: { 20 }. TesseraTce encode: 7. #(). nil } }. #() } }.
+	self assert: result first equals: 2.
+	answer := [ (self lookUp: 'bad' as: alice) kind asString ] on: Error do: [ :e | e return: e class name asString ].
+	self runFor: 20000.
+	self restoreReading: #().
+	self activate.
+	report := [ self readLater: #(1 2 3). self reportOn: 1. 'a report' ] on: Error do: [ :e | e return: e class name asString , ', ' , (e messageText ifNil: [ '' ]) ].
+	self assert: report = 'a report' description: 'the home answered the order with ' , result first printString , ', a caller''s question with ' , answer , '; the reconciliation of its voters ends in ' , report
 ]

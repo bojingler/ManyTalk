@@ -7850,7 +7850,7 @@ forms are the ones the administrator approved for the edition after 18.
   it. A lineage that issued none has the fence of the one before.
 - **Read as follows, not settled by the text:** a body may be given up once *any* later lineage has declared its baseline. The
   text asks for the baseline of "the restoration that fenced the lineage", which never comes where that restoration was itself
-  replaced before its return to service. *Amended on 2027-01-01* (finding 51, T103): once the lineage that is *current* has declared its.
+  replaced before its return to service. *Amended on 2027-01-01* (finding 51, T103, T105): once the lineage that is *current* has declared its, and no lineage is reserved.
 - **With keys nothing is restored yet** (`TesseraIssuingAuthority checkRestores`): the new lineage needs an issuer that the
   trust root certifies for it, and every machine is enrolled again (slice 9g). Registering a backup works there already.
 - **Tested** by `TesseraLineagesTest`, one of whose cases starts the authority again after every step. Forty-four deliberate breaks:
@@ -8144,7 +8144,7 @@ order it over the wire yet (slice 9g1).
 - **Who may ask.** A replica of the group confirms its backup and shows its storage, for its own group, and its machine is the one that the channel
   names. A backup is registered by such a replica, or brought by a caller with the right to restore, since the replicas of a fenced lineage have
   no channel. Every other step is a caller's with that right, giving up a body one with the other right (T92). An administrator has neither.
-- **The switch stays off** (T94). `TesseraAuthorityMain runAuthority:obeying:restoredBy:bodiesGivenUpBy:lossesDecidedBy:period:bound:testing:` takes the rights, and
+- **The switch stays off** (T94). `TesseraAuthorityMain runAuthority:obeying:restoredBy:bodiesGivenUpBy:lossesDecidedBy:oneHolder:period:bound:testing:` takes the rights, and
   the authority refuses every step but one except in a test's process, which says so on its Transcript. No request leads to the switch. The one
   is a voter's: it registers its backup, since one that was not registered when it was made could never be restored.
 - **The fence names both lineages**, so that an operator never fences for another reservation than the one seen. It ends the operator's own
@@ -8464,3 +8464,44 @@ The administrator asked for an assessment of three open points from a security p
   witnesses against a changed checkpoint, hidden behind the backup's in a whole reconciliation; each witness has a case of its own now.
 - **Written twice.** `tests/tessera_verdict_model.rs` has the rule of finding 52 from the finding's text alone, and both judge its 258 cases alike; 17 are new, and five older ones went from open to not admitted. In its
   40,277,118 states no key that a caller was answered as committed is shown not admitted. In a group of three the rule helps only where all three voters were read.
+
+## Implementation notes on findings 51, 52 and 54 as approved (2027-01-01)
+
+The administrator read the three texts, changed each and approved them so (T105 to T107). Where they ask more than the notes above, the port follows them.
+
+- **A restoration is under way from its reservation** (finding 51). Between the reservation of lineage 3 and the fence of lineage 2, lineage 2 is current and has declared its baseline, so the check of T103 let
+  lineage 1's body go, which lineage 3 may need. `surrenderOf:` refuses while a lineage is reserved.
+- **A reservation can be withdrawn** before any fence, or one that nobody wants any more would forbid the step for good: `[130, reading, caller, key, lineage]` (`withdrawalOf:…`, the step `unreserve`). The number stays spent, as
+  a replaced reservation's does, and with it the issuer that the root may have certified for it.
+- **A checkpoint speaks for its voter only where it is of the key's home and timeline, in the entry's lineage and group** (finding 52). A home keeps its ID in a fork, and a checkpoint's content did not say of which timeline it is.
+  `checkpointEnd` writes the timeline as a thirtieth element wherever it is not the first, with nil before it where there was no restoration. So every checkpoint made until now is as it was, and is read as one of the first
+  timeline, which it is. A replica of another timeline refuses to begin with it. The lineage stands in what a restoration left (`TesseraRecovery`). The group is that of the directory: the authority knows a kept voter by its storage, and a checkpoint
+  itself does not name its group. One of another timeline tells nothing at all, neither for nor against; one of another lineage still shows what completed.
+- **"From entries to keys" holds beside it:** another entry with the same key after the checkpoint's cut keeps the key open, or shows it completed. Three cases for that are in the file that both hands judge.
+- **Whoever had a part in a restoration does not decide about what it lost** (finding 54), though named for both rights. A part is: reserving the lineage that came to be, the fence, what is said to be kept or lost, a recovered
+  state, the baseline, and a reconciliation that a home is given. The text names the restoration and the reconciliation; the acts between belong to the restoration. What counts is the lineage that issued the key's session: a restoration
+  before it lost nothing of it. `oneHolder:` is the deployment's declaration that one person holds both rights, and a decision made so is recorded as such. The authority knows callers by name, and not who stands behind two names.
+- **The deployment's list is the home's and the authority's together** (`TesseraRestorer late:home:`). A home that began from a backup made before a decision holds the finding as open, and one that began from a still earlier state may not hold it at all.
+  The authority knows every decision (`decisionsAbout:from:`), so the list shows each as decided, and nobody decides anew: another decision about the request is refused, in whatever lineage. The same one may be given again, which is
+  how such a home learns it (`decidedAsBefore:of:home:`), and a home takes the same one twice as once.
+- **A decision stands once its home carried it out:** `[131, reading, lineage, group, home, digest of the order]`, as a machine of the group brings the home's result. Before that it is an order that the home may refuse, since it has no such finding, say; the
+  list shows the request as open, and the order beside it. The first repair recorded the home's refusal instead, and that cannot be right: a refusal may come late, twice or not at all, and by then the home may have carried the same decision out. What was
+  done stays done, so it may come in any order. Of several orders of the same decision the last before the home's first word is the one that stands, since whoever gave an earlier one may have been refused and be barred by now; the
+  same word once more changes nothing.
+- **The word of it can be lost,** where the node that led dies and another order has the place at the desk by then. But the home tells it in its list of findings, which passes the desk, and the authority records it from there
+  (`confirmationOfDecision:…`): whoever looks at the list heals it. Where nobody looked before the lineage was lost, the list says that no home has confirmed the order, which is true, and a person decides again.
+- **Each order is recorded under each request key.** One that came again under another key was not, though the home was given it again, and that key could then name another order.
+- **Lists told in pages have an order that nothing changes:** the home's findings that of their keys, decided or not, and the authority's decisions that of the orders, which are only ever added. With the decided findings behind the others, one that was decided
+  between two pages moved, and another was left out.
+- **Who reads a report looks at all of it** (`TesseraRecords class isReport:`), the authority before it records it and the home before it begins. A home that failed over one gave no result, and was given it again for ever;
+  a finding whose outcome was none was committed, and then no replica could apply it; and one without a receipt would have spoiled every later reconciliation (`isFinding:`).
+- **A contradiction names both sides, and all of them:** which checkpoints lack a request, and which voters, logs or the backup show it.
+- **A voter with a checkpoint of another timeline** is no state to recover from and says nothing about what its log no longer shows, and an entry with a key of another timeline is none of this home's.
+- **The record 129 holds the whole KEY** and whether both rights were used: `[129, reading, caller, key, lineage, group, home, kind, KEY or nil, digest of the evidence, digest of the order, both]`. So the deployment's list can be read from
+  the authority alone.
+- **A finding that was decided stays** in the home's state with the digest of the reason, also once its session is compacted (`lateList`). It had gone with the session. What a decision alone needed, the binding and the effects, goes with it as before.
+- **Read by another hand** against the approved sentences, with the code and no word of mine. Four rounds: seven points, then six in the repair, one of them that refusals were recorded, then four, then three. The fourth also put 27 requests through a real reconciliation, with effects, large values and keys at their bound: every genuine finding passes the
+  check of a report. All are repaired above, each forced by a test first; the rules on giving up a body and on who may decide held in every run that was tried.
+- **Tested** in the three executors' modes, one test with a group whose homes are of timeline 2, and by the process run of a restoration. The checks of T102 to T107 were broken on purpose, 144 breaks, one at a time. In the last round 136 were noticed; for the
+  other eight a case was written each, and then they were. Not tried: a decision about a lost change between real processes. The simulation and the desk's own test have that.
+- **Record 129 and a finding's row have other parts than in the notes above,** and no conversion is written: restoring was never switched on, and no release has them.

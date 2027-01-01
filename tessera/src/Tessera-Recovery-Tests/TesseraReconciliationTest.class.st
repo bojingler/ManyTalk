@@ -66,7 +66,7 @@ TesseraReconciliationTest >> reconcile: aBackup with: aVoter through: anIndexOrN
 
 { #category : #fixtures }
 TesseraReconciliationTest >> backupThrough: anIndex [
-	^ TesseraBackup of: (self voterOn: self newStore with: copies) through: anIndex deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: 1 suite: 0
+	^ TesseraBackup of: (self voterOn: self newStore with: copies) through: anIndex deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: timeline suite: 0
 ]
 
 { #category : #fixtures }
@@ -124,7 +124,7 @@ TesseraReconciliationTest >> testAHomeThatWasNeverOpenedIsNotInTheState [
 	ranges := self tell: #rangesOf: with: { 3 }.
 	configurations := configurations copyWith: (TesseraHomeConfiguration
 		home: 3
-		timeline: 1
+		timeline: timeline
 		group: 'group-1' utf8Encoded
 		root: #TesseraShopFixture
 		classes: #(#TesseraShopFixture #TesseraItemFixture)
@@ -198,7 +198,7 @@ TesseraReconciliationTest >> after: aBlock readingLogs: aBoolean [
 TesseraReconciliationTest >> retireLast: fields [
 	"The result of the last request of alice's is discarded: its digest alone is left."
 	| digest |
-	digest := TesseraRecords digestOf: (TesseraTce decode: (TesseraTce encode: (TesseraRecords keyTimeline: 1 home: 1 caller: 'alice' utf8Encoded session: self alice token: 'c' utf8Encoded))).
+	digest := TesseraRecords digestOf: (TesseraTce decode: (TesseraTce encode: (TesseraRecords keyTimeline: timeline home: 1 caller: 'alice' utf8Encoded session: self alice token: 'c' utf8Encoded))).
 	self assert: ((fields at: 11) anySatisfy: [ :each | each first = digest ]).
 	fields at: 11 put: ((fields at: 11) reject: [ :each | each first = digest ]) asArray.
 	fields at: 17 put: { { digest. 1 } }
@@ -296,6 +296,47 @@ TesseraReconciliationTest >> testACheckpointThatLacksWhatEndedIsRefused [
 ]
 
 { #category : #tests }
+TesseraReconciliationTest >> testACheckpointOfAnotherLineageContradictsNothing [
+	"Finding 52 (T106): only a checkpoint of the voters' own lineage has to tell of every request that ended before its cut. And a home's timeline is what its configuration says: of a key of another one nothing is known."
+	| told zoe judged |
+	told := [ :number | [
+		self reconcile: (self backupThrough: (copies last at: 2)) with: [ :node |
+			self voter: node after: self last committed: self last copies: {
+				node = 1
+					ifTrue: [ self copyOf: 1 at: self last ]
+					ifFalse: [ self ending: (self withoutAnEarlyRequest: (self copyOf: 1 at: self last)) inLineage: number ].
+				self copyOf: 2 at: self last } ].
+		'taken' ] on: TesseraEvidenceConflict do: [ :e | e return: e messageText ] ].
+	self assert: ((told value: 1) includesSubstring: 'of home 1 lacks a request').
+	self assert: (told value: 2) equals: 'taken'.
+	zoe := [ :timeline | TesseraRecords keyTimeline: timeline home: 1 caller: 'zoe' utf8Encoded session: 999 token: 'x' utf8Encoded ].
+	judged := (self reconcile: (self backupThrough: self last) with: [ :node | self voter: node after: 0 committed: self last copies: #() ]) verdicts.
+	self assert: { judged verdictOnKey: (zoe value: 1). judged verdictOnKey: (zoe value: 2) } equals: { #notAdmitted. #open }
+]
+
+{ #category : #fixtures }
+TesseraReconciliationTest >> ending: aCopy inLineage: aNumber [
+	"aCopy, as a home that serves that lineage would have made it."
+	| bytes |
+	bytes := TesseraTce encode: ((TesseraTce decode: aCopy last) asArray copyFrom: 1 to: 28) , { { aNumber. { { 1. 1. 9 } }. 1. #(). #(). nil. #() } }.
+	^ { aCopy first. aCopy at: 2. TesseraMemoryStore checksumOf: bytes. bytes } asReadOnlyCopy
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> testAGroupOfAnotherTimelineIsReconciledInIt [
+	"Finding 52 (T106): homes of timeline 2, whose checkpoints say so. They are believed there, from the log and from the checkpoints alike, and nothing is known of a key of the first timeline."
+	| zoe |
+	timeline := 2.
+	self prepare.
+	zoe := [ :its | TesseraRecords keyTimeline: its home: 1 caller: 'zoe' utf8Encoded session: 999 token: 'x' utf8Encoded ].
+	{ [ :node | self voter: node after: 0 committed: self last copies: #() ].
+	[ :node | self voter: node after: self last committed: self last copies: { self copyOf: 1 at: self last. self copyOf: 2 at: self last } ] } do: [ :voters | | found |
+		found := self reconcile: (self backupThrough: (copies last at: 2)) with: voters.
+		self assert: found recovered description position first equals: self last.
+		self assert: { found verdicts verdictOnKey: (zoe value: 2). found verdicts verdictOnKey: (zoe value: 1) } equals: { #notAdmitted. #open } ]
+]
+
+{ #category : #tests }
 TesseraReconciliationTest >> testAHomeLeftOutIsRefused [
 	"The voters' logs, or a checkpoint of theirs, show a home that I was not given the configuration of: the new group would begin without it."
 	| k held |
@@ -332,7 +373,7 @@ TesseraReconciliationTest >> testAGapInWhatIsAtHandLeavesTheOtherHomeOpen [
 		self deny: found isWhole.
 		self assert: (found settledRunsOf: 2 from: 1 through: 2000) isEmpty.
 		#(1 2) with: #(#notAdmitted #open) do: [ :home :verdict |
-			self assert: (found verdicts verdictOnKey: (TesseraRecords keyTimeline: 1 home: home caller: 'zoe' utf8Encoded session: 999 token: 'x' utf8Encoded)) equals: verdict ] ]
+			self assert: (found verdicts verdictOnKey: (TesseraRecords keyTimeline: timeline home: home caller: 'zoe' utf8Encoded session: 999 token: 'x' utf8Encoded)) equals: verdict ] ]
 ]
 
 { #category : #tests }
@@ -390,4 +431,53 @@ TesseraReconciliationTest >> testACommittedKeyThatNoStateHoldsKeepsItsSessionOpe
 		copies: { self copyOf: 1 at: from + 3. self copyOf: 2 at: from } restoring: false ].
 	self assert: found recovered description position first equals: (copies last at: 2).
 	self assert: ((found settledRunsOf: 2 from: 1 through: 2000) collect: [ :each | each asArray ]) asArray equals: { { 1. self alice - 1 }. { self alice + 1. 2000 } }
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> testAForksCheckpointIsNoStateOfTheHome [
+	"Both voters hold home 1's checkpoint at the end of the log as one of timeline 2, and the home's configuration says timeline 1. What comes of it is either a state or a conflict that the operator is told (TesseraGroupRecovery reconcile:homes:through: handles no other error)."
+	| told |
+	told := [
+		self reconcile: (self backupThrough: (copies last at: 2)) with: [ :node | | copy bytes |
+			copy := self copyOf: 1 at: self last.
+			bytes := TesseraTce encode: ((TesseraTce decode: copy last) asArray copyFrom: 1 to: 28) , { nil. 2 }.
+			self voter: node after: self last committed: self last copies: { self copyOf: 1 at: self last content: bytes. self copyOf: 2 at: self last } ].
+		'taken' ] on: Error do: [ :e | e return: e class name asString , ': ' , (e messageText ifNil: [ '' ]) ].
+	self assert: (told = 'taken' or: [ told beginsWith: 'TesseraEvidenceConflict' ]) description: told
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> reviewSubmit: aSelector with: someArguments token: someBytes unless: someBlocks [
+	"What home 1 answers to alice's request."
+	| root |
+	root := ((homes at: 1) request: #rootReference) observation value.
+	^ (((homes at: 1) request: #submit: with: (TesseraAttempt
+		key: (TesseraTce encode: (TesseraRecords keyTimeline: timeline home: 1 caller: 'alice' utf8Encoded session: self alice token: someBytes))
+		binding: (TesseraTce encode: (TesseraRecords bindingReceiver: root operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments preconditions: someBlocks declared: (TesseraRecords declared: #())))
+		statement: session
+		attempt: 1)) observation value) kind
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> testEveryGenuineFindingIsAReport [
+	"What home 1 really completed after the backup, found by the real reconciliation, from the logs with the binding and from the checkpoints without it: committed and rejected, with one effect and with sixteen, results and arguments that are floats, large and negative integers, nested, nil, references, bindings of almost 8 KiB, a result of 55,000 bytes and a state of 300,000, and a KEY of exactly its bound. Each is a finding that the authority and the home take (TesseraRecords isFinding:)."
+	| first asked var kinds longest completed refused |
+	first := self backupThrough: (copies last at: 2).
+	longest := ByteArray new: 1024 - (TesseraTce encode: (TesseraRecords keyTimeline: timeline home: 1 caller: 'alice' utf8Encoded session: self alice token: (ByteArray new: 900))) size + 900.
+	asked := {
+		{ #ship:of:. { 1. 'widget' } }. { #ship:of:. { 999. 'widget' } }. { #reserve:of:. { 999. 'widget' } }. { #shipAndFail:. { 'widget' } }. { #enqueueMany:. { 16 } }. { #enqueueMany:. { 17 } }.
+		{ #price:. { { 1.5. -0.0. 1.0e300. 1 bitShift: 200. (1 bitShift: 200) negated. nil. true. #sym. { { 'x' } } } } }. { #enqueueMany:. { 0 } }. { #countOf:. { 'nothing' } }. { #sold. #() }. { #labels. #() }. { #item:. { 'widget' } }.
+		{ #itemsCollection. #() }. { #enqueueBlock. #() }. { #storeBlock. #() }. { #spawnSomething. #() }. { #grow:. { 300000 } }. { #sold. #() }. { #noSuchSelector. #() }. { #stock:count:. { String new: 7900 withAll: $p. 1 } }. { #stock:count:. { String new: 7900 withAll: $q. 1 } }. { #stock:count:. { String new: 7900 withAll: $r. 1 } }. { #stock:count:. { String new: 7900 withAll: $s. 1 } }. { #stock:count:. { String new: 7900 withAll: $t. 1 } }. { #stock:count:. { String new: 7900 withAll: $u. 1 } }. { #stock:count:. { String new: 7900 withAll: $v. 1 } }. { #labels. #() }. { #stock:count:. { 'widget'. 1 bitShift: 90 } }. { #stock:count:. { 'f'. 2.5 } } }.
+	kinds := ((1 to: asked size) collect: [ :i | self reviewSubmit: (asked at: i) first with: (asked at: i) last token: ('n' , i printString) utf8Encoded unless: #() ]) asArray.
+	kinds := kinds copyWith: (self reviewSubmit: #labels with: #() token: longest unless: #()).
+	completed := kinds count: [ :each | #(#committed #rejected) includes: each ].
+	self assert: { kinds count: [ :each | each = #committed ]. kinds count: [ :each | each = #rejected ]. kinds last } = { 19. 8. #committed } description: kinds printString.
+	refused := OrderedCollection new.
+	{ [ :node | self voter: node after: 0 committed: self last copies: #() ].
+	[ :node | self voter: node after: self last committed: self last copies: { self copyOf: 1 at: self last. self copyOf: 2 at: self last } ] } do: [ :voters | | report |
+		report := TesseraTce decode: (TesseraTce encode: ((self reconcile: first with: voters) reportOn: 1 issuedIn: 1 from: 1 through: 2000 evidence: (TesseraSha384 digestOf: #[1]) since: first)).
+		self assert: (report at: 5) size = (completed + 2) description: 'found ' , (report at: 5) size printString , ', completed ' , completed printString , ' and b and c: ' , kinds printString.
+		(report at: 5) do: [ :each | (TesseraRecords isFinding: each) ifFalse: [ refused add: ((TesseraTce decode: each first) at: 6) utf8Decoded ] ].
+		self assert: (TesseraRecords isReport: report) | refused notEmpty ].
+	self assert: refused isEmpty description: 'refused: ' , refused asArray printString , ' of ' , kinds printString
 ]

@@ -857,13 +857,16 @@ TesseraHomeUnderAFenceTest >> testLateStaysWithTheRetirementAndThroughAnotherRes
 { #category : #tests }
 TesseraHomeUnderAFenceTest >> testASessionWithAFindingIsCompactedAsOneThatRan [
 	"Not while somebody still has to decide about one of its findings, and then never as a session without admissions, which would be proof that nothing ran."
-	| findings |
+	| findings listed |
 	self serve.
 	findings := #('lost' 'lost too') collect: [ :token | self findingOf: #stock:count: with: { 'widget'. 5 } token: token as: carol ].
 	self assert: (self ask: #reconcileBy: with: { { 1. { { carol last. carol last } }. #(). self evidence. findings asArray. { self tableOf: carol tokens: #('lost' 'lost too') } } }) first isEmpty.
 	self passADay: true.
 	self ask: #retireDue.
+	listed := ((self ask: #lateList) collect: [ :each | each first ]) asArray.
 	self ask: #decideLate:evidence: with: { findings first first. self evidence }.
+	self assert: ((self ask: #lateList) collect: [ :each | each first ]) asArray equals: listed.
+	self assert: ((self ask: #lateList) select: [ :each | each last isNil ]) size equals: 1.
 	self passADay: true.
 	self ask: #retireDue.
 	self passADay: true.
@@ -873,7 +876,11 @@ TesseraHomeUnderAFenceTest >> testASessionWithAFindingIsCompactedAsOneThatRan [
 	self ask: #retireDue.
 	self passADay: true.
 	self assert: { (self stock: 'lost' as: carol) kind. (self stock: 'lost too' as: carol) disposition } equals: { #sessionRetired. #HadAdmissions }.
-	self assert: (self ask: #recovery) late isEmpty
+	"The session is gone, and both findings stay on the list, marked as decided; what the old voters show once more is nothing new."
+	self ask: #recordLate:issuedIn:evidence: with: { findings first. 1. self evidence }.
+	self assert: (self ask: #lateReport) isEmpty.
+	self assert: ((self ask: #lateList) collect: [ :each | { (each at: 2). each last last } ]) asArray equals: { { nil. self evidence }. { nil. self evidence } }.
+	self assert: (((self ask: #lateList) collect: [ :each | (((TesseraTce decode: each first) at: 2) last) utf8Decoded ]) asArray sorted: [ :a :b | a <= b ]) equals: { 'lost'. 'lost too' }
 ]
 
 { #category : #tests }
@@ -891,15 +898,34 @@ TesseraHomeUnderAFenceTest >> testADecisionStartsNoDelayBeforeTheResultIsInAChec
 ]
 
 { #category : #tests }
-TesseraHomeUnderAFenceTest >> testTheFindingsOfOneSessionGoWithIt [
-	| var recovery |
+TesseraHomeUnderAFenceTest >> testAFindingThatWasDecidedStaysMarked [
+	"Finding 54 (T107): what the decision alone needed goes, the finding stays, with the digest of the reason."
+	| var recovery decided |
 	recovery := TesseraRecovery fromTce: { 2. { { 1. 1. 9 } }. 1. #(). #(). nil. #() }.
-	recovery := ((recovery finding: #[1] session: 5 late: #[7] items: { { #[3]. #[4] } } binding: #[8]) finding: #[2] session: 6 late: #[7] items: #() binding: nil) deciding: #[1] at: 12.
-	self assert: (recovery lateOf: #[1]) asArray equals: { #[1]. 5. #[7]. #() asArray. 12. nil }.
-	self assert: (recovery lateOf: #[2]) asArray equals: { #[2]. 6. #[7]. #() asArray. nil. nil }.
-	recovery := recovery withoutLateOf: (TesseraIdRuns from: 5 to: 5).
-	self assert: (recovery late collect: [ :each | each first ]) asArray equals: { #[2] }.
-	self assert: (TesseraRecovery fromTce: (TesseraTce decode: (TesseraTce encode: recovery tce))) late first last isNil
+	recovery := ((recovery finding: #[1] session: 5 late: #[7] items: { { #[3]. #[4] } } binding: #[8]) finding: #[2] session: 6 late: #[7] items: #() binding: nil) deciding: #[1] at: 12 because: #[9].
+	decided := { #[1]. 5. #[7]. #() asArray. 12. nil. #[9] }.
+	self assert: (recovery lateOf: #[1]) asArray equals: decided.
+	self assert: (recovery lateOf: #[2]) asArray equals: { #[2]. 6. #[7]. #() asArray. nil. nil. nil }.
+	recovery := recovery settling: (TesseraIdRuns from: 5 to: 5).
+	self assert: (TesseraRecovery fromTce: (TesseraTce decode: (TesseraTce encode: recovery tce))) late first asArray equals: decided
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testACheckpointNamesATimelineThatIsNotTheFirst [
+	"Finding 52 (T106): a fork keeps its parent's home ID, so its checkpoint says of which timeline it is, and a replica of another one does not begin with it. One of the first timeline is as it was."
+	| at fork parent told |
+	at := [ :timeline | TesseraHome spawnWith: (TesseraHomeConfiguration
+		home: 1 timeline: timeline group: 'group-1' utf8Encoded root: #TesseraShopFixture classes: #(#TesseraShopFixture #TesseraItemFixture) serials: { configuration lowSerial. configuration highSerial } asReadOnlyCopy
+		manifest: configuration manifest credential: configuration credential floor: configuration floor) log: log ].
+	told := [ :replica | TesseraTce decode: (replica request: #checkpointBytes) observation value ].
+	parent := told value: (at value: 1).
+	fork := told value: (at value: 2).
+	self assert: { parent size. fork size. fork at: 29. fork at: 30 } equals: { 28. 30. nil. 2 }.
+	self assert: { TesseraHome timelineOfCheckpoint: parent. TesseraHome timelineOfCheckpoint: fork. TesseraHome lineageOfCheckpoint: parent. TesseraHome lineageOfCheckpoint: fork } equals: { 1. 2. 1. 1 }.
+	#(1 2) do: [ :timeline |
+		{ parent. fork } with: #(1 2) do: [ :content :its | | taken |
+			taken := [ ((at value: timeline) request: #restoreFrom: with: (self shared: content)) observation value. true ] on: Error do: [ :e | e return: false ].
+			self assert: taken equals: timeline = its ] ]
 ]
 
 { #category : #fixtures }
@@ -946,4 +972,38 @@ TesseraHomeUnderAFenceTest >> testWhatARestorationCommitsAsksForACheckpoint [
 	ordinary := self wakesAfter: [ :replica | replica submit: (self attempt: #stock:count: with: { 'widget'. 5 } token: 'd1' as: dave) ].
 	self assert: (ordinary first includes: #checkpoint) & ordinary last description: 'an ordinary request asks for one'.
 	self assert: ((late first includes: #checkpoint) and: [ fenced first includes: #checkpoint ]) description: 'fence ' , fenced printString , ', finding ' , late printString , ', ordinary ' , ordinary printString
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAMalformedReportIsRefused [
+	"Neither the authority takes it, nor a home that is given it all the same: one that failed over it would give no result, and be handed it again."
+	self serve.
+	{ { 1. 5. #(). self evidence. #(). #() }. { 1. #(). 5. self evidence. #(). #() }. { 1. #(). #(). self evidence. { 7 }. #() }. { nil. { { 1. 2 } }. #(). self evidence. #(). #() } } do: [ :report | | bytes told |
+		bytes := TesseraTce encode: { 1. report }.
+		self assert: ([ TesseraLineages orderFrom: bytes. 'an order' ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ]) equals: 'these bytes are no order for a home'.
+		told := [ (TesseraTce decode: (self ask: #carryOut: with: { bytes })) first printString ] on: Error do: [ :e | e return: e class name , ': ' , (e messageText ifNil: [ '' ]) ].
+		self assert: told equals: '2' ]
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> carryOutReport: aReport [
+	^ [ (TesseraTce decode: (self ask: #carryOut: with: { TesseraTce encode: { 1. aReport } })) first printString ] on: Error do: [ :e | e return: e class name asString ]
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAFindingWithoutAnOutcomeIsNotCommitted [
+	"A report of the right form, whose finding has no RES or REJ as its outcome, or whose run ends before it begins (TesseraRecords isReport:). What it does to a replica that reads the log afterwards is the question."
+	| written told after |
+	self serve.
+	self assert: (self carryOutReport: { 1. #(). #(). self evidence. { self findingOf: #ship:of: with: { 2. 'widget' } token: 'order' as: carol }. #() }) = '1' description: 'a real finding with an effect is a report'.
+	self assert: (self carryOutReport: { 1. { { 9. 5 } }. #(). self evidence. #(). #() }) ~= 'MessageNotUnderstood'.
+	home := TesseraHome spawnWith: configuration log: log.
+	self ask: #recover.
+	self assert: (self stock: 'before' as: dave) isCommitted description: 'up to here a replica starts on that log and serves'.
+	written := self entries.
+	told := self carryOutReport: { 1. #(). #(). self evidence. { { self key: 'bad' as: carol. #[1]. #[]. #[]. #(). nil } }. #() }.
+	self assert: { told. self entries - written } equals: { '2'. 0 }.
+	home := TesseraHome spawnWith: configuration log: log.
+	after := [ self ask: #recover. (self stock: 'after' as: dave) kind asString ] on: Error do: [ :e | e return: e class name asString ].
+	self assert: after equals: 'committed'
 ]
