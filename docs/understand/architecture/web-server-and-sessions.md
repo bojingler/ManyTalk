@@ -211,7 +211,7 @@ still queued when the server stops goes to standard error, so none is lost.
 
 A clean stop comes from a line `stop` or the end of standard input, or from `server.stop`. The listener cancels every
 connection task, each of which closes its socket, and closes the port; the `serveNext` that is queued behind it then closes
-the actor, so that nothing queued is thrown away. The command waits up to five seconds for the cancelled tasks, empties the
+the actor, so that nothing queued is thrown away. Before that the sources' writer tries once more what it could not write. The command waits up to five seconds for the cancelled tasks, empties the
 transcript, says `manytalk serve: stopped` on standard error, and exits with 0.
 
 Standard input is watched if it is a terminal, a pipe or a socket, and not if it is `/dev/null` or a file, which is what the
@@ -360,13 +360,18 @@ file can't be written, it stays in the old one as it was. A process that ends be
 places and what to delete.
 
 **Failures.** A file that can't be written becomes a sentence in the reply's `warnings`, and the image keeps its change. What
-the file lacks is owed: each later save, of whatever class or package, writes it, or says it again. So does a file that is taken in from the disk. A method of the class that no file holds, because its category names no package, or
+the file lacks is owed: each later save, of whatever class or package, writes it, or says it again. So does a file that is taken in from the disk, a
+`checkpoint`, and a clean stop, which has the last word on standard error or on the page that asked for it. `image_info` lists what is owed. A method of the class that no file holds, because its category names no package, or
 one of the kernel, is such a sentence too, by whatever way it came into the image.
 
 **The folder of a package** is the one of its name, and it has a `package.st`, for a build passes over a folder without one. The host takes the
 letters A to Z, digits, `-` and `_` for it, and `PackageManager` refuses to define a package with another name.
 A process that writes does not start where a `package.st` names another package than its folder (`Sources::take`), the
 host writes no class's file beside a missing `package.st`, and the writer makes the one of a package that an evaluation has defined, after those of the packages that it requires.
+
+**A class that only an evaluation has defined** is in no file either. Before the file of its subclass, or of an extension of it, the writer makes its own
+(`writeClassBefore:written:warnings:`), and where that can't be written, the other one isn't and is owed: no build takes a class without
+its superclass. A class whose file somebody has deleted stays deleted.
 
 **What is not written:** a method that an evaluation compiles and installs changes the image alone. Under a project, no file
 of the kernel's packages is written, and [no change of the kernel's code is accepted](web-protocol.md#under-a-project).

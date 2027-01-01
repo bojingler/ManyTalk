@@ -92,7 +92,12 @@ ManyTalk does this three times within ten minutes, and then gives up. `/mcp` the
 **Reconnect** tries again.
 
 The same happens if the whole program was killed, or the computer went off: the next start finds the record and goes on from
-there. What you changed by hand meanwhile is kept.
+there. What you changed by hand meanwhile is kept. If a change had written several files and you edited one of them, the
+others stay too, so that a method which moved from one to the other is in one of them. The start says which change it was.
+
+If a change was interrupted halfway, its files go back to what they were before, and the start names it. To take a
+method out that it was about, remove it in the image, with Claude or the browser, and not in the file: a file that looks exactly as the
+interrupted change would have left it is put back too.
 
 ## When memory runs out
 

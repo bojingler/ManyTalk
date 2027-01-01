@@ -34,7 +34,8 @@
 //! finish its stop — continues that session: it recovers to the last closed unit (J.4) and goes on
 //! appending, its units and sequence numbers going on, so that what follows the unit stays offered
 //! by the numbers the agent saw. A rewind (`rewind_image`, J.7) is a recovery within the session
-//! too. A torn last line is dropped before anything is appended; a line that fails validation
+//! too. A file that somebody edited stays as it is, and with it the files of the same change
+//! ([`Journal::hands`]). A torn last line is dropped before anything is appended; a line that fails validation
 //! stops the reading at it, and the journal from it on is moved aside (`journal.rest-<ms>`) and
 //! reported: on standard error, and in the start's record (`setAside`), from which `image_info` tells
 //! how many lines lie there and where.

@@ -806,8 +806,8 @@ them now: rename yours.
 - **A reference into a region that you have handed over may be sent to its new owner,** if that is an actor (§15.11.4): in a message of its
   own, in a value, or in another unit. To you it is no use any more, and the actor can use it like everything that it owns. Until now
   the message was refused with `BoundaryViolation`. Any other actor still gets none.
-- **Five ways in which saved code was gone after the next start are closed.** The first three were seen with 0.8.1 and 0.11.0; as its source reads,
-  0.1.0 had all of them, for the browser. Nothing had said so, but for a warning at the save itself in the last two.
+- **Seven ways in which saved code was gone after the next start, or nothing started, are closed.** The first three were seen with 0.8.1 and 0.11.0; as its source reads,
+  0.1.0 had the first five, for the browser. Nothing had said so, but for a warning at the save itself in the fourth and the fifth.
   - A method that came with its class, in a category whose star names no package (`define_class` with `methods`, `*Nowhere-x`), or
     under a project a package of the kernel. It got into no file. It is refused now, and whatever way a method comes, a class's file that is
     written without it says so in a warning. *To find what was lost:* under `mcp --project` and `serve --project --mcp` the project's
@@ -821,7 +821,13 @@ them now: rename yours.
     the two: it had been taken out of the old one already. It stays there now until the new file is written. A process that ends
     between the two leaves it in both, and the next start says where, and what to delete; with a journal it puts the files back by itself.
   - Whatever could not be written, in a read-only folder for instance. The next save of the class succeeded without it. Every save writes now what
-    is still missing, or says it again.
+    is still missing, or says it again. So does a clean stop, and the last word of it is on standard error, or on the page whose button stops
+    the server. `image_info` lists it as `writesOwed`, and `checkpoint` names it.
+  - A method saved in another category, if the process was killed and you edited one of its two files by hand before the next start. Your file
+    stayed, and the other one was put back: the method was in both, and the project did not start, whatever you deleted; or it was in none.
+    The files of one change stay together now, and the start says which change that was.
+  - A class whose superclass only an evaluation had defined. It had a file, and its superclass had none, so the project did not start.
+    The superclass is written first now, and so is a class that gets a method from another package.
 - **`adopt_changes` asks you only about what it will take in.** The question said that a method's version in the file is taken, and then it was
   refused. What stays out stands apart now, with the reason, and if nothing would come in, you are not asked.
 - **Packages whose names begin alike no longer take each other's methods.** With Shop and Shop-Core, a method in `*Shop-Core-accessing` went

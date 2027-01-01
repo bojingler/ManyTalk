@@ -38,14 +38,15 @@ Claude Code shows as the call's failure.
  "project": "Shapes", "applicationPackages": ["Shapes", "Shapes-Tests"],
  "writeGrant": "/path/to/shapes/src", "writeGrantHolder": "this endpoint and the browser tabs",
  "watch": false, "approval": "call", "approveIn": "any", "note": null,
- "changesNotWritten": [], "changesLost": 0,
+ "changesNotWritten": [], "writesOwed": [], "changesLost": 0,
  "workspaces": [{"workspace": "we5b21c3c26f23876", "name": "try", "session": 1,
                  "evaluating": false, "idleSeconds": 1, "notices": 0,
                  "watching": false, "awaitingApproval": false}],
  "workspaceLimit": 8, "profile": "all", "transport": "stdio", "...": "..."}
 ```
 
-`changesNotWritten` lists the changes made by evaluation that no file holds; `changesLost` counts
+`changesNotWritten` lists the changes made by evaluation that no file holds; `writesOwed` what was saved
+and could not be written yet, gone when the image ends: tell the user; `changesLost` counts
 change records the endpoint could not follow. `note` says when the server runs without a project.
 
 ## Browsing

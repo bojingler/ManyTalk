@@ -509,6 +509,13 @@ Snapshots and the change journal recover a session (ADR-035 J; D122; WS-RJ1):
   methods evaluations installed and offers what followed (`replay_entry`, `replay_unit`, each
   checked against its target's prior state). A line that the host doesn't know ends the reading. It is set aside with what
   follows, and `image_info` tells how many lines lie where.
+- **What somebody edited.** A file that differs from the unit, and that the image has not written, is somebody's, and
+  stays. The files of one change belong together, for a method that moves is taken out of one and put into another. So if one of
+  them is somebody's, the others stay as well (`Journal::hands`). A change that is then whole in the files is not
+  offered. Of a change that was interrupted, no line names the files: together are those that the image had begun
+  to write, and the others of their classes. The start says on standard error and in the report (`told`) what stays and why,
+  and which change was interrupted. Whoever edits a file by hand to the very bytes that an interrupted write was to make
+  can't be told from the image, and there the files go back.
 - **Rewind.** The host follows every write into the sources root, so that a comparison before each
   call finds files that no longer match — Claude Code's rewind. `rewind_image` rebuilds the image
   from a unit's files in the same process, the channel kept. The objects of the image before are

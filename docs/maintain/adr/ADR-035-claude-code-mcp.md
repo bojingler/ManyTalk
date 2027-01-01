@@ -10705,3 +10705,17 @@ a variable's new name alone.
 The folder's name is asked for only where the package's name is one that the host writes: nothing of a package `Läden` is written, whatever its folder is called, and how a
 file system spells the letter is no matter then. `PackageManager` refuses to define such a package. To write it, the host's rule for folders (`mt_net::sources::is_package_name`)
 would have to take any letter, compare names in one normal form, since a Mac hands out a letter and its mark apart, and keep Windows' names out.
+
+*Amended the same day, after the third review (J.4, J.5).* The recovery decided for each file by itself, and a person's file stayed while its partner was put back: a
+method that had moved was then in both files or in none. The files of one change belong together (`Journal::hands`): if one is somebody's, all stay, across
+changes that share a file. A change is known by its `filesWritten` line, and the interrupted one, which has none, by the notes of the writes begun, with the other files of
+the same classes, since it may not have come to them. What stays is in the image, which is built from the files, so it is not offered. The start's line says all this.
+
+Known, and left so: after an end between the two writes, a person who takes the method out of the old file by hand, with exactly the bytes that the image had meant to
+write, finds both files put back. The time of a file could tell the two apart, and was refused as a rule: a clock that is set, a network drive, a synchronised
+folder, an unpacked archive and a checkout all change it, and it would decide over somebody's text. The start's line names the interrupted change, and says to take a method out in the
+image.
+
+What is owed is tried once more at a clean stop and at a `checkpoint`, whose snapshot is of the files, and named there and in `image_info` (`writesOwed`). The stop's word goes to standard error;
+where the page stops the server, `server.stop` answers it. An evaluation's class without a file is written before its subclass's file and before an extension of it, as a required
+package is. A class whose file somebody deleted is told from it by the host's base of the file, and stays deleted.

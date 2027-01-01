@@ -64,7 +64,7 @@ What runs here: the version, the project, who writes it, and what is open. Claud
 - `project` and `applicationPackages`; `project` is `null` if the folder has no `project.st`
 - `executor` and `workers`: `reference` and 1 for the plugin's image, `parallel` and a number for others
 - `writeGrant`, the folder of the sources; `readOnly`, who else writes the project, or `null`; `tookOverFrom`, who did before
-- `changesNotWritten`, what the image holds and no file has; `diverged` and `filesChanged`, which files differ from the image
+- `changesNotWritten`, what evaluations changed and no file has; `writesOwed`, what was saved and could not be written yet; `diverged` and `filesChanged`, which files differ from the image
 - `workspaces` and `workspaceLimit`; `journal`, with the last units, their names and times, and `linesSetAside` and `setAsideIn` where a start could not read all of it; `recovery`, what is offered after
   a crash; `restarted`, why the image started anew
 - `writer`, the common name of the sessions, or `null`; `watch`, `approveIn`, `profile`, `transport`: how the server was started
@@ -665,8 +665,9 @@ Notes that a piece of work is done. The unit ends as soon as nothing runs. The p
 
 <!-- /tool -->
 
-**It answers** no text. Its fields are `recording`, `unit`, `held`, which is `true` while work in the background keeps the
-unit open, and `accept`.
+**It answers** no text, unless something that was saved is not in the files. It tries to write it then, and names what is
+still missing, for the unit is made of the files. Its fields are `recording`, `unit`, `held`, which is `true` while work in the
+background keeps the unit open, `accept`, and then `writesOwed`.
 
 ### `rewind_image`
 
@@ -682,7 +683,8 @@ asked first.
 
 <!-- /tool -->
 
-**It answers** `recovery`: which `files` went back, which were kept, and what is `offered`.
+**It answers** `recovery`: which `files` went back, which were kept, what is `offered`, and in `told` which changes stay
+because of a file that you edited.
 
 ### `replay_entry`
 

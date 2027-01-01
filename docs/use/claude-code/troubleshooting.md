@@ -66,7 +66,7 @@ Most of these are meant to be. Claude knows what to do and tells you.
 | `approvalPending` | the question waits in the browser, under *Approvals* |
 | `dependenciesChanged`, `stale` | something has changed in between. Claude reads it again and repeats its step |
 | `filesChanged`, `conflict` | a file was changed outside the image. [Decide which version you want](changes-and-recovery.md#when-files-change-outside-the-image) |
-| a warning that a file was *not written* | the disk was full, or the file is protected. The change is in the image: ask Claude to save it again |
+| a warning that a file was *not written* | the disk was full, or the file is protected. The change is in the image, and every later save and the end of the server try again. Until then it is in no file |
 | a warning that a file was *not deleted* | that is right: ManyTalk deletes none. Claude does it, with git |
 | `refused` with *the kernel's package* | ManyTalk's own code can't be changed in a project. A new method goes into a category like `*Greetings` |
 
