@@ -253,6 +253,7 @@ twenty-first, ManyTalk 0.11.1, version `0.11.1`, as the administrator's decision
    bytecode and runtime layout versions beside it (G.2).
 3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources
    and the archive `manytalk-<version>-macos-arm64.tar.gz`, on Windows `manytalk-<version>-windows-x86_64.zip`
+   and on Linux `manytalk-<version>-linux-x86_64.tar.gz`
    — `manytalk`, `kernel.mtimage`,
    `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`, `spec/`,
    `claude-code/`, `CREDITS.md` and this file, the tracked files of a clean checkout, and since 0.7.0
@@ -264,11 +265,13 @@ twenty-first, ManyTalk 0.11.1, version `0.11.1`, as the administrator's decision
    `./manytalk verify corpus kernel.mtimage`, the notice beside `LICENSE`; G.1, J.1 step 9;
    `docs/maintain/development.md`). The binary is built with the flags of `scripts/release-flags.sh`, as the gate
    builds it, and the script refuses a binary or an image that names a directory of the machine that built
-   it (G.1's amendment of 2026-12-28). The archive is unsigned and not notarised (D37, question 15): the
+   it (G.1's amendment of 2026-12-28). On Linux it builds in a container of an older system, and needs Docker for that
+   (G.1's amendment of 2027-01-01; [the package for Linux](docs/maintain/development.md#the-package-for-linux)); before a
+   release the workflow `package` at GitHub makes the archive too and tries it in four distributions. The archive is unsigned and not notarised (D37, question 15): the
    Gatekeeper note of `docs/use/installing.md` tells its user what to do.
 4. **The tag.** After the administrator accepts the release's record as built, the integrator tags
    the release commit `v<version>` and publishes the release on GitHub under that tag, with the archives
-   for macOS and Windows and their `.sha256` files. The repository is public (D162). `SECURITY.md` names
+   for macOS, Windows and, from 0.12 on, Linux, and their `.sha256` files. The repository is public (D162). `SECURITY.md` names
    the security contact (D41; G.7 as amended).
 
 ## Conventions

@@ -185,7 +185,9 @@ class ReleaseGateScriptTests(unittest.TestCase):
         threads = threads_passed()
         expected = {
             ("0", "notices"): (120, "python3 -B tools/third_party_notices.py check"),
-            ("0", "build-release"): (3600, "cargo build --release -p manytalk"),
+            # On Linux linked in an older system, as the archive's program is.
+            ("0", "build-release"): (3600, "scripts/linux-build.sh" if sys.platform == "linux"
+                                     else "cargo build --release -p manytalk"),
             ("0", "build-fi"): (3600, "cargo build --release --features fault-injection -p manytalk --target-dir target/fi"),
             ("0", "build-trace"): (3600, "cargo build --release --features level0-trace -p manytalk --target-dir target/l0t"),
             ("0", "build-oracle"): (3600, "cargo build --release --features copier-oracle,gc-log -p manytalk "

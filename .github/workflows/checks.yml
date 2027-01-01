@@ -16,7 +16,7 @@
 # length or their needs: the soaks over many seeds and the fault injection (scripts/stage5-gate.sh to
 # stage8-gate.sh), the collector's runs at many threads (tools/gc_checks.py), the checks in a browser
 # (tools/browser_check.py), the quickstart and the archive (scripts/quickstart-check.sh,
-# scripts/package.sh). So a green run is no release gate: that is scripts/release-gate.sh, on the
+# scripts/package.sh; Linux's is made and tried by package.yml). So a green run is no release gate: that is scripts/release-gate.sh, on the
 # machines the releases are made for.
 #
 # A run changes nothing: it has the right to read the repository and no secret. The one action comes

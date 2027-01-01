@@ -9990,3 +9990,23 @@ testValuesGoOnlyAsManyAsSomebodyWasTold`, `ToolSessionTest >> testAMethodThatCom
 testValuesGoOnTheUsersWord` and `testOneDialogAsksForAnothersClassAndItsValues`; for the writer `testWhatNobodyTypedKeepsItsWriter` of `McpEndpointTest` and of `SystemChangeNotifierTest`, and the
 journal's `the_methods_of_a_header_change_are_the_tools`. In the browser the removing check's `meanwhile`. For the files `ToolSessionTest >>
 testAHeaderOnDiskTakesNoValuesUnasked` and `testANewNameReachesEveryFileThatNeedsIt`, `McpEndpointTest >> testAHeaderOnDiskIsTakenInOnTheUsersWordAlone` and the disk check's `header`.
+
+## Amendment (an archive for Linux, 2027-01-01)
+
+To G.1, from the list of the decision D269. `scripts/package.sh` makes a third archive, `manytalk-<version>-linux-x86_64.tar.gz`, with the
+contents, the digest, the notice and the smoke test of macOS's. Whether and when it is published is the administrator's decision
+at a release.
+
+- **What it runs on.** Every distribution with glibc 2.28 (2018) or later, on x86-64, the interpreter alone (ADR-036 compiles for macOS and
+  Windows). 2.28 is the version of Red Hat Enterprise Linux 8 and its relatives, which get updates until 2029.
+- **What guarantees it.** The program is linked in AlmaLinux 8 (`scripts/linux-build.sh`), and `tools/elf_needs.py` reads from the
+  finished file which versions it asks for. Weak versions count: with one missing the program starts, but the loader writes a line to
+  standard error each time. The standard library has such a one for glibc 2.39, and only the linking system decides whether it gets
+  into the file.
+- **Not static with musl.** The static program ran in every distribution tried, Alpine too, silently. But musl's allocator has one lock:
+  31 workers that compile at the same time took about 9 times the processor time and more than twice as long as with glibc (rough
+  readings on a busy 64-core machine, three rounds), and `build corpus` 15 to 20 % more processor time. Another allocator would be a new dependency
+  (ADR-007). Name lookup, the other usual difference, doesn't matter: the program resolves no names.
+- **Not a linker with a glibc version,** as `cargo-zigbuild` has: a further tool for what a container does too.
+- **The tested program is the packed one.** On Linux `scripts/release-gate.sh` builds with the same script.
+- **The trial** is `scripts/try-package.sh`, in containers of four distributions (`.github/workflows/package.yml`).

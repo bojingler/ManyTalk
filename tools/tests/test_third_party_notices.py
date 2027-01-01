@@ -592,7 +592,7 @@ class NoticeTests(NoticeCase):
 
     @unittest.skipIf(os.name == "nt", "the stand-in rustc is a shell script")
     def test_combined_check_without_a_target_of_the_list_asks_rustc_for_the_commit(self):
-        # Decision D269: Linux, for which no release is made, has no target of the list installed;
+        # Decision D269: a system that no release is made for has no target of the list installed;
         # the records are there, and the toolchain's own rustc says which toolchain it is.
         tracked = self.workspace / tpn.NOTICE_NAME
         self.assertEqual(self.combined()[0], 0)
@@ -947,7 +947,8 @@ class CommittedListTests(unittest.TestCase):
         self.listing = tpn.load_list(tpn.LIST)
 
     def test_the_list_names_the_shipped_targets_and_uses_its_supplement(self):
-        self.assertEqual(set(self.listing.targets), {"aarch64-apple-darwin", "x86_64-pc-windows-msvc"})
+        self.assertEqual(set(self.listing.targets),
+                         {"aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"})
         self.assertRegex(self.listing.commit, r"^[0-9a-f]{40}$")
         self.assertTrue(self.listing.rustc.startswith("rustc ") and self.listing.commit[:9] in self.listing.rustc)
         used = {f"{n} {v}" for target in self.listing.targets.values() for n, v in target.crates}

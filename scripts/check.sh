@@ -421,12 +421,17 @@ name_not_run() {
 # macOS on arm64 and, since slice WS-J2a, on Windows on x86-64 the gates never skip, and C.1's
 # notice there fails the step; elsewhere they skip. Since slice WS-J2b (the review of b404578b,
 # note 5) rustc's host triple decides, the target the gates' binaries are built for: x64 Git
-# emulated on Windows on arm64 says MINGW64_NT-… x86_64 over an arm64 toolchain. A release archive
-# is made for the same two systems, and the third-party notice's list knows no other (D154).
+# emulated on Windows on arm64 says MINGW64_NT-… x86_64 over an arm64 toolchain.
 jit_system=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
 case $jit_system in
     aarch64-apple-darwin | x86_64-pc-windows-msvc) jit_compiles=1 ;;
     *) jit_compiles=0 ;;
+esac
+# The systems that a release archive is made for, which are those of the third-party notice's list
+# (D154).
+case $jit_system in
+    aarch64-apple-darwin | x86_64-pc-windows-msvc | x86_64-unknown-linux-gnu) released=1 ;;
+    *) released=0 ;;
 esac
 if [[ $part == jit && $jit_compiles -eq 0 ]]; then
     echo "check.sh: nothing of the part jit runs on $jit_system: the JIT compiles for macOS on arm64 and Windows on x86-64" >&2
@@ -1416,11 +1421,10 @@ fi
 # never a failure: rust-toolchain.toml follows stable, and scripts/package.sh refuses a binary of
 # another toolchain until the list is refreshed (tools/third_party_notices.toml's header).
 if on tools; then
-    if [[ $jit_compiles -eq 1 ]]; then
+    if [[ $released -eq 1 ]]; then
         step "the third-party notice's list against the toolchain (a warning, never a failure; D154)"
         python3 -B tools/third_party_notices.py check --warn
     else
-        # A release is made for the systems the JIT compiles for, and the list knows no other.
         not_run "the third-party notice's list against the toolchain (D154)" "no release is made for $jit_system"
     fi
 fi

@@ -1,0 +1,79 @@
+# The archive for Linux, made and tried at GitHub (docs/maintain/development.md, "The package for
+# Linux"): scripts/package.sh builds it as for a release, and scripts/try-package.sh then does in
+# containers of four distributions what somebody does who has just downloaded it.
+#
+# It runs for a push to a branch whose name begins with package/, and by hand, before a release. It
+# does not run for main, and its runs cancel none of the workflow "checks": a group of runs has the
+# workflow's name in it.
+#
+# Nothing leaves the run: the archive is not uploaded and goes with the machine. A release's archive
+# is made by the same script and published by the administrator.
+#
+# It has the right to read the repository and no secret, as checks.yml, whose remarks on the machines,
+# the action's name and the cache hold here too.
+name: package
+
+on:
+  push:
+    branches: ["package/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  linux:
+    name: the archive for Linux
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The toolchain of the releases, as in checks.yml.
+      - name: Rust
+        run: |
+          version=$(sed -n 's/^rustc = "rustc \([0-9.]*\) .*/\1/p' tools/third_party_notices.toml)
+          rustup toolchain install "$version" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+
+      - name: scripts/package.sh
+        run: |
+          scripts/package.sh --out build/release
+          mkdir build/give
+          mv build/release/manytalk-*.tar.gz build/release/manytalk-*.tar.gz.sha256 scripts/try-package.sh build/give/
+          cp -R tessera build/give/tessera
+
+      # The oldest system it is made for first, with the whole image suite; then the others, each as
+      # a user without rights and without a network.
+      - name: scripts/try-package.sh in four distributions
+        run: |
+          failed=
+          try() {
+            local system=$1
+            shift
+            echo "::group::$system"
+            docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp \
+              --volume "$PWD/build/give:/mnt:ro" --workdir /tmp "$system" \
+              bash -c 'exec bash /mnt/try-package.sh /mnt/manytalk-*.tar.gz --tessera /mnt/tessera "$@"' - "$@" \
+              || failed="$failed $system"
+            echo "::endgroup::"
+          }
+          try quay.io/almalinuxorg/almalinux:8 --whole
+          try debian:12
+          try ubuntu:24.04
+          try quay.io/fedora/fedora:45
+          if [[ -n $failed ]]; then echo "FAILED in:$failed"; exit 1; fi

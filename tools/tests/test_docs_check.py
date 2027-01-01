@@ -203,6 +203,8 @@ class DocsCheckTreeTests(ToolCase):
             README.md docs/understand/history.md   # trailing comment
             """)
         self.assertEqual(docs_check.load_allow_list(path), [docs_check.Link("README.md", "docs/understand/history.md")])
+        path = self.write("anchor.txt", "a.md b.md#part archive   # said beside it\n#a.md c.md\n")
+        self.assertEqual(docs_check.load_allow_list(path), [docs_check.Link("a.md", "b.md#part")])
         self.assertEqual(docs_check.load_allow_list(None), [])
         self.assertEqual(docs_check.load_allow_list(self.root / "absent.txt"), [])
 

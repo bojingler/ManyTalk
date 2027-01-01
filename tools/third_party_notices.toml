@@ -63,6 +63,14 @@ crates = ["cfg-if 1.0.4", "hashbrown 0.17.1", "rustc-demangle 0.1.28"]
 # .cargo/config.toml's +crt-static (ADR-024 A.4).
 c_runtime = "msvc-static"
 
+# Since 0.12 the archive for Linux (glibc), whose standard library symbolizes as macOS's does.
+[targets.x86_64-unknown-linux-gnu]
+name = "Linux x86_64"
+in_tree = ["alloc", "compiler_builtins", "core", "panic_abort", "panic_unwind",
+           "rustc_std_workspace_alloc", "rustc_std_workspace_core", "std", "std_detect", "unwind"]
+crates = ["addr2line 0.27.1", "adler2 2.0.1", "cfg-if 1.0.4", "gimli 0.34.0", "hashbrown 0.17.1",
+          "libc 0.2.189", "memchr 2.8.3", "miniz_oxide 0.9.1", "object 0.39.1", "rustc-demangle 0.1.28"]
+
 # compiler_builtins is in-tree, but the record's in-tree section does not name its licence: its
 # statement and copyright lines, verbatim from the toolchain's source at its commit.
 [compiler_builtins]

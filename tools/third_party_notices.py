@@ -721,7 +721,8 @@ def render(listing: Listing, targets: Target | list[Target], records: Records, v
         return ""
 
     def names(some: list[Target]) -> str:
-        return " and ".join(target.name for target in some)
+        *others, last = [target.name for target in some]
+        return f"{', '.join(others)} and {last}" if others else last
 
     copyright_line = root.copyrights[0] if root and root.copyrights else "The Rust Project Developers"
     # The sections in order, numbered once: (key, title).
@@ -993,7 +994,7 @@ def sysroot_commit(sysroot: Path) -> str | None:
 def generate_combined(listing: Listing, sysroot: Path) -> str:
     """The repository's THIRD-PARTY-NOTICES.txt for every target of the list. The toolchain must
     be the list's: the rlibs of every target installed are checked first (ToolchainChanged); with
-    none installed, as on Linux, for which no release is made, its rustc names its commit, and
+    none installed, as on a system that no release is made for, its rustc names its commit, and
     where that does not answer the commit cannot be told."""
     targets = [listing.targets[triple] for triple in sorted(listing.targets)]
     installed = [target for target in targets

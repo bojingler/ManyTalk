@@ -757,7 +757,13 @@ fi
 release_flags || exit 1
 run_step 0 notices 120 python3 -B tools/third_party_notices.py check
 build_release() {
-    run_step 0 build-release 3600 cargo build --release -p manytalk
+    if [[ $(uname -s) == Linux ]]; then
+        # Linked in an older system, as the archive's program is: the gate tests that one, which
+        # cargo takes for its own in step 7 too.
+        run_step 0 build-release 3600 scripts/linux-build.sh
+    else
+        run_step 0 build-release 3600 cargo build --release -p manytalk
+    fi
 }
 build_fi() {
     run_step 0 build-fi 3600 cargo build --release --features fault-injection -p manytalk --target-dir target/fi
