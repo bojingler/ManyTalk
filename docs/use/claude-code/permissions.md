@@ -88,6 +88,10 @@ the browser tools are open, the question waits there.
 Claude asks in the same way before it takes in [files that were changed
 outside](changes-and-recovery.md#when-files-change-outside-the-image).
 
+**Before values go, you are always asked.** If a changed class no longer has a variable in which objects have a value, the question says how many
+objects that are, also for a class that Claude wrote itself, and after *don't ask again* too. Your yes is good for that many: if there are more by then, you
+are asked anew. An evaluation can't take such values away at all. It is refused, and Claude has to ask you with `define_class`.
+
 ### Who counts as one writer
 
 You, in all tabs of the browser, are one writer. A file that was changed outside the image is another, called *disk*. For

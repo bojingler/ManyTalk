@@ -385,7 +385,7 @@ With `newVersion` a second version is made, and old objects keep the old one.
 - `comment` (string): The class comment.
 - `methods` (array of object): The methods of a new class, a new version or other instance variables (any other header change takes none: save_method), each { class, side, source, category, base }: class for a method of a class below the changed one, base for a method that exists.
 - `newVersion` (boolean): True for a new version of an existing class, whose objects keep the old one.
-- `removed` (object): The instance variables whose values may go, { "name": 412 }, each with the number of objects that the user was told, from classify_class or a refusal. More objects with a value by then, and it is refused again.
+- `removed` (object): The instance variables that go with values in them, { "name": 412 }, each with the number of objects that classify_class or a refusal said. It is no permission: the user is asked.
 - `renamed` (object): The instance variables that only get another name, { "old": "new" }, whose contents stay; {} says that none does. Needed where one goes and another comes.
 
 <!-- /tool -->
@@ -621,7 +621,7 @@ with `removed` and `renamed`. As long as it doesn't, nothing is taken in.
 - `workspace` (string, required)
 - `keep` (array of string): The keys of targets changed in both whose image version stays and is written over the file.
 - `paths` (array of string): The files, relative to the sources root (Shapes/Shape.class.st); every file that differs by default.
-- `removed` (object): By class, the instance variables whose values may go, { "Account": { "name": 412 } }, each with the number of objects that the user was told.
+- `removed` (object): By class, the instance variables that go with values in them, { "Account": { "name": 412 } }, each with the number of objects that the refusal said. It is no permission: the dialog asks the user.
 - `renamed` (object): By class, the instance variables that only have another name in the file, { "Account": { "old": "new" } }, whose values stay; {} for a class says that none does.
 
 <!-- /tool -->
