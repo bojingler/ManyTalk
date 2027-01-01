@@ -5607,3 +5607,27 @@ verifier of the test builds holds the region's objects to their class's record t
   then goes through the region's objects by `Region::starts`, which a re-form remakes. No list of
   addresses is kept, for a re-form moves them.
 - **No re-form inside it.** `Cause::Reshape` never begins one, and a stop that reshapes collects once.
+
+## Amendment of G.4 (slice WS-LY2: the first writer of a frozen object, 2027-01-01)
+
+G.4 says that nothing stores into the region after the load, and G.3 that the outward list never changes but at a
+re-form. Both hold no longer for one slot: `BYTECODES` of a method or block whose class has got other instance variables
+(§28.3; ADR-005's amendment of the same date). The code is the same code under other numbers, running activations and existing
+blocks refer to it, and a copy outside the region would leave them on the old numbers.
+
+**One function writes**, `WorldStop::patch_region` (`mt_heap::frozen`), and it exists in a world stop alone. For each object it
+stores the new bytecodes and puts the slot into the outward list, which stays ascending and names a slot once. From then on
+the slot is a root of every collection, like a method's `CLASS`. The function refuses an object outside the region, and a
+value that isn't in the active semispace: one in the region needs no outward slot, one in a process's local space would die with it.
+
+- *No barrier is needed*, as before. The store happens in a stop, and the list says where the value is.
+- *The old bytecodes* are garbage in the region until a re-form, and are counted into the estimate that the ceiling's trigger
+  reads (H.9).
+- *The new ones stay in the semispace.* A re-form folds what installed code outside the region reaches, and passes over a region
+  method by its address. So each collection copies the bytecodes of what was renumbered.
+- *The write guard* (G.8) stands: `patch_region` doesn't pass it, every other store into the region still fails. The region verifier
+  builds its bits anew when the list has changed, and checks the new slots as outward ones.
+
+Tests: `what_is_patched_into_the_region_follows_every_collection` (the serial copy, the parallel one, both compactions and a
+re-form that moves the objects), also in the build `frozen-verify`; and `mt-interp/tests/renumbering.rs`, whose programs run
+frozen methods through many changes with collections forced.

@@ -465,7 +465,8 @@ store, inside the stop); the compaction marks and rewrites them.
   its objects' `IdTable` entries are carried over unchanged.
 - **No barrier.** Nothing else stores into it (G.4;
   [part 3](ownership-and-authority.md#the-rule-for-future-writers)), so it needs no barrier and the
-  list changes only at a re-form.
+  list changes only at a re-form — and where `WorldStop::patch_region` gives a method the new
+  bytecodes of a changed class layout and lists the slot (G.4's amendment; WS-LY2).
 - **`locate`** masks four spaces (`SharedHeap` declared `repr(C)` so that `active` stays within an
   acquire load's reach), and the count-up's scratch heap lies four strides up, whether a session
   forms the region or not.

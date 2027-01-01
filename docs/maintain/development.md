@@ -589,7 +589,9 @@ they are ready, the later rebasing. M8's shared files are in ADR-022 L.7, M7's i
   anyone else. The frozen code region (`--gc-frozen-code on`;
   [the architecture's part 5](../understand/architecture/heap-and-collector.md#the-frozen-code-region)) has no
   store barrier and rests on the rule; the region verifier's write guard
-  (`frozen-verify`) fails a writer that breaks it.
+  (`frozen-verify`) fails a writer that breaks it. One function is excepted,
+  `mt_heap::WorldStop::patch_region`, for the bytecodes of code whose class has changed its layout
+  (§28.3; G.4's amendment).
 - **The command line's page** (the administrator, 2026-11-19; slice WS-D2): a change that adds,
   removes or changes a `manytalk` command, an option, an environment variable the binary reads, or
   a measuring feature's command-line effect updates [docs/use/cli.md](../use/cli.md) in the same change.

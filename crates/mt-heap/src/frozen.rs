@@ -1070,6 +1070,58 @@ pub(crate) mod region {
         PENDING.with(|p| drop(p.borrow_mut().take()));
     }
 
+    impl crate::WorldStop<'_> {
+        /// Stores into the frozen region (ADR-033 G.4 as amended by slice WS-LY2): each of `patches`
+        /// is an object there, one of its slots and what the slot holds from now on. The one
+        /// writer besides the collector, for the new bytecodes of code whose class has changed its
+        /// layout (§28.3), and for nothing else. With the world stopped nobody reads the slot
+        /// meanwhile, and every other worker sees the store from its next step on.
+        ///
+        /// Each value lies outside the region, so its slot joins the **outward list**: every
+        /// collection takes it as a root and rewrites it. A re-form keeps the value where it is, for
+        /// it folds only what code outside the region reaches. The list stays ascending and names a
+        /// slot once. What the slot referred to, where it lies in the region, is garbage there now
+        /// and is counted so (H.9).
+        ///
+        /// # Panics
+        ///
+        /// Where an object doesn't lie in the region or has no such slot, and where a value is no
+        /// reference into the active semispace: one in the region needs no outward slot, and one in
+        /// a process's local space would die with it.
+        pub fn patch_region(&mut self, patches: &[(Oop, usize, Oop)]) {
+            if patches.is_empty() {
+                return;
+            }
+            let heap = &**self;
+            let region = heap.region_space();
+            let mut slots = Vec::with_capacity(patches.len());
+            for &(object, slot, value) in patches {
+                assert!(heap.in_region(object), "{object:?} is not in the region");
+                assert!(
+                    value.is_reference() && heap.active_space().covers(value.raw()),
+                    "{value:?} is not in the active semispace"
+                );
+                let old = heap.slot(object, slot);
+                let at = heap.oop_body(object, slot).1 + slot;
+                region.store(at, value.raw());
+                slots.push(at as u32);
+                if old.is_reference() && heap.in_region(old) {
+                    // Not as a method taken out of its dictionary (`note_code_replaced`): the region
+                    // holds no code more that no dictionary leads to.
+                    let words = heap.object_words(old) as u64;
+                    let replaced = &heap.region_state().replaced_words;
+                    replaced.fetch_add(words, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            let mut outward = crate::lock(&heap.region_state().outward);
+            let mut list = std::mem::take(&mut *outward).into_vec();
+            list.extend(slots);
+            list.sort_unstable();
+            list.dedup();
+            *outward = list.into();
+        }
+    }
+
     /// The seeded defects of the test build (`MANYTALK_FROZEN_DEFECT`; G.8), each one a verifier
     /// must catch.
     #[cfg(feature = "frozen-verify")]

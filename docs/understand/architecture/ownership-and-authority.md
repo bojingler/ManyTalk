@@ -362,6 +362,9 @@ read-only literal once the method exists for anyone else (ADR-033 G.4, H.3; WS-F
 - The frozen code region (`--gc-frozen-code on`;
   [part 5](heap-and-collector.md#the-frozen-code-region)) rests on this rule: it has no store
   barrier, and a store into it would leave a slot outside its outward list.
+- **One writer is excepted** (ADR-033 G.4's amendment; WS-LY2): `WorldStop::patch_region` gives code whose
+  class has changed its layout its new bytecodes, in a world stop, and puts the slot into the
+  outward list itself.
 - Every new writer keeps the rule: a primitive, the in-image compiler's install (which writes the
   method dictionary, never the method), M10's `become:` and save, the JIT's compiled stores.
 - The region verifier's write guard (`frozen-verify`) fails a writer that breaks it; it is a gate

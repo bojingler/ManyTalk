@@ -218,6 +218,105 @@ fn a_re_form_maps_every_reference_by_the_serial_copy_and_the_parallel_one_alike(
     }
 }
 
+/// Slice WS-LY2 (G.4's amendment): what the one writer besides the collector stores into the region
+/// is there after every kind of collection and after a re-form that moved the objects it stored
+/// into, and the value follows wherever the collection puts it. The heap verifier and, in the build
+/// `frozen-verify`, the region's, look at each.
+#[test]
+fn what_is_patched_into_the_region_follows_every_collection() {
+    /// The slot of a method's bytecodes.
+    const SLOT: usize = 6;
+    type Collect = fn(&mut Heap, &mut RootSet);
+    let copy: Collect = |heap, roots| heap.collect(&mut [roots]);
+    let slide: Collect = |heap, roots| heap.collect_by_slide_oracle(&mut [roots]);
+    let reform: Collect = |heap, roots| heap.collect_code_garbage(&mut [roots]);
+    let bytes = image(METHODS);
+    let patched = [METHODS / 2 + 1, METHODS - 1, METHODS - 2];
+    for (threads, compact) in [(0, false), (1, false), (4, false), (1, true), (4, true)] {
+        let config = if compact {
+            crate::compact_tests::compacting(threads)
+        } else {
+            config(threads)
+        };
+        let (mut heap, mut roots) = load(&bytes, config).unwrap();
+        let (w, class) = (heap.worker(), classes(&heap).bytes);
+        let outward = heap.frozen_code().outward_slots;
+        let replaced = heap.code_replaced_words();
+        for round in 0..3u8 {
+            // Each object gets another value each time, the slot listed once.
+            let values: Vec<usize> = (patched.iter().zip(0u8..))
+                .map(|(_, k)| {
+                    let value = heap.alloc(w, &mut roots, AllocRequest::bytes(class, 3));
+                    let value = value.unwrap();
+                    heap.set_bytes(value, &[round, k, 7]);
+                    roots.push(value);
+                    roots.len() - 1
+                })
+                .collect();
+            let patches: Vec<(Oop, usize, Oop)> = (patched.iter().zip(&values))
+                .map(|(&i, &value)| (method(&heap, &roots, i), SLOT, roots[value]))
+                .collect();
+            let mut stop = heap.stop_world(&mut [&mut roots]);
+            stop.patch_region(&patches);
+            drop(stop);
+            // From here on the region's slots alone hold them.
+            roots.oops.truncate(HOLDER + 1);
+            for collect in [copy, slide, reform, copy] {
+                if round == 1 {
+                    drop_methods(&mut heap, &roots, 0..METHODS / 4);
+                }
+                collect(&mut heap, &mut roots);
+                for (&i, k) in patched.iter().zip(0u8..) {
+                    let m = method(&heap, &roots, i);
+                    assert!(heap.shared.in_region(m));
+                    let value = heap.slot(m, SLOT);
+                    assert!(!heap.shared.in_region(value), "it stays outside");
+                    assert_eq!(heap.bytes(value), [round, k, 7], "{threads} {compact}");
+                }
+                let dropped = if round == 0 { 0 } else { METHODS / 4 };
+                let listed = heap.frozen_code().outward_slots;
+                let expected = outward + patched.len() - dropped;
+                // A dropped method's slots go with the re-form that reclaims it.
+                assert!(
+                    listed == expected || (round == 1 && listed == expected + dropped),
+                    "{listed}, not {expected}"
+                );
+            }
+        }
+        assert_eq!(
+            heap.code_replaced_words(),
+            replaced,
+            "no value was in the region"
+        );
+    }
+}
+
+/// What [`crate::WorldStop::patch_region`] refuses: an object outside the region, and a value in it.
+#[test]
+fn a_patch_from_or_to_the_wrong_side_is_refused() {
+    let bytes = image(METHODS);
+    for (inside, expected) in [
+        (false, "is not in the region"),
+        (true, "is not in the active semispace"),
+    ] {
+        let (mut heap, mut roots) = load(&bytes, config(1)).unwrap();
+        let holder = roots[HOLDER];
+        let m = method(&heap, &roots, 0);
+        let patch = if inside {
+            (m, 6, m)
+        } else {
+            (holder, 0, holder)
+        };
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut stop = heap.stop_world(&mut [&mut roots]);
+            stop.patch_region(&[patch]);
+        }));
+        let text = refused.unwrap_err();
+        let text = text.downcast_ref::<String>().expect("a formatted text");
+        assert!(text.contains(expected), "{text}");
+    }
+}
+
 /// m1 (the batch review): with copy threads made, the re-form's mark is shared — the leader is
 /// counted before the job is offered, so that a helper that finds no work yet waits for it — and
 /// more than one thread scans an object in it, also where the leader comes to its own job after
