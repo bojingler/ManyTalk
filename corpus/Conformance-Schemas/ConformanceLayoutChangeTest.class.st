@@ -669,3 +669,32 @@ ConformanceLayoutChangeTest >> testAUnitWhoseClassHasChanged [
 		self assert: #OwnershipError equals: (self class refusalOf: [ other perform: #beta ]).
 		actor close ]
 ]
+
+{ #category : #tests }
+ConformanceLayoutChangeTest >> testAUnitWhoseClassHasLostAVariable [
+	"§4.17.4, §28.3: the object that this process holds, and the root doesn't lead to, refers to storage of this process by
+	its first variable alone. The others have other slot numbers once that is removed. So the unit stays before the change
+	and goes after it."
+	self with: #normal do: [ :class |
+		| region root other actor outcomes try |
+		region := OwnedRegion create.
+		root := region allocateDuring: [ class new ].
+		other := region allocateDuring: [ class new ].
+		self class add: 'beta' to: class.
+		other alpha: OrderedCollection new.
+		other perform: #beta: with: #stays.
+		actor := Actor spawn: class.
+		outcomes := OrderedCollection new.
+		try := [ | tried |
+			tried := TransferUnit define: region.
+			outcomes add: ([ actor reference request: #beta: with: (TransferResult root: root unit: tried).
+				#accepted ]
+					on: BoundaryViolation
+					do: [ :e | tried unseal. e return: #BoundaryViolation ]) ].
+		try value.
+		self class remove: 'alpha' from: class methods: #().
+		self assert: #stays equals: (other perform: #beta).
+		try value.
+		self assert: #(#BoundaryViolation #accepted) asArray equals: outcomes asArray.
+		actor close ]
+]
