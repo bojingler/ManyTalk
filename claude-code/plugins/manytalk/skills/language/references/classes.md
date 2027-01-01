@@ -174,10 +174,11 @@ the subclasses included), `changes`, and `report`, which says it in a sentence: 
 `limit`", "`ceiling` is called `limit` now in 412 objects, and its values stay", "the order of the variables has
 changed, every value stays". Tell it to the user.
 
-- **Before values go, ask the user.** A variable left out of the header is gone with the values in it, and
+- **Values go on the user's yes alone.** A variable left out of the header is gone with the values in it, and
   nothing brings them back. `classify_class` says how many objects have one ("412 objects have a value in `limit`.
-  Remove it, and the values are gone."), and `removed: { "limit": 412 }` tells `define_class` what the user has agreed
-  to. It is refused without that, and if more objects have a value by then: ask again with the new number.
+  Remove it, and the values are gone."), and `removed: { "limit": 412 }` tells `define_class` that you know it; it is refused
+  without that. Then a dialog asks the user, with the number of now, on a class of your own too. If more objects have a value
+  by the time of their yes, it asks again. Tell them before the call what goes, so that the dialog is no surprise.
 - **Another name is said, never guessed.** `renamed: { "ceiling": "limit" }` keeps the values, and the new name comes
   into the source of each method that uses the variable, in the subclasses too; their files are written.
   `{}` says that none is the same. Without it the header is refused, with the words to send. A

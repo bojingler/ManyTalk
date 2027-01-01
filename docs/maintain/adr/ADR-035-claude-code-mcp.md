@@ -10591,3 +10591,11 @@ the replies had warned. To offer that at the next start would ask about yesterda
 `adopt_changes` compared the files before it took them in, as every call does, and reported that state after it; it compares again now.
 `cancel_evaluation` of a number that runs no evaluation answered over stdio that the session had no listener; it is `notFound` in the same words over
 both carriers, with the view that lists those that run.
+
+## Note (2027-01-01): an approval for the values of objects
+
+*(K.4 item 6, K.8; D274.)* The approval asked about code alone: a write over another writer's version. A class's header that leaves a variable out takes
+values from objects, and the objects are nobody's version of anything. So that is a reason of its own to ask, whoever wrote the class: the kind
+`#values`, or a part of the approval of a write where that is asked for anyway. Its targets name the variable and the number of objects that
+have a value, as the image counts them. The yes is good for so many, and the grant (D145) for none. The call's `removed` is what the model says it
+knows, and is only compared before anybody is asked; what the change is made with is the yes. Details: ADR-021, "the tools say what happens".

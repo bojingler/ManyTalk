@@ -2318,7 +2318,7 @@ McpEndpoint >> removeProtocol: aCall [
 { #category : #tools }
 McpEndpoint >> defineClass: aCall [
 	"define_class { workspace, package, definition, base, comment?, newVersion?, methods?, renamed? } (E.2; toolset 2, K.4 item 3): code.defineClass; base is the class's as describe_class answered it — absent for a new class —, and each method of methods that exists carries the base method_source answered; another writer's version of the class or of such a method is replaced only on the user's word (K.4 item 6). A class defined again has files to expect (deletions); the reply carries the class's new base."
-	| name args expected reply |
+	| name args expected var losses reply |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	name := self classNameOfDefinition: (aCall argument: 'definition').
 	expected := name isNil
@@ -2333,13 +2333,44 @@ McpEndpoint >> defineClass: aCall [
 			target isNil ifFalse: [
 				(self refusesBase: (each at: 'base' ifAbsent: [ nil ]) of: target for: aCall) ifTrue: [ ^ self ].
 				targets add: target ] ].
-		(self approves: aCall targets: targets asArray yours: (aCall argument: 'definition')) ifFalse: [ ^ self ] ].
-	args := self args: aCall keys: #(#('package' 'package') #('definition' 'definition') #('comment' 'comment') #('newVersion' 'newVersion') #('renamed' 'renamed') #('removed' 'removed')).
+		losses := self lossesOf: aCall in: name.
+		(self approves: aCall targets: targets asArray yours: (aCall argument: 'definition') losses: losses) ifFalse: [ ^ self ] ].
+	args := self args: aCall keys: #(#('package' 'package') #('definition' 'definition') #('comment' 'comment') #('newVersion' 'newVersion') #('renamed' 'renamed')).
+	"What may go is what the user was told and has said yes to, never what the call says; the change itself compares it with the objects."
+	(aCall approved notNil and: [ name notNil ]) ifTrue: [ args at: 'removed' put: (aCall approved agreed at: name ifAbsent: [ Dictionary new ]) ].
 	(aCall argument: 'methods') ifNotNil: [ :methods | args at: 'methods' put: (self methodsWithoutBases: methods) ].
 	reply := self withBases: (self expecting: expected ask: 'code.defineClass' args: args for: aCall).
 	(name notNil and: [ reply includesKey: 'result' ]) ifTrue: [ (reply at: 'result') at: 'base' put: (self tokenOf: (self classTarget: name)) ].
 	(self finish: aCall reply: reply wrap: nil)
 		ifTrue: [ name ifNotNil: [ :each | deletions remove: { #class. each } ifAbsent: [ nil ] ] ]
+]
+
+{ #category : #approval }
+McpEndpoint >> lossesOf: aCall in: aClassName [
+	"{ class. variable. count } for each instance variable that define_class takes from the class aClassName and in which objects have a value now: what the user has to say yes to, whoever wrote the class and made the objects (§28.3, D274). Only where nothing else is missing: the call says that it knows of so many (removed), and whether one of them only gets another name (renamed), and it brings the methods that use them. Otherwise #(): nobody is asked, and the change is refused, since it takes no value along that nobody has agreed to; the refusal says what is missing."
+	| class renamed changes said coming losses |
+	((aCall argument: 'removed') isNil or: [ (aCall argument: 'newVersion') == true ]) ifTrue: [ ^ #() ].
+	class := Smalltalk at: aClassName asSymbol ifAbsent: [ nil ].
+	(class ~~ nil and: [ Behavior isClass: class ]) ifFalse: [ ^ #() ].
+	renamed := (aCall argument: 'renamed') ifNotNil: [ :names | (names associations collect: [ :each | { each key asSymbol. each value asSymbol } ]) asArray ].
+	changes := [ (PackageManager classify: (ClassDefinitionReader read: (aCall argument: 'definition')) package: nil renamed: renamed against: class) changes ]
+		on: Error
+		do: [ :error | error return: nil ].
+	(changes isNil or: [ changes isOpen ]) ifTrue: [ ^ #() ].
+	losses := changes lossesBeyond: #().
+	said := (aCall argument: 'removed') associations collect: [ :each | { each key asSymbol. each value } ].
+	((losses anySatisfy: [ :each | (each at: 2) isNil ]) or: [ (changes lossesBeyond: said asArray) notEmpty ]) ifTrue: [ ^ #() ].
+	coming := (((aCall argument: 'methods') ifNil: [ #() ]) collect: [ :each |
+		(self existingMethodTargetOf: each class: aClassName) ifNotNil: [ :target | target at: 'key' ] ]) asSet.
+	(changes users allSatisfy: [ :each |
+		coming includes: ((self methodTarget: (each at: 1) asString side: (each at: 2) asString selector: (each at: 3) asString) at: 'key') ]) ifFalse: [ ^ #() ].
+	^ (losses collect: [ :each | { aClassName asString. (each at: 1) asString. each at: 2 } ]) asArray
+]
+
+{ #category : #approval }
+McpEndpoint >> wordsOfLosses: someLosses [
+	"Who has a value in what goes, for a dialog: '54 objects have a value in `limit`, which would be gone.'"
+	^ (VariableChanges textOfLosses: (someLosses collect: [ :each | { each at: 2. each at: 3 } ])), ', which would be gone.'
 ]
 
 { #category : #tools }
@@ -4593,29 +4624,53 @@ McpEndpoint >> isImagePackageRecord: aName [
 
 { #category : #approval }
 McpEndpoint >> approves: aCall targets: someTargets yours: aTextOrNil [
-	"The user's approval of a write that would replace another writer's version (ADR-035 K.4 item 6; the administrator's decision D140, K4 (a); slice WS-MV3): true when no target's latest change is another writer's (othersOf:for:) — since slice WS-MV7 none but the image's own code where the user granted the call's Claude Code session to replace them without asking (ungranted:for:, the administrator's decision D145), a grant the yes to an approval records (grantFor:) —, or when the user said yes for this call with its targets still as the dialog or the page showed them — the user's answer read first, before the grant, so that a keep stands (the review of slice WS-MV7, M1) — a retry's requestState and inputResponses (2026-07-28), the answer to my elicitation/create (the legacy era) or to an approval task, which resume the call, since slice WS-MV3b the browser page's (D142), and the model's repeated call matching an approval the page answered —; else the user is asked (ask:for:) — again for the same approval when one waits for this call unanswered —, or the call refused or declined, and false answered: the call is answered, or stays in flight until the user's answer."
+	"approves:targets:yours:losses: of a write that takes no value from any object."
+	^ self approves: aCall targets: someTargets yours: aTextOrNil losses: #()
+]
+
+{ #category : #approval }
+McpEndpoint >> approves: aCall targets: someTargets yours: aTextOrNil losses: someLosses [
+	"someLosses are the values that go with the write (lossesOf:in:). They need the user's yes whoever wrote the code, a grant or none, and it covers as many as the dialog has named: more by now, and the user is asked again.
+	The user's approval of a write that would replace another writer's version (ADR-035 K.4 item 6; the administrator's decision D140, K4 (a); slice WS-MV3): true when no target's latest change is another writer's (othersOf:for:) — since slice WS-MV7 none but the image's own code where the user granted the call's Claude Code session to replace them without asking (ungranted:for:, the administrator's decision D145), a grant the yes to an approval records (grantFor:) —, or when the user said yes for this call with its targets still as the dialog or the page showed them — the user's answer read first, before the grant, so that a keep stands (the review of slice WS-MV7, M1) — a retry's requestState and inputResponses (2026-07-28), the answer to my elicitation/create (the legacy era) or to an approval task, which resume the call, since slice WS-MV3b the browser page's (D142), and the model's repeated call matching an approval the page answered —; else the user is asked (ask:for:) — again for the same approval when one waits for this call unanswered —, or the call refused or declined, and false answered: the call is answered, or stays in flight until the user's answer."
 	| others approval ungranted |
 	others := self othersOf: someTargets for: aCall.
-	others isEmpty ifTrue: [ ^ true ].
+	(others isEmpty and: [ someLosses isEmpty ]) ifTrue: [ ^ true ].
 	"The user's answer for this call is read before the grant is (the review of slice WS-MV7, M1): a keep — the dialog's for this retry, the page's for the model's repeated call — declines the write even where a grant would now cover it, and an answered approval leaves the page either way."
 	approval := self answeredApprovalOf: aCall.
 	approval == #refused ifTrue: [ ^ false ].
 	ungranted := self ungranted: others for: aCall.
 	approval isNil ifFalse: [
-		(self targetsOf: approval unchangedIn: ungranted) ifTrue: [
+		((self targetsOf: approval unchangedIn: ungranted) and: [ approval tellsOf: someLosses ]) ifTrue: [
 			approval decision == #yes ifTrue: [
 				approval isGranting ifTrue: [ self grantFor: approval ].
 				^ true ].
-			ungranted isEmpty ifTrue: [
+			(ungranted isEmpty and: [ someLosses isEmpty ]) ifTrue: [
 				"Asked before the grant, unanswered, and covered by it now: applied, the question withdrawn."
 				self drop: approval how: #withdrawn.
 				^ true ].
 			self ask: approval for: aCall.
 			^ false ].
 		approval decision isNil ifTrue: [ self drop: approval how: #withdrawn ] ].
-	ungranted isEmpty ifTrue: [ ^ true ].
-	self ask: (self approvalOf: aCall others: ungranted yours: aTextOrNil) for: aCall.
+	(ungranted isEmpty and: [ someLosses isEmpty ]) ifTrue: [ ^ true ].
+	self ask: (ungranted isEmpty ifTrue: [ self approvalOf: aCall losses: someLosses ] ifFalse: [ self approvalOf: aCall others: ungranted losses: someLosses yours: aTextOrNil ]) for: aCall.
 	^ false
+]
+
+{ #category : #approval }
+McpEndpoint >> approvalOf: aCall losses: someLosses [
+	"The approval to ask for a change of a class that takes values from objects and replaces nobody else's version: nothing in it is anybody's text, so it offers no grant."
+	| class |
+	class := someLosses first at: 1.
+	^ McpApproval
+		kind: #values
+		tool: aCall toolName
+		arguments: aCall arguments
+		workspace: (aCall argument: 'workspace')
+		targets: (someLosses collect: [ :each | McpApproval targetOfLoss: each ])
+		message: 'Claude, in ', (self wordsOfWriter: 'workspace ', (aCall argument: 'workspace') asString), ', would take ', (VariableChanges textOfNames: (someLosses collect: [ :each | each at: 2 ])), ' away from the class ', class, '. ', (self wordsOfLosses: someLosses), '
+replace: the class changes, and these values are gone. keep: the class and its objects stay as they are.'
+		choices: { 'replace'. 'keep'. 'the class changes, and these values are gone'. 'the class and its objects stay as they are' }
+		theirs: nil
 ]
 
 { #category : #approval }
@@ -4740,8 +4795,8 @@ McpEndpoint >> targetsOf: anApproval unchangedIn: someOthers [
 ]
 
 { #category : #approval }
-McpEndpoint >> approvalOf: aCall others: someOthers yours: aTextOrNil [
-	"The approval to ask for aCall: the dialog's message — who asks (the workspace), each target another writer changed with who and when, and since the review of slice WS-MV3 (m3) every such target's difference from their version to the call's (proposedTextOf:for:), within McpApproval diffLineLimit lines in all —, the choices replace and keep — since slice WS-MV7, for a workspace a Claude Code session opened, the grant's third where a target is not the image's own code (D145; isGrantableFor:others:), since slice WS-MV8 worded for the named writer where the workspace writes under one (namedWriterOf:, D146) —, the targets as shown and their versions for a declined answer. A target another writer removed is re-created on the user's word (m5)."
+McpEndpoint >> approvalOf: aCall others: someOthers losses: someLosses yours: aTextOrNil [
+	"The approval to ask for aCall, which says what becomes of values that go with it, too (someLosses, lossesOf:in:): the dialog's message — who asks (the workspace), each target another writer changed with who and when, and since the review of slice WS-MV3 (m3) every such target's difference from their version to the call's (proposedTextOf:for:), within McpApproval diffLineLimit lines in all —, the choices replace and keep — since slice WS-MV7, for a workspace a Claude Code session opened, the grant's third where a target is not the image's own code (D145; isGrantableFor:others:), since slice WS-MV8 worded for the named writer where the workspace writes under one (namedWriterOf:, D146) —, the targets as shown and their versions for a declined answer. A target another writer removed is re-created on the user's word (m5)."
 	| per theirs message approval |
 	per := (McpApproval diffLineLimit // someOthers size) max: 6.
 	message := StringBuilder new.
@@ -4757,8 +4812,10 @@ Their version of '; nextPutAll: (self wordsOfTarget: (pair at: 1)); nextPutAll: 
 '; nextPutAll: each ] ].
 	someOthers size > 8 ifTrue: [ message nextPutAll: '
 … and '; nextPutAll: (someOthers size - 8) printString; nextPutAll: ' more targets, their differences not shown' ].
+	someLosses isEmpty ifFalse: [ message nextPutAll: '
+The change takes values from objects of ', (someLosses first at: 1), ': ', (self wordsOfLosses: someLosses) ].
 	message nextPutAll: '
-replace: Claude''s version replaces theirs. keep: theirs stays, nothing is written.'.
+replace: Claude''s version replaces theirs', (someLosses isEmpty ifTrue: [ '' ] ifFalse: [ ', and these values are gone' ]), '. keep: theirs stays, nothing is written.'.
 	(self isGrantableFor: aCall others: someOthers) ifTrue: [
 		message nextPutAll: '
 ', (McpApproval grantWordFor: (self namedWriterOf: aCall)), ': ', (McpApproval grantMeaningFor: (self namedWriterOf: aCall)), '.' ].
@@ -4774,7 +4831,7 @@ replace: Claude''s version replaces theirs. keep: theirs stays, nothing is writt
 		tool: aCall toolName
 		arguments: aCall arguments
 		workspace: (aCall argument: 'workspace')
-		targets: (someOthers collect: [ :pair | { (pair at: 1) at: 'key'. (pair at: 2) at: 'seq'. (self stateOf: (pair at: 1)) at: 'hash' } ])
+		targets: (someOthers collect: [ :pair | { (pair at: 1) at: 'key'. (pair at: 2) at: 'seq'. (self stateOf: (pair at: 1)) at: 'hash' } ]) asArray, (someLosses collect: [ :each | McpApproval targetOfLoss: each ]) asArray
 		message: message contents
 		choices: { 'replace'. 'keep'. 'Claude''s version replaces theirs'. 'theirs stays, nothing is written' }
 		theirs: theirs.
@@ -4851,6 +4908,7 @@ McpEndpoint >> whyOf: anApproval [
 	"Why anApproval is asked, for a refusal's text."
 	anApproval kind == #accept ifTrue: [ ^ 'to take the project''s files as they are' ].
 	anApproval kind == #adopt ifTrue: [ ^ 'to take what changed on disk into the image' ].
+	anApproval kind == #values ifTrue: [ ^ 'it would take values from objects that exist' ].
 	^ 'it would replace a version another writer made'
 ]
 
@@ -4995,7 +5053,7 @@ McpEndpoint >> decline: aCall approval: anApproval answer: anAnswerOrNil [
 		at: 'tag' put: 'declined';
 		at: 'text' put: (anApproval kind == #accept
 			ifTrue: [ 'the user left the unit open (', (anApproval actionIn: anAnswerOrNil), '): the files stay as they are, the image keeps its own version of them, and no unit closes until they agree' ]
-			ifFalse: [ 'the user kept the other version (', (anApproval actionIn: anAnswerOrNil), '): nothing was written. Their version is under theirs: read it, merge if the user wants, and tell the user' ]);
+			ifFalse: [ anApproval kind == #values ifTrue: [ 'the user keeps the values (', (anApproval actionIn: anAnswerOrNil), '): the class and its objects stay as they are. Ask what they want instead' ] ifFalse: [ 'the user kept the other version (', (anApproval actionIn: anAnswerOrNil), '): nothing was written. Their version is under theirs: read it, merge if the user wants, and tell the user' ] ]);
 		at: 'theirs' put: anApproval theirs;
 		yourself)
 ]
@@ -5417,7 +5475,7 @@ McpEndpoint >> divergedInformation [
 { #category : #'disk changes' }
 McpEndpoint >> adoptChanges: aCall [
 	"adopt_changes { workspace, paths?, keep?, renamed?, removed? } (ADR-035 K.8; the administrator's decision D140, K7 (a); slice WS-MV5): take into the image what changed on disk in the project's files — those paths names, or every file that differs —, after the user's approval by elicitation, the answer reaching the image, never the model (K4 (a); WS-MV3's path, ask:for: and settle:decision:answer:for:). The dialog shows each target, what of it is taken and the difference from the image's version to the disk's, cut to the dialog's lines, and binds the answer to the files' hashes as shown: a file changed after it asks again. A target changed in both takes the file's version unless keep names its key, whose image version is then written over the file. On yes my session's code.loadFromDisk applies the disk's versions under the writer disk — so that a later write over them asks the user again, as over any other writer's version — and the reply heads the notices they make. Held by the notice gate (K.4 item 2). A header that takes values from objects that exist, or has a new instance variable where another is missing, is refused before the user is asked, as long as the call doesn't say with renamed and removed what they want (code.loadFromDisk's check; §28.3, D274); the dialog says what becomes of the objects."
-	| workspace var reply var files unread keep digest joined approval var request result |
+	| workspace var reply var files unread keep digest joined approval same var losses request result |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	workspace := self workspaceOf: aCall required: true.
 	workspace isNil ifTrue: [ ^ self ].
@@ -5449,25 +5507,31 @@ McpEndpoint >> adoptChanges: aCall [
 		yourself.
 	approval := self answeredApprovalOf: aCall.
 	approval == #refused ifTrue: [ ^ self ].
-	"A call that is made again while the user hasn't answered finds the approval too: it is asked again, as in approvesAccept:, and is no yes."
-	(approval notNil and: [ approval decision ~~ #yes ]) ifTrue: [
-		((approval targets first) at: 3) = digest ifTrue: [ ^ self ask: approval for: aCall ].
-		self drop: approval how: #withdrawn ].
-	(approval notNil and: [ approval decision == #yes and: [ ((approval targets first) at: 3) = digest ] ]) ifFalse: [
+	same := approval notNil and: [ ((approval targets first) at: 3) = digest ].
+	"The values that may go are those that the user was told of with the yes, never what the call says. If more objects have one by now, the load says so and takes nothing in, and the user is asked again."
+	reply := (same and: [ approval decision == #yes ])
+		ifTrue: [ self ask: 'code.loadFromDisk' args: (request copy at: 'removed' put: approval agreed; yourself) for: aCall ]
+		ifFalse: [ nil ].
+	(reply isNil or: [ self hasQuestions: reply ]) ifTrue: [
 		reply := self ask: 'code.loadFromDisk' args: (request copy at: 'check' put: true; yourself) for: aCall.
 		(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
+		losses := ((reply at: 'result') at: 'plans') inject: #() into: [ :all :plan |
+			all, ((plan at: 'removed') collect: [ :each | { plan at: 'class'. each at: 'name'. each at: 'objects' } ]) asArray ].
+		"A call that is made again while the user hasn't answered finds the approval too: it is asked again, as in approvesAccept:, and is no yes."
+		(approval notNil and: [ approval decision isNil ]) ifTrue: [
+			(same and: [ approval tellsOf: losses ]) ifTrue: [ ^ self ask: approval for: aCall ].
+			self drop: approval how: #withdrawn ].
 		self ask: (McpApproval
 				kind: #adopt
 				tool: 'adopt_changes'
 				arguments: aCall arguments
 				workspace: (aCall argument: 'workspace')
-				targets: { { 'files'. joined. digest } }
+				targets: { { 'files'. joined. digest } }, (losses collect: [ :each | McpApproval targetOfLoss: each ])
 				message: (self messageOfAdopting: files keep: keep plans: ((reply at: 'result') at: 'plans'))
 				choices: { 'adopt'. 'keep'. 'take the files'' versions into the image'. 'leave the image as it is' }
 				theirs: nil)
 			for: aCall.
 		^ self ].
-	reply := self ask: 'code.loadFromDisk' args: request for: aCall.
 	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
 	"The adoption's change records — the writer disk — head this reply, which delivers them."
 	self settleNoticesOf: workspace.
@@ -5481,6 +5545,14 @@ McpEndpoint >> adoptChanges: aCall [
 	result at: 'unread' put: unread asArray.
 	self finish: aCall structured: result text: (self textOfAdopting: result), '
 ', (self textOfUnread: unread)
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> hasQuestions: aReply [
+	"Whether code.loadFromDisk has taken nothing in since somebody has to say something first (ToolSession >> replyQuestions:id:)."
+	| error |
+	error := aReply at: 'error' ifAbsent: [ nil ].
+	^ (error isKindOf: Dictionary) and: [ error includesKey: 'questions' ]
 ]
 
 { #category : #'disk changes' }

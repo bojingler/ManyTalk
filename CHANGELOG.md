@@ -337,7 +337,10 @@ with the version that has built it, or with a later one that has the same image 
       shows them under the question, and `define_class` takes each in `methods`, with its `class` if it isn't the changed one. Otherwise the change is refused with their names.
     - What you agree to is what goes. If more objects have a value by the time of the save, the browser asks again with the new number, and if
       somebody else has saved one of the methods, it shows theirs beneath yours and replaces nothing. What you have written into the question is
-      kept for the class until it is saved, also when you cancel. Claude says with `removed`, `{ "limit": 412 }`, what it has told you. Without it
+      kept for the class until it is saved, also when you cancel.
+    - Claude needs your yes for this, whoever wrote the class and made the objects: a dialog, or the browser's Approvals, says "54 objects
+      have a value in `limit`, which would be gone." The number is ManyTalk's, counted at that moment, and your yes is good for that many. A grant to
+      replace code without asking doesn't include it. Before that Claude has to say with `removed`, `{ "limit": 54 }`, that it knows the number. Without it
       `define_class` is refused, and the refusal has the number, and the source and the base of each method to correct. A program isn't asked, unless
       it says what was agreed: `ClassUpdate …removed: { #limit -> 412 }`.
     - Write a new name in the place of an old one: "Is `limit` the new name of `ceiling`?" Yes keeps the values, and the new name comes
@@ -350,8 +353,8 @@ with the version that has built it, or with a later one that has the same image 
       changed class.
   - **A file that leaves a variable out, or calls it something else, is asked about too,** when it was changed outside ManyTalk and you load it. **Load from
     disk…** asks the same two questions, one file after the other, before it loads anything. A file whose question you cancel is left out and stays
-    listed. `adopt_changes` is refused with the numbers until Claude says with `renamed` and `removed` what you want, and the dialog that asks you for
-    the files says what becomes of the objects. Where no object has a value and no name is open, nothing is asked. The header brings along what the
+    listed. `adopt_changes` is refused with the numbers until Claude says with `renamed` what you want and with `removed` that it knows them, and the dialog
+    that asks you for the files says what becomes of how many objects. If there are more by your yes, it asks again. Where no object has a value and no name is open, nothing is asked. The header brings along what the
     files have of the methods that use the variable; until now it was refused because of their old versions. Afterwards the page and the answer say
     what has happened to how many objects. If a new name has to come into a method whose file has other changes on disk, both files are taken in
     together or none is, and the refusal names the one that is missing.

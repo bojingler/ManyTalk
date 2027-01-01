@@ -180,6 +180,36 @@ McpApproval class >> contextOf: someMarkedLines [
 	^ out asArray
 ]
 
+{ #category : #accessing }
+McpApproval class >> targetOfLoss: anArray [
+	"{ class. variable. count }, both names Strings, as one of my targets: so many objects have a value in an instance variable that goes (§28.3, D274)."
+	^ { { anArray at: 1. anArray at: 2 }. anArray at: 3. #values }
+]
+
+{ #category : #accessing }
+McpApproval >> losses [
+	"The values that go with the yes, { class. variable. count } each: what the user was told (McpApproval class >> targetOfLoss:)."
+	^ (targets select: [ :each | (each at: 3) == #values ]) collect: [ :each | { (each at: 1) at: 1. (each at: 1) at: 2. each at: 2 } ]
+]
+
+{ #category : #testing }
+McpApproval >> tellsOf: someLosses [
+	"Whether the user was told of someLosses, { class. variable. count } each, or of more: then my yes covers them. While I am unanswered only the very same numbers will do, for the dialog shows those of when I was asked."
+	decision isNil ifTrue: [ ^ self losses asArray = someLosses asArray ].
+	^ someLosses allSatisfy: [ :each |
+		self losses anySatisfy: [ :told | (told at: 1) = (each at: 1) and: [ (told at: 2) = (each at: 2) and: [ (told at: 3) >= (each at: 3) ] ] ] ]
+]
+
+{ #category : #accessing }
+McpApproval >> agreed [
+	"What the user has said yes to, as the code operations take it (removed): a class's name to { variable: count }; empty without a yes."
+	| agreed |
+	agreed := Dictionary new.
+	decision == #yes ifFalse: [ ^ agreed ].
+	self losses do: [ :each | (agreed at: (each at: 1) ifAbsentPut: [ Dictionary new ]) at: (each at: 2) put: (each at: 3) ].
+	^ agreed
+]
+
 { #category : #initialization }
 McpApproval >> setKind: aKind tool: aToolName arguments: someArguments workspace: aHandleOrNil targets: someTargets message: aString choices: aPair theirs: aTextOrNil [
 	nonce := Hex encode: (SystemEntropy bytes: 16).
@@ -207,7 +237,7 @@ McpApproval >> nonce [
 
 { #category : #accessing }
 McpApproval >> kind [
-	"#write (a write replacing another writer's version) or #accept (checkpoint's acceptance of the files as they are)."
+	"#write (a write replacing another writer's version), #values (a class's change that takes values from objects, and replaces nobody else's version), #accept (checkpoint's acceptance of the files as they are) or #adopt (the files' changes taken into the image)."
 	^ kind
 ]
 

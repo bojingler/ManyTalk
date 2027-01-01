@@ -1378,7 +1378,7 @@ fn every_field_of_every_kind_of_change_is_read_by_the_next_start() {
         &base,
         r#","renamed":{}"#,
     );
-    // A variable that goes with the value that an object has in it, which the user was told.
+    // A variable that goes with the value that an object has in it.
     fine(mcp.call(
         "evaluate",
         &format!(r#"{{{w},"source":"Tag new instVarNamed: 'colour' put: 3; yourself"}}"#),
@@ -1393,7 +1393,29 @@ fn every_field_of_every_kind_of_change_is_read_by_the_next_start() {
         asked.contains("1 object has a value in `colour`") && asked.contains(r#""isError":true"#),
         "{asked}"
     );
-    define(&mut mcp, &narrow, &base, r#","removed":{"colour":1}"#);
+    // What Claude knows is no permission: the user is asked, and their yes is what the change is made with.
+    let asking = META.replace(
+        r#"clientCapabilities":{}"#,
+        r#"clientCapabilities":{"elicitation":{}}"#,
+    );
+    let arguments = format!(
+        r#"{{{w},"package":"Extra","definition":{narrow},"base":"{base}","removed":{{"colour":1}}}}"#
+    );
+    mcp.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":900,"method":"tools/call","params":{{"name":"define_class","arguments":{arguments},{asking}}}}}"#
+    ));
+    let asked = mcp.response(900);
+    assert!(
+        asked.contains(r#""resultType":"input_required""#)
+            && asked.contains("1 object has a value in `colour`, which would be gone"),
+        "{asked}"
+    );
+    let state = asked.split(r#""requestState":""#).nth(1);
+    let state = state.and_then(|rest| rest.split('"').next()).unwrap();
+    mcp.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":901,"method":"tools/call","params":{{"name":"define_class","arguments":{arguments},"requestState":"{state}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"replace"}}}}}},{asking}}}}}"#
+    ));
+    fine(mcp.response(901));
     let base = of_class(&mut mcp);
     define(
         &mut mcp,

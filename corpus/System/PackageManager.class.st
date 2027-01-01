@@ -892,9 +892,9 @@ PackageManager class >> textOfLosses: somePairs [
 	somePairs are { name. count } (VariableChanges lossesBeyond:)."
 	^ (VariableChanges textOfLosses: somePairs)
 		, ((somePairs size = 1 and: [ (somePairs first at: 2) = 1 ])
-			ifTrue: [ ', and it goes with the variable. Ask the user whether it may go.' ]
-			ifFalse: [ ', and they go with the ', (somePairs size = 1 ifTrue: [ 'variable' ] ifFalse: [ 'variables' ]), '. Ask the user whether they may go.' ])
-		, ' If so, send this again with "removed": {', (self textOfPairs: somePairs format: [ :name :count | '"', name, '": ', count ])
+			ifTrue: [ ', and it goes with the variable. Tell the user. If it may go,' ]
+			ifFalse: [ ', and they go with the ', (somePairs size = 1 ifTrue: [ 'variable' ] ifFalse: [ 'variables' ]), '. Tell the user. If they may go,' ])
+		, ' send this again with "removed": {', (self textOfPairs: somePairs format: [ :name :count | '"', name, '": ', count ])
 		, '} (a ClassUpdate: removed: { ', (self textOfPairs: somePairs format: [ :name :count | '#', name, ' -> ', count ]), ' })'
 ]
 

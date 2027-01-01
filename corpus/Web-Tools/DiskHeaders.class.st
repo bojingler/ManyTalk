@@ -181,7 +181,7 @@ DiskHeaders >> questionOf: aName [
 	"A header that is refused for its methods takes nothing away."
 	(losses isEmpty or: [ changes users notEmpty ]) ifTrue: [ ^ nil ].
 	^ aName, ' in ', (header at: 1), ' no longer has ', (VariableChanges textOfNames: (losses collect: [ :each | each at: 1 ])), '. '
-		, (VariableChanges textOfLosses: losses), ', which would be gone. Ask the user first. If they agree, send this again with '
+		, (VariableChanges textOfLosses: losses), ', which would be gone. Tell the user. If they may go, send this again with '
 		, (self textOfRemoved: losses class: aName), '. If not, put the variable back into the file, or leave the file out'
 ]
 
@@ -240,7 +240,7 @@ DiskHeaders >> newNames [
 { #category : #accessing }
 DiskHeaders >> plans [
 	"What taking the headers in does to the objects, for somebody who is asked about the files: { path. className. sentence.
-	whether it is taken in } for each that changes the variables."
+	whether it is taken in. the { name. count } of the values that go with it } for each that changes the variables."
 	| found |
 	found := OrderedCollection new.
 	targets do: [ :pair |
@@ -248,7 +248,12 @@ DiskHeaders >> plans [
 			((header at: 2) == (pair at: 2) and: [ (header at: 4) notNil ]) ifTrue: [
 				| refusal |
 				refusal := self refusalOf: ((pair at: 2) at: 3).
-				found add: { pair at: 1. (pair at: 2) at: 3. refusal ifNil: [ (header at: 4) plan, (self textOfNewNames: header) ]. refusal isNil } ] ] ].
+				found add: {
+					pair at: 1.
+					(pair at: 2) at: 3.
+					refusal ifNil: [ (header at: 4) plan, (self textOfNewNames: header) ].
+					refusal isNil.
+					refusal isNil ifTrue: [ (header at: 4) lossesBeyond: #() ] ifFalse: [ #() ] } ] ] ].
 	^ found asArray
 ]
 

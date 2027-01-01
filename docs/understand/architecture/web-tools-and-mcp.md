@@ -646,12 +646,18 @@ model's repeated call find the page's answer, and `--approve-in browser` makes i
   (`SystemChange class >> isPlainData:`).
 - What crosses back into the endpoint, a tab or the Transcript is a String.
 
+**Values of objects** go over MCP on the user's yes alone (§28.3, D274), whoever wrote the class. `lossesOf:in:` counts them before `define_class` asks, and
+the approval has each variable with its number among its targets (`McpApproval >> losses`), beside another writer's code if there is any, so
+that one dialog asks for both. The change is made with the numbers of the yes (`agreed`), which the event compares with the objects; the call's
+`removed` only says that the model knows, and without it nobody is asked. More objects by then, and the user is asked again. `adopt_changes` has them
+from `code.loadFromDisk`'s `check`. A standing grant covers code, never values.
+
 ### Files on disk and a second process
 
 What changes on disk reaches the stream as records of the writer `disk`, which the registry delivers to the views and
 workspaces that registered the target; a change of such a target is refused until it is taken in, by the page's Load from
 disk… or the endpoint's `adopt_changes` after the user's approval. Where a class header among them would take values from objects, or has a
-new variable in the place of another, both have to say what the user wants before anything is taken in: the page asks in the dialog
+new variable in the place of another, something has to be said before anything is taken in: the page asks in the dialog
 (`#askLoad`, with the questions of Save), and the tool is refused with the words to send, before it asks for the approval
 (`code.loadFromDisk`'s `check`). A file whose method gets a variable's new name by itself, and that has another change on disk, is taken in with the
 header or neither is (`DiskHeaders >> newNames`). One process writes a project, and a second serves it

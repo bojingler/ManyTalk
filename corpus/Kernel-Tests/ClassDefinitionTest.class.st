@@ -1691,11 +1691,11 @@ ClassDefinitionTest >> testValuesGoOnlyAsManyAsSomebodyWasTold [
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	refusal := self refusalOf: (ClassUpdate className: name definition: header comment: nil methods: { { #instance. 'fee ^ 2'. nil } } renamed: nil removed: { #limit -> 2 }).
 	self assert: { #refused. #layoutChanging. #(3 1) asArray } equals: { refusal tag. refusal classification kind. refusal classification changes held asArray }.
-	self assert: '3 objects have a value in `limit` and 1 object has a value in `note`, and they go with the variables. Ask the user whether they may go. If so, send this again with "removed": {"limit": 3, "note": 1} (a ClassUpdate: removed: { #limit -> 3, #note -> 1 })' equals: refusal text.
+	self assert: '3 objects have a value in `limit` and 1 object has a value in `note`, and they go with the variables. Tell the user. If they may go, send this again with "removed": {"limit": 3, "note": 1} (a ClassUpdate: removed: { #limit -> 3, #note -> 1 })' equals: refusal text.
 	refusal := self refusalOf: (ClassUpdate className: name definition: header comment: nil methods: #() renamed: nil removed: #(#(#limit 3))).
 	self assert: { #compileFailed. #fee. 1 } equals: { refusal tag. refusal classification changes users first at: 3. refusal classification changes users size }.
 	self assert: (refusal text includesSubstring: '1 method uses `limit`, which goes: ' , name , '>>fee.') description: refusal text.
-	self assert: (refusal text endsWith: '1 object has a value in `note`, and it goes with the variable. Ask the user whether it may go. If so, send this again with "removed": {"note": 1} (a ClassUpdate: removed: { #note -> 1 })') description: refusal text.
+	self assert: (refusal text endsWith: '1 object has a value in `note`, and it goes with the variable. Tell the user. If it may go, send this again with "removed": {"note": 1} (a ClassUpdate: removed: { #note -> 1 })') description: refusal text.
 	refusal := self refusalOf: (ClassUpdate className: name definition: header comment: nil methods: { { #instance. '
 	fee ^ ('. nil }. { #instance. 'more ^ )'. nil. below name } } renamed: nil removed: nil).
 	self assert: #compileFailed equals: refusal tag.

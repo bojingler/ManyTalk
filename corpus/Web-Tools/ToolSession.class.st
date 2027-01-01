@@ -6679,7 +6679,9 @@ ToolSession >> loadFromDisk: args id: id [
 	(self refusesNewNames: headers newNames taking: (requested collect: [ :each | each at: 1 ]) except: states id: id) ifTrue: [ ^ self ].
 	check ifTrue: [
 		^ self reply: id result: (Dictionary new at: 'plans' put: (headers plans collect: [ :each |
-			Dictionary new at: 'path' put: (each at: 1); at: 'class' put: (each at: 2); at: 'text' put: (each at: 3); at: 'taken' put: (each at: 4); yourself ]) asArray; yourself) ].
+			Dictionary new at: 'path' put: (each at: 1); at: 'class' put: (each at: 2); at: 'text' put: (each at: 3); at: 'taken' put: (each at: 4);
+				at: 'removed' put: ((each at: 5) collect: [ :pair | Dictionary new at: 'name' put: (pair at: 1) asString; at: 'objects' put: (pair at: 2); yourself ]) asArray;
+				yourself ]) asArray; yourself) ].
 	take := [ :pair | | target var text |
 		target := pair at: 2.
 		(self isRemovalKeptBy: moved of: target in: (pair at: 1)) ifTrue: [

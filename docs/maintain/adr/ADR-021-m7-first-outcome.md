@@ -9925,8 +9925,11 @@ answer; slice WS-LY6).
 - **The dry run counts the values.** `#check` answers for each variable that goes how many objects hold something. Where any does, it
   collects garbage first, for a person is asked about objects that are alive. The event itself counts nothing more than before.
 - **Who asks.** The browser asks a person, before the save: whether values may go, and whether a new variable is an old one. Where no object
-  has a value it doesn't ask about values. `define_class` is refused instead, and the refusal says what the user is to be asked and
-  has the words to send. A `ClassUpdate` of a program is refused for a name alone: a variable that is left out of its header is meant to go.
+  has a value it doesn't ask about values. Over MCP the image asks the user too, on a class of the asking workspace's own as on any other, for
+  the objects are not its own, and who made them is not asked: a rule without an exception can be told and kept. `define_class` is refused first,
+  with the number and the words to send, until `removed` says that Claude knows it; that is a statement, not a permission. Then the approval of
+  ADR-035, K.4 item 6 names the number that the image counts, and the change is made with what was approved, never with what the call said. A
+  `ClassUpdate` of a program is refused for a name alone: a variable that is left out of its header is meant to go.
 - **What was agreed goes along with the change.** `ClassUpdate removed` has, for each variable that goes, the number of objects that somebody
   was told. The event itself compares (`#agreed`): it counts on its own walk, in the stop in which it takes the variable away, so nothing lies
   between the number and the change. Are there more, nothing has happened, and the refusal has the `Classification` of now. The walk counts
@@ -9951,7 +9954,8 @@ answer; slice WS-LY6).
 - **A file says neither.** A header that was changed on disk and is taken in (ADR-035 K.8) takes values along like any other, and a new
   name in it looks like a variable that goes and one that comes. So `code.loadFromDisk` classifies the headers first (`DiskHeaders`), and as
   long as the request leaves something open, it takes nothing of any file in and answers a question for each such class. `removed` and `renamed`, by
-  class, answer them; the page asks a person, and `adopt_changes` is refused before the user is asked for the files. The header is applied with the files'
+  class, answer them; the page asks a person, and `adopt_changes` is refused before the user is asked for the files. Its dialog names the objects, and the
+  files are loaded with the numbers that it named. The header is applied with the files'
   versions of the methods that use the variable, in one event, and is tried again after the others where it clashes with them. A method
   that no file corrects keeps it out. Where a method gets the new name by itself, its file is written, the one thing that taking files in writes.
   If that file differs on disk and isn't taken in too, nothing is, as a save is refused then: the method is no change on disk, so nothing would show
@@ -9965,6 +9969,6 @@ testVariablesGoAndMoveAndGetOtherNames` and `testANewNameThatAMethodCannotTakeBy
 testANewVariableReachesTheObjectsWithItsMethods`, the journal's `every_field_of_every_kind_of_change_is_read_by_the_next_start`.
 For what was agreed: `LayoutChangeTest >> testMoreValuesThanAgreedRefuseTheChange`, `ClassDefinitionTest >>
 testValuesGoOnlyAsManyAsSomebodyWasTold`, `ToolSessionTest >> testAMethodThatComesAlongReplacesNoNewerOne`, `McpEndpointTest >>
-testValuesGoOnTheUsersWord`; for the writer `testWhatNobodyTypedKeepsItsWriter` of `McpEndpointTest` and of `SystemChangeNotifierTest`, and the
+testValuesGoOnTheUsersWord` and `testOneDialogAsksForAnothersClassAndItsValues`; for the writer `testWhatNobodyTypedKeepsItsWriter` of `McpEndpointTest` and of `SystemChangeNotifierTest`, and the
 journal's `the_methods_of_a_header_change_are_the_tools`. In the browser the removing check's `meanwhile`. For the files `ToolSessionTest >>
 testAHeaderOnDiskTakesNoValuesUnasked` and `testANewNameReachesEveryFileThatNeedsIt`, `McpEndpointTest >> testAHeaderOnDiskIsTakenInOnTheUsersWordAlone` and the disk check's `header`.

@@ -5915,7 +5915,7 @@ ToolSessionTest >> testAHeaderOnDiskTakesNoValuesUnasked [
 				self assert: ((each at: 'text') includesSubstring: 'send this again with "renamed": {"', account, '": {"ceiling": "limit"}}, and its values stay') description: (each at: 'text').
 				self assert: ((each at: 'text') includesSubstring: '"renamed": {"', account, '": {}} and "removed": {"', account, '": {"ceiling": 2}}') description: (each at: 'text') ]
 			ifFalse: [
-				self assert: ((each at: 'text') includesSubstring: '1 object has a value in `size`, which would be gone. Ask the user first. If they agree, send this again with "removed": {"', note, '": {"size": 1}}') description: (each at: 'text') ] ].
+				self assert: ((each at: 'text') includesSubstring: '1 object has a value in `size`, which would be gone. Tell the user. If they may go, send this again with "removed": {"', note, '": {"size": 1}}') description: (each at: 'text') ] ].
 	self assert: #(#owner #ceiling) asArray equals: ((Smalltalk at: account asSymbol) instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
 	error := self errorOf: (load value: (self args: { 'renamed'. self args: { 'Nobody'. Dictionary new } })).
 	self assert: { 'badRequest'. true } equals: { error at: 'tag'. (error at: 'text') includesSubstring: 'Nobody' }.

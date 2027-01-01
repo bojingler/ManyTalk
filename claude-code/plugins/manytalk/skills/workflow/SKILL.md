@@ -199,8 +199,9 @@ Which tool for what:
   place or changes its descriptor (fields, equality key, constraints), which needs a new version:
   `define_class` with `newVersion: true`; the old version stays alive for the objects that have
   it (`manytalk:language`). Other instance variables are made in place (`layoutChanging`) and reach every
-  object that exists. **If `changes.removed` says that objects have a value in a variable that goes, ask
-  the user before you save, and send what you told them: `removed: { "limit": 412 }`.** If one goes and another comes, say with `renamed` whether they are the same:
+  object that exists. **If `changes.removed` says that objects have a value in a variable that goes, tell
+  the user, and send the number: `removed: { "limit": 412 }`.** That is no permission: a dialog asks the user,
+  with the number of now, also where the class is yours, and only their yes lets the values go. If one goes and another comes, say with `renamed` whether they are the same:
   then the values stay, and the methods get the new name by themselves. Send the methods that use a
   variable which goes, or a new one, in the same `define_class` (`methods`), and tell the user what `report` says. Tonel arrays separate their elements with commas:
   `#fields : [ #side, #colour ]`.
@@ -421,9 +422,9 @@ sandbox, and never something to get around: if one stops you, tell the user why.
   `changed on disk` or a `conflict`, and with the user's word, call it; the image asks the user in
   a dialog with each change's difference, and only their yes takes the files' versions into the
   image (nothing is written, but for a variable's new name). If it is refused since a class header leaves
-  out a variable that has values, or has a new one where another is missing, ask the user what they want
+  out a variable that has values, or has a new one where another is missing, tell the user, ask which it is,
   and call again with `removed: { "Account": { "limit": 412 } }` or
-  `renamed: { "Account": { "ceiling": "limit" } }`, as the refusal says. A method changed both on disk and by you takes the file's version
+  `renamed: { "Account": { "ceiling": "limit" } }`, as the refusal says; the dialog then names the number too. A method changed both on disk and by you takes the file's version
   unless you name its key in `keep`, which keeps yours and writes it over the file — say which you
   propose, the dialog shows it. Read again what you build on afterwards: what came from disk is
   another writer's version, so your next write over it asks the user.

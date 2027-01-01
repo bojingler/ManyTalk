@@ -1171,7 +1171,7 @@ McpEndpointTest >> testAHeaderOnDiskIsTakenInOnTheUsersWordAlone [
 	package := (self freshName: 'McpDiskPackage') asString.
 	name := (self freshName: 'McpDisk') asString.
 	path := '/sources/', package, '/', name, '.class.st'.
-	[ | adopt kept var reply asked message arguments var base |
+	[ | adopt kept another var reply var asked var message arguments var base |
 	PackageManager apply: (PackageDefinition name: package asSymbol requires: #() comment: 'A scratch package of McpEndpointTest.').
 	reply := self call: 'define_class' arguments: (Dictionary new
 		at: 'workspace' put: w; at: 'package' put: package; at: 'base' put: 'absent';
@@ -1193,19 +1193,27 @@ McpEndpointTest >> testAHeaderOnDiskIsTakenInOnTheUsersWordAlone [
 	reply := adopt value: (Dictionary new at: 'renamed' put: (Dictionary new at: name put: 'limit'; yourself); yourself).
 	self assert: ((self text: reply) includesSubstring: 'an object of names by class') description: (self text: reply).
 	reply := adopt value: (Dictionary new at: 'renamed' put: (Dictionary new at: name put: (Dictionary new at: 'ceiling' put: 'limit'; yourself); yourself); yourself).
-	self assert: ((self text: reply) includesSubstring: '1 object has a value in `note`, which would be gone. Ask the user first. If they agree, send this again with "removed": {"', name, '": {"note": 1}}') description: (self text: reply).
+	self assert: ((self text: reply) includesSubstring: '1 object has a value in `note`, which would be gone. Tell the user. If they may go, send this again with "removed": {"', name, '": {"note": 1}}') description: (self text: reply).
 	self assert: 2 equals: (Smalltalk at: name asSymbol) instSize.
 	arguments := Dictionary new
 		at: 'renamed' put: (Dictionary new at: name put: (Dictionary new at: 'ceiling' put: 'limit'; yourself); yourself);
-		at: 'removed' put: (Dictionary new at: name put: (Dictionary new at: 'note' put: 1; yourself); yourself);
+		at: 'removed' put: (Dictionary new at: name put: (Dictionary new at: 'note' put: 1000000000; yourself); yourself);
 		yourself.
 	asked := adopt value: arguments.
 	self assert: 'input_required' equals: (asked at: 'resultType').
 	message := (((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message'.
 	self assert: (message includesSubstring: 'the file''s version is taken: `note` goes, and the value that 1 object has in it is gone; `ceiling` is called `limit`, and its values stay. The new name comes into ', name, '>>fee, and into its file') description: message.
+	"The yes is one to the number in the dialog, whatever Claude says."
+	another := (Smalltalk at: name asSymbol) new instVarNamed: #note put: 9; yourself.
+	asked := self retryTool: 'adopt_changes' arguments: arguments state: (asked at: 'requestState') decision: 'adopt'.
+	self assert: 'input_required' equals: (asked at: 'resultType' ifAbsent: [ self text: asked ]).
+	message := (((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message'.
+	self assert: (message includesSubstring: '`note` goes, and the values that 2 objects have in it are gone') description: message.
+	self assert: { 2. 8. 9 } equals: { (Smalltalk at: name asSymbol) instSize. kept instVarNamed: #note. another instVarNamed: #note }.
+	another instVarNamed: #note put: nil.
 	reply := self retryTool: 'adopt_changes' arguments: arguments state: (asked at: 'requestState') decision: 'adopt'.
-	self assert: false equals: (reply at: 'isError').
-	self assert: ((self text: reply) includesSubstring: name, ': 1 object changed: `note` is gone; `ceiling` is called `limit` now') description: (self text: reply).
+	self assert: false equals: (reply at: 'isError' ifAbsent: [ 'asked again' ]).
+	self assert: ((self text: reply) includesSubstring: name, ': 2 objects changed: `note` is gone; `ceiling` is called `limit` now') description: (self text: reply).
 	self assert: { 1. 7. 7 } equals: { (Smalltalk at: name asSymbol) instSize. kept instVarNamed: #limit. kept fee }.
 	self assert: { true. false } equals: { (files textAt: path) includesSubstring: '^ limit'. (files textAt: path) includesSubstring: '^ ceiling' }.
 	self assert: #() asArray equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'diverged').
@@ -1225,6 +1233,39 @@ McpEndpointTest >> testAHeaderOnDiskIsTakenInOnTheUsersWordAlone [
 			PackageManager apply: (PackageRemoval name: package asSymbol) ifRefused: [ :refusal | nil ] ]
 ]
 
+{ #category : #'tests - approval' }
+McpEndpointTest >> testOneDialogAsksForAnothersClassAndItsValues [
+	"§28.3, D274, ADR-035 K.4 item 6: a class that the user made, and objects with values in what goes: one dialog says both,
+	and one yes does for both. A grant to replace other writers' code without asking is none for values, which are asked for in a dialog of their own."
+	self withUsersClassDo: [ :package :name :ignored |
+		| w header arguments text objects var reply var message |
+		w := self open: 'grants' client: '0a1b2c3d-0000-4000-8000-00000000d274'.
+		header := [ :variables | 'Class { #name : #', name, ', #superclass : #IdentityObject, #instVars : [ ', variables, ' ], #category : ''', package, ''' }' ].
+		self userApplies: (ClassUpdate className: name definition: (header value: '''owner'', ''limit'', ''note''') comment: nil).
+		objects := (1 to: 2) collect: [ :each | (Smalltalk at: name) new instVarNamed: #limit put: each; instVarNamed: #note put: each; yourself ].
+		arguments := [ :variables :gone | Dictionary new
+			at: 'workspace' put: w; at: 'package' put: package asString; at: 'definition' put: (header value: variables);
+			at: 'base' put: (self baseOfClass: name in: w); at: 'removed' put: (Dictionary new at: gone put: 2; yourself); yourself ].
+		text := [ :asked | self assert: 'input_required' equals: (asked at: 'resultType' ifAbsent: [ self text: asked ]). (((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message' ].
+		capabilities := self asking.
+		reply := self call: 'define_class' arguments: (arguments value: '''owner'', ''note''' value: 'limit').
+		message := text value: reply.
+		self assert: (message includesSubstring: 'code another writer changed last') description: message.
+		self assert: (message includesSubstring: 'The change takes values from objects of ', name, ': 2 objects have a value in `limit`, which would be gone.') description: message.
+		reply := self retryTool: 'define_class' arguments: (arguments value: '''owner'', ''note''' value: 'limit') state: (reply at: 'requestState') decision: McpApproval grantWord.
+		self assert: false equals: (reply at: 'isError' ifAbsent: [ 'asked again' ]).
+		self assert: { 2. 2 } equals: { (Smalltalk at: name) instSize. objects last instVarNamed: #note }.
+		"The class is this session's now, and the user's again after this; the grant covers it, the value it doesn't."
+		self userApplies: (ClassUpdate className: name definition: (header value: '''owner'', ''note''') comment: 'The user''s again.').
+		reply := self call: 'define_class' arguments: (arguments value: '''owner''' value: 'note').
+		message := text value: reply.
+		self deny: (message includesSubstring: 'another writer') description: message.
+		self assert: (message includesSubstring: '2 objects have a value in `note`, which would be gone.') description: message.
+		reply := self retryTool: 'define_class' arguments: (arguments value: '''owner''' value: 'note') state: (reply at: 'requestState') decision: 'replace'.
+		self assert: false equals: (reply at: 'isError' ifAbsent: [ 'asked again' ]).
+		self assert: 1 equals: (Smalltalk at: name) instSize ]
+]
+
 { #category : #'tests - code' }
 McpEndpointTest >> testValuesGoOnTheUsersWord [
 	"§28.3, D274 over MCP: define_class that leaves out a variable is refused as long as Claude doesn't say what the
@@ -1235,7 +1276,7 @@ McpEndpointTest >> testValuesGoOnTheUsersWord [
 	a := self open: 'writer'.
 	package := self freshName: 'McpTellsPackage'.
 	name := self freshName: 'McpTells'.
-	[ | header var arguments define var reply base objects error user corrected |
+	[ | header var arguments define var reply var again message base var objects error user corrected |
 	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
 	header := [ :variables | 'Class { #name : #', name, ', #superclass : #IdentityObject, #instVars : [ ', variables, ' ], #category : ''', package, ''' }' ].
 	define := [ :variables :others |
@@ -1249,7 +1290,7 @@ McpEndpointTest >> testValuesGoOnTheUsersWord [
 	error := (self structured: reply) at: 'error'.
 	self assert: 'compileFailed' equals: (error at: 'tag').
 	self assert: ((self text: reply) includesSubstring: '1 method uses `limit`, which goes') description: (self text: reply).
-	self assert: ((self text: reply) includesSubstring: '3 objects have a value in `limit`, and they go with the variable. Ask the user whether they may go. If so, send this again with "removed": {"limit": 3}') description: (self text: reply).
+	self assert: ((self text: reply) includesSubstring: '3 objects have a value in `limit`, and they go with the variable. Tell the user. If they may go, send this again with "removed": {"limit": 3}') description: (self text: reply).
 	user := ((error at: 'classification') at: 'changes') at: 'users'.
 	self assert: 1 equals: user size.
 	self assert: ((self text: reply) includesSubstring: name, ' >> fee, base ', (user first at: 'base'), ':') description: (self text: reply).
@@ -1261,10 +1302,31 @@ McpEndpointTest >> testValuesGoOnTheUsersWord [
 	self assert: 3 equals: (objects last instVarNamed: #limit).
 	reply := define value: '''owner''' value: { 'base' -> base. corrected. 'removed' -> (Dictionary new at: 'limit' put: -1; yourself) }.
 	self assert: ((self text: reply) includesSubstring: 'an object of numbers') description: (self text: reply).
-	reply := define value: '''owner''' value: { 'base' -> base. corrected. 'removed' -> (Dictionary new at: 'limit' put: 3; yourself) }.
-	self deny: (reply at: 'isError') description: (self text: reply).
+	"The class and its objects are this workspace's own, and what Claude says is no permission: the user is asked, with the number of now."
+	reply := define value: '''owner''' value: { 'base' -> base. corrected. 'removed' -> (Dictionary new at: 'limit' put: 1000000000; yourself) }.
+	self assert: 'approvalUnavailable' equals: (self tagOf: reply).
+	self assert: ((self text: reply) includesSubstring: 'it would take values from objects that exist') description: (self text: reply).
+	capabilities := self asking.
+	message := [ :asked | (((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message' ].
+	reply := define value: '''owner''' value: { 'base' -> base. corrected. 'removed' -> (Dictionary new at: 'limit' put: 1000000000; yourself) }.
+	self assert: ((message value: reply) includesSubstring: 'would take `limit` away from the class ', name, '. 3 objects have a value in `limit`, which would be gone.') description: (message value: reply).
+	self deny: ((message value: reply) includesSubstring: 'don''t ask again').
+	reply := self retryTool: 'define_class' arguments: arguments state: (reply at: 'requestState') decision: 'keep'.
+	self assert: 'declined' equals: (self tagOf: reply).
+	self assert: ((self text: reply) includesSubstring: 'the user keeps the values') description: (self text: reply).
+	reply := self call: 'define_class' arguments: arguments.
+	objects := objects, { (Smalltalk at: name) new instVarNamed: #limit put: 4; yourself }.
+	again := self retryTool: 'define_class' arguments: arguments state: (reply at: 'requestState') decision: 'replace'.
+	self assert: 'input_required' equals: (again at: 'resultType' ifAbsent: [ self text: again ]).
+	self assert: ((message value: again) includesSubstring: '4 objects have a value in `limit`') description: (message value: again).
+	self assert: { 2. 4 } equals: { (Smalltalk at: name) instSize. objects last instVarNamed: #limit }.
+	"Fewer than the user was told is no new question."
+	objects last instVarNamed: #limit put: nil.
+	reply := self retryTool: 'define_class' arguments: arguments state: (again at: 'requestState') decision: 'replace'.
+	self assert: false equals: (reply at: 'isError' ifAbsent: [ 'asked again' ]).
 	self assert: { 1. 2 } equals: { (Smalltalk at: name) instSize. objects last fee } ]
 		ensure: [
+			capabilities := nil.
 			PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ].
 			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
 ]

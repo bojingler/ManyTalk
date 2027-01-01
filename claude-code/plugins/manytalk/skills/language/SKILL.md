@@ -362,9 +362,9 @@ Before changing a header, ask `classify_class` (a dry run) what the change is:
   its whole memory. Code that reads a new variable has to expect `nil` in old instances, or fill them
   in an `evaluate`.
   - **Left out**, a variable is gone with its values. `changes.removed` says how many objects have one:
-    if any does, **ask the user before you save** ("412 objects have a value in `limit`. Remove it, and
-    the values are gone."), and say what you told them: `removed: { "limit": 412 }`. Without it, or if more
-    have one by then, `define_class` is refused with the number. `changes.users` are the methods to
+    if any does, **tell the user** ("412 objects have a value in `limit`. Remove it, and the values are
+    gone."), and send the number: `removed: { "limit": 412 }`. Without it `define_class` is refused; with it a
+    dialog asks the user, also where the class is yours, and only their yes lets the values go. `changes.users` are the methods to
     correct: send them in `methods`, one of a class below with its `class`. The refusal without them has
     the source and the `base` of each.
   - **Renamed:** where one goes and another comes, `changes.open` is true and the kind is `refused` until

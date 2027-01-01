@@ -605,7 +605,8 @@ has to say what they want: `renamed`, `{ class: { old: new } }`, and `removed`, 
 `[{ path, class, text, changes }]`: `changes` as in `code.classify`, its `users` only those that no file corrects, or null where the
 request itself is at fault, and `text` with what to send. If a variable's new name has to come into a method whose file differs on
 disk and isn't among `files`, it is a `conflict` that names it in `files`, and nothing is taken in either. `check: true` takes nothing in either, and answers
-`{ plans: [{ path, class, text, taken }] }`, what would become of the objects, or why the header would be left out.
+`{ plans: [{ path, class, text, taken, removed }] }`: what would become of the objects, or why the header would be left out, and in `removed`,
+`[{ name, objects }]`, how many have a value in what goes.
 
 It answers `{ files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings, reports }`, where
 `reports`, `[{ class, text }]`, says what has happened to the objects, and `written` has the files of the methods that got a
