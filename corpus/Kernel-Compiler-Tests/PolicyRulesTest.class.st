@@ -92,7 +92,7 @@ PolicyRulesTest >> testStoresIntoArgumentsAndBindings [
 	self assertPolicy: 'foo: k 3 to: 1 by: k do: [ :i | i := 0 ]' rule: rule excerpt: 'i'.
 	self assertPolicy: 'foo true ifTrue: [ [ :a | a := 1 ] value: 2 ]' rule: rule excerpt: 'a'.
 	error := self violationIn: 'foo: a a := 1'.
-	self assert: error problem equals: 'cannot store into argument a: it keeps its value (§6.8.4); use a temporary of your own'.
+	self assert: error problem equals: 'cannot store into argument a: it keeps its value; use a temporary of your own'.
 	error := self violationIn: 'foo ^ [ :b | b := 2 ] value: 1'.
 	self assert: (error problem includesSubstring: 'binding') description: error problem.
 	error := self violationIn: 'foo 1 to: 3 do: [ :i | i := 0 ]'.

@@ -2807,9 +2807,9 @@ ToolSession >> selectorNoteOf: aSymbol operation: anOperation [
 	kind := self selectorKindOf: aSymbol.
 	anOperation == #implementors ifTrue: [
 		(Behavior protectedSelectors includes: aSymbol) ifTrue: [
-			^ '#' , aSymbol asString , ' is an operation of the runtime (§1.7.4): every object understands it, the runtime answers it before any lookup, and no class defines it' ].
+			^ '#' , aSymbol asString , ' is an operation of the runtime: every object understands it, the runtime answers it before any lookup, and no class defines it' ].
 		(Behavior protectedValueSelectors includes: aSymbol) ifTrue: [
-			^ '#' , aSymbol asString , ' is an operation of the runtime for a value (§1.7.4): ' , (aSymbol == #=
+			^ '#' , aSymbol asString , ' is an operation of the runtime for a value: ' , (aSymbol == #=
 				ifTrue: [ 'these methods run only between two identity objects; with a value or a stand-in of a remote object on either side the runtime answers = itself' ]
 				ifFalse: [ 'these methods run only for identity objects' ]) ] ].
 	kind = 'special' ifTrue: [

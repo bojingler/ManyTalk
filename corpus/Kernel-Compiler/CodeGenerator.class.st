@@ -199,7 +199,7 @@ CodeGenerator >> checkIdentityDefinition: aMethodNode [
 	(Behavior protectedSelectors includes: selector) ifFalse: [ ^ self ].
 	^ (PolicyError
 		rule: #identityDefinition
-		problem: selector asString , ' cannot be defined in ' , className asString , ': ==, ~~, ~= and identityHash are operations of the runtime, answered before any lookup, and no class defines them (§1.7.4)'
+		problem: selector asString , ' cannot be defined in ' , className asString , ': ==, ~~, ~= and identityHash are operations of the runtime, answered before any lookup, and no class defines them'
 		start: aMethodNode start
 		end: (aMethodNode arguments isEmpty
 			ifTrue: [ aMethodNode start + selector size ]
@@ -878,7 +878,7 @@ CodeGenerator >> assignment: aTargetNode value: aValueNode forEffect: aBoolean [
 		| start |
 		form == #dynamic ifTrue: [
 			^ self policy: #storeIntoDynamicBinding
-				problem: 'cannot store into ' , aTargetNode name asString , ': it is a dynamic binding (§6.3), bound for an extent with `' , aTargetNode name asString , ' value: x during: [ ... ]`, never stored into'
+				problem: 'cannot store into ' , aTargetNode name asString , ': it is a dynamic binding, bound for an extent with `' , aTargetNode name asString , ' value: x during: [ ... ]`, never stored into'
 				at: aTargetNode ].
 		"The shortcut's store: Cache := e is Cache value: e (ADR-021 F.1), the facility's answer
 		being the value of the expression."
@@ -899,7 +899,7 @@ CodeGenerator >> assignment: aTargetNode value: aValueNode forEffect: aBoolean [
 			^ #value ].
 	(kind == #temp and: [ (binding at: 4) ~~ #temporary ]) ifTrue: [
 		^ self policy: #cannotStoreIntoArgument
-			problem: 'cannot store into ' , ((binding at: 4) == #argument ifTrue: [ 'argument' ] ifFalse: [ 'binding (a binding-block parameter, an ifNotNil: parameter or a loop variable)' ]) , ' ' , aTargetNode name asString , ': it keeps its value (§6.8.4); use a temporary of your own'
+			problem: 'cannot store into ' , ((binding at: 4) == #argument ifTrue: [ 'argument' ] ifFalse: [ 'binding (a binding-block parameter, an ifNotNil: parameter or a loop variable)' ]) , ' ' , aTargetNode name asString , ': it keeps its value; use a temporary of your own'
 			at: aTargetNode ].
 	depth := self depth.
 	(self expression: aValueNode) == #diverges ifTrue: [

@@ -241,9 +241,9 @@ FailedChildrenTest >> testWhatTheTestHasHandledDoesNotCount [
 		ends: #failed
 		with: 'handled'
 		alone: #error
-		with: 'the child was cancelled: it has no result (§10.3)'.
+		with: 'the child was cancelled: it has no result'.
 	self assert: #anAssertionAndAnErrorAreHandled ends: #failed with: 'the body' alone: #passed with: nil.
-	self assert: #aCancelledForkIsAsked ends: #error with: 'the child was cancelled: it has no result (§10.3)'.
+	self assert: #aCancelledForkIsAsked ends: #error with: 'the child was cancelled: it has no result'.
 	self assert: #aCancelledForkIsAskedInAScope ends: #error telling: #('in the body: NoResult: the child was cancelled').
 	self
 		assert: #aForkFailsAndOneOfAnotherScopeIsAsked

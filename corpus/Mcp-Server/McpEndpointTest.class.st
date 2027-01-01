@@ -994,7 +994,7 @@ McpEndpointTest >> testIdentityIsNeitherDefinedNorSubclassedOverMcp [
 			| refused |
 			refused := self call: 'save_method' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: side; at: 'source' put: source; at: 'base' put: 'absent'; yourself).
 			self assert: true equals: (refused at: 'isError').
-			self assert: ((self text: refused) includesSubstring: 'no class defines them (§1.7.4)') description: (self text: refused) ] ].
+			self assert: ((self text: refused) includesSubstring: 'no class defines them') description: (self text: refused) ] ].
 	Behavior protectedSelectors do: [ :selector |
 		self deny: (McpEndpointFixture includesSelector: selector).
 		self deny: (McpEndpointFixture class includesSelector: selector) ].

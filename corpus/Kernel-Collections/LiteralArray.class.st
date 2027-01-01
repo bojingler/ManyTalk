@@ -36,7 +36,7 @@ LiteralArray class >> withAll: aCollection [
 LiteralArray class >> fromFields: anArray [
 	"As ValueObject class >> fromFields:, whose fields are my elements, as many as anArray has."
 	<primitive: #valueFromFields>
-	^ ValueConstructionError signal: 'an array literal holds numbers, characters, Symbols, Strings, ByteArrays, nil, true, false and further array literals only (§1.11)'
+	^ ValueConstructionError signal: 'an array literal holds numbers, characters, Symbols, Strings, ByteArrays, nil, true, false and further array literals only'
 ]
 
 { #category : #accessing }

@@ -159,7 +159,7 @@ pub fn global_at_put(
                 heap,
                 process,
                 global_names::TRANSACTION_EFFECT_ERROR,
-                "binding modification inside a transaction (code modification, §28.3)",
+                "binding modification inside a transaction (code modification)",
                 FaultCompletion::PushValue,
             ) {
                 Some(step) => PrimResult::Control(step),
@@ -1540,7 +1540,7 @@ fn declaration_of(
                 Some(form) => (name.to_string(), form),
                 None => {
                     return Err(format!(
-                        "{what}: {marker:?} is not a form marker (var, local, dynamic or once; §4.9.1)"
+                        "{what}: {marker:?} is not a form marker (var, local, dynamic or once)"
                     ));
                 }
             },
@@ -1576,7 +1576,7 @@ fn declaration_of(
         match text_of(interp, heap, form).filter(|_| is_symbol(interp, heap, form)) {
             Some(word) if word == "constant" => BindingForm::Constant,
             Some(word) => BindingForm::from_marker(&word).ok_or_else(|| {
-                format!("{what}: #{word} is not a form (var, local, dynamic or once; §4.9.1)")
+                format!("{what}: #{word} is not a form (var, local, dynamic or once)")
             })?,
             None => return Err(format!("{what}: the form of {name} is not a Symbol")),
         }
@@ -1952,7 +1952,7 @@ fn parse_definition(
             "domain" => {
                 if value != interp.nil {
                     return Err(
-                        "domain: a privileged equality domain is refused at run time (§1.8)".into(),
+                        "domain: a privileged equality domain is refused at run time".into(),
                     );
                 }
             }
@@ -1984,7 +1984,7 @@ fn parse_definition(
     if object == Some(spec.superclass) {
         return Err(
             // ADR-021 F.7, ADR-T01 B.1.
-            "superclass: Object has exactly three direct subclasses, ValueObject, IdentityObject and RemoteObject (§1): define the class under one of them".into(),
+            "superclass: Object has exactly three direct subclasses, ValueObject, IdentityObject and RemoteObject: define the class under one of them".into(),
         );
     }
     // ADR-023 A.6 (slice WS-W1.1): `WeakArray` and `Ephemeron` take no subclass in M8, and since
@@ -2001,7 +2001,8 @@ fn parse_definition(
     // §1.8: a privileged equality domain is never joined at run time.
     if rt_slot(heap, spec.superclass, class_object::DOMAIN).is_ok_and(|d| d != interp.nil) {
         return Err(
-            "superclass: a class of a privileged equality domain cannot be subclassed at run time (§1.8)".into(),
+            "superclass: a class of a privileged equality domain cannot be subclassed at run time"
+                .into(),
         );
     }
     // The administrator's decision D190 (slice WS-K93, its review's finding 1): nil's, true's and
@@ -3211,7 +3212,7 @@ pub fn global_remove(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "binding modification inside a transaction (code modification, §28.3)",
+            "binding modification inside a transaction (code modification)",
         );
     }
     let stop = interp.stop_world(heap, process);
@@ -3277,7 +3278,7 @@ pub fn object_id(
             process,
             call,
             "ResourceExhausted",
-            "the identity domain is exhausted: no object ID can be reserved (§2.1)",
+            "the identity domain is exhausted: no object ID can be reserved",
         ),
     }
 }

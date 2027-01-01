@@ -39,7 +39,7 @@ pub fn unit_define(
             process,
             call,
             "OwnershipError",
-            "a shared region and its objects never become a transfer unit (§4.14.5)",
+            "a shared region and its objects never become a transfer unit",
         );
     }
     if !is_well_known(interp, heap, owned, w::OWNED_REGION) || process.txn.is_some() {

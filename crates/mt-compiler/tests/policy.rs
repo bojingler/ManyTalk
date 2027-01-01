@@ -105,7 +105,7 @@ fn no_class_defines_a_protected_selector() {
                 format!(
                     "{selector} cannot be defined in {class}: ==, ~~, ~= and identityHash are \
                      operations of the runtime, answered before any lookup, and no class defines \
-                     them (§1.7.4)"
+                     them"
                 )
             );
         }

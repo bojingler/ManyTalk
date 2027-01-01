@@ -310,7 +310,7 @@ pub(crate) fn unsupported_constraint(
         .is_none()
         .then(|| {
             format!(
-                "#constraints entry #{field} of {class_name} has the unsupported constraint #{constraint} (§1.9.2: #number, #integer, #text, #value or #identity)"
+                "#constraints entry #{field} of {class_name} has the unsupported constraint #{constraint} (#number, #integer, #text, #value or #identity)"
             )
         })
 }
@@ -335,7 +335,7 @@ pub fn escape_schema_problems(
     for (field, _) in &schema.fields {
         if is_runtime_handled(field) {
             problems.push(format!(
-                "escape schema of {name} declares the runtime-handled field {field} as payload (§19.11.1)"
+                "escape schema of {name} declares the runtime-handled field {field} as payload"
             ));
         } else if !layout.iter().any(|slot| slot == field) {
             problems.push(format!(
@@ -361,7 +361,7 @@ pub fn escape_schema_problems(
             || schema.omitting.iter().any(|(field, _)| field == slot);
         if !accounted {
             problems.push(format!(
-                "escape schema of {name} does not account for the instance variable {slot}: declare it as a field or omit it explicitly (§19.11.1)"
+                "escape schema of {name} does not account for the instance variable {slot}: declare it as a field or omit it explicitly"
             ));
         }
     }
@@ -934,7 +934,7 @@ impl<'a> Planner<'a> {
             && !matches!(name, "ValueObject" | "IdentityObject" | "RemoteObject")
         {
             let message = format!(
-                "`{name}` is a direct subclass of `Object`; §1 allows only `ValueObject`, `IdentityObject` and `RemoteObject` (declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)"
+                "`{name}` is a direct subclass of `Object`; allowed are only `ValueObject`, `IdentityObject` and `RemoteObject` (declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)"
             );
             self.error(BootErrorKind::Branch, &def.path, message);
         }
@@ -943,7 +943,7 @@ impl<'a> Planner<'a> {
         // withAllSubclasses`) would never list it.
         if def.superclass.is_none() && name != "Object" && self.defs.contains_key("Object") {
             let message = format!(
-                "`{name}` has no superclass (`#superclass : nil`), a second root beside `Object`; §1 has `Object` as the one root, every other class under `ValueObject`, `IdentityObject` or `RemoteObject` (declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)"
+                "`{name}` has no superclass (`#superclass : nil`), a second root beside `Object`; `Object` is the one root, every other class under `ValueObject`, `IdentityObject` or `RemoteObject` (declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)"
             );
             self.error(BootErrorKind::Branch, &def.path, message);
         }
@@ -1483,7 +1483,7 @@ impl<'a> Planner<'a> {
                 line: def.line,
                 column: 1,
                 message: format!(
-                    "{class_name} >> {}: = and hash of a value are operations of the runtime: no class of the value branch defines them, nor does Object (§1.7.4)",
+                    "{class_name} >> {}: = and hash of a value are operations of the runtime: no class of the value branch defines them, nor does Object",
                     def.selector
                 ),
             });
@@ -2705,7 +2705,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         assert_eq!(error.kind, BootErrorKind::Branch);
         assert!(
             error.message.contains(
-                "`Foo` is a direct subclass of `Object`; §1 allows only `ValueObject`, `IdentityObject` and `RemoteObject`"
+                "`Foo` is a direct subclass of `Object`; allowed are only `ValueObject`, `IdentityObject` and `RemoteObject`"
             ),
             "{error}"
         );
@@ -2830,13 +2830,13 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
                     BootErrorKind::Value,
                     1,
                     7,
-                    "#constraints entry #count of Count has the unsupported constraint #numeric (§1.9.2: #number, #integer, #text, #value or #identity)"
+                    "#constraints entry #count of Count has the unsupported constraint #numeric (#number, #integer, #text, #value or #identity)"
                 ),
                 (
                     BootErrorKind::Value,
                     2,
                     7,
-                    "#constraints entry #unit of Quantity has the unsupported constraint #string (§1.9.2: #number, #integer, #text, #value or #identity)"
+                    "#constraints entry #unit of Quantity has the unsupported constraint #string (#number, #integer, #text, #value or #identity)"
                 ),
             ]
         );
@@ -2870,7 +2870,10 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             .iter()
             .map(|error| {
                 assert_eq!(error.kind, BootErrorKind::ProtectedSemantics, "{error}");
-                assert!(error.message.contains("§1.7.4"), "{error}");
+                assert!(
+                    error.message.contains("are operations of the runtime"),
+                    "{error}"
+                );
                 error.message.split(':').next().unwrap()
             })
             .collect();
@@ -2917,7 +2920,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         let error = branch[0];
         for fragment in [
             "`Root` has no superclass (`#superclass : nil`), a second root beside `Object`",
-            "§1 has `Object` as the one root, every other class under `ValueObject`, `IdentityObject` or `RemoteObject`",
+            "`Object` is the one root, every other class under `ValueObject`, `IdentityObject` or `RemoteObject`",
             "(declare `#superclass : #IdentityObject`, or `#superclass : #ValueObject` with `#kind : #value` or `#kind : #abstract`)",
         ] {
             assert!(error.message.contains(fragment), "{fragment}\n{error}");

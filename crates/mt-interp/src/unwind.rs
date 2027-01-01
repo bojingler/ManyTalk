@@ -469,7 +469,7 @@ impl Interpreter {
                 self.invoke_block(heap, process, value, &[])
             }
             Pending::Forward { .. } => Step::Error(VmError::Layout(
-                "a forwarded exception that no abort boundary took (§18.5)",
+                "a forwarded exception that no abort boundary took",
             )),
             // ADR-040 E: the restart's block runs above the establishing activation, whose
             // `self value` it answers for, with the handlers and restarts of that point.
@@ -1636,7 +1636,7 @@ impl Interpreter {
             // §16.8.2: a write that a transaction's pause holds back waits as these two do.
             AccessFault::HeldBack(_) => {
                 return Step::Error(VmError::Layout(
-                    "a write that a transaction holds back reached raise_fault (§16.8.2: it waits, it is never signalled)",
+                    "a write that a transaction holds back reached raise_fault (it waits, it is never signalled)",
                 ));
             }
             // ADR-022 C.4: a speculative attempt's guard is never signalled either — the shell's
@@ -2256,6 +2256,41 @@ impl Interpreter {
                 })
             })
             .unwrap_or_else(|_| "?".to_string())
+    }
+
+    /// Whether `code`, a method or a block, is the kernel's (`reshaping::is_kernel_package`), for
+    /// diagnostics: by the package that an extension's category names (`*Package`), else by that of its
+    /// class. Evaluated source (`DoIt`) is the program's, and so are the kernel's own tests.
+    pub(crate) fn is_kernel_code(&self, heap: &Heap, code: Oop) -> bool {
+        let text = |oop: Oop| {
+            let bytes = rt_bytes(heap, oop).ok()?;
+            Some(String::from_utf8_lossy(bytes).into_owned())
+        };
+        let package = || {
+            let home =
+                if self.is_instance_of_well_known(heap, code, well_known_classes::COMPILED_BLOCK) {
+                    rt_slot(heap, code, mt_bytecode::layout::block::HOME_METHOD).ok()?
+                } else {
+                    code
+                };
+            let of_method = |at: usize| rt_slot(heap, home, at).ok();
+            if text(of_method(mt_bytecode::layout::method::SELECTOR)?)? == "DoIt" {
+                return None;
+            }
+            let category = of_method(mt_bytecode::layout::method::CATEGORY).and_then(text);
+            if let Some(package) = category.and_then(|c| c.strip_prefix('*').map(str::to_owned)) {
+                return Some(package);
+            }
+            let class = of_method(mt_bytecode::layout::method::CLASS)?;
+            let class = match rt_slot(heap, class, class_object::THIS_CLASS).ok()? {
+                this if this.is_reference() && this != self.nil => this,
+                _ => class,
+            };
+            text(rt_slot(heap, class, class_object::PACKAGE).ok()?)
+        };
+        package().is_some_and(|package| {
+            crate::reshaping::is_kernel_package(&package) && !package.ends_with("-Tests")
+        })
     }
 
     /// The selector of a method (or `[]` for a block), for diagnostics.

@@ -60,7 +60,7 @@ ConformanceTransactionEffectTest >> testTaskScopesAreRefusedInsideATransaction [
 	"§34.3 'entering a task scope inside a transaction, and a fork into, a join of, and a cancellation
 	of a scope that was entered outside it, each signaling TransactionEffectError before effect, with
 	no scope and no child established and the outer scope unchanged' (§10.6, §16.6): the outer scope
-	has a child at work. Each refusal names §10.6; no block runs, the runtime counts no scope and no
+	has a child at work. Each refusal says that there is no task scope there; no block runs, the runtime counts no scope and no
 	child more, and the transaction commits. The scope is open and not cancelled afterwards: it
 	accepts a fork, its join waits for both children, and each has its result."
 	ran := self newFlag.
@@ -78,7 +78,7 @@ ConformanceTransactionEffectTest >> testTaskScopesAreRefusedInsideATransaction [
 			  [ scope join ].
 			  [ scope cancel ] }
 				collect: [ :each | [ each value. #accepted ] on: TransactionEffectError do: [ :e | e return: e messageText ] ] ].
-		texts do: [ :each | self assert: (each includesSubstring: '10.6') ].
+		texts do: [ :each | self assert: (each includesSubstring: 'there is no task scope there') ].
 		self assert: (before at: 1) equals: (RuntimeDiagnostics ledgerCounts at: 1).
 		self assert: (before at: 13) equals: (RuntimeDiagnostics ledgerCounts at: 13).
 		self assert: #open equals: scope state.

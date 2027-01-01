@@ -511,6 +511,9 @@ with the version that has built it, or with a later one that has the same image 
   `mcp` goes on. A `Generator` waits for its next element in the same way. With `new:` two processes that put at the same time could
   lose an element. Now each operation is a transaction, unless you say `producers: #one consumers: #one`. Inside a transaction of
   yours a queue still looks again and again. See "What to change in a program of 0.11".
+- **No message has a section of the specification any more**, as `a task's priority is an Integer from 0 to 2 (§8.11.6)` had. The
+  documents say which rule it is. What is refused inside a transaction is called by the message that the program sent:
+  `#new: is not available inside a transaction`, for `SharedDictionary new: 4`, and not `#managedSize:initial:`.
 - **Sets, Bags and Stacks are compared by what they hold** (the administrator's decision D278). Two are equal when they have one class and
   the same elements, a `Bag` each as often, a `Stack` in the same order. That is the rule for lists and dictionaries, and `hash` goes with
   it. Two of different size are compared without a look at an element. An `IdentitySet` compares the objects themselves.
@@ -547,10 +550,9 @@ with the version that has built it, or with a later one that has the same image 
 - **Messages speak to whoever writes a program** and name no architecture record, decision or work slice any more: those of
   the command line with its help, of the compiler and the reader of class files, of the build, of the browser and the
   MCP endpoint, and the errors that the runtime signals. Many say now what to do: `#future inside a transaction: it could
-  not be undone, so nothing was done; do it after the transaction, with its answer (§16.6)`, where an effect without a
+  not be undone, so nothing was done; do it after the transaction, with its answer`, where an effect without a
   transactional variant was refused. The clock, a random number's seed or a future's value `is not available inside a
-  transaction, so nothing was done; do it before and use its answer inside, or do it afterwards`. A section of the
-  specification still stands where a rule of the language was broken. Error classes, tags, exit codes and keys are as
+  transaction, so nothing was done; do it before and use its answer inside, or do it afterwards`. Error classes, tags, exit codes and keys are as
   before. See "What to change in a program of 0.11".
 - **A range that cannot be registered says what can** (§4.13.3, §4.14.1). `registerRangeOf:from:length:` said `cannot register the
   range 1/2`. Now it goes on: a range must lie within an Array of this region and overlap no registered one, and an object

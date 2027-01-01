@@ -61,8 +61,7 @@ pub fn offer_await(
             process,
             call,
             w::OWNERSHIP_ERROR,
-            "only the process that created the child with an offer channel waits for its offers \
-             (§19.12.9)",
+            "only the process that created the child with an offer channel waits for its offers",
         );
     }
     if handle_state(heap, handle)? != interp.outcome_symbols().pending {

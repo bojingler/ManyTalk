@@ -121,7 +121,7 @@ pub(crate) fn owner_check(
             process,
             call,
             w::OWNERSHIP_ERROR,
-            "only the scope's owner may observe its results (§10.9)",
+            "only the scope's owner may observe its results",
         )
         .map(Some);
     }
@@ -185,9 +185,9 @@ fn scoped_result_value(
     let name = sym(interp, heap, process, "outcome");
     let name_h = name.map(|name| pins.hold(interp, name));
     let message = if failed {
-        "the child failed: it has no result (§10.3)"
+        "the child failed: it has no result"
     } else {
-        "the child was cancelled: it has no result (§10.3)"
+        "the child was cancelled: it has no result"
     };
     let exception = interp.new_exception(heap, process, class, message);
     let outcome = pins.get(interp, outcome_h);

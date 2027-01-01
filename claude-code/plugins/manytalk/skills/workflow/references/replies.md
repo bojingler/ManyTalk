@@ -197,7 +197,7 @@ understand from the kernel, … Choose a selector of your own
 ```json
 {"kind": "descriptorChanging", "properties": ["fields", "equalityKey", "constraints"],
  "newVersionPossible": true, "subclasses": [], "reason": null, "objects": null,
- "text": "a descriptor-changing change of Square (fields, equalityKey, constraints): never applied to the existing class (§28.6.1); a new version applies it (§28.6.2)"}
+ "text": "a descriptor-changing change of Square (fields, equalityKey, constraints): never applied to the existing class; a new version applies it"}
 ```
 
 `define_class` of a class that exists, with a new instance variable and the methods that use it:

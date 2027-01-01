@@ -1165,7 +1165,7 @@ pub fn child_create(
                 call,
                 global_names::INVALID_ARGUMENT,
                 "a producer with an offer channel takes a transfer receiver of the process that \
-                 creates it, and none of an actor (§19.12.12)",
+                 creates it, and none of an actor",
             );
         }
         if !mine {

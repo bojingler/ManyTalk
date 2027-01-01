@@ -363,7 +363,7 @@ pub fn allocation_domain_default_lease(
             process,
             call,
             well_known_classes::OWNERSHIP_ERROR,
-            "the process holds no default allocation lease: it allocates in its own region (§4.3, §4.21.4)",
+            "the process holds no default allocation lease: it allocates in its own region",
         );
     };
     let Some(descriptor_class) = interp.global_class(heap, global_names::REGION_DESCRIPTOR) else {
@@ -554,7 +554,8 @@ pub(super) fn lent_storage_conflict(
     target: Oop,
 ) -> Option<PrimResult> {
     let every = (0, u32::MAX);
-    let message = "a live grant covers the storage: its membership and layout are stable while it is lent (§4.13.4)";
+    let message =
+        "a live grant covers the storage: its membership and layout are stable while it is lent";
     lent_slots_conflict(interp, heap, process, call, target, every, message)
 }
 
@@ -576,7 +577,7 @@ fn lent_range_conflict(
 }
 
 /// Why a range that a live borrow covers is not registered.
-const RANGE_IS_LENT: &str = "a live borrow covers a slot of the range (§4.13.3)";
+const RANGE_IS_LENT: &str = "a live borrow covers a slot of the range";
 
 /// [`lent_storage_conflict`] for the indexed slots `slots`, `(first, length)` from 0, with the text
 /// of the `BorrowConflict`.
@@ -695,7 +696,7 @@ fn registration_conflict(
             heap,
             process,
             call,
-            "a live allocation lease covers the object: it is registered once the outermost lease over it has returned (§4.13.2)",
+            "a live allocation lease covers the object: it is registered once the outermost lease over it has returned",
         ));
     }
     match range {
@@ -1625,7 +1626,7 @@ fn unregister_footprint(
             heap,
             process,
             call,
-            "a live lease depends on the registration (§4.13.5)",
+            "a live lease depends on the registration",
         )),
         Err(_) => Ok(PrimResult::Fail),
     }
@@ -1702,7 +1703,7 @@ pub fn footprint_is_valid(
 }
 
 /// Why `target` and `parts` refuse a stranger.
-const NOT_REACHED: &str = "a footprint's descriptor grants no access: its object or its members are answered to the owner or manager, and to the holder of a live loan that covers it (§4.11.2)";
+const NOT_REACHED: &str = "a footprint's descriptor grants no access: its object or its members are answered to the owner or manager, and to the holder of a live loan that covers it";
 
 /// What a descriptor is asked for ([`told`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2268,7 +2269,8 @@ pub fn basic_resize(
                     .authority
                     .read()
                     .footprint_lent_by(id, Some(&process.authority));
-                let message = "a live grant depends on a registration the operation would invalidate (§4.13.4)";
+                let message =
+                    "a live grant depends on a registration the operation would invalidate";
                 if let Some(out) =
                     lent_registration_conflict(interp, heap, process, call, lent, message)
                 {
@@ -2985,7 +2987,7 @@ impl Interpreter {
         let is_symbol =
             |oop: Oop| self.is_instance_of_well_known(heap, oop, well_known_classes::SYMBOL);
         // ADR-018 B.9.
-        const BORROWED_BINDING: &str = "a variable itself cannot be lent (§6.8.5): keep the state in an object of a region and lend that, or take a copy of the variable along (snapshotting:)";
+        const BORROWED_BINDING: &str = "a variable itself cannot be lent: keep the state in an object of a region and lend that, or take a copy of the variable along (snapshotting:)";
         let mut sequential_named = false;
         for index in 0..self.logical_len(heap, requests) {
             let request = rt_slot(heap, requests, index).unwrap_or(Oop::NULL);
@@ -3396,10 +3398,10 @@ fn allocation_lease_in_use(
     lease: LeaseIdx,
 ) -> Result<Option<&'static str>, VmError> {
     const SELECTED: &str =
-        "the allocation lease is selected: an allocateDuring: of it has not ended (§4.21.9)";
-    const EVALUATING: &str = "the process evaluates a block in the lease's fresh storage (§4.21.9)";
+        "the allocation lease is selected: an allocateDuring: of it has not ended";
+    const EVALUATING: &str = "the process evaluates a block in the lease's fresh storage";
     const SIGNALLING: &str =
-        "the process signals or handles an exception in the lease's fresh storage (§4.21.9)";
+        "the process signals or handles an exception in the lease's fresh storage";
     let selected = process.authority.alloc_stack.last();
     if selected.is_some_and(|s| s.lease == Some(lease)) {
         return Ok(Some(SELECTED));
@@ -3479,7 +3481,7 @@ pub fn lease_return(
             process,
             call,
             well_known_classes::OWNERSHIP_ERROR,
-            "a default allocation lease returns when its child settles, never explicitly (§4.21.9)",
+            "a default allocation lease returns when its child settles, never explicitly",
         );
     }
     let Some(lease) = rt_slot(heap, handle, lease_slot)?
@@ -3587,7 +3589,7 @@ pub fn lease_temporary_footprints_in_attempt(
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
             // ADR-020 H.5.
-            "temporary footprints over an allocation lease held from outside the transaction, inside a transaction or the initialization rule of a write-once binding (§4.9.5): available only over the transaction's own leases, as part of a transaction-compatible collection's authority setup (§4.23.8)",
+            "temporary footprints over an allocation lease held from outside the transaction, inside a transaction or the initialization rule of a write-once binding: available only over the transaction's own leases, as part of a transaction-compatible collection's authority setup",
         );
     }
     crate::allocation::temporary_footprints(interp, heap, process, call, handle)
@@ -3783,7 +3785,7 @@ fn managed_storage(
 
 /// Why the registrations of a shared storage are refused to whoever does not manage it.
 const NOT_THE_MANAGER: &str =
-    "only the manager of a shared storage registers and unregisters its ranges (§4.14.1)";
+    "only the manager of a shared storage registers and unregisters its ranges";
 
 /// `SharedStorageControl >> footprint` (`sharedStorageFootprint`, ADR-018 B.5): a fresh
 /// read-only `FootprintDescriptor` of kind `#sharedStorage` covering every cell, for the
@@ -4605,7 +4607,7 @@ pub fn shared_region_control(
             process,
             call,
             well_known_classes::OWNERSHIP_ERROR,
-            "only the managing principal of a shared region holds its control (§4.14.5)",
+            "only the managing principal of a shared region holds its control",
         );
     }
     Ok(PrimResult::Return(rt_slot(

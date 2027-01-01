@@ -2202,7 +2202,7 @@ impl Interpreter {
 /// belongs to the actor. A unit's definition asks the same, and a loan can begin after it.
 const UNIT_IS_LENT: Refusal = Refusal::Named(
     global_names::BORROW_CONFLICT,
-    "a part of the unit is lent: it can be sent once the loan has returned (§15.11.3)",
+    "a part of the unit is lent: it can be sent once the loan has returned",
 );
 
 /// Why `actorSend` refuses a message before acceptance (ADR-017 B.2).

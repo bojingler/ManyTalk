@@ -416,7 +416,7 @@ impl Interpreter {
             let lease = handle.lease.ok_or(AllocationRefusal {
                 kind: K::Category(mt_core::ErrorCategory::OwnershipError),
                 request: 0,
-                reason: "the source allocation lease has returned (§4.22.3)",
+                reason: "the source allocation lease has returned",
             })?;
             AllocationGrantRequest::from_lease(holder, lease)
         };
@@ -920,7 +920,7 @@ pub(crate) fn select_lease(
                 process,
                 call,
                 well_known_classes::OWNERSHIP_ERROR,
-                "only the holder of a default allocation lease may select it (§4.21.4)",
+                "only the holder of a default allocation lease may select it",
             );
         };
         let tag = interp.default_tag(process)?;
@@ -946,7 +946,7 @@ pub(crate) fn select_lease(
                 process,
                 call,
                 global_names::REGION_SEALED,
-                "a transfer unit seals the lease's destination: no allocation into it (§4.22.10)",
+                "a transfer unit seals the lease's destination: no allocation into it",
             );
         }
         Err(_) => {
@@ -955,7 +955,7 @@ pub(crate) fn select_lease(
                 process,
                 call,
                 well_known_classes::OWNERSHIP_ERROR,
-                "only the designated holder of a live allocation lease may select it (§4.21.4)",
+                "only the designated holder of a live allocation lease may select it",
             );
         }
     };
@@ -1089,7 +1089,7 @@ impl Interpreter {
                     heap,
                     process,
                     well_known_classes::OWNERSHIP_ERROR,
-                    "a block created by another process whose environment holds a mutable cell cannot be evaluated here (§6.8.1)",
+                    "a block created by another process whose environment holds a mutable cell cannot be evaluated here",
                     mt_process::FaultCompletion::PushValue,
                 )
             }
@@ -1100,7 +1100,7 @@ impl Interpreter {
                     heap,
                     process,
                     well_known_classes::CANNOT_RETURN,
-                    "a block created by another process that contains a non-local return cannot be evaluated here (§6.8.11)",
+                    "a block created by another process that contains a non-local return cannot be evaluated here",
                     mt_process::FaultCompletion::PushValue,
                 )
             }
@@ -1112,7 +1112,7 @@ impl Interpreter {
                     heap,
                     process,
                     well_known_classes::OWNERSHIP_ERROR,
-                    "the block lies in the fresh storage of an allocation lease this process has returned (§4.21.9)",
+                    "the block lies in the fresh storage of an allocation lease this process has returned",
                     mt_process::FaultCompletion::PushValue,
                 )
             }
@@ -1446,7 +1446,7 @@ pub(crate) fn temporary_footprints(
             process,
             call,
             C::OwnershipError,
-            "only the designated holder of an allocation lease describes its fresh storage (§4.23.2)",
+            "only the designated holder of an allocation lease describes its fresh storage",
         );
     }
     let issuer = match (handle.default, handle.lease) {
@@ -1459,7 +1459,7 @@ pub(crate) fn temporary_footprints(
                 process,
                 call,
                 C::OwnershipError,
-                "the allocation lease has returned (§4.23.6)",
+                "the allocation lease has returned",
             );
         }
     };
@@ -1475,7 +1475,7 @@ pub(crate) fn temporary_footprints(
     let parsed: Result<Vec<TemporarySpan>, SpecificationRefusal> = (|| {
         if !object.is_reference() || !heap.format(object).holds_oops() {
             return Err(invalid(
-                "a temporary footprint describes reference slots of an object (§4.23.3)",
+                "a temporary footprint describes reference slots of an object",
             ));
         }
         if !interp.is_array(heap, specs) {
@@ -1508,9 +1508,7 @@ pub(crate) fn temporary_footprints(
                     return Err(invalid(PAIR));
                 };
                 if first < 1 || count < 0 || (first - 1 + count) as usize > indexed {
-                    return Err(invalid(
-                        "a range lies outside the object's indexed slots (§4.23.4)",
-                    ));
+                    return Err(invalid("a range lies outside the object's indexed slots"));
                 }
                 spans.push(((first - 1) as u32, count as u32, first, count));
             } else {
@@ -1518,9 +1516,7 @@ pub(crate) fn temporary_footprints(
                     return Err(invalid("a slot is named by its Integer index"));
                 };
                 if k < 1 || k as usize > fixed {
-                    return Err(invalid(
-                        "no such named slot (§4.23.4: every location exists)",
-                    ));
+                    return Err(invalid("no such named slot (every location exists)"));
                 }
                 let class = heap.class_index(object);
                 let slot = interp.slot_of_number(heap, class, (k - 1) as usize);
@@ -1565,9 +1561,9 @@ pub(crate) fn temporary_footprints(
     if let Err(category) = checked {
         let reason = match category {
             C::InvalidFootprint => {
-                "the object or the slots lie outside the lease's current fresh storage, or the slots overlap (§4.23.3-4.23.4)"
+                "the object or the slots lie outside the lease's current fresh storage, or the slots overlap"
             }
-            C::BorrowConflict => "a live grant covers a requested slot (§4.23.4)",
+            C::BorrowConflict => "a live grant covers a requested slot",
             _ => {
                 "only the designated holder of a live allocation lease describes its fresh storage"
             }
@@ -1644,7 +1640,7 @@ pub(crate) fn temporary_footprints(
                 process,
                 call,
                 category,
-                "the temporary footprints could not be established (§4.23.4)",
+                "the temporary footprints could not be established",
             );
         }
     };
@@ -1730,14 +1726,12 @@ pub(crate) fn footprint_release(
         Err(category) => {
             let reason = match category {
                 mt_core::ErrorCategory::BorrowConflict => {
-                    "a lent temporary footprint cannot be released: a release never revokes an active borrow (§4.23.6)"
+                    "a lent temporary footprint cannot be released: a release never revokes an active borrow"
                 }
                 mt_core::ErrorCategory::OwnershipError => {
                     "only the holder of the issuing allocation lease releases a temporary footprint"
                 }
-                _ => {
-                    "only a valid temporary footprint is released; a registration is unregistered (§4.23.6)"
-                }
+                _ => "only a valid temporary footprint is released; a registration is unregistered",
             };
             signal_category(interp, heap, process, call, category, reason)
         }

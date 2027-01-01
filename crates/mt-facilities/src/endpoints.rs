@@ -268,7 +268,7 @@ pub fn claim(
             process,
             call,
             w::ALREADY_CLAIMED,
-            "the transfer result was already claimed (§4.19.3)",
+            "the transfer result was already claimed",
         );
     }
     if state == symbols.abandoned {
@@ -278,7 +278,7 @@ pub fn claim(
             process,
             call,
             "TransferAbandoned",
-            "the transfer result was abandoned and its unit discarded (§4.20)",
+            "the transfer result was abandoned and its unit discarded",
         );
     }
     if state == symbols.failed {
@@ -328,7 +328,7 @@ pub fn await_offer(
             w::OWNERSHIP_ERROR,
             if as_data {
                 "only the process that created the producer with an offer channel waits for its \
-                 offers (§19.12.9)"
+                 offers"
             } else {
                 "only the recipient of a transfer receiver may claim its result"
             },
@@ -455,7 +455,7 @@ pub fn abandon(
             process,
             call,
             w::TRANSFER_STATE_ERROR,
-            "a claimed transfer result cannot be abandoned (§4.20.3)",
+            "a claimed transfer result cannot be abandoned",
         )
     };
     let Some(idx) = endpoint_of(heap, receiver) else {
@@ -581,7 +581,7 @@ pub fn result_create(
             process,
             call,
             w::BOUNDARY_VIOLATION,
-            "the root of a transfer result must be storage in the unit or a value (§4.18.2)",
+            "the root of a transfer result must be storage in the unit or a value",
         );
     }
     let class = interp.require_class(w::TRANSFER_RESULT)?;

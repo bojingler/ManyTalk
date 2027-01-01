@@ -377,7 +377,7 @@ pub fn prim_callback_lease_granted_in_attempt(
         call,
         global_names::TRANSACTION_EFFECT_ERROR,
         // ADR-020 H.1.
-        "#privateLeaseGranted inside a transaction: the acceptance of a sequential grant belongs to a family member's start (§16.6)",
+        "#privateLeaseGranted inside a transaction: the acceptance of a sequential grant belongs to a family member's start",
     )
 }
 

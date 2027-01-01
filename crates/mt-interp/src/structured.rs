@@ -371,7 +371,7 @@ impl Interpreter {
                 heap,
                 process,
                 class,
-                "the structured operation failed; its failures could not be described (the aggregate is truncated, §27.6.5)",
+                "the structured operation failed; its failures could not be described (the aggregate is truncated)",
             )?;
             self.scratch.push(failure);
             Ok(())
@@ -576,7 +576,7 @@ pub fn prim_scope_run(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "a task scope inside a transaction (§10.6)",
+            "a task scope inside a transaction",
         );
     }
     // Row 1 of §27.6.10 around the reservation: a denied step establishes nothing.
@@ -736,7 +736,7 @@ pub fn checked_scope(
         return Ok(Err(PrimResult::Fail));
     }
     if owner_slot(heap, handle, task_scope::OWNER) != Some(process.pid) {
-        let message = format!("only the scope's owner may {operation} it (§10.9)");
+        let message = format!("only the scope's owner may {operation} it");
         return interp
             .signal_well_known_from_primitive(heap, process, call, w::OWNERSHIP_ERROR, &message)
             .map(Err);
@@ -744,8 +744,7 @@ pub fn checked_scope(
     match scope_index(heap, handle) {
         Some(idx) => Ok(Ok(idx)),
         None => {
-            let message =
-                format!("the scope has exited: nobody can {operation} it any more (§10.9)");
+            let message = format!("the scope has exited: nobody can {operation} it any more");
             interp
                 .signal_well_known_from_primitive(
                     heap,
@@ -779,7 +778,7 @@ pub fn prim_scope_fork(
             process,
             call,
             w::SCOPE_STATE_ERROR,
-            "the scope is closed: a join or its exit closed it to further forks (§10.2)",
+            "the scope is closed: a join or its exit closed it to further forks",
         );
     }
     if process.txn.is_some() {
@@ -788,7 +787,7 @@ pub fn prim_scope_fork(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "a fork inside a transaction (§10.6)",
+            "a fork inside a transaction",
         );
     }
     if let Err(out) = plans::own_plan(interp, heap, process, call, 1) {
@@ -1453,7 +1452,7 @@ pub fn prim_scope_keep_settled(
         process,
         call,
         w::SCOPE_STATE_ERROR,
-        "the scope has accepted a child: send keepSettled before the first fork (§10.3)",
+        "the scope has accepted a child: send keepSettled before the first fork",
     )
 }
 
@@ -1497,7 +1496,7 @@ pub fn prim_scope_next_settled(
             process,
             call,
             w::SCOPE_STATE_ERROR,
-            "the scope keeps no settled children: send keepSettled before the first fork (§10.3)",
+            "the scope keeps no settled children: send keepSettled before the first fork",
         ),
         None => Err(VmError::Layout("a scope without its record")),
     }
@@ -1525,7 +1524,7 @@ pub fn prim_scope_state(
             process,
             call,
             w::OWNERSHIP_ERROR,
-            "only the scope's owner may inspect it (§10.9)",
+            "only the scope's owner may inspect it",
         );
     }
     let record = scope_index(heap, handle).and_then(|idx| {
@@ -2885,7 +2884,7 @@ pub(crate) fn collection_run(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "parallelCollectTransfer: inside a transaction or the initialization rule of a write-once binding (§4.9.5): region construction, escrow publication and the handoff of a transfer collection are no closed-child merge, so it is not transaction-compatible (§11.9.6)",
+            "parallelCollectTransfer: inside a transaction or the initialization rule of a write-once binding: region construction, escrow publication and the handoff of a transfer collection are no closed-child merge, so it is not transaction-compatible",
         );
     }
     // Before the receiver is converted: a refused operation allocates nothing.
@@ -2924,7 +2923,7 @@ fn refuse_transfer_domain(
         return None;
     }
     let message = if selection.lease.is_some() {
-        "parallelCollectTransfer: under a selected allocation lease, whose fresh storage cannot hold the claimed units: select a region of the invoking execution around the operation, or use parallelCollect: (§11.9.9)"
+        "parallelCollectTransfer: under a selected allocation lease, whose fresh storage cannot hold the claimed units: select a region of the invoking execution around the operation, or use parallelCollect:"
     } else {
         // What the region is decides before whether it is lent: a shared one holds no unit either
         // way.
@@ -2938,7 +2937,7 @@ fn refuse_transfer_domain(
                 Err(fault) => Some(Err(fault.into())),
             };
         }
-        "parallelCollectTransfer: under a selected shared region, which cannot hold the claimed units: select a region of the invoking execution around the operation, or use parallelCollect: (§11.9.9)"
+        "parallelCollectTransfer: under a selected shared region, which cannot hold the claimed units: select a region of the invoking execution around the operation, or use parallelCollect:"
     };
     Some(interp.signal_well_known_from_primitive(
         heap,
@@ -3069,7 +3068,7 @@ fn admit_operation(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "a parallel collection or reduction inside a transaction (§10.6, §11.9.6)",
+            "a parallel collection or reduction inside a transaction",
         );
     }
     if let Err(out) = plans::own_plan(interp, heap, process, call, plan_arg) {
@@ -3245,7 +3244,7 @@ fn judge_operation(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "a supervised collection or reduction inside a transaction (§19.12.8, §16.6)",
+            "a supervised collection or reduction inside a transaction",
         ));
     }
     // The plan's requests, resolved for the positions without effect (B.3 step 1, B.7, C.1): a
@@ -4506,7 +4505,7 @@ pub fn prim_child_authority_at(
             process,
             call,
             w::OWNERSHIP_ERROR,
-            "a ChildAuthority is usable by its holder only (§7.5)",
+            "a ChildAuthority is usable by its holder only",
         );
     }
     let nil = interp.nil;

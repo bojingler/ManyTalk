@@ -226,7 +226,7 @@ PackageManagerTest >> testIdentityIsNeitherDefinedNorSubclassed [
 	#('== anObject ^ true' '~~ anObject ^ false' '~= anObject ^ false' 'identityHash ^ 7') do: [ :source |
 		{ PackageManagerFixture. PackageManagerFixture class } do: [ :behavior |
 			refusal := PackageManager apply: (MethodSave behavior: behavior source: source category: #comparing) ifRefused: [ :each | each ].
-			self assert: (refusal text includesSubstring: 'no class defines them (§1.7.4)') description: refusal text ] ].
+			self assert: (refusal text includesSubstring: 'no class defines them') description: refusal text ] ].
 	Behavior protectedSelectors do: [ :selector |
 		self deny: (PackageManagerFixture includesSelector: selector).
 		self deny: (PackageManagerFixture class includesSelector: selector) ].

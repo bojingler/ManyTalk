@@ -199,7 +199,7 @@ PolicyRules >> checkAssignment: anAssignmentNode [
 PolicyRules >> refuseStoreInto: aVariableNode as: aString [
 	"ADR-004."
 	self violate: #cannotStoreIntoArgument
-		problem: 'cannot store into ' , aString , ' ' , aVariableNode name asString , ': it keeps its value (§6.8.4); use a temporary of your own'
+		problem: 'cannot store into ' , aString , ' ' , aVariableNode name asString , ': it keeps its value; use a temporary of your own'
 		at: aVariableNode
 ]
 

@@ -35,7 +35,7 @@ TransferResult class >> root: anObject unit: aTransferUnit [
 	<primitive: #transferResultCreate>
 	(aTransferUnit isKindOf: TransferUnit) ifFalse: [ ^ InvalidArgument signal: 'root:unit: takes a TransferUnit' ].
 	aTransferUnit isSealed ifFalse: [ ^ TransferStateError signal: 'the unit has been dissolved' ].
-	^ OwnershipError signal: 'the producer must own the whole unit it publishes (§4.18.2)'
+	^ OwnershipError signal: 'the producer must own the whole unit it publishes'
 ]
 
 { #category : #accessing }

@@ -147,7 +147,7 @@ n
 
 ```smalltalk refused
 [ :x | x := 3 ] value: 1
-"=> it keeps its value (§6.8.4); use a temporary of your own"
+"=> it keeps its value; use a temporary of your own"
 ```
 
 The compiler reports the first violation of a method, after its other errors (undeclared names,

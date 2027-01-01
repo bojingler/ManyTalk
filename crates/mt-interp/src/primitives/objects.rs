@@ -1536,7 +1536,7 @@ pub fn behavior_install_method(
     if !descends_from(interp, heap, class, compiled) {
         let refusal = format!(
             "#{} compiled for {} is not installed in {}: a method is installed only in the class \
-             it was compiled for or a subclass of it (§28.3)",
+             it was compiled for or a subclass of it",
             String::from_utf8_lossy(crate::runtime::rt_bytes(heap, selector)?),
             behavior_text(interp, heap, compiled),
             behavior_text(interp, heap, class),
@@ -1613,7 +1613,7 @@ pub(super) fn protected_selector(
     Ok(if one_of(&PROTECTED_SELECTORS) {
         Some(
             "==, ~~, ~= and identityHash are operations of the runtime, answered before any \
-             lookup: no class defines them (§1.7.4)",
+             lookup: no class defines them",
         )
     } else if one_of(&VALUE_SELECTORS)
         && (interp.is_value_branch(heap, class)?
@@ -1622,7 +1622,7 @@ pub(super) fn protected_selector(
     {
         Some(
             "= and hash of a value are operations of the runtime: no class of the value branch \
-             defines them, nor does Object (§1.7.4)",
+             defines them, nor does Object",
         )
     } else {
         None
@@ -2461,7 +2461,7 @@ fn complete_unless_changed(
 
 /// The text of the refusal of [`value_complete_in_attempt`] (ADR-019 C.11):
 /// `TransactionEffectError` before effect.
-pub const COMPLETION_OF_OLDER_STORAGE: &str = "completing construction storage older than the transaction's attempt: completion rewrites the object's header, which no rollback restores (§16.1)";
+pub const COMPLETION_OF_OLDER_STORAGE: &str = "completing construction storage older than the transaction's attempt: completion rewrites the object's header, which no rollback restores";
 
 /// `ValueObject >> complete` inside a transaction's attempt (ADR-019 C.8, C.11, J.7; §1.9.1,
 /// §16.1): completion rewrites the storage's header — COMPLETED, the semantic hash, the value tag

@@ -2637,7 +2637,7 @@ impl<'vm> Executor<'vm> {
         let Some((region, unit, root)) = self.transfer_result_parts(result) else {
             return Assembled::Settled(self.boundary_failure(
                 process,
-                "the result of a transfer-mode child must be a TransferResult (§4.18.2)",
+                "the result of a transfer-mode child must be a TransferResult",
             ));
         };
         // The producer's principal: the child itself, or for a request in transfer mode the
@@ -2649,7 +2649,7 @@ impl<'vm> Executor<'vm> {
         if !owned {
             return Assembled::Settled(self.boundary_failure(
                 process,
-                "the producer must own the whole sealed unit it publishes (§4.18.2)",
+                "the producer must own the whole sealed unit it publishes",
             ));
         }
         match state {

@@ -290,7 +290,7 @@ impl fmt::Display for CompletionError {
             ),
             CompletionError::NotALiteralElement { field } => write!(
                 f,
-                "element {} is nothing an array literal may hold: a number, a character, a symbol, a string, a byte array, nil, true, false or another array literal (§1.11)",
+                "element {} is nothing an array literal may hold: a number, a character, a symbol, a string, a byte array, nil, true, false or another array literal",
                 field + 1
             ),
             CompletionError::InvalidScaledDecimal => f.write_str(

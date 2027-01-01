@@ -285,8 +285,7 @@ pub fn plan_failure_text(heap: &Heap, site: CaptureSite, error: PlanError) -> St
             symbol_text(heap, name)
         ),
         PlanError::ReturnedStorage => format!(
-            "{prefix}: it lies in the fresh storage of an allocation lease this process has returned \
-             (§4.21.9)"
+            "{prefix}: it lies in the fresh storage of an allocation lease this process has returned"
         ),
     }
 }

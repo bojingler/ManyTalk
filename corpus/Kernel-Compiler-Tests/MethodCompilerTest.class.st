@@ -119,7 +119,7 @@ MethodCompilerTest >> testNoClassDefinesAProtectedSelector [
 			mine := self errorTextOf: [ MethodCompiler compile: source in: behavior classified: #comparing ].
 			self assert: rust isString description: source , ' compiled on the Rust path in ' , behavior name.
 			self assert: mine equals: rust.
-			self assert: rust equals: '1:1: ' , selector , ' cannot be defined in ' , behavior name , ': ==, ~~, ~= and identityHash are operations of the runtime, answered before any lookup, and no class defines them (§1.7.4)'.
+			self assert: rust equals: '1:1: ' , selector , ' cannot be defined in ' , behavior name , ': ==, ~~, ~= and identityHash are operations of the runtime, answered before any lookup, and no class defines them'.
 			error := [ MethodCompiler modelFor: source in: behavior. nil ] on: PolicyError do: [ :e | e return: e ].
 			self assert: #identityDefinition equals: error rule.
 			self assert: (PolicyError definitionRules includes: error rule).

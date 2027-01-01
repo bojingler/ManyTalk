@@ -49,7 +49,7 @@ fn refuse_forged_closure(
         process,
         call,
         "Error",
-        "a closure over a block or a context the runtime did not make is not evaluated (§28.3)",
+        "a closure over a block or a context the runtime did not make is not evaluated",
     )
 }
 
@@ -674,7 +674,7 @@ pub fn safe_callable_create(
                 process,
                 call,
                 well_known_classes::INVALID_CAPTURE,
-                "the block cannot become a safe callable: it contains a non-local return (§6.9.6)",
+                "the block cannot become a safe callable: it contains a non-local return",
             );
         }
     };

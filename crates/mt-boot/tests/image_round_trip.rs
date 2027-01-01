@@ -1803,7 +1803,7 @@ fn declaration_errors_are_reported() {
     assert!(
         plan.errors[0]
             .to_string()
-            .ends_with("Weird.class.st:1:7: #constraints entry #x of Weird has the unsupported constraint #weird (§1.9.2: #number, #integer, #text, #value or #identity)"),
+            .ends_with("Weird.class.st:1:7: #constraints entry #x of Weird has the unsupported constraint #weird (#number, #integer, #text, #value or #identity)"),
         "{}",
         plan.errors[0]
     );

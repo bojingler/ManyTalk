@@ -1388,7 +1388,7 @@ impl Interpreter {
             process,
             global_names::ERROR,
             "~= needs a Boolean: the = method of the receiver's class answered neither true nor \
-             false (§1.7.4)",
+             false",
             FaultCompletion::Negate,
         )
         .unwrap_or(Step::Error(VmError::Layout("no class Error")))
@@ -1425,7 +1425,7 @@ impl Interpreter {
                         heap,
                         process,
                         global_names::ERROR,
-                        "an unfinished value has no hash (§1.3, §1.7.5)",
+                        "an unfinished value has no hash",
                         FaultCompletion::PushValue,
                     )
                     .unwrap_or(Step::Error(VmError::Layout("no class Error")));
@@ -1956,7 +1956,7 @@ impl Interpreter {
         if declaration != self.nil && !declarations::is_checked(self, heap, declaration, parameters)
         {
             return Ok(Some(
-                "a restart declares each argument of its block by a name and a supported kind (§19.12.2)",
+                "a restart declares each argument of its block by a name and a supported kind",
             ));
         }
         Ok(None)
@@ -2013,21 +2013,24 @@ impl Interpreter {
         let mut selector = rt_bytes(heap, selector)
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
             .unwrap_or_default();
-        // The kernel's private methods (`privateAt:put:`, `primAt:put:`) declare many of these primitives:
-        // the program sent the message of the nearest activation that is none of them (`future`, whose
-        // method sends `privateSpawnUnder:…`).
+        // Most of these primitives are declared by methods that the kernel itself sends: `future` sends
+        // `privateSpawnUnder:…`, and `SharedDictionary new:` comes to `managedSize:initial:`. The program
+        // sent the message whose activation is the outermost of the kernel's above its own code.
         let private = |name: &str| {
             let rest = name.strip_prefix("private").or(name.strip_prefix("prim"));
             rest.is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
         };
-        if private(&selector) {
-            let senders = process.frames.iter().rev().filter(|f| !f.is_native());
-            if let Some(sent) = senders
-                .map(|frame| self.code_name(heap, frame.code))
-                .find(|name| !private(name))
-                .filter(|name| !matches!(name.as_str(), "[]" | "?" | "DoIt"))
-            {
-                selector = sent;
+        for frame in process.frames.iter().rev() {
+            match &frame.kind {
+                // Outside the attempt: what the kernel's own transaction did was nobody's message.
+                FrameKind::Native(NativeKind::AtomicBoundary { .. }) => break,
+                FrameKind::Native(_) => continue,
+                _ if !self.is_kernel_code(heap, frame.code) => break,
+                _ => {}
+            }
+            let name = self.code_name(heap, frame.code);
+            if !private(&name) && !matches!(name.as_str(), "[]" | "?") {
+                selector = name;
             }
         }
         let in_transaction = process.attempt.is_some();
@@ -2038,9 +2041,9 @@ impl Interpreter {
         };
         let lasting = entry.outlasts_a_rollback();
         let instead = match (in_transaction, lasting) {
-            (true, true) => "do it after the transaction, with its answer (§16.6)",
-            (true, false) => "do it before and use its answer inside, or do it afterwards (§16.6)",
-            (false, _) => "such a rule may do only what a transaction may (§4.9.5)",
+            (true, true) => "do it after the transaction, with its answer",
+            (true, false) => "do it before and use its answer inside, or do it afterwards",
+            (false, _) => "such a rule may do only what a transaction may",
         };
         let message = match entry.tx {
             // ADR-019 G.
@@ -2049,12 +2052,12 @@ impl Interpreter {
             // transaction-compatible, beside the forms that are: an extension would have to define its
             // ordering, joins, cycles, rollback scopes and visibility.
             _ if TASK_SCOPE_PRIMITIVES.contains(&entry.name) => format!(
-                "#{selector} {place}: there is no task scope there (§10.6); parallelCollect:, parallelDo: and the reductions work there"
+                "#{selector} {place}: there is no task scope there; parallelCollect:, parallelDo: and the reductions work there"
             ),
             // §4.16.1, §4.16.5: whatever the lease — ordinary, transaction-local or returned —, and
             // whoever asks: the message names what returns it.
             _ if entry.name == "leaseReturn" => format!(
-                "#{selector} inside a transaction: no lease is returned there, and this one stays in force (§4.16.1); an ordinary lease is returned outside the transaction or when its holder ends, a transaction-local one when its child ends"
+                "#{selector} inside a transaction: no lease is returned there, and this one stays in force; an ordinary lease is returned outside the transaction or when its holder ends, a transaction-local one when its child ends"
             ),
             // ADR-019 H.1.
             _ if lasting => format!(

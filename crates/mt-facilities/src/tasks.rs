@@ -173,7 +173,7 @@ pub fn task_set_priority(
             process,
             call,
             "TransactionEffectError",
-            "a scheduling change inside a transaction (§8.11.6)",
+            "a scheduling change inside a transaction",
         );
     }
     let permitted = rt_int(heap, task, task_object::PERMISSIONS)
@@ -185,7 +185,7 @@ pub fn task_set_priority(
             process,
             call,
             w::OWNERSHIP_ERROR,
-            "this task handle does not authorize priority changes (§8.11.6)",
+            "this task handle does not authorize priority changes",
         );
     }
     let range = rt_slot(heap, task, task_object::PRIORITY_RANGE)?;
@@ -201,7 +201,7 @@ pub fn task_set_priority(
             process,
             call,
             "InvalidPriority",
-            &format!("a task's priority is an Integer from {low} to {high} (§8.11.6)"),
+            &format!("a task's priority is an Integer from {low} to {high}"),
         );
     };
     let band = u8::try_from(band).map_err(|_| mt_interp::VmError::Layout("band"))?;

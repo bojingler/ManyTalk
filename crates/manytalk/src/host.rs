@@ -566,7 +566,7 @@ pub fn lock_data_directory(root: &DataRoot, given: &Path) -> Result<DataLock, St
     match file.try_lock() {
         Ok(()) => Ok(DataLock(file)),
         Err(std::fs::TryLockError::WouldBlock) => Err(refuse(
-            "in use by another process: one process per data directory (TESSERA §2.1)".to_string(),
+            "in use by another process: one process per data directory".to_string(),
         )),
         Err(std::fs::TryLockError::Error(error)) => Err(refuse(format!("cannot lock it: {error}"))),
     }

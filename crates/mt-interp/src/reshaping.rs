@@ -563,7 +563,7 @@ impl Interpreter {
         let name = self.name_of(heap, class);
         if record.branch == Branch::Value || record.descriptor.is_some() {
             refuse!(
-                "{name} is a value class, whose representation does not change (§28.3): define a new version of it"
+                "{name} is a value class, whose representation does not change: define a new version of it"
             );
         }
         match record.format {
@@ -585,7 +585,7 @@ impl Interpreter {
         let mut at = Some(class);
         while let Some(above) = at {
             let what = if protected(above) {
-                "objects that the runtime protects (§28.2, §28.3)"
+                "objects that the runtime protects"
             } else if Some(above) == remote {
                 "remote objects, whose homes and replicas would hold different layouts"
             } else {
@@ -692,7 +692,7 @@ impl Interpreter {
                 && heap.class_index_of(descriptor) == schema
             {
                 refuse!(
-                    "{} has an escape schema, which accounts for the variables that it has and does not change (§19.11.12): define a new version of it",
+                    "{} has an escape schema, which accounts for the variables that it has and does not change: define a new version of it",
                     self.name_of(heap, class)
                 );
             }

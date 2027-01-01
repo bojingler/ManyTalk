@@ -691,7 +691,7 @@ fn a_method_is_installed_only_where_it_was_compiled() {
     // The administrator's decision D141 (slice WS-K40; §28.3, active storage safety): the install
     // primitive (`primAddSelector:withMethod:`) and the public `addSelector:withMethod:` refuse a
     // method unless the class is the one it was compiled for or a subclass of it, with
-    // `InvalidArgument` naming §28.3 and before any effect — the code-modification epoch does not
+    // `InvalidArgument` naming the class it was compiled for and before any effect — the code-modification epoch does not
     // move, nothing is installed. Refused: a method of another hierarchy, of a subclass into its
     // superclass, of the instance side into the class side and back, and the super-send path —
     // a method compiled for `Set` whose `super` send reaches `HashedCollection`'s store of
@@ -707,7 +707,7 @@ fn a_method_is_installed_only_where_it_was_compiled() {
              [ target addSelector: #k40x: withMethod: (Compiler compile: source in: in \
                  classified: #k40). #installed ] \
              on: InvalidArgument do: [ :e | \
-                 ((e messageText includesSubstring: '§28.3') \
+                 ((e messageText includesSubstring: 'compiled for') \
                      and: [ e0 = RuntimeDiagnostics codeModificationEpoch \
                      and: [ (target includesSelector: #k40x:) not ] ]) ] ]. \
          ok := { \

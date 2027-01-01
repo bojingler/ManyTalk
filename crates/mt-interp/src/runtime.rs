@@ -71,13 +71,13 @@ impl AllocFault {
     pub(crate) fn message(self) -> &'static str {
         match self {
             AllocFault::RegionSealed => {
-                "a transfer unit seals the selected region: no allocation into it until unseal (§4.12.2)"
+                "a transfer unit seals the selected region: no allocation into it until unseal"
             }
             AllocFault::RegionNotHeld => {
-                "the selected region is no longer this execution's: no allocation into it (§4.12.2)"
+                "the selected region is no longer this execution's: no allocation into it"
             }
             AllocFault::RegionLent(_) => {
-                "a live grant over the whole selected region suspends allocation into it (§4.12.2)"
+                "a live grant over the whole selected region suspends allocation into it"
             }
             // ADR-018 C.6.
             AllocFault::QuotaExceeded => "the allocation lease has used up its quota",

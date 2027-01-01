@@ -263,7 +263,7 @@ pub(crate) fn generate(
                     || compiled.manifest.home_descriptor.has_non_local_return
                 {
                     return Err(invalid(format!(
-                        "the rule of {} contains a non-local return (^): a rule block becomes a safe callable, which cannot hold one (§6.9.6)",
+                        "the rule of {} contains a non-local return (^): a rule block becomes a safe callable, which cannot hold one",
                         binding.name
                     )));
                 }
@@ -280,7 +280,7 @@ pub(crate) fn generate(
                     .find(|e| e.kind != CaptureKind::SelfReference)
                 {
                     return Err(invalid(format!(
-                        "the rule of {} captures {}, which a rule block cannot (§6.9.3)",
+                        "the rule of {} captures {}, which a rule block cannot",
                         binding.name, entry.name
                     )));
                 }

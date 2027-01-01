@@ -73,7 +73,7 @@ MethodCompiler class >> compile: aString in: aBehavior classified: aSymbolOrNil 
 	refuses even a source that does not compile. ADR-019 H.1."
 	| model epoch |
 	Transaction restrictsEffects ifTrue: [
-		^ TransactionEffectError signal: '#compile:in:classified: inside a transaction or the initialization rule of a write-once binding: code is not changed there (§28.3), so nothing was compiled; compile it afterwards' ].
+		^ TransactionEffectError signal: '#compile:in:classified: inside a transaction or the initialization rule of a write-once binding: code is not changed there, so nothing was compiled; compile it afterwards' ].
 	(aString isString and: [ aString isSymbol not and: [ Behavior isClass: aBehavior ] ])
 		ifFalse: [ ^ CompilationError signal: 'cannot compile: ' , aString printString ].
 	epoch := RuntimeDiagnostics layoutEpoch.

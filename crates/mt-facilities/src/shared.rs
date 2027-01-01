@@ -516,7 +516,7 @@ fn take_cells_back<M: transactions::Mode>(
 
 /// The text of the `OwnershipError` of an access a grant of the accessor's own transaction
 /// excludes (ADR-020 I.1).
-const FAMILY: &str = "a transaction-local grant of the same transaction excludes this access: within a transaction the accepted plan rules (§20.13)";
+const FAMILY: &str = "a transaction-local grant of the same transaction excludes this access: within a transaction the accepted plan rules";
 
 /// What a verdict on `cell` is about. While a part of the storage is lent one slot's verdict says
 /// nothing of another's, so it is the slot; else one entry stands for all of them. Asked under the lock
@@ -923,7 +923,7 @@ fn access_in<M: transactions::Mode>(
                 process,
                 call,
                 w::ACCESS_SUSPENDED,
-                "the waiting execution or a structured ancestor holds the grant that suspends this access, which cannot return before it settles (§4.14.2)",
+                "the waiting execution or a structured ancestor holds the grant that suspends this access, which cannot return before it settles",
             )
         }
         Decision::NoRoom => signal_well_known(
@@ -1048,7 +1048,7 @@ fn await_in_attempt<M: transactions::Mode>(
                     process,
                     call,
                     w::ACCESS_SUSPENDED,
-                    "the waiting execution or a structured ancestor holds the grant that suspends this access, which cannot return before it settles (§4.14.2)",
+                    "the waiting execution or a structured ancestor holds the grant that suspends this access, which cannot return before it settles",
                 );
             }
             Some(false) => {

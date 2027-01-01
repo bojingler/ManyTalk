@@ -182,5 +182,5 @@ IdentityObject >> objectId [
 	identity object's, and the primitive refuses a value before any reservation.
 	ResourceExhausted when the identity domain is spent."
 	<primitive: #objectId>
-	^ self error: 'only an identity object has an object ID (§2.1)'
+	^ self error: 'only an identity object has an object ID'
 ]

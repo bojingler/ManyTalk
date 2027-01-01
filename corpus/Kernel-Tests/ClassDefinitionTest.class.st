@@ -1163,7 +1163,7 @@ ClassDefinitionTest >> testAConstraintThatAHeaderCannotGiveIsRefused [
 		[ Behavior primDefine: { #name -> name. #superclass -> top. #kind -> #value. #fields -> fields. #constraints -> constraints } ]
 			on: InvalidDeclaration
 			do: [ :error | error return: error messageText ] ].
-	text := '#constraints entry #y of ' , name , ' has the unsupported constraint #string (§1.9.2: #number, #integer, #text, #value or #identity)'.
+	text := '#constraints entry #y of ' , name , ' has the unsupported constraint #string (#number, #integer, #text, #value or #identity)'.
 	header := self valueHeader: name under: top keys: ', #fields : [ #y ], #constraints : { #y : #string }'.
 	refusal := self refusalOf: (self save: header in: package methods: #()).
 	self assert: { #refused. text. #(#constraints) asArray } equals: { refusal tag. refusal text. refusal properties asArray }.

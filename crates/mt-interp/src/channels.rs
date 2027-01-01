@@ -716,7 +716,7 @@ fn checked_offer(
                 process,
                 call,
                 w::OWNERSHIP_ERROR,
-                "only the supervising process answers or declines an offer (§19.12.9)",
+                "only the supervising process answers or declines an offer",
             )
             .map(Err);
     }
@@ -766,11 +766,11 @@ pub fn offer_answer(
         }
     }
     let refusal = match named {
-        None => Some("the offer has no restart of this name (§19.12.5)"),
+        None => Some("the offer has no restart of this name"),
         Some((_, declaration))
             if !crate::declarations::arguments_satisfy(interp, heap, declaration, &arguments) =>
         {
-            Some("the arguments do not satisfy the declaration of the restart (§19.12.5)")
+            Some("the arguments do not satisfy the declaration of the restart")
         }
         Some(_) => None,
     };

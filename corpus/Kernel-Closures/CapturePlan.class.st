@@ -302,7 +302,7 @@ CapturePlan >> asIndependentPlan [
 	names costs one read of a field here (slice WS-B8.1)."
 	requestKey == nil ifTrue: [ ^ self ].
 	self hasRequests ifFalse: [ ^ self ].
-	^ InvalidCapture signal: 'borrow and allocation requests are accepted only by structured operations (TaskScope fork:under:, the parallel collection operations; spec §4.21.2-4.21.3): an independent future, task or generator and a safe callable take none, not ', self printString
+	^ InvalidCapture signal: 'borrow and allocation requests are accepted only by structured operations (TaskScope fork:under:, the parallel collection operations): an independent future, task or generator and a safe callable take none, not ', self printString
 ]
 
 { #category : #converting }
@@ -312,9 +312,9 @@ CapturePlan >> asCallablePlan [
 	child of an operation (§19.12.6, §19.12.8; ADR-041 G)."
 	self asIndependentPlan.
 	supervised ifTrue: [
-		^ InvalidCapture signal: 'supervision is for the child of an operation, and a safe callable and a generator are none (spec §19.12.8): not ', self printString ].
+		^ InvalidCapture signal: 'supervision is for the child of an operation, and a safe callable and a generator are none: not ', self printString ].
 	answering isNil ifTrue: [ ^ self ].
-	^ InvalidCapture signal: 'an answer plan governs the child of an operation, and a safe callable and a generator are none (spec §19.12.6): not ', self printString
+	^ InvalidCapture signal: 'an answer plan governs the child of an operation, and a safe callable and a generator are none: not ', self printString
 ]
 
 { #category : #converting }
@@ -338,7 +338,7 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 	requestKey == nil ifTrue: [ ^ self ].
 	borrowing do: [ :each |
 		(self namesABinding: each) ifTrue: [
-			^ InvalidCapture signal: 'a variable itself cannot be lent (§6.8.5): keep the state in an object of a region and lend that, or take a copy of the variable along (snapshotting:); not ', each printString ].
+			^ InvalidCapture signal: 'a variable itself cannot be lent: keep the state in an object of a region and lend that, or take a copy of the variable along (snapshotting:); not ', each printString ].
 		(each isKindOf: BorrowRequest) ifFalse: [
 			^ InvalidArgument signal: 'a plan borrows with BorrowRequests, not ', each printString ] ].
 	(anOperation == #fork and: [ borrowing anySatisfy: [ :each | each assignment == #each ] ]) ifTrue: [
@@ -355,7 +355,7 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 			^ InvalidArgument signal: 'a plan allocates with AllocationRequests, not ', each printString ] ].
 	leases := allocating reject: [ :each | each isPrivate ].
 	allocating size - leases size > 1 ifTrue: [
-		^ InvalidArgument signal: 'a plan names AllocationRequest private at most once (§4.21.2)' ].
+		^ InvalidArgument signal: 'a plan names AllocationRequest private at most once' ].
 	(leases collect: [ :each | each name ]) asSet size = leases size ifFalse: [
 		^ InvalidArgument signal: 'the allocation requests of a plan have distinct names' ].
 	^ self

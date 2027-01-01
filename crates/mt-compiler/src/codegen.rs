@@ -640,7 +640,7 @@ impl<'a> Compiler<'a> {
             PolicyRule::IdentityDefinition,
             format!(
                 "{} cannot be defined in {}: ==, ~~, ~= and identityHash are operations of the \
-                 runtime, answered before any lookup, and no class defines them (§1.7.4)",
+                 runtime, answered before any lookup, and no class defines them",
                 node.selector, self.class_name
             ),
             Span {
@@ -1283,7 +1283,7 @@ impl<'a> Compiler<'a> {
                     PolicyRule::StoreIntoDynamicBinding,
                     format!(
                         // ADR-021 F.1.
-                        "cannot store into {name}: it is a dynamic binding (§6.3), bound for an extent with `{name} value: x during: [ ... ]`, never stored into",
+                        "cannot store into {name}: it is a dynamic binding, bound for an extent with `{name} value: x during: [ ... ]`, never stored into",
                         name = target.name
                     ),
                     target.span,
@@ -1336,7 +1336,7 @@ impl<'a> Compiler<'a> {
                 PolicyRule::CannotStoreIntoArgument,
                 format!(
                     // ADR-004.
-                    "cannot store into {what} {}: it keeps its value (§6.8.4); use a temporary of your own",
+                    "cannot store into {what} {}: it keeps its value; use a temporary of your own",
                     target.name
                 ),
                 target.span,

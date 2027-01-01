@@ -73,7 +73,7 @@ ConformanceLocalGrantTest class >> allocateInto: aDescriptor tag: aString log: a
 				under: (AllocationRequest into: aDescriptor named: #growth).
 			#(#none false) ]
 				on: OwnershipError
-				do: [ :e | e return: { e class name asSymbol. e messageText includesSubstring: '4.21.2' } ].
+				do: [ :e | e return: { e class name asSymbol. e messageText includesSubstring: 'eligible destination' } ].
 		ConformanceTransactionLocalCase note: 'refused' , aString.
 		Checkpoint await: ('managerLent' , aString) asSymbol.
 		refusal , #(#committed) ].

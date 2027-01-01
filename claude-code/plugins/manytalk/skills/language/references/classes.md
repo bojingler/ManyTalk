@@ -148,8 +148,8 @@ does not make that object immutable or shareable.
 `define_class` with the header of an existing class applies an `ordinary` change in place (reply
 `classChanged`) and keeps the class, its instances, methods and class-side state. It refuses a
 `descriptorChanging` change unless `newVersion` is true, with the classifier's text: "a
-descriptor-changing change of Square (fields, equalityKey): never applied to the existing class
-(§28.6.1); a new version applies it (§28.6.2)". An in-place change given without a comment keeps
+descriptor-changing change of Square (fields, equalityKey): never applied to the existing class;
+a new version applies it". An in-place change given without a comment keeps
 the class's comment.
 
 `reason` (null where there is none) says why the instances that exist can't take the variables, and

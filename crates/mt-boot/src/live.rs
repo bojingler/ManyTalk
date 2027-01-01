@@ -1617,19 +1617,19 @@ pub fn define_class(
     }
     if context.super_has_domain {
         return Err(invalid(format!(
-            "the superclass of {name} belongs to a privileged equality domain, which a class defined at run time cannot join (§1.8)"
+            "the superclass of {name} belongs to a privileged equality domain, which a class defined at run time cannot join"
         )));
     }
     let super_is_value = context.super_kind != class_object::KIND_IDENTITY;
     match spec.kind {
         ClassKind::Identity if super_is_value => {
             return Err(invalid(format!(
-                "{name} is an identity class, but its superclass is a value class (§1)"
+                "{name} is an identity class, but its superclass is a value class"
             )));
         }
         ClassKind::Value | ClassKind::Abstract if !super_is_value => {
             return Err(invalid(format!(
-                "{name} is a value class, but its superclass is an identity class (§1.7.1: a value class has a value superclass)"
+                "{name} is a value class, but its superclass is an identity class (a value class has a value superclass)"
             )));
         }
         _ => {}
@@ -1790,7 +1790,7 @@ pub fn define_class(
     if let Some(schema) = &spec.escape_schema {
         if !context.is_exception {
             return Err(invalid(format!(
-                "{name}: an escape schema belongs to an Exception subclass (§19.11.1)"
+                "{name}: an escape schema belongs to an Exception subclass"
             )));
         }
         let problems = crate::plan::escape_schema_problems(name, &layout, schema);

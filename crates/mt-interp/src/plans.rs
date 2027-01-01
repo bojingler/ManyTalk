@@ -183,7 +183,7 @@ pub(crate) fn signal_refusal(
             process,
             call,
             ErrorCategory::BorrowConflict.name(),
-            "a pending count holds the footprint back (§4.16.6, Progress)",
+            "a pending count holds the footprint back",
         ),
         Refusal::Named(class, message) => {
             interp.signal_from_primitive(heap, process, call, class, message)
@@ -720,7 +720,7 @@ fn resolve_requests_with(
             if requests.private {
                 return Err(Refusal::Named(
                     "InvalidArgument",
-                    "a plan names AllocationRequest private at most once (§4.21.2)",
+                    "a plan names AllocationRequest private at most once",
                 ));
             }
             requests.private = true;

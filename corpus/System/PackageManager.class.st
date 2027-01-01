@@ -738,7 +738,7 @@ PackageManager class >> request: aSymbol withArguments: anArray [
 	own actor cannot complete, §15.9.1); inside a transaction the send is refused before effect
 	(TransactionEffectError, ADR-019 H.4)."
 	Service isNil ifTrue: [ ^ self error: 'the PackageManager service does not exist before the boot phase spawned it' ].
-	Actor current == Service ifTrue: [ ^ self error: 'a request to PackageManager from one of its own turns cannot complete (§15.9.1): apply the change from another process' ].
+	Actor current == Service ifTrue: [ ^ self error: 'a request to PackageManager from one of its own turns cannot complete: apply the change from another process' ].
 	^ (Service request: aSymbol withArguments: anArray) value
 ]
 
@@ -1161,7 +1161,7 @@ PackageManager class >> valueProblemsOf: aDefinition superclass: aClass [
 			problems add: (Array with: #equalityKey with: '#equalityKey entry #', each asString, ' is not a declared field of ', name, ', its own or inherited') ] ].
 	aDefinition constraints do: [ :each |
 		(self fieldConstraintNames includes: each value asSymbol) ifFalse: [
-			problems add: (Array with: #constraints with: '#constraints entry #', each key asString, ' of ', name, ' has the unsupported constraint #', each value asString, ' (§1.9.2: #number, #integer, #text, #value or #identity)') ] ].
+			problems add: (Array with: #constraints with: '#constraints entry #', each key asString, ' of ', name, ' has the unsupported constraint #', each value asString, ' (#number, #integer, #text, #value or #identity)') ] ].
 	^ problems
 ]
 
@@ -2393,7 +2393,7 @@ PackageManager >> compiled: triples for: aDefinition superclass: aSuperclass pac
 		((triple at: 1) == #instance and: [ aDefinition isValueClass and: [ Behavior protectedValueSelectors includes: model selector ] ]) ifTrue: [
 			^ CodeChangeRefusal
 				tag: #refused
-				text: 'ProtectedSemanticsError: ' , model selector printString , ' is a protected semantic operation of a value class (§1.7.4, §28.3)'
+				text: 'ProtectedSemanticsError: ' , model selector printString , ' is a protected semantic operation of a value class'
 				reason: #ProtectedSemanticsError
 				properties: { model selector } ] ].
 	^ results
@@ -2563,7 +2563,7 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 	(self class constraintsOf: aClass) = (self class constraintsOfDefinition: aDefinition) ifFalse: [ changing add: #constraints ].
 	(self class domainOf: aClass) = aDefinition domain ifFalse: [
 		refused add: #domain.
-		reasons add: 'a privileged equality domain (#domain, §1.8) is never declared or changed at run time' ].
+		reasons add: 'a privileged equality domain (#domain) is never declared or changed at run time' ].
 	(self class schemaOf: aClass) = (self class schemaOfDefinition: aDefinition) ifFalse: [ changing add: #escapeSchema ].
 	(self class projectionOf: aClass) = (self class projectionOfDefinition: aDefinition) ifFalse: [ changing add: #exportProjection ].
 	self classifyClassSideOf: aClass to: aDefinition changing: changing ordinary: ordinary.
@@ -2703,7 +2703,7 @@ PackageManager >> classifySuperclass: aNameOrNil refused: refused changing: chan
 	refused, any other class descriptor-changing. ADR-T01 B.1."
 	aNameOrNil == #Object ifTrue: [
 		refused add: #superclass.
-		^ reasons add: 'Object has only ValueObject, IdentityObject and RemoteObject as direct subclasses (§1): a class is a subclass of IdentityObject, ValueObject or RemoteObject' ].
+		^ reasons add: 'Object has only ValueObject, IdentityObject and RemoteObject as direct subclasses: a class is a subclass of IdentityObject, ValueObject or RemoteObject' ].
 	(self boundClassNamed: aNameOrNil) == nil ifTrue: [
 		refused add: #superclass.
 		^ reasons add: 'no class named ', aNameOrNil printString, ' to be the superclass' ].
@@ -2786,16 +2786,16 @@ PackageManager >> textOf: aKind properties: properties reasons: reasons reason: 
 	aKind == #refused ifTrue: [ ^ self listOf: reasons ].
 	(self class layoutAdviceOf: aClass) isNil ifFalse: [ ^ 'the existing class can''t take this change: ', aReasonOrNil ].
 	aReasonOrNil isNil ifFalse: [
-		^ 'the existing class can''t take this change: ', aReasonOrNil, '; ', (aStringOrNil ifNil: [ 'a new version applies it (§28.6.2)' ]) ].
-	^ 'a descriptor-changing change of ', (Behavior nameOf: aClass), ' (', (self listOf: properties), '): never applied to the existing class (§28.6.1); '
-		, (aStringOrNil ifNil: [ 'a new version applies it (§28.6.2)' ])
+		^ 'the existing class can''t take this change: ', aReasonOrNil, '; ', (aStringOrNil ifNil: [ 'a new version applies it' ]) ].
+	^ 'a descriptor-changing change of ', (Behavior nameOf: aClass), ' (', (self listOf: properties), '): never applied to the existing class; '
+		, (aStringOrNil ifNil: [ 'a new version applies it' ])
 ]
 
 { #category : #classifying }
 PackageManager >> textOfLayoutChange: changes [
 	"The sentence of a change of instance variables in place, with the methods that it concerns."
 	| var text |
-	text := 'applied in place, to ', changes className asString, ' and to every object of it that exists (§28.3): ', changes plan.
+	text := 'applied in place, to ', changes className asString, ' and to every object of it that exists: ', changes plan.
 	changes methods isEmpty ifFalse: [
 		text := text, '. The new name comes into ', (VariableChanges textOfMethods: changes methods), ' in the same save' ].
 	^ changes users isEmpty ifTrue: [ text ] ifFalse: [ text, '. ', (self textOfUsers: changes users) ]

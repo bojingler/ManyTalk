@@ -1105,21 +1105,21 @@ impl AuthorityTables {
                         return Err(AllocationRefusal::category(
                             ErrorCategory::OwnershipError,
                             i,
-                            "shared, escrowed, discarded and runtime regions are not eligible destinations (§4.21.2)",
+                            "shared, escrowed, discarded and runtime regions are not eligible destinations",
                         ));
                     }
                     if !principal.holds(record.domain) {
                         return Err(AllocationRefusal::category(
                             ErrorCategory::OwnershipError,
                             i,
-                            "only the owner of the destination region (or the active turn of its actor) may issue an allocation lease into it (§4.21.2)",
+                            "only the owner of the destination region (or the active turn of its actor) may issue an allocation lease into it",
                         ));
                     }
                     if record.sealed.is_some() {
                         return Err(AllocationRefusal::category(
                             ErrorCategory::RegionSealed,
                             i,
-                            "a transfer unit seals the destination region (§4.21.2)",
+                            "a transfer unit seals the destination region",
                         ));
                     }
                     (region, record.root_sub, None)
@@ -1129,28 +1129,28 @@ impl AuthorityTables {
                         return Err(AllocationRefusal::category(
                             ErrorCategory::OwnershipError,
                             i,
-                            "the source allocation lease has returned (§4.22.3)",
+                            "the source allocation lease has returned",
                         ));
                     };
                     if record.holder.0 != issuer.pid || !issuer.leases.contains(&source) {
                         return Err(AllocationRefusal::category(
                             ErrorCategory::OwnershipError,
                             i,
-                            "only the designated holder of the source lease may redelegate it (§4.22.3)",
+                            "only the designated holder of the source lease may redelegate it",
                         ));
                     }
                     if request.quota.is_some() || !request.delegable {
                         return Err(AllocationRefusal {
                             kind: AllocationRefusalKind::InvalidArgument,
                             request: i,
-                            reason: "a quota or a restriction belongs to the owner's request: a redelegated lease shares its tree's (§4.22.2)",
+                            reason: "a quota or a restriction belongs to the owner's request: a redelegated lease shares its tree's",
                         });
                     }
                     if !record.delegable {
                         return Err(AllocationRefusal::category(
                             ErrorCategory::OwnershipError,
                             i,
-                            "the source allocation lease is nondelegable (§4.22.2)",
+                            "the source allocation lease is nondelegable",
                         ));
                     }
                     if self
@@ -1160,7 +1160,7 @@ impl AuthorityTables {
                         return Err(AllocationRefusal::category(
                             ErrorCategory::RegionSealed,
                             i,
-                            "the destination region is no longer eligible (§4.22.4)",
+                            "the destination region is no longer eligible",
                         ));
                     }
                     (record.region, record.fresh, record.quota)
@@ -1186,7 +1186,7 @@ impl AuthorityTables {
                 return Err(AllocationRefusal::category(
                     ErrorCategory::BorrowConflict,
                     i,
-                    "a live whole-region grant over the destination forbids its growth (§4.21.6)",
+                    "a live whole-region grant over the destination forbids its growth",
                 ));
             }
             if borrows.iter().any(|b| {
@@ -1197,7 +1197,7 @@ impl AuthorityTables {
                 return Err(AllocationRefusal::category(
                     ErrorCategory::InvalidFootprint,
                     i,
-                    "a whole-region borrow of the same plan forbids the destination's growth (§4.21.6)",
+                    "a whole-region borrow of the same plan forbids the destination's growth",
                 ));
             }
             request.region = Some(region);
@@ -1232,14 +1232,14 @@ impl AuthorityTables {
             return Err(AllocationRefusal::category(
                 ErrorCategory::OwnershipError,
                 0,
-                "the selected allocation domain is not an eligible destination (§4.21.2)",
+                "the selected allocation domain is not an eligible destination",
             ));
         }
         if record.sealed.is_some() {
             return Err(AllocationRefusal::category(
                 ErrorCategory::RegionSealed,
                 0,
-                "a transfer unit seals the selected allocation domain (§4.21.2)",
+                "a transfer unit seals the selected allocation domain",
             ));
         }
         // A whole-region grant is in the region's list (ADR-022 J row 4).
@@ -1251,7 +1251,7 @@ impl AuthorityTables {
                 return Err(AllocationRefusal::category(
                     ErrorCategory::BorrowConflict,
                     0,
-                    "a live whole-region grant over the selected allocation domain forbids the children's default allocation (§4.21.6)",
+                    "a live whole-region grant over the selected allocation domain forbids the children's default allocation",
                 ));
             }
         }
@@ -1264,7 +1264,7 @@ impl AuthorityTables {
             return Err(AllocationRefusal::category(
                 ErrorCategory::InvalidFootprint,
                 0,
-                "a whole-region borrow of the same plan forbids the children's default allocation (§4.21.6)",
+                "a whole-region borrow of the same plan forbids the children's default allocation",
             ));
         }
         Ok(())
@@ -1570,7 +1570,7 @@ impl AuthorityTables {
             return Err(crate::GrantRefusal::new(
                 ErrorCategory::InvalidFootprint,
                 i,
-                "the temporary footprint is invalid: its allocation lease returned or it was released (§4.23.6)",
+                "the temporary footprint is invalid: its allocation lease returned or it was released",
             ));
         }
         Ok(())

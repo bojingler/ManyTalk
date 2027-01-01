@@ -119,7 +119,7 @@ BlockClosure >> checkedDeclaration: anObject [
 		^ InvalidArgument signal: 'arguments of the restart''s block: ' , self numArgs printString
 			, ', declared: ' , anObject size printString ].
 	^ InvalidArgument signal:
-		'a restart declares each argument of its block by an Association from a name, a Symbol of its own, to a supported kind (§19.12.2)'
+		'a restart declares each argument of its block by an Association from a name, a Symbol of its own, to a supported kind'
 ]
 
 { #category : #'*Kernel-Exceptions' }

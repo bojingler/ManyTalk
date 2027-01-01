@@ -111,7 +111,7 @@ fn refuse_discarded(
     call: &PrimCall,
 ) -> PrimResult {
     let class = global_names::TRANSACTION_BOUNDARY_ERROR;
-    let message = "an object that the abandoned transaction allocated cannot leave it with a handler completion or a restart's arguments: it is discarded with the transaction (§18.5, §19.5); complete the transaction first, or pass a value";
+    let message = "an object that the abandoned transaction allocated cannot leave it with a handler completion or a restart's arguments: it is discarded with the transaction; complete the transaction first, or pass a value";
     refuse(interp, heap, process, call, class, message)
 }
 
