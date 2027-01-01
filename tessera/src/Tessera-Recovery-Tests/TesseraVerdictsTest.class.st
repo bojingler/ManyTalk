@@ -40,11 +40,83 @@ TesseraVerdictsTest >> testAMinorityOfIntactVotersShowsNotCommitted [
 
 { #category : #tests }
 TesseraVerdictsTest >> testAnEntryBesideACommittedOneWasNeverCommitted [
-	"Finding 45: another term is shown committed at the entry's index, or at that of an entry before it in its log. What lies before the first such index stays open. A checkpoint alone does not tell the committed entry's term, and proves nothing."
+	"Finding 45: another term is shown committed at the entry's index, or at that of an entry before it in its log. What lies before the first such index stays open. A checkpoint alone does not tell the committed entry's term, so the entry stays open; what it tells of the key is another matter (testACheckpointSpeaksForItsOwnVoter)."
 	self assert: (self judge: 'm3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- -') equals: 'c1 1.1- 1.2+ | a+ b-'.
 	self assert: (self judge: 'm3 1.1:1/1b,1/1c:3.1:1:2a 1.1:2/2a:2.2:2:1 -') equals: 'c2 2.1- 2.2+ 3.1- | a+ b- c-'.
-	self assert: (self judge: 'm3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- 2.2::-:0:2a') equals: 'c2 1.1? 2.1- | a+ b? c-'.
+	self assert: (self judge: 'm3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- 2.2::-:0:2a') equals: 'c2 1.1? 2.1- | a+ b- c-'.
 	self assert: (self judge: 'm3 1.1:1/1b:2.1:1:2a 1.1:2/2a:2.2:0:1 -') equals: 'c2 2.1? 2.2? | a+ b?'
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testACheckpointSpeaksForItsOwnVoter [
+	"Finding 52 (T104). Key b is carried by an entry of one log, and the other voters have compacted theirs past it. What each one's own checkpoint tells decides whether that voter may hold the entry, and a majority has to lack it. So one checkpoint does not outweigh two logs that hold the entry; a checkpoint that ends before it tells nothing of it; nor does that of a voter that does not hold again what it acknowledged, or of one that was not read, and such a voter counts once, whatever its log holds; and a checkpoint that shows the key goes before all."
+	self assert: (self judge: 'm3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- 2.2::-:0:2a') equals: 'c2 1.1? 2.1- | a+ b- c-'.
+	self assert: (self judge: 'm3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- 2.2::-:0:2ab') equals: 'c2 1.1? 2.1- | a+ b+ c-'.
+	self assert: (self judge: 'm3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- -') equals: 'c2 1.1? 2.1- | a+ b? c-'.
+	self assert: (self judge: 'm3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- r2.2::-:0:2a') equals: 'c2 1.1? 2.1- | a+ b? c-'.
+	self assert: (self judge: 'm3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- 0.0:1/1b,1/1c:2.1:0:- - -') equals: 'c2 1.1? 2.1- | a+ b? c-'.
+	self assert: (self judge: 'm3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- 2.2::-:0:2a 2.2::-:0:2a -') equals: 'c2 1.1? 2.1- | a+ b- c-'.
+	self assert: (self judge: 'm3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- r0.0:1/1b,1/1c:-:0:- 2.2::-:0:2a 2.2::-:0:2a') equals: 'c2 1.1? 2.1- | a+ b- c-'
+]
+
+{ #category : #fixtures }
+TesseraVerdictsTest >> voter: aNumber after: aBase copies: someCopies [
+	"A voter whose log is empty after aBase, of term 1, with checkpoints of its own or a leader's beyond that."
+	^ TesseraRetainedVoter node: aNumber base: aBase term: 1 entries: #() accepted: #() eligibility: nil committed: 0 copies: someCopies restoring: false
+]
+
+{ #category : #fixtures }
+TesseraVerdictsTest >> checkpointOfAnotherHomeAt: aCut [
+	^ { self home + 1. aCut. #[0]. #[0] } asReadOnlyCopy
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testACheckpointOfAnotherHomeTellsNothingOfTheKey [
+	"Finding 52 (T104), in a group of two homes. Voter 1 alone has the entry of key b, at index 3. Voter 2's state goes through there by the other home's checkpoint, while the one of b's home ends before; so voter 2 may hold the entry, whatever voter 3's checkpoint of b's home tells. Once its own goes through there too, a majority lacks the entry."
+	| one three judged |
+	one := self voter: 1 from: '0.0:1/1a,1/1_,1/1b:3.1:0:-'.
+	three := self voter: 3 after: 1 copies: { self checkpointAt: 3 term: 1 completing: 'a' }.
+	judged := [ :cut | (TesseraVerdicts
+		of: { one. self voter: 2 after: 1 copies: { self checkpointAt: cut term: 1 completing: 'a'. self checkpointOfAnotherHomeAt: 3 }. three }
+		mechanism: 3) verdictOnKey: (self keyOf: $b) ].
+	self assert: (judged value: 1) equals: #open.
+	self assert: (judged value: 2) equals: #open.
+	self assert: (judged value: 3) equals: #notAdmitted
+]
+
+{ #category : #fixtures }
+TesseraVerdictsTest >> compacting: aCopy [
+	"aCopy, which shows the session of the letters' keys compacted as well."
+	| told content bytes |
+	told := TesseraTce decode: aCopy last.
+	content := ((1 to: 28) collect: [ :i | i = 21 ifTrue: [ { { (self keyOf: $a) at: 5. 1 } } ] ifFalse: [ told at: i ] ]) asArray.
+	bytes := TesseraTce encode: content.
+	^ { self home. aCopy at: 2. TesseraMemoryStore checksumOf: bytes. bytes } asReadOnlyCopy
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testEachWitnessOfWhatEndedIsHeldAgainstACheckpoint [
+	"A checkpoint through entry 2 that tells nothing of key b contradicts each of these by itself: a log that shows b's entry 2 committed, another voter's checkpoint, the backup's checkpoint, and an entry of the backup. None does where the checkpoint shows the key, or its session compacted, or ends before; and where nothing else tells of b there is nothing to contradict."
+	| lacks shows log earlier compacted lost refused early late |
+	lacks := [ :n | self voter: n from: '2.1::-:0:2a' ].
+	shows := [ :n | self voter: n from: '2.1::-:0:2ab' ].
+	log := self voter: 1 from: '0.0:1/1a,1/1b:2.1:2:-'.
+	earlier := self voter: 2 from: '1.1:1/1b:2.1:1:1a'.
+	compacted := self voter: 2 after: 2 copies: { self compacting: (self checkpointAt: 2 term: 1 completing: '') }.
+	lost := TesseraRetainedVoter node: 3 unread: #notRetained.
+	refused := [ :one :two :copies :entries | [
+		(TesseraVerdicts of: { one. two. lost } mechanism: 3) checkCopiesOf: self home with: copies entries: entries.
+		false ] on: TesseraEvidenceConflict do: [ :e | e return: (e messageText includesSubstring: 'lacks a request that is shown to have ended by entry 2') ] ].
+	early := { { 2. (self checkpointAt: 2 term: 1 completing: 'ab') last } }.
+	late := { self entryAt: 2 term: 1 letter: $b }.
+	self assert: (refused value: log value: (lacks value: 2) value: #() value: #()).
+	self assert: (refused value: (shows value: 1) value: (lacks value: 2) value: #() value: #()).
+	self assert: (refused value: (lacks value: 1) value: (shows value: 2) value: #() value: #()).
+	self assert: (refused value: (lacks value: 1) value: (lacks value: 2) value: early value: #()).
+	self assert: (refused value: (lacks value: 1) value: (lacks value: 2) value: #() value: late).
+	self deny: (refused value: (lacks value: 1) value: (lacks value: 2) value: #() value: #()).
+	{ shows value: 2. earlier. compacted } do: [ :two |
+		{ log. shows value: 1 } do: [ :one | self deny: (refused value: one value: two value: early value: late) description: two printString ] ]
 ]
 
 { #category : #tests }

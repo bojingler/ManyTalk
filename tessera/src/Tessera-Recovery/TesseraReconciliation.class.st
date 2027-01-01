@@ -33,6 +33,7 @@ TesseraReconciliation >> setBackup: aBackup verdicts: someVerdicts origin: aPair
 	configurations := someConfigurations.
 	homes := Dictionary new.
 	self checkBackup.
+	self checkCopies.
 	self recover
 ]
 
@@ -43,6 +44,18 @@ TesseraReconciliation >> checkBackup [
 		shown := verdicts committedTermAt: entry index.
 		(shown isNil or: [ shown = entry term ]) ifFalse: [
 			^ TesseraEvidenceConflict new signal: 'the backup holds entry ' , entry index printString , ' of term ' , entry term printString , ', and the voters show one of term ' , shown printString , ' committed there' ] ]
+]
+
+{ #category : #checking }
+TesseraReconciliation >> checkCopies [
+	"What a home's checkpoints tell fits together, the voters' and the backup's, with the backup's entries (TesseraVerdicts checkCopiesOf:with:entries:)."
+	| found entries |
+	found := Set new.
+	verdicts voters do: [ :voter | voter copies do: [ :copy | found add: copy first ] ].
+	self checkHomes: found asArray.
+	entries := backup entries collect: [ :each | TesseraBackup entryFrom: each ].
+	found do: [ :home |
+		verdicts checkCopiesOf: home with: ((backup copies select: [ :copy | copy first = home ]) collect: [ :copy | { copy at: 2. copy last } ]) entries: entries ]
 ]
 
 { #category : #accessing }

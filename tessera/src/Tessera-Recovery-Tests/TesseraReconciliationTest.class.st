@@ -265,6 +265,36 @@ TesseraReconciliationTest >> testNoStateIsMadeOfTwoLogs [
 	self should: [ self reconcile: (self withItsEndInTheNextTerm: (self backupThrough: early + 2)) with: [ :node | node = 1 ifTrue: [ self voter: 1 holding: held committed: early + 1 copies: #() ] ifFalse: [ TesseraRetainedVoter node: node unread: #notRetained ] ] ] raise: TesseraEvidenceConflict
 ]
 
+{ #category : #fixtures }
+TesseraReconciliationTest >> withoutAnEarlyRequest: aCopy [
+	"aCopy, its content changed so that it tells nothing of a request that ended before the backup's end (backupThrough:), and its checksum made to fit: a disk has no signature."
+	| content digest |
+	content := TesseraTce decode: aCopy last.
+	digest := ((TesseraTce decode: (self copyOf: aCopy first at: (copies last at: 2)) last) at: 11) first first.
+	^ self copyOf: aCopy first at: (aCopy at: 2) content: (TesseraTce encode: ((1 to: content size) collect: [ :i |
+		i = 11
+			ifTrue: [ (content at: 11) reject: [ :each | each first = digest ] ]
+			ifFalse: [ i = 20
+				ifTrue: [ (content at: 20) collect: [ :each | { each first. each last reject: [ :one | one = digest ] } ] ]
+				ifFalse: [ content at: i ] ] ]) asArray)
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> testACheckpointThatLacksWhatEndedIsRefused [
+	"One disk was changed, or is another than was recorded: its checkpoint of home 1 tells nothing of a request that ended before its cut, as an entry shown committed shows, or the other voter's checkpoint, or the backup's. By that checkpoint alone the request would pass for one that never ran, and run again. What fits together is taken."
+	| whole changed log told |
+	whole := [ :node | self voter: node after: self last committed: self last copies: { self copyOf: 1 at: self last. self copyOf: 2 at: self last } ].
+	changed := [ :node | self voter: node after: self last committed: self last copies: { self withoutAnEarlyRequest: (self copyOf: 1 at: self last). self copyOf: 2 at: self last } ].
+	log := [ :node | self voter: node after: 0 committed: self last copies: #() ].
+	told := [ :one :two | [
+		self reconcile: (self backupThrough: (copies last at: 2)) with: [ :node | node = 1 ifTrue: [ one value: 1 ] ifFalse: [ two value: 2 ] ].
+		'taken' ] on: TesseraEvidenceConflict do: [ :e | e return: e messageText ] ].
+	self assert: (told value: whole value: whole) equals: 'taken'.
+	self assert: (told value: log value: whole) equals: 'taken'.
+	{ { log. changed }. { whole. changed }. { changed. changed } } do: [ :pair |
+		self assert: ((told value: pair first value: pair last) includesSubstring: 'of home 1 lacks a request that is shown to have ended by entry') description: (told value: pair first value: pair last) ]
+]
+
 { #category : #tests }
 TesseraReconciliationTest >> testAHomeLeftOutIsRefused [
 	"The voters' logs, or a checkpoint of theirs, show a home that I was not given the configuration of: the new group would begin without it."

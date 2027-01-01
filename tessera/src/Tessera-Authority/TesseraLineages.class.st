@@ -1,6 +1,6 @@
 "I am what the identity authority records of a deployment's recovery lineages and of its registered backups (TESSERA §6.4.3, §6.4.4, §6.5.5; TM9's slice 9a2), and the rules by which one lineage takes the place of another. I judge and remember; the authority checks who asks, makes my records durable before it applies them, signs, and gives out sessions and leases. Replaying the records with apply: rebuilds me.
 
-One lineage is current: the one in which sessions and leases are given out. A restoration goes in steps, each a record: a backup registered when it is made [120, reading, machine, lineage, group, digest, position, homes], and destroyed [121, reading, caller, key, lineage, group, digest], as a backup may be said to be that the current lineage was to begin from; a new lineage reserved, with the backup that each of its groups starts from [122, reading, caller, key, new lineage, lineage it replaces, mechanisms, serving epoch, groups, leaseMillis], a later reservation taking the place of the standing one; the current lineage fenced for it [123, reading, caller, key, lineage, serving epoch, S_fence, successor], which cannot be taken back; a machine's empty storage confirmed for its place in a new group, once [126, reading, machine, storage, new lineage, new group, digest]; the baseline declared, with the places accepted as empty [124, reading, caller, key, lineage, places]; and the body of a fenced lineage given up [125, reading, caller, key, lineage], which cannot be taken back either. Between the fence and the first confirmation the state that a reconciliation recovered for a new group may take the place of its backup [127, reading, caller, key, new lineage, new group, digest, position, homes, the lineage and the group that it is a state of, the fenced lineage whose voters were read]; it is recorded too where they showed no more than the backup, since no machine begins before a kept voter that the group could go on from was read (obstacleFor:). Before that the deployment says of each such voter whether its state is retained, in place (1), as a copy (2) or as a copy made early (3), the three only once no lease of its lineage can be in force any more, or not (0) [128, reading, caller, key, lineage, group, machine, kind, storage, digest], as often as that changes, until the body is given up (keptOf:). A fence is kept for the life of the deployment, and nothing drops one.
+One lineage is current: the one in which sessions and leases are given out. A restoration goes in steps, each a record: a backup registered when it is made [120, reading, machine, lineage, group, digest, position, homes], and destroyed [121, reading, caller, key, lineage, group, digest], as a backup may be said to be that the current lineage was to begin from; a new lineage reserved, with the backup that each of its groups starts from [122, reading, caller, key, new lineage, lineage it replaces, mechanisms, serving epoch, groups, leaseMillis], a later reservation taking the place of the standing one; the current lineage fenced for it [123, reading, caller, key, lineage, serving epoch, S_fence, successor], which cannot be taken back; a machine's empty storage confirmed for its place in a new group, once [126, reading, machine, storage, new lineage, new group, digest]; the baseline declared, with the places accepted as empty [124, reading, caller, key, lineage, places]; and the body of a fenced lineage given up [125, reading, caller, key, lineage], which cannot be taken back either. Between the fence and the first confirmation the state that a reconciliation recovered for a new group may take the place of its backup [127, reading, caller, key, new lineage, new group, digest, position, homes, the lineage and the group that it is a state of, the fenced lineage whose voters were read]; it is recorded too where they showed no more than the backup, since no machine begins before a kept voter that the group could go on from was read (obstacleFor:). Before that the deployment says of each such voter whether its state is retained, in place (1), as a copy (2) or as a copy made early (3), the three only once no lease of its lineage can be in force any more, or not (0) [128, reading, caller, key, lineage, group, machine, kind, storage, digest], as often as that changes, until the body is given up (keptOf:). Once the current lineage is in service, a home may be given an order that changes what it says of the requests of before [129, reading, caller, key, lineage, group, home, kind, the digest of the KEY it is about or nil, the digest of its evidence, the digest of the order]: kind 1, what a reconciliation settles, kind 2, that a person decided about a lost change (orders). A fence is kept for the life of the deployment, and nothing drops one.
 
 A place is a voter of a group, { group. machine }. It is taken while its machine has shown, a minute ago at most, that it runs on the storage confirmed for it (isShown:at:); that alone is kept in memory only, so that after a start of the authority each voter shows it again.
 
@@ -8,7 +8,7 @@ The acts of an operator are keyed requests of a caller (§6.3): the repeat of on
 Class {
 	#name : #TesseraLineages,
 	#superclass : #IdentityObject,
-	#instVars : [ 'lineages', 'current', 'reserved', 'nextNumber', 'backups', 'storages', 'shown', 'acts', 'kept', 'examined' ],
+	#instVars : [ 'lineages', 'current', 'reserved', 'nextNumber', 'backups', 'storages', 'shown', 'acts', 'kept', 'examined', 'orders' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -30,7 +30,8 @@ TesseraLineages >> setFirst: aLineage [
 	shown := Dictionary new.
 	acts := Dictionary new.
 	kept := Dictionary new.
-	examined := Set new
+	examined := Set new.
+	orders := OrderedCollection new
 ]
 
 { #category : #accessing }
@@ -427,15 +428,53 @@ TesseraLineages >> beginningOf: aGroup [
 
 { #category : #restoring }
 TesseraLineages >> surrenderOf: aNumber caller: aCallerIdentity key: aKey at: aReading [
-	"The record that gives up the body of the fenced lineage aNumber, or nil for a repeat (§6.4.3, 'Giving the body up'). It cannot be taken back; refused before a lineage that came after it has declared its baseline. Its fence stays."
+	"The record that gives up the body of the fenced lineage aNumber, or nil for a repeat (§6.4.3, 'Giving the body up'). It cannot be taken back; refused while the lineage that is current has not declared its baseline (T103): before the first restoration after the fence is complete, and while a later one is under way, which may have nothing else left that shows what was acknowledged. Its fence stays."
 	| its |
 	(self isDone: { 125. aNumber } caller: aCallerIdentity key: aKey) ifTrue: [ ^ nil ].
 	its := self at: aNumber.
 	its isFenced ifFalse: [ ^ self refuse: 'lineage ' , aNumber printString , ' is not fenced' ].
 	its hasBody ifFalse: [ ^ self refuse: 'the body of lineage ' , aNumber printString , ' is given up already' ].
-	(self begun anySatisfy: [ :each | each number > aNumber and: [ each isDeclared ] ]) ifFalse: [
-		^ self refuse: 'no lineage after lineage ' , aNumber printString , ' has declared its baseline' ].
+	self current isDeclared ifFalse: [
+		^ self refuse: 'lineage ' , current printString , ' has not declared its baseline yet, and may still need what the machines of lineage ' , aNumber printString , ' kept' ].
 	^ { 125. aReading. aCallerIdentity. aKey. aNumber }
+]
+
+{ #category : #orders }
+TesseraLineages class >> orderFrom: someBytes [
+	"The order for a home that someBytes are (TesseraHome carryOut:), { 0. any bytes. n }, { 1. a report of six parts } or { 2. a KEY's bytes. a digest }; refused where they are none."
+	| order |
+	order := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
+	(order isArray and: [ order size >= 2 ]) ifTrue: [
+		(order first = 0 and: [ order size = 3 and: [ (order at: 2) class == ByteArray and: [ order last isInteger ] ] ]) ifTrue: [ ^ order ].
+		(order first = 1 and: [ order size = 2 and: [ order last isArray and: [ order last size = 6 and: [ (order last at: 4) class == ByteArray ] ] ] ]) ifTrue: [ ^ order ].
+		(order first = 2 and: [ order size = 3 and: [ (order at: 2) class == ByteArray and: [ order last class == ByteArray ] ] ]) ifTrue: [ ^ order ] ].
+	^ TesseraAuthorityRefused new signal: 'these bytes are no order for a home'
+]
+
+{ #category : #orders }
+TesseraLineages >> orderOf: anOrder bytes: someBytes for: aHome in: aGroup caller: aCallerIdentity key: aKey at: aReading [
+	"The record of anOrder, which someBytes encode (TesseraLineages class orderFrom:), before aHome of group aGroup is given it; nil for one that changes nothing, for a repeat, and where that caller ordered the very same before."
+	| row digest |
+	anOrder first = 0 ifTrue: [ ^ nil ].
+	digest := TesseraSha384 digestOf: someBytes.
+	(self isDone: { 129. current. aGroup. aHome. digest } caller: aCallerIdentity key: aKey) ifTrue: [ ^ nil ].
+	row := anOrder first = 1
+		ifTrue: [ { aCallerIdentity. current. aGroup. aHome. 1. nil. anOrder last at: 4. digest } ]
+		ifFalse: [ { aCallerIdentity. current. aGroup. aHome. 2. TesseraSha384 digestOf: (anOrder at: 2). anOrder last. digest } ].
+	(orders anySatisfy: [ :each | each = row ]) ifTrue: [ ^ nil ].
+	^ { 129. aReading. aCallerIdentity. aKey } , (row copyFrom: 2 to: 8)
+]
+
+{ #category : #orders }
+TesseraLineages >> orders [
+	"Every order that a home was given, { caller. lineage. group. home. kind. the digest of the KEY it is about, or nil. the digest of its evidence. the digest of the order } each, the oldest first. Nothing drops one."
+	^ orders asArray
+]
+
+{ #category : #journal }
+TesseraLineages >> applyOrder: aRecord [
+	orders add: ({ aRecord at: 3 } , (aRecord copyFrom: 5 to: 11)) asReadOnlyCopy.
+	self noteAct: { 129. aRecord at: 5. aRecord at: 6. aRecord at: 7. aRecord at: 11 } of: aRecord
 ]
 
 { #category : #leases }
@@ -462,6 +501,7 @@ TesseraLineages >> apply: aRecord guardEndsAt: aReadingOrNil [
 	number = 126 ifTrue: [ ^ self applyConfirmation: aRecord ].
 	number = 127 ifTrue: [ ^ self applyRecovery: aRecord ].
 	number = 128 ifTrue: [ ^ self applyKeeping: aRecord ].
+	number = 129 ifTrue: [ ^ self applyOrder: aRecord ].
 	^ TesseraLogFault new signal: 'no record of a lineage ' , number printString
 ]
 

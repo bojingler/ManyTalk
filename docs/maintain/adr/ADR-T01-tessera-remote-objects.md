@@ -7838,7 +7838,8 @@ forms are the ones the administrator approved for the edition after 18.
   start of the authority the voters say it again. The deployment names the empty places it accepts, and those are exactly the empty
   ones: one it does not name, and one that is not empty, are both refused.
 - **Two rights** (`restoredBy:bodiesGivenUpBy:`), nobody's unless the deployment names callers: one for the acts of a
-  restoration, one for giving up a body. An administrator who may rotate keys has neither.
+  restoration, one for giving up a body. An administrator who may rotate keys has neither. *Amended on 2027-01-01:* three rights, see the last
+  notes of this record.
 - **The port's own refusals, beyond the text's:** a reservation that leaves behind a home which some registered backup holds;
   a return to service of a group without a majority, which could commit nothing; the destruction of a backup that a lineage not
   yet in service starts from. A reservation answers besides which homes no backup holds, since those would be lost. A
@@ -7849,7 +7850,7 @@ forms are the ones the administrator approved for the edition after 18.
   it. A lineage that issued none has the fence of the one before.
 - **Read as follows, not settled by the text:** a body may be given up once *any* later lineage has declared its baseline. The
   text asks for the baseline of "the restoration that fenced the lineage", which never comes where that restoration was itself
-  replaced before its return to service.
+  replaced before its return to service. *Amended on 2027-01-01* (finding 51, T103): once the lineage that is *current* has declared its.
 - **With keys nothing is restored yet** (`TesseraIssuingAuthority checkRestores`): the new lineage needs an issuer that the
   trust root certifies for it, and every machine is enrolled again (slice 9g). Registering a backup works there already.
 - **Tested** by `TesseraLineagesTest`, one of whose cases starts the authority again after every step. Forty-four deliberate breaks:
@@ -8143,7 +8144,7 @@ order it over the wire yet (slice 9g1).
 - **Who may ask.** A replica of the group confirms its backup and shows its storage, for its own group, and its machine is the one that the channel
   names. A backup is registered by such a replica, or brought by a caller with the right to restore, since the replicas of a fenced lineage have
   no channel. Every other step is a caller's with that right, giving up a body one with the other right (T92). An administrator has neither.
-- **The switch stays off** (T94). `TesseraAuthorityMain runAuthority:obeying:restoredBy:bodiesGivenUpBy:period:bound:testing:` takes the rights, and
+- **The switch stays off** (T94). `TesseraAuthorityMain runAuthority:obeying:restoredBy:bodiesGivenUpBy:lossesDecidedBy:period:bound:testing:` takes the rights, and
   the authority refuses every step but one except in a test's process, which says so on its Transcript. No request leads to the switch. The one
   is a voter's: it registers its backup, since one that was not registered when it was made could never be restored.
 - **The fence names both lineages**, so that an operator never fences for another reservation than the one seen. It ends the operator's own
@@ -8436,3 +8437,30 @@ while the floor rose three times. The floor rises every 1.5 s there, and three n
   four processors.
 - The test waits for a commit after each of four rises now, and counts none in a time. A session that is stated anew may
   meet the next rise on its way: its caller asks again, under the same key.
+
+## Implementation notes on who may do what in a restoration (2027-01-01)
+
+The administrator asked for an assessment of three open points from a security point of view, and agreed to the stricter form of each (T102 to T104).
+
+- **The right to restore covers the reports to the homes** (`TesseraHome carryOut:`, kind 1). It gives no larger power: whoever restores names the state that the
+  new lineage begins with, and nobody can check that. But an order can be given as long as a session stays open, and a false proof of non-admission
+  has a request run twice. So each is recorded at the authority before a home is given it: `[129, reading, caller, key, lineage, group, home, kind, digest
+  of the KEY or nil, digest of the evidence, digest of the order]` (`TesseraLineages orderOf:…`). The evidence's digest is the one in the home's own
+  record RCN. The same order of the same caller is recorded once; asking for its result records nothing. `standing` tells the newest 64.
+- **That a person decided about a lost change** (kind 2) needs a right of its own, `lossesDecidedBy:`, nobody's unless told, and is recorded in the same way.
+- **To look needs any one of the three rights** (`checkLooker:`): the standing, and the list of findings (kind 0), which changes nothing and is not recorded.
+  The checked way to give a body up asks the homes, and had needed the right to restore.
+- **The authority reads an order now**, to know what it is, once as it comes and not at each asking for its result. What is no order is refused
+  there (`TesseraLineages class orderFrom:`), and no home sees it.
+- **A body is given up only while the current lineage has declared its baseline** (finding 51). "Any later one" had let lineage 1's go while lineage 3 was being restored after
+  lineage 2, which had served, was lost; a test had even said so. Lineage 3 may begin from a backup of lineage 1, and where lineage 2's voters cannot be read, lineage 1's
+  are all that shows what was acknowledged after it. The specification's sentence has the same gap.
+- **A voter's own checkpoint tells whether that voter holds an entry of a key in its applied state** (finding 52, `TesseraVerdicts verdictOnCarrierAt:…`). It counts for its voter
+  alone, and a majority has to lack the entry. That one checkpoint should be enough by itself, as first drafted, is right by logic and weak in practice: what lies on a disk has
+  a checksum and no signature, and one altered disk would outweigh two that hold the entry. The count is no defence against every altered disk either. It still counts as one.
+- **So checkpoints are compared** (`checkCopiesOf:with:entries:`): one that lacks a key which a committed entry up to its cut, the backup, or another checkpoint shows to have ended, and does
+  not show its session compacted, contradicts them, and nothing is concluded. The backup was registered while the lineage served, by its digest, so it is the best of these witnesses.
+- **Tested** in the three executors' modes and by the process run of a restoration. Forty deliberate breaks, each noticed by a test. In the first round nine were not. Three of them were
+  witnesses against a changed checkpoint, hidden behind the backup's in a whole reconciliation; each witness has a case of its own now.
+- **Written twice.** `tests/tessera_verdict_model.rs` has the rule of finding 52 from the finding's text alone, and both judge its 258 cases alike; 17 are new, and five older ones went from open to not admitted. In its
+  40,277,118 states no key that a caller was answered as committed is shown not admitted. In a group of three the rule helps only where all three voters were read.

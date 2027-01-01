@@ -1146,8 +1146,8 @@ fn a_restoration(name: &str, reading: bool) {
         }
         let eval = format!(
             "TesseraAuthorityMain runAuthority: {authority} obeying: #('operator') \
-             restoredBy: #('operator') bodiesGivenUpBy: #('operator') period: 2592000 bound: 1024 \
-             testing: true"
+             restoredBy: #('operator') bodiesGivenUpBy: #('operator') lossesDecidedBy: #('operator') \
+             period: 2592000 bound: 1024 testing: true"
         );
         let place = Place::Port(authority);
         let who = ("authority", AUTHORITY);

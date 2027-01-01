@@ -1,8 +1,8 @@
-"I am what the retained voters of a fenced lineage hold of one home's request keys (TesseraVerdicts keysOf:; TESSERA §6.4.4, 'From entries to keys'; TM9's slice 9e1): from their logs, the entries that carry each key, committed or not (positionsOf:, carried) — a key is admitted by a transition entry alone, TRN, TesseraHomeEntries —; and from their checkpoints, state made from committed entries, the keys that completed, with those retired since (hasCompleted:), and the sessions compacted (hasRetired:), of which the lineage keeps no single key any more. I say what is there; whether an entry was committed TesseraVerdicts judges."
+"I am what the retained voters of a fenced lineage hold of one home's request keys (TesseraVerdicts keysOf:; TESSERA §6.4.4, 'From entries to keys'; TM9's slice 9e1): from their logs, the entries that carry each key, committed or not (positionsOf:, carried) — a key is admitted by a transition entry alone, TRN, TesseraHomeEntries —; and from their checkpoints, state made from committed entries, the keys that completed, with those retired since (hasCompleted:), and the sessions compacted (hasRetired:), of which the lineage keeps no single key any more. What one voter's own checkpoint shows, or lacks, I say of each (showsAbsence:session:at:of:, lackingCopyOf:session:before:). I say what is there; whether an entry was committed TesseraVerdicts judges."
 Class {
 	#name : #TesseraRetainedKeys,
 	#superclass : #IdentityObject,
-	#instVars : [ 'home', 'positions', 'sessions', 'completed', 'retiredSessions', 'keys' ],
+	#instVars : [ 'home', 'positions', 'sessions', 'completed', 'retiredSessions', 'keys', 'copies' ],
 	#category : 'Tessera-Recovery'
 }
 
@@ -27,6 +27,12 @@ TesseraRetainedKeys >> completed [
 TesseraRetainedKeys >> sessionOf: aKeyDigest [
 	"The session of a key that some log's entry carries, or that a checkpoint shows completed: beside the completions, which it names by the key's digest alone, it lists the keys of every session that is not compacted, those among them whose results are discarded."
 	^ sessions at: aKeyDigest
+]
+
+{ #category : #accessing }
+TesseraRetainedKeys >> knownSessionOf: aKeyDigest [
+	"sessionOf:, or nil where nothing tells it."
+	^ sessions at: aKeyDigest ifAbsent: [ nil ]
 ]
 
 { #category : #testing }
@@ -70,29 +76,76 @@ TesseraRetainedKeys >> positionsOf: aKeyDigest [
 	^ (positions at: aKeyDigest ifAbsent: [ ^ #() ]) asArray
 ]
 
+{ #category : #testing }
+TesseraRetainedKeys >> showsAbsence: aKeyDigest session: aSession at: anIndex of: aNode [
+	"Whether that voter's own checkpoint of the home goes through anIndex and shows neither the key's completion, nor its retirement, nor its session compacted: then no entry up to there that its state is made from carries the key, and the voter does not hold one in its applied state (§6.4.4, 'Shown not committed'; finding 52, T104)."
+	^ copies anySatisfy: [ :copy | copy first = aNode and: [ (copy at: 2) >= anIndex and: [ (self does: copy tellOf: aKeyDigest session: aSession) not ] ] ]
+]
+
+{ #category : #testing }
+TesseraRetainedKeys >> does: aCopy tellOf: aKeyDigest session: aSession [
+	"Whether it shows the key completed or retired, or its session compacted; where nothing tells the key's session, aSession is nil, any session that it shows compacted may be that one."
+	((aCopy at: 3) includes: aKeyDigest) ifTrue: [ ^ true ].
+	^ aSession isNil ifTrue: [ (aCopy at: 4) isEmpty not ] ifFalse: [ (aCopy at: 4) includes: aSession ]
+]
+
+{ #category : #testing }
+TesseraRetainedKeys >> lackingCopyOf: aKeyDigest session: aSession before: anIndex [
+	"A voter whose checkpoint of the home goes through anIndex and does not tell of the key, though it completed by an entry no later than that; nil where there is none. Such a checkpoint and what shows the key completed do not fit together."
+	copies do: [ :copy | ((copy at: 2) >= anIndex and: [ (self does: copy tellOf: aKeyDigest session: aSession) not ]) ifTrue: [ ^ copy first ] ].
+	^ nil
+]
+
+{ #category : #accessing }
+TesseraRetainedKeys >> copies [
+	"{ voter's number. cut. the digests of the keys that it shows completed. the sessions that it shows compacted } of each retained checkpoint of the home."
+	^ copies asArray
+]
+
 { #category : #initialization }
-TesseraRetainedKeys >> readCopy: someBytes [
+TesseraRetainedKeys >> readCopy: someBytes cut: anIndex of: aNode [
 	"The keys and the sessions that a checkpoint's content tells of (CKC, TesseraHome checkpointContent): the completions at position 11, the retired keys at 17, each session's keys at 20, the sessions' markers at 21 and the retired ranges at 28, each where the content has it."
-	| content |
+	| told |
+	told := self tellingsOf: someBytes.
+	completed addAll: told first.
+	retiredSessions := retiredSessions union: told last.
+	copies add: { aNode. anIndex. told first. told last }
+]
+
+{ #category : #accessing }
+TesseraRetainedKeys >> tellingsOf: someBytes [
+	"{ the digests of the keys that a checkpoint of the home shows completed. the sessions that it shows compacted }, each key's session noted."
+	| content shown var gone |
 	content := TesseraTce decode: someBytes.
 	(content first = 71 and: [ (content at: 2) = home ]) ifFalse: [ ^ TesseraEncodingError new signal: 'not a checkpoint of home ' , home printString ].
-	(content at: 11) do: [ :each | completed add: each first ].
-	content size >= 17 ifTrue: [ (content at: 17) do: [ :each | completed add: each first ] ].
+	shown := Set new.
+	gone := TesseraIdRuns empty.
+	(content at: 11) do: [ :each | shown add: each first ].
+	content size >= 17 ifTrue: [ (content at: 17) do: [ :each | shown add: each first ] ].
 	content size >= 20 ifTrue: [ (content at: 20) do: [ :each | each last do: [ :digest | sessions at: digest put: each first ] ] ].
-	content size >= 21 ifTrue: [ retiredSessions := retiredSessions union: (TesseraIdRuns fromRuns: ((content at: 21) collect: [ :each | { each first. each first } ])) ].
-	content size >= 28 ifTrue: [ retiredSessions := retiredSessions union: (TesseraIdRuns fromRuns: (content at: 28)) ]
+	content size >= 21 ifTrue: [ gone := gone union: (TesseraIdRuns fromRuns: ((content at: 21) collect: [ :each | { each first. each first } ])) ].
+	content size >= 28 ifTrue: [ gone := gone union: (TesseraIdRuns fromRuns: (content at: 28)) ].
+	^ { shown. gone }
+]
+
+{ #category : #accessing }
+TesseraRetainedKeys >> keyIn: anEntry [
+	"The KEY, as a structure, that anEntry admits at the home, or nil."
+	| record |
+	(anEntry home = home and: [ anEntry type = #mutationCompletion ]) ifFalse: [ ^ nil ].
+	record := TesseraTce decode: anEntry payload.
+	^ record first = 64 ifTrue: [ record at: 2 ] ifFalse: [ nil ]
 ]
 
 { #category : #initialization }
 TesseraRetainedKeys >> readEntry: anEntry [
 	"Note the key of anEntry, where it is a transition of the home."
-	| record digest |
-	(anEntry home = home and: [ anEntry type = #mutationCompletion ]) ifFalse: [ ^ self ].
-	record := TesseraTce decode: anEntry payload.
-	record first = 64 ifFalse: [ ^ self ].
-	digest := TesseraRecords digestOf: (record at: 2).
-	sessions at: digest put: ((record at: 2) at: 5).
-	keys at: digest put: (TesseraTce encode: (record at: 2)).
+	| key digest |
+	key := self keyIn: anEntry.
+	key isNil ifTrue: [ ^ self ].
+	digest := TesseraRecords digestOf: key.
+	sessions at: digest put: (key at: 5).
+	keys at: digest put: (TesseraTce encode: key).
 	(positions at: digest ifAbsentPut: [ OrderedCollection new ]) add: { anEntry index. anEntry term } asReadOnlyCopy
 ]
 
@@ -104,9 +157,10 @@ TesseraRetainedKeys >> setHome: aHome voters: someVoters [
 	keys := Dictionary new.
 	completed := Set new.
 	retiredSessions := TesseraIdRuns empty.
+	copies := OrderedCollection new.
 	someVoters withIndexDo: [ :voter :i |
 		voter base + 1 to: voter lastIndex do: [ :index |
 			((1 to: i - 1) anySatisfy: [ :j | ((someVoters at: j) hasEntryAt: index) and: [ ((someVoters at: j) termAt: index) = (voter termAt: index) ] ])
 				ifFalse: [ self readEntry: (voter entryAt: index) ] ].
-		voter copies do: [ :copy | copy first = aHome ifTrue: [ self readCopy: copy last ] ] ]
+		voter copies do: [ :copy | copy first = aHome ifTrue: [ self readCopy: copy last cut: (copy at: 2) of: voter node ] ] ]
 ]

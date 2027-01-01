@@ -31,8 +31,22 @@ answered with `outcomeUnknown`, and never as if nothing had happened.
 ## How to run a step
 
 An operator's machine takes the steps, as a caller to whom the authority's process was told to give the right (`TesseraAuthorityMain`,
-`restoredBy: #('operator')`). Nobody has it otherwise, an operator who may revoke and exclude no more than others. Each step is a
-process on that machine, with your application's classes in the project:
+`restoredBy: #('operator')`). Nobody has it otherwise, an operator who may revoke and exclude no more than others. There are three rights, and none includes another:
+
+| Given with | The right to |
+|---|---|
+| `restoredBy:` | take the steps below, `settle:` among them |
+| `lossesDecidedBy:` | take a lost change from the list (`decided:`, [below](#what-becomes-of-the-requests-of-before)) |
+| `bodiesGivenUpBy:` | give the old machines' data up for good (`giveUpBodyOf:`) |
+
+Whoever has one of them may look: `standing`, and `late:`.
+
+- **Give the right to restore for the time of a restoration only.** Start the authority without it afterwards. As long as somebody has it, they can tell the homes that a request
+  never ran, and a caller who believes that runs it again.
+- **Give the right to decide about losses to somebody else,** where you can. Otherwise one person can bring back an old state and strike from the list what it lost.
+- **Who had the homes say what stays recorded at the authority,** for as long as the deployment lives. `standing` shows it.
+
+Each step is a process on that machine, with your application's classes in the project:
 
 ```sh
 manytalk run --project tessera --kernel corpus \
@@ -113,7 +127,7 @@ that show what it held writes it again.
 
 - **One more disk turns up before a node has begun:** `keep:` it, and run `recover:` again from the file that it wrote, with every kept machine in `reading:`.
 - **One turns up after that:** go on, and use it in step 10. The new nodes begin with what the first one began with.
-- **The old machines contradict each other or the backup:** the step says so and names them. One of them was started again or is an older copy. Find out which, and say `lost:` of that one.
+- **The old machines contradict each other or the backup:** the step says so and names them. One of them was started again, is an older copy, or was changed. Find out which, and say `lost:` of that one.
 - **Two attempts:** where machines of two lineages are kept, the group can go on from one of them. `recover:` asks you to name it
   (`recover:lineage:from:reading:like:`), once you have said of every machine of both what became of it. What the others show can be listed later: step 10 with
   `settle:lineage:from:reading:like:` says which file it needs for that, the last state that both histories have in common.
@@ -132,11 +146,12 @@ group began from. Then:
 
 - `late: 2 home: 1` lists each request that was carried out by the old group and whose change is missing, with what it asked for, and the effects that the old
   group may have sent. Look for an effect at its recipient before you do the work again: it could be sent twice. TESSERA never sends it.
-- `decided: '<key>' of: 2 home: 1 because: '…'` takes one from the list when a person has decided about it. Until then the home keeps its
+- `decided: '<key>' of: 2 home: 1 because: '…'` takes one from the list when a person has decided about it, by the right that `lossesDecidedBy:` gives. Keep the reason: the authority and the home keep its digest alone. Until then the home keeps its
   result, and its session with it.
 - `settle:` also names requests whose results the old group had already thrown away, a day after they ended. They stand nowhere else, so keep what it prints.
 - For a machine of an earlier lineage there is `settle: 3 lineage: 1 from: … reading: … like: …`.
 
 **When you need the old disks no more,** `giveUpBodyOf: 1` says so, by a right of its own (`bodiesGivenUpBy:`), and only after it may you destroy them. What is unknown then
-stays unknown for good. It asks the homes first, and is refused while one of them could still learn something from a disk that is kept.
+stays unknown for good. Wait until the new group has a backup of its own that reads whole: should that group be lost too, the old disks may be all there is. It is refused while the
+present lineage is not in service, thus also in the middle of a second restoration. It asks the homes first, and is refused while one of them could still learn something from a disk that is kept.
 Where step 10 was done and has shown all that there is, `giveUpUnaskedTheBodyOf: 1` goes ahead.

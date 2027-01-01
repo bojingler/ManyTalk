@@ -11,6 +11,19 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### Who may do what in a restoration (2027-01-01)
+
+Restoring stays switched off. What a deployment will need when it is switched on:
+
+- **Taking a lost change from the list needs a right of its own** (`lossesDecidedBy:`), which nobody has unless told. Until now the right to restore was enough, so one person could bring back an old state
+  and strike what it lost.
+- **The authority records who had a home say what became of earlier requests,** before the home does it, and keeps that for good; `standing` shows it. A home's log had the evidence's digest alone.
+- **Whoever has one of the three rights may look.** So the checked way to give old data up (`giveUpBodyOf:`) no longer needs the right to restore, which is best given for the time of a restoration only.
+- **Old data can be given up only while the present group is in service.** Until now it was enough that some later group had once been: in the middle of a second restoration the disks
+  could be given up that alone still showed acknowledged work.
+- **An old machine's checkpoint counts for that machine** when it is judged whether a request never ran. Where the others had shortened their logs, such a request stayed unknown for good. A majority has to lack it, as before.
+- **A checkpoint that lacks what is shown to have ended is refused,** and nothing is concluded from any of the machines. By itself it would have passed a request that ran for one that never did.
+
 ### A caller goes to the node that leads (2026-12-31)
 
 - **`TesseraNodeCaller` begins a request at the node that answered last**, and follows a redirect to the leader without a wait. It began

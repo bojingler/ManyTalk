@@ -1,4 +1,4 @@
-"I carry out, in the identity authority's process, the steps of a restoration that are asked over its channels (TESSERA §6.4.3; TM9's slice 9g1): TesseraAuthorityLoop hands me each with its channel, and I answer what the wire carries (TesseraAuthorityWire stepBytes:result:). The wire's roles were looked at before (TesseraWireRoles refusalOfStep:by:group:); which caller may order a restoration, and which may give a body up, the authority knows, and so whether it restores at all (TesseraAuthority restoredBy:bodiesGivenUpBy:, checkRestores).
+"I carry out, in the identity authority's process, the steps of a restoration that are asked over its channels (TESSERA §6.4.3; TM9's slice 9g1): TesseraAuthorityLoop hands me each with its channel, and I answer what the wire carries (TesseraAuthorityWire stepBytes:result:). The wire's roles were looked at before (TesseraWireRoles refusalOfStep:by:group:); which caller may order a restoration, which may give a body up and which may decide about lost changes, the authority knows, and so whether it restores at all (TesseraAuthority restoredBy:bodiesGivenUpBy:lossesDecidedBy:, checkRestores).
 
 An operator's steps are keyed requests of the channel's caller (§6.3). A machine is the one that the channel names, never one that a message names.
 
@@ -59,29 +59,33 @@ TesseraRestorationDesk >> take: aName with: anArgument on: aChannel [
 { #category : #private }
 TesseraRestorationDesk >> carryOut: aName with: anArgument key: aKey by: aCaller on: aChannel [
 	aName == #surrender ifTrue: [ ^ authority giveUpBodyOf: anArgument caller: aCaller key: aKey ].
+	aName == #settle ifTrue: [ ^ self settle: (anArgument at: 3) as: anArgument last home: (anArgument at: 2) group: anArgument first by: aCaller key: aKey ].
+	aName == #standing ifTrue: [
+		authority checkLooker: aCaller.
+		^ authority standingOfLineages ].
 	authority checkRestorer: aCaller.
-	aName == #standing ifTrue: [ ^ authority standingOfLineages ].
 	aName == #reserve ifTrue: [ ^ authority reserveLineageFor: anArgument first groups: anArgument last caller: aCaller key: aKey ].
 	aName == #makeIssuer ifTrue: [ ^ (self filesOf: [ :steps | steps makeNextIssuerBy: authority ]) utf8Encoded ].
 	aName == #beginIssuer ifTrue: [ ^ (self filesOf: [ :steps | steps beginNextIssuerBy: authority ]) utf8Encoded ].
 	aName == #fence ifTrue: [ ^ self fence: anArgument first for: anArgument last caller: aCaller key: aKey on: aChannel ].
 	aName == #recover ifTrue: [ ^ authority recoverGroup: anArgument first in: (anArgument at: 2) from: (anArgument at: 3) reading: (anArgument at: 4) as: anArgument last caller: aCaller key: aKey ].
 	aName == #declare ifTrue: [ ^ authority declareBaselineOf: anArgument first accepting: anArgument last caller: aCaller key: aKey ].
-	aName == #settle ifTrue: [ ^ self settle: (anArgument at: 3) as: anArgument last home: (anArgument at: 2) group: anArgument first by: aCaller ].
 	aName == #keep ifTrue: [ ^ authority keep: (anArgument at: 3) of: (anArgument at: 2) in: anArgument first as: (anArgument at: 4) digest: anArgument last caller: aCaller key: aKey ].
 	^ authority destroyBackup: anArgument caller: aCaller key: aKey
 ]
 
 { #category : #private }
-TesseraRestorationDesk >> settle: someBytes as: aNonce home: aHome group: aGroup by: aCaller [
-	"The result of the home for the order that someBytes are, or nil: it waits for the node that leads the group to fetch it. An operator asks for the result under one nonce; the same order under another is ordered anew, so that nobody is told an earlier refusal again. Another order for that home takes the place of the one before."
-	| place digest held |
-	authority checkOrderFor: aHome in: aGroup caller: aCaller.
+TesseraRestorationDesk >> settle: someBytes as: aNonce home: aHome group: aGroup by: aCaller key: aKey [
+	"The result of the home for the order that someBytes are, or nil: it waits for the node that leads the group to fetch it. An operator asks for the result under one nonce; the same order under another is ordered anew, so that nobody is told an earlier refusal again. Another order for that home takes the place of the one before. The authority looks at each once, as it comes, and records who gave it (TesseraAuthority take:for:in:caller:key:); while the result is asked for it stands."
+	| place digest held asker |
+	authority checkLooker: aCaller.
 	place := { authority lineage. aGroup. aHome } asReadOnlyCopy.
 	digest := TesseraSha384 digestOf: someBytes.
 	held := orders at: place ifAbsent: [ nil ].
-	(held notNil and: [ held first = digest and: [ held last = aNonce ] ]) ifTrue: [ ^ held at: 3 ].
-	orders at: place put: { digest. someBytes. nil. 0. aNonce }.
+	asker := { aCaller. aNonce } asReadOnlyCopy.
+	(held notNil and: [ held first = digest and: [ held last = asker ] ]) ifTrue: [ ^ held at: 3 ].
+	authority take: someBytes for: aHome in: aGroup caller: aCaller key: aKey.
+	orders at: place put: { digest. someBytes. nil. 0. asker }.
 	^ nil
 ]
 

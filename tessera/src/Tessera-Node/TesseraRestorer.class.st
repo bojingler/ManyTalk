@@ -41,7 +41,23 @@ TesseraRestorer >> standing [
 			nextPutAll: ', homes '; nextPutAll: (self listOf: (each at: 6)); cr ].
 	(what at: 7) isEmpty ifFalse: [ stream nextPutAll: 'homes that no usable backup holds: '; nextPutAll: (self listOf: (what at: 7)); cr ].
 	(what at: 8) > 0 ifTrue: [ stream nextPutAll: 'a lease of a fenced lineage may last another '; nextPutAll: ((what at: 8) + 999999 // 1000000) printString; nextPutAll: ' s'; cr ].
+	self putOrders: (what at: 13) of: what last on: stream.
 	^ stream contents
+]
+
+{ #category : #private }
+TesseraRestorer >> putOrders: someOrders of: aCount on: aStream [
+	"Who had the homes say what of the requests of before (TesseraLineages orders): the authority keeps it for good."
+	aCount = 0 ifTrue: [ ^ self ].
+	aStream nextPutAll: 'orders that homes were given: '; print: aCount.
+	aCount > someOrders size ifTrue: [ aStream nextPutAll: ', the last '; print: someOrders size ].
+	aStream cr.
+	someOrders do: [ :each |
+		aStream nextPutAll: '  '; nextPutAll: each first utf8Decoded; nextPutAll: ', home '; print: (each at: 4); nextPutAll: ' of group '; print: (each at: 3); nextPutAll: ' in lineage '; print: (each at: 2).
+		(each at: 5) = 1
+			ifTrue: [ aStream nextPutAll: ': what the old machines show, evidence '; nextPutAll: (TesseraTce hexOf: (each at: 7)) ]
+			ifFalse: [ aStream nextPutAll: ': decided about the request whose key has the digest '; nextPutAll: (TesseraTce hexOf: (each at: 6)); nextPutAll: ', for the reason with the digest '; nextPutAll: (TesseraTce hexOf: (each at: 7)) ].
+		aStream cr ]
 ]
 
 { #category : #private }
@@ -397,7 +413,7 @@ TesseraRestorer >> late: aGroup home: aHome [
 
 { #category : #steps }
 TesseraRestorer >> decided: aKeyInHex of: aGroup home: aHome because: aText [
-	"A person has decided about that finding: whether the work is done again as a new request, and that its effects are not sent from here. It leaves the list; its answer stays what it is. aText is for the deployment's own books; its digest stands in the home's log."
+	"A person has decided about that finding, by a right of its own (TesseraAuthority restoredBy:bodiesGivenUpBy:lossesDecidedBy:): whether the work is done again as a new request, and that its effects are not sent from here. It leaves the list; its answer stays what it is. aText is for the deployment's own books; its digest stands in the home's log."
 	| result |
 	result := self order: (TesseraTce encode: { 2. TesseraTce bytesFromHex: aKeyInHex. TesseraSha384 digestOf: aText utf8Encoded }) home: aHome of: aGroup.
 	result first = 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: (result at: 2) utf8Decoded ].
@@ -476,7 +492,7 @@ TesseraRestorer >> returnToService: aLineage accepting: someNames [
 
 { #category : #steps }
 TesseraRestorer >> giveUpBodyOf: aLineage [
-	"What the voters of aLineage, a fenced one, retained counts as not kept from now on, for good. While one of them is kept I ask the homes first, for which I need the right to order a restoration too, and refuse where one of them could still learn something from it."
+	"What the voters of aLineage, a fenced one, retained counts as not kept from now on, for good. While one of them is kept I ask the homes first, for which the right to give up a body is enough, and refuse where one of them could still learn something from it."
 	| what kept issued |
 	what := self step: #standing argument: nil.
 	kept := OrderedCollection new.

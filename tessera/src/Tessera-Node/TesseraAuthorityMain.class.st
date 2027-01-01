@@ -57,18 +57,18 @@ TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames perio
 { #category : #running }
 TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames period: someSeconds bound: aCount testing: aBoolean [
 	"runAuthority:obeying:period:bound:, and where aBoolean is true, at a rotation period of any length, for a test in a check, which shows the mechanism in seconds and is no gate run; its line about the period says so."
-	^ self runAuthority: aPort obeying: someCallerNames restoredBy: #() bodiesGivenUpBy: #() period: someSeconds bound: aCount testing: aBoolean
+	^ self runAuthority: aPort obeying: someCallerNames restoredBy: #() bodiesGivenUpBy: #() lossesDecidedBy: #() period: someSeconds bound: aCount testing: aBoolean
 ]
 
 { #category : #running }
-TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames restoredBy: someCallers bodiesGivenUpBy: moreCallers period: someSeconds bound: aCount testing: aBoolean [
-	"runAuthority:obeying:period:bound:testing: of a deployment that gives someCallers the right to order a restoration and moreCallers the one to give up a body (TesseraAuthority restoredBy:bodiesGivenUpBy:; TM9's slice 9g1). Restoring is disabled in the profile: whatever the rights, the authority refuses it, except where aBoolean is true, for a test, and then a line says so."
+TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames restoredBy: someCallers bodiesGivenUpBy: moreCallers lossesDecidedBy: otherCallers period: someSeconds bound: aCount testing: aBoolean [
+	"runAuthority:obeying:period:bound:testing: of a deployment that gives someCallers the right to order a restoration, moreCallers the one to give up a body and otherCallers the one to decide about lost changes (TesseraAuthority restoredBy:bodiesGivenUpBy:lossesDecidedBy:; TM9's slice 9g1). The first is best given for the time of a restoration alone. Restoring is disabled in the profile: whatever the rights, the authority refuses it, except where aBoolean is true, for a test, and then a line says so."
 	| authority loop lease say |
 	SystemClock continuousMicros.
 	authority := self issuingAuthorityOn: SystemData suite: TesseraSignedSuite new.
 	authority checkStanding.
 	authority obeying: someCallerNames.
-	authority restoredBy: someCallers bodiesGivenUpBy: moreCallers.
+	authority restoredBy: someCallers bodiesGivenUpBy: moreCallers lossesDecidedBy: otherCallers.
 	(aBoolean and: [ someCallers notEmpty ]) ifTrue: [ authority restores: true ].
 	say := [ :line | Transcript show: 'tessera authority: ' , line; cr ].
 	aBoolean

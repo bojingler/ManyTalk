@@ -7,9 +7,9 @@
 
 What shows an entry not committed is a count, the voters that hold it, in their logs or possibly in their applied state, together with those that could not be read, being fewer than a majority; or another entry, one of another term, that is shown committed at the same index, or at the index of an entry before it in a log that holds it (finding 45): had it been committed, every entry before it in that log would be too. The second needs the committed entry's term: a checkpoint alone tells that its index is committed, and not with which entry, so it proves nothing here. Everything else is open, and stays unknown: neither the number of voters that store an entry's bytes nor a missing record of eligibility says anything.
 
-committedThrough is the highest index shown committed, verdictAt:term: an entry's verdict (#committed, #notCommitted, #open), committedEntriesAfter: the entries that a restoration from a backup replays, in order and without a gap. verdictOnKey: is a key's: #completed where a committed entry or a retained checkpoint shows its completion, #sessionRetired where one shows its session compacted, #notAdmitted where every entry that carries it is shown not committed, the voters that could not be read are too few to have committed another, and none is known to be committed that nobody shows (hasGapFor:), #open otherwise. openSessionsOf: names the sessions for which that is not yet so for every key.
+committedThrough is the highest index shown committed, verdictAt:term: an entry's verdict (#committed, #notCommitted, #open), committedEntriesAfter: the entries that a restoration from a backup replays, in order and without a gap. verdictOnKey: is a key's: #completed where a committed entry or a retained checkpoint shows its completion, #sessionRetired where one shows its session compacted, #notAdmitted where every entry that carries it is shown not committed, for which a voter's own checkpoint of the home tells whether it holds the entry in its applied state (verdictOnCarrierAt:term:of:session:in:), the voters that could not be read are too few to have committed another, and none is known to be committed that nobody shows (hasGapFor:), #open otherwise. openSessionsOf: names the sessions for which that is not yet so for every key.
 
-I read nothing from a store and write nothing; the same voters give the same answers. A contradiction among them is signalled as I am made (TesseraEvidenceConflict), and so is a voter that lacks what another shows committed where no majority can have held it (checkHeld). The port changes no membership, so the configuration in force is one and never joint."
+I read nothing from a store and write nothing; the same voters give the same answers. A contradiction among them is signalled as I am made (TesseraEvidenceConflict), one between the checkpoints of a home and what shows its keys completed when I am asked (checkCopiesOf:with:entries:), and so is a voter that lacks what another shows committed where no majority can have held it (checkHeld). The port changes no membership, so the configuration in force is one and never joint."
 Class {
 	#name : #TesseraVerdicts,
 	#superclass : #IdentityObject,
@@ -152,10 +152,39 @@ TesseraVerdicts >> verdictOnKey: aKey [
 TesseraVerdicts >> verdictOnDigest: aKeyDigest session: aSession in: someKeys [
 	| verdicts |
 	(someKeys hasCompleted: aKeyDigest) ifTrue: [ ^ #completed ].
-	verdicts := (someKeys positionsOf: aKeyDigest) collect: [ :each | self verdictAt: each first term: each last ].
+	verdicts := (someKeys positionsOf: aKeyDigest) collect: [ :each | self verdictOnCarrierAt: each first term: each last of: aKeyDigest session: aSession in: someKeys ].
 	(verdicts includes: #committed) ifTrue: [ ^ #completed ].
 	(someKeys hasRetired: aSession) ifTrue: [ ^ #sessionRetired ].
 	^ (self showsAbsence and: [ (self hasGapFor: someKeys home) not and: [ verdicts allSatisfy: [ :each | each = #notCommitted ] ] ]) ifTrue: [ #notAdmitted ] ifFalse: [ #open ]
+]
+
+{ #category : #keys }
+TesseraVerdicts >> verdictOnCarrierAt: anIndex term: aTerm of: aKeyDigest session: aSession in: someKeys [
+	"verdictAt:term: for an entry that carries that key. Where it is open, the voters are counted once more: one whose log does not show the index any more may hold the entry in its applied state, unless its own checkpoint of the key's home goes through there and tells nothing of the key (finding 52, T104). Each checkpoint speaks for its voter alone, and a majority has to lack the entry as ever: a disk has no signature, and one must not outweigh two that hold it."
+	| verdict holders |
+	verdict := self verdictAt: anIndex term: aTerm.
+	verdict = #open ifFalse: [ ^ verdict ].
+	holders := voters inject: 0 into: [ :count :voter | | holds |
+		holds := voter mayLack and: [
+			((voter hasTermAt: anIndex) and: [ (voter termAt: anIndex) = aTerm ])
+				or: [ voter coveredThrough >= anIndex and: [ (someKeys showsAbsence: aKeyDigest session: aSession at: anIndex of: voter node) not ] ] ].
+		holds ifTrue: [ count + 1 ] ifFalse: [ count ] ].
+	^ holders + self unreadCount < self majority ifTrue: [ #notCommitted ] ifFalse: [ #open ]
+]
+
+{ #category : #keys }
+TesseraVerdicts >> checkCopiesOf: aHome with: someCopies entries: someEntries [
+	"The checkpoints of aHome, the voters' and someCopies, { its cut. its content } each, those of a backup that was registered while the lineage served, are states of one history: each voter's tells of every key that completed by an entry up to its cut, as a committed entry, one of the backup's entries or another checkpoint shows, or shows the key's session compacted. Where one does not, a disk is not what the deployment's record says, and nobody can say here which one: all is refused (TesseraEvidenceConflict), or what such a checkpoint lacks would be taken for what never ran."
+	| keys told |
+	keys := self keysOf: aHome.
+	told := [ :digest :session :through | (keys lackingCopyOf: digest session: session before: through) ifNotNil: [ :node |
+		^ TesseraEvidenceConflict new signal: 'the checkpoint of voter ' , node printString , ' of home ' , aHome printString , ' lacks a request that is shown to have ended by entry ' , through printString , ', before that checkpoint: one of the voters is not a voter of this lineage as it stood at its fence' ] ].
+	keys carried do: [ :each |
+		(keys positionsOf: each first) do: [ :position |
+			(self verdictAt: position first term: position last) = #committed ifTrue: [ told value: each first value: each last value: position first ] ] ].
+	keys copies do: [ :copy | (copy at: 3) do: [ :digest | told value: digest value: (keys knownSessionOf: digest) value: (copy at: 2) ] ].
+	someCopies do: [ :copy | (keys tellingsOf: copy last) first do: [ :digest | told value: digest value: (keys knownSessionOf: digest) value: copy first ] ].
+	someEntries do: [ :entry | (keys keyIn: entry) ifNotNil: [ :key | told value: (TesseraRecords digestOf: key) value: (key at: 5) value: entry index ] ]
 ]
 
 { #category : #keys }

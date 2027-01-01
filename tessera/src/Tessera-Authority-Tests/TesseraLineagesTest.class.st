@@ -21,7 +21,7 @@ TesseraLineagesTest >> authority [
 	^ TesseraAuthority new
 		setDeployment: 'deployment-1' utf8Encoded machines: TesseraAuthority defaultMachines lease: TesseraProfile leaseDurationMicros journal: (TesseraAuthorityJournal on: store incarnation: incarnation);
 		restores: true;
-		restoredBy: #('operator') bodiesGivenUpBy: #('keeper');
+		restoredBy: #('operator') bodiesGivenUpBy: #('keeper') lossesDecidedBy: #('judge');
 		yourself
 ]
 
@@ -572,20 +572,83 @@ TesseraLineagesTest >> testNoMachineBeginsBeforeTheOldVotersWereLookedAt [
 ]
 
 { #category : #tests }
+TesseraLineagesTest >> orderOfKind: aKind named: aByte [
+	"An order for a home (TesseraHome carryOut:): the list of findings, 0, a report that settles nothing, 1, or a decision about the key 7, 2."
+	aKind = 0 ifTrue: [ ^ TesseraTce encode: { 0. #[]. aByte } ].
+	aKind = 1 ifTrue: [ ^ TesseraTce encode: { 1. { 1. #(). #(). self bytes: aByte. #(). #() } } ].
+	^ TesseraTce encode: { 2. #[7]. self bytes: aByte }
+]
+
+{ #category : #fixtures }
+TesseraLineagesTest >> judge [
+	^ 'judge' utf8Encoded
+]
+
+{ #category : #tests }
 TesseraLineagesTest >> testWhoOrdersWhatAHomeCommits [
-	"Whoever may order a restoration, and nobody by another right; for a home and a group of the present lineage, once it is in service."
-	| authority check |
+	"T102. What a reconciliation settles, whoever may order a restoration orders, and that a person decided about a lost change, whoever may decide that, neither by the other's right; whoever has one of the three rights may look, and nobody else. For a home and a group of the present lineage, once it is in service."
+	| authority give |
 	authority := self installed.
-	check := [ :home :group :caller | self refusalOf: [ authority checkOrderFor: home in: group caller: caller ] ].
-	self assert: (check value: 1 value: 2 value: self operator) equals: 'lineage 2 is not in service yet'.
+	give := [ :kind :home :group :caller | self refusalOf: [ authority take: (self orderOfKind: kind named: 1) for: home in: group caller: caller key: (self bytes: 50 + kind) ] ].
+	self assert: (give value: 1 value: 1 value: 2 value: self operator) equals: 'lineage 2 is not in service yet'.
 	self showAll: authority.
 	authority declareBaselineOf: 2 accepting: #() caller: self operator key: (self bytes: 3).
-	self assert: (check value: 1 value: 2 value: self operator) isNil.
-	self assert: (check value: 1 value: 2 value: self keeper) equals: 'this caller is not authorized to order a restoration'.
-	self assert: (check value: 1 value: 1 value: self operator) equals: 'no group 1 of lineage 2 was restored'.
-	self assert: (check value: 7 value: 2 value: self operator) equals: 'no home 7'.
+	self assert: (give value: 1 value: 1 value: 1 value: self operator) equals: 'no group 1 of lineage 2 was restored'.
+	self assert: (give value: 1 value: 7 value: 2 value: self operator) equals: 'no home 7'.
+	{ self keeper. self judge } do: [ :caller |
+		self assert: (give value: 1 value: 1 value: 2 value: caller) equals: 'this caller is not authorized to order a restoration' ].
+	{ self keeper. self operator } do: [ :caller |
+		self assert: (give value: 2 value: 1 value: 2 value: caller) equals: 'this caller is not authorized to decide about lost changes' ].
+	0 to: 2 do: [ :kind | self assert: (give value: kind value: 1 value: 2 value: 'alice' utf8Encoded) equals: 'this caller has no right in a restoration' ].
+	self assert: authority lineages orders equals: #() asArray.
+	{ self keeper. self operator. self judge } do: [ :caller | self assert: (give value: 0 value: 1 value: 2 value: caller) isNil ].
+	self assert: authority lineages orders isEmpty description: 'to look changes nothing, and is not recorded'.
+	self assert: (give value: 1 value: 1 value: 2 value: self operator) isNil.
+	self assert: (give value: 2 value: 1 value: 2 value: self judge) isNil.
+	self assert: authority lineages orders size equals: 2.
+	authority restoredBy: #('operator') bodiesGivenUpBy: #('keeper').
+	{ self keeper. self operator } do: [ :caller |
+		self assert: (give value: 2 value: 1 value: 2 value: caller) equals: 'this caller is not authorized to decide about lost changes' ].
+	self assert: (give value: 2 value: 1 value: 2 value: self judge) equals: 'this caller has no right in a restoration'.
 	authority restores: TesseraProfile restoreActivation.
-	self assert: ((check value: 1 value: 2 value: self operator) beginsWith: 'restoring is disabled')
+	0 to: 2 do: [ :kind | self assert: ((give value: kind value: 1 value: 2 value: self operator) beginsWith: 'restoring is disabled') ]
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testWhoOrderedStaysRecorded [
+	"T102. An order is recorded before a home gets it, with the caller, the home, what it is about and the digests of its evidence and of itself; once, however often it is given; the record is there after the authority started again, and the giving up of the old body leaves it."
+	| var authority report decision expected size |
+	authority := self restored.
+	report := self orderOfKind: 1 named: 4.
+	decision := self orderOfKind: 2 named: 5.
+	size := authority journal size.
+	authority take: report for: 1 in: 2 caller: self operator key: (self bytes: 60).
+	authority take: report for: 1 in: 2 caller: self operator key: (self bytes: 60).
+	authority take: report for: 1 in: 2 caller: self operator key: (self bytes: 61).
+	self assert: (self refusalOf: [ authority take: (self orderOfKind: 1 named: 6) for: 1 in: 2 caller: self operator key: (self bytes: 60) ]) equals: 'the key names another request'.
+	authority take: decision for: 1 in: 2 caller: self judge key: (self bytes: 60).
+	self assert: authority journal size - size equals: 2.
+	expected := {
+		{ self operator. 2. 2. 1. 1. nil. self bytes: 4. TesseraSha384 digestOf: report }.
+		{ self judge. 2. 2. 1. 2. TesseraSha384 digestOf: #[7]. self bytes: 5. TesseraSha384 digestOf: decision } }.
+	self assert: (authority lineages orders collect: [ :each | each asArray ]) asArray equals: expected.
+	authority giveUpBodyOf: 1 caller: self keeper key: (self bytes: 62).
+	authority := self authority.
+	self assert: (authority lineages orders collect: [ :each | each asArray ]) asArray equals: expected.
+	self assert: { (authority standingOfLineages at: 13) size. (authority standingOfLineages at: 14) } equals: { 2. 2 }.
+	authority take: report for: 1 in: 2 caller: self operator key: (self bytes: 60).
+	self assert: authority lineages orders size equals: 2
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testWhatIsNoOrderIsRefused [
+	"Before anything is recorded, and before a home sees it."
+	| authority |
+	authority := self restored.
+	{ #[]. #[1 2 3]. TesseraTce encode: 1. TesseraTce encode: { 3. #[]. 1 }. TesseraTce encode: { 1. #[1] }. TesseraTce encode: { 1. { 1. 2. 3 } }. TesseraTce encode: { 1. { 1. #(). #(). 7. #(). #() } }.
+		TesseraTce encode: { 2. #[1] }. TesseraTce encode: { 2. 1. #[1] }. TesseraTce encode: { 2. #[1]. 1 }. TesseraTce encode: { 0. #[] }. TesseraTce encode: { 0. 1. 1 } } do: [ :bytes |
+			self assert: (self refusalOf: [ authority take: bytes for: 1 in: 2 caller: self operator key: (self bytes: 70) ]) equals: 'these bytes are no order for a home' ].
+	self assert: authority lineages orders equals: #() asArray
 ]
 
 { #category : #tests }
@@ -595,7 +658,7 @@ TesseraLineagesTest >> testABodyIsGivenUpByItsOwnRightAndNotBeforeTheBaseline [
 	give := [ :caller :key | self refusalOf: [ authority giveUpBodyOf: 1 caller: caller key: (self bytes: key) ] ].
 	authority := self installed.
 	self assert: (give value: self operator value: 8) equals: 'this caller is not authorized to give up a lineage''s body'.
-	self assert: (give value: self keeper value: 8) equals: 'no lineage after lineage 1 has declared its baseline'.
+	self assert: (give value: self keeper value: 8) equals: 'lineage 2 has not declared its baseline yet, and may still need what the machines of lineage 1 kept'.
 	self assert: (self refusalOf: [ authority giveUpBodyOf: 2 caller: self keeper key: (self bytes: 8) ]) equals: 'lineage 2 is not fenced'.
 	self showAll: authority.
 	authority declareBaselineOf: 2 accepting: #() caller: self operator key: (self bytes: 3).
@@ -778,14 +841,15 @@ TesseraLineagesTest >> testARecoveredStateBringsNoHomeIntoTwoGroups [
 
 { #category : #tests }
 TesseraLineagesTest >> testAStateOfTheLineageBetween [
-	"Lineage 2 begins from lineage 1's backup and serves; lineage 3 begins from the same one, no other having been made, and then from what lineage 2's voters show. That is a state of lineage 2's group, whose body has to be there; lineage 1's may be given up meanwhile. Another group of lineage 2 is none that began from that backup."
+	"Lineage 2 begins from lineage 1's backup and serves; lineage 3 begins from the same one, no other having been made, and then from what lineage 2's voters show. That is a state of lineage 2's group, whose body has to be there; lineage 1's is not given up meanwhile, though lineage 2 had declared its baseline (T103): lineage 3 may still need it. Another group of lineage 2 is none that began from that backup."
 	| authority digest recover |
 	authority := self restored.
 	digest := (authority lineages at: 2) groups first last last.
 	authority reserveLineageFor: 2 groups: { { 3. self machinesOf: 3. digest } } caller: self operator key: (self bytes: 11).
 	authority fenceLineage: 2 caller: self operator key: (self bytes: 12).
 	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 9.
-	authority giveUpBodyOf: 1 caller: self keeper key: (self bytes: 13).
+	self assert: (self refusalOf: [ authority giveUpBodyOf: 1 caller: self keeper key: (self bytes: 13) ]) equals: 'lineage 3 has not declared its baseline yet, and may still need what the machines of lineage 1 kept'.
+	self assert: (authority lineages at: 1) hasBody.
 	recover := [ :group :of :key | self refusalOf: [ authority recoverGroup: 3 in: 3 from: (self backupOf: #(1) group: group lineage: of at: 40) bytes reading: 2 as: (self readOf: 2 at: authority) caller: self operator key: (self bytes: key) ] ].
 	self assert: (recover value: 1 value: 1 value: 14) equals: 'that is no state of the group that this one starts from'.
 	self assert: (recover value: 7 value: 2 value: 15) equals: 'that is no state of the group that this one starts from'.

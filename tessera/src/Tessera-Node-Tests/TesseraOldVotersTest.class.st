@@ -618,7 +618,7 @@ TesseraOldVotersTest >> testAVoterOfABodyGivenUpIsNotCounted [
 	self keep: #(2 3).
 	self order: (self read: #(2 3)).
 	give := [ self refusalOf: [ self tell: #giveUpBodyOf:caller:key: with: { 1. 'operator' utf8Encoded. self newKey } ] ].
-	self assert: give value equals: 'no lineage after lineage 1 has declared its baseline'.
+	self assert: give value equals: 'lineage 2 has not declared its baseline yet, and may still need what the machines of lineage 1 kept'.
 	store := self storeOnDisk.
 	self assert: (self begin: store from: (self read: #(2 3)) path).
 	self tell: #showStorage:of:in: with: { store storageId. 'node-4' utf8Encoded. 2 }.
