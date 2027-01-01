@@ -998,23 +998,43 @@ fn nodes_back_their_group_up_while_it_works() {
             commits.len(),
             run.tail()
         );
+        // Node 1 is ended while it writes a backup, if it can be met at that: a few milliseconds. The
+        // others are ended wherever they are.
+        let backups = directories(&dir, "node-1").0.join("backups");
+        let writes = || {
+            let name = std::fs::read_to_string(backups.join("g1.n1.l1.writing"));
+            name.is_ok_and(|name| backups.join(name).exists())
+        };
+        let looked = Instant::now();
+        while !writes() && looked.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        kill_node(&mut processes, 1);
         drop(processes);
         for id in 1..=3 {
-            // The last backup holds what was committed before the last but one began, each commit an entry.
+            // Two are kept, and the last one registered beside them, and one that was just made. What is
+            // not whole is the marker that names the one being written, or that one: the next start clears
+            // both away (TesseraBackupKeeper dropUnfinished). The last backup holds what was committed
+            // before the last but one began, each commit an entry.
             let times = registered(&run, id);
             let held = run.caller("commit ", began, times[times.len() - 3]).len();
             let answer = deployed.step(
                 &dir,
                 &format!("node-{id}"),
                 &format!(
-                    "| files facts configuration whole |
+                    "| files facts configuration whole marker marked |
                 files := ((SystemData list: 'backups') collect: [ :each |
                     TesseraBackupFile on: SystemData at: 'backups/' , each key ]) asArray.
+                marker := 'backups/g1.n{id}.l1.writing'.
+                marked := (SystemData sizeOf: marker) ifNotNil: [ :size |
+                    'backups/' , (SystemData read: marker from: 0 count: size) utf8Decoded ].
                 facts := TesseraNodeMain cachedFactsIn: SystemData.
                 configuration := TesseraNodeMain configurationFromFacts: facts
                     root: #TesseraStock classes: #(#TesseraStock).
                 whole := files select: [ :each | each isWhole ].
-                ({{ files size <= 4. files size - whole size <= 1. whole size >= 2.
+                ({{ whole size between: 2 and: 4.
+                  files allSatisfy: [ :each | each isWhole
+                    or: [ each path = marker or: [ each path = marked ] ] ].
                   whole anySatisfy: [ :each | each isRegistered ].
                   whole allSatisfy: [ :each | | backup |
                     backup := each backup.
@@ -1024,7 +1044,7 @@ fn nodes_back_their_group_up_while_it_works() {
                 ),
             );
             assert!(
-                answer.contains("true true true true true true") && !answer.contains("false"),
+                answer.contains("true true true true true") && !answer.contains("false"),
                 "node {id}: {answer}"
             );
         }
