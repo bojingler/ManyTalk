@@ -210,6 +210,9 @@ pub struct Turn {
     pub actor: ActorId,
     /// The kind of message the turn runs.
     pub kind: MessageKind,
+    /// Whether somebody has a handle for the outcome: who has sent a request, or has created the actor with a handle for its
+    /// initialization (§15.12.1). Then the outcome arrives there, and is not reported as nobody's.
+    pub observed: bool,
 }
 
 /// Why a process is parked (ADR-011 B.1): the §31.1 wait edge, carried by

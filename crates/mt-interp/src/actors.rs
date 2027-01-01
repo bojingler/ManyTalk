@@ -427,6 +427,8 @@ impl Interpreter {
             Oop::NULL,
             MinimalFailure::new(reason, queued.pid.0).with_flag(failure_flags::DETAIL_OMITTED),
         );
+        let handle = self.ledger.with_child(queued.idx, |r| r.handle);
+        let observed = handle.is_some_and(|handle| !handle.is_null());
         self.settle_record(heap, queued.idx, failed);
         self.ledger.with_actor(aid, |r| r.failures += 1);
         // The message is still the active turn: its selector is read from the record (the
@@ -438,7 +440,9 @@ impl Interpreter {
             .and_then(|m| rt_slot(heap, m, actor_message::SELECTOR).ok())
             .unwrap_or(self.nil);
         let kind = self.actor_symbol(heap, |s| s.failed);
-        let reported = {
+        let reported = if observed {
+            Ok(())
+        } else {
             let mut roots: [&mut dyn Roots; 1] = [&mut *process];
             self.report(heap, &mut roots, aid, queued.pid, selector, kind, Oop::NULL)
         };
@@ -650,10 +654,9 @@ impl Interpreter {
         let Some(home) = home.map(RegionId) else {
             return Ok(false);
         };
-        let Some((requested, result_mode)) = self
-            .ledger
-            .with_child(queued.idx, |r| (Arc::clone(&r.requested), r.result_mode))
-        else {
+        let Some((requested, result_mode, handle)) = self.ledger.with_child(queued.idx, |r| {
+            (Arc::clone(&r.requested), r.result_mode, r.handle)
+        }) else {
             // The record settled already (nothing can, while it is active): nothing to run.
             return Ok(true);
         };
@@ -683,6 +686,7 @@ impl Interpreter {
         process.turn = Some(Turn {
             actor: aid,
             kind: queued.kind,
+            observed: queued.kind == MessageKind::Request || !handle.is_null(),
         });
         if let Some(class) = self.well_known_class(well_known_classes::PROCESS) {
             // Runtime-protected, as every `Process` object (ADR-018 G.2, Companion §2.1): the
@@ -802,7 +806,7 @@ impl Interpreter {
         let mut fault = Ok(());
         if let Some(description) = failure {
             self.ledger.with_actor(aid, |r| r.failures += 1);
-            if turn.kind != MessageKind::Request {
+            if !turn.observed {
                 let selector = self
                     .ledger
                     .with_actor(aid, |r| r.active.map(|a| a.message))

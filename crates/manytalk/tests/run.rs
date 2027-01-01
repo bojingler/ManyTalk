@@ -2244,6 +2244,11 @@ fn an_error_is_reported_with_its_text_and_who_receives_it() {
             "A request to an actor ended with Error: Collection is empty",
             "  (the error arrives where the reply is asked for)",
         ),
+        (
+            "[ (Actor createWith: [ 1 / 0 ] asSafeCallable arguments: #()) initialization value ]",
+            "The initialization of an actor ended with ZeroDivide: division by zero",
+            "  (the error arrives where the initialization is asked for)",
+        ),
     ] {
         let output = eval(&image, &format!("{expression} {handled}"));
         assert_eq!(stdout(&output), "7\n", "{expression}");
@@ -2251,6 +2256,7 @@ fn an_error_is_reported_with_its_text_and_who_receives_it() {
         let lines: Vec<&str> = said.lines().collect();
         assert_eq!(lines[..2], [first, second], "{expression}");
         assert!(!said.contains("Unhandled"), "{said}");
+        assert!(!said.contains("newActorBehaviour: failed"), "{said}");
     }
     // Nobody else learns of the error of a one-way message.
     let said = reported(

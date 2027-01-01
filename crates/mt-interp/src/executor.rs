@@ -2334,7 +2334,7 @@ impl<'vm> Executor<'vm> {
                     // turn whose frames filled the heap leaves no room, and its report goes
                     // without a description.
                     Settled::Failed(description, minimal)
-                        if description.is_null() && turn.kind != MessageKind::Request =>
+                        if description.is_null() && !turn.observed =>
                     {
                         Some(
                             self.interp
@@ -2403,13 +2403,10 @@ impl<'vm> Executor<'vm> {
                     let behaviour = *v;
                     // §15.12.3: with a handle for the initialization, which completes with the reference, the
                     // behaviour is judged as well.
-                    let (active, reference) = (self.interp.ledger)
-                        .with_actor(turn.actor, |r| (r.active, r.reference))
-                        .unwrap_or((None, self.interp.nil));
-                    let handle = active
-                        .and_then(|turn| self.interp.ledger.with_child(turn.idx, |r| r.handle));
-                    let observed = handle.is_some_and(|handle| !handle.is_null());
-                    if observed
+                    let reference = (self.interp.ledger)
+                        .with_actor(turn.actor, |r| r.reference)
+                        .unwrap_or(self.interp.nil);
+                    if turn.observed
                         && let Err(violation) = mt_authority::validate_receiver(
                             self.heap,
                             &self.interp.authority,

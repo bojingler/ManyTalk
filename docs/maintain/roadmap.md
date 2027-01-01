@@ -159,14 +159,15 @@ alone, and after it the debugger.
   - open: a review of the memory, the compiler and the transactions by somebody from outside: it needs a person whom we don't have yet;
 - the record of a region that a process has released goes while the process lives on: today it stays until the process
   has ended, 1.2 KB each;
-- **the known deviations of stage 10** ([the statement](conformance.md#the-known-deviations-stage-10) has their 48 rows), what
+- **the known deviations of stage 10** ([the statement](conformance.md#the-known-deviations-stage-10) has their 33 rows), what
   is left of the ten cases that D221 put off, in this order (D265), each part with an estimate of its cost before it begins.
   The first, a changed class layout that reaches the instances that exist (§28.3), is complete (D274): its 8 rows pass. What is left
   of it is no row: a change where the live objects fill more than about half of a `--heap-limit` that the user has set. Today it is refused
   there;
-  1. transfers, each step built on the one before. Built are the judgment of a transfer by its whole unit (§4.17), a message that
-     carries a unit (§15.11.2) and the control of its region for the new owner (§4.17.5). There follows an actor that starts with
-     one (§15.12; 15);
+  1. transfers, each step built on the one before, are complete: the judgment of a transfer by its whole unit (§4.17), a message
+     that carries a unit (§15.11.2), the control of its region for the new owner (§4.17.5), and an actor that starts with one
+     (§15.12). The administrator decides what becomes of `Actor spawn:` in 0.12, and whether two units of one message may refer
+     to each other (§15.11.3);
   2. contexts that live and die with their activation (§28.1; 6) and protected runtime objects that no reflection
      makes a second time (§28.2; 4), before the debugger, which needs both;
   3. shared regions: a structured child that allocates there itself (§4.21.2; 8), and an extent in which accesses wait

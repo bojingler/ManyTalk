@@ -111,6 +111,8 @@ enum Ending {
     Invocation,
     /// An actor's turn for a `request:`, whose reply signals it.
     Request,
+    /// An actor's first turn, with a handle for its initialization (§15.12.3).
+    Initialization,
 }
 
 impl Ending {
@@ -123,6 +125,7 @@ impl Ending {
             Ending::Fork => "A child of a task scope ended with ",
             Ending::Invocation => "A call of a parallel operation's block ended with ",
             Ending::Request => "A request to an actor ended with ",
+            Ending::Initialization => "The initialization of an actor ended with ",
         }
     }
 
@@ -136,6 +139,9 @@ impl Ending {
             Ending::Fork => Some("(the scope receives the error)"),
             Ending::Invocation => Some("(the operation receives the error)"),
             Ending::Request => Some("(the error arrives where the reply is asked for)"),
+            Ending::Initialization => {
+                Some("(the error arrives where the initialization is asked for)")
+            }
         }
     }
 }
@@ -2216,9 +2222,10 @@ impl Interpreter {
             return Ending::Unhandled;
         }
         if let Some(turn) = process.turn {
-            // Of a one-way message, and of the turn that makes an actor, nobody asks for the outcome.
+            // Of a one-way message, and of the turn that makes a spawned actor, nobody asks for the outcome.
             return match turn.kind {
                 MessageKind::Request => Ending::Request,
+                MessageKind::Init if turn.observed => Ending::Initialization,
                 MessageKind::Send | MessageKind::Init => Ending::Unhandled,
             };
         }

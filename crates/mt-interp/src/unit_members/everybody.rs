@@ -356,8 +356,14 @@ impl Interpreter {
     /// collector's own list of what the runtime keeps. A root of the collector that leads to anybody's storage has to be in one of
     /// them. So a holder that nobody has thought of stops the program, and isn't taken for nobody.
     ///
-    /// Not among them: what the processes themselves say ([`Process::for_each_held`], beside the collector's list there), since
-    /// they hold less than the collector keeps (§4.12.4).
+    /// What it can't see:
+    ///
+    /// - what the processes themselves say ([`Process::for_each_held`], beside the collector's list there), since they hold less than
+    ///   the collector keeps (§4.12.4);
+    /// - the weak tables of the runtime, out of which nobody gets a reference;
+    /// - each interpreter's own roots ([`Interpreter`]'s `trace` beside its `held`): the scratch holder, what an export keeps, and
+    ///   the walks of units themselves;
+    /// - the authority's tables: the targets of live grants, and the queues of those who wait for access.
     #[cfg(feature = "heap-verify")]
     fn assert_every_root_is_named(&mut self, stop: &WorldStop<'_>, process: &Process) {
         let owner = Principal::of(&process.authority).domain();

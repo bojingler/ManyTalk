@@ -684,7 +684,7 @@ source = "spec/foundation_specification.md:14833"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ConformanceActorCreationTest>>testARootThatBelongsToAnExecution"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-269"
@@ -1359,7 +1359,7 @@ class = "I"
 applies_to = "collection timing: actor collection"
 stage = 1
 tests = ["Conformance-Actors.ConformanceActorCreationTest>>testAnIdleActorThatNobodyReaches"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-845"
@@ -5680,7 +5680,7 @@ source = "spec/foundation_specification.md:15330"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ConformanceActorCreationTest>>testAnArgumentThatHasBeenAccepted"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-566"
@@ -5820,7 +5820,7 @@ source = "spec/foundation_specification.md:15344"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ConformanceActorCreationTest>>testAnActorFromAUnit"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-579"
@@ -5830,7 +5830,7 @@ source = "spec/foundation_specification.md:15345"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ConformanceActorCreationTest>>testWhatMayNotCross"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-580"
@@ -5840,7 +5840,7 @@ source = "spec/foundation_specification.md:15346"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ConformanceActorCreationTest>>testAnInitializerThatFails"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-581"
@@ -5880,7 +5880,7 @@ source = "spec/foundation_specification.md:15350"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ConformanceActorCreationTest>>testTerminatedBeforeOrInAWait"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-585"
@@ -5890,7 +5890,7 @@ source = "spec/foundation_specification.md:15351"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ConformanceActorCreationTest>>testTerminatedWithoutACancellationPoint"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-586"
@@ -5900,7 +5900,7 @@ source = "spec/foundation_specification.md:15352"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ConformanceActorCreationTest>>testTerminatedInACleanup"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-587"
@@ -5910,7 +5910,7 @@ source = "spec/foundation_specification.md:15353"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ConformanceActorCreationTest>>testACleanupThatFails"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-588"
@@ -5920,7 +5920,7 @@ source = "spec/foundation_specification.md:15354"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ConformanceActorCreationTest>>testACleanupOfTheCancellationThatFails"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-589"
@@ -5930,7 +5930,7 @@ source = "spec/foundation_specification.md:15355"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ConformanceActorCreationTest>>testAnActorFromAUnitThatIsTerminatedAtOnce"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-590"
@@ -5941,7 +5941,7 @@ class = "I"
 applies_to = "resource-failure injection"
 stage = 1
 tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testActorCreationAdmissionFailureEstablishesNothing"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-119"
@@ -9743,7 +9743,7 @@ text = "Immediately before actor creation acceptance → No actor, mailbox, refe
 source = "spec/foundation_specification.md:13107"
 stage = 1
 tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testActorCreationAdmissionFailureEstablishesNothing"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "X-27.6.10-10"
@@ -10143,7 +10143,7 @@ text = "An actor that is terminated directly after its creation by construction:
 source = "spec/foundation_specification.md:14480"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example42TerminatedWhileItStarts>>testAnInitializerThatReturns", "Examples-ProgrammingModel.Example42TerminatedWhileItStarts>>testAnInitializerThatWaits"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-43"
