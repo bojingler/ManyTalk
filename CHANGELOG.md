@@ -61,11 +61,13 @@ go on to the next when it says that it is ready: the group answers all the while
 - **`manytalk run` loses no output beside processes that go on** (ADR-011's amendment). With `--parallel`, a program whose
   evaluation ended while other processes never did could lose the last lines of its Transcript, with exit status 0, when
   their reader was slow. A large result could be printed as `an Array`, without `--parallel` too. And with `--parallel`
-  other processes could still write after the result; they stop before it now, as they always did without it.
+  other processes could still write after the result; they stop before it now, as they always did without it. A
+  large result takes longer to print beside many processes that never end, since it is printed whole now.
 - **`tearDown` hides no error and no failed assertion of its test.** When a test had ended by an error and its `tearDown` then
   failed an assertion, `manytalk test`, `run_tests` and `TestRunner` counted a failure, and where `tearDown` skipped, a skip,
   also after a failed assertion. Now the error counts, or the failure, and the message names both: `Error: no ink; in
-  tearDown: failed assertion: …`.
+  tearDown: failed assertion: …`. So a run whose
+  `tearDown` skipped after an error can end with exit status 1 where it ended with 0: it had hidden the error.
 - **`TestResult >> runCase:` counts a test once.** A test whose `tearDown` failed after it, or whose assertion failed in the body
   of a scope while a child of the scope failed too, was counted as two.
 
