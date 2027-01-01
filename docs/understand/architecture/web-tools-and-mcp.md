@@ -466,7 +466,7 @@ record passes one seam, `ChangeJournal record:` (ADR-035 J.9; WS-MC1a):
 | File | What it holds |
 |---|---|
 | `journal.jsonl` | a JSON object a line, in the order of `seq`, each with its `kind`, `time`, `session`, `unit`, `epoch`, `workspace`, `writer` and, if the workspace has one, `client` |
-| `writes` | the hash and the path of each source file that the image began to write after the last unit, noted before the write. A process that ends right after it has no line of the file in the journal yet, and the recovery would take it for a hand edit |
+| `writes` | the hash and the path of each source file that the image began to write after the last unit, noted before the write, and with a `-` once more if that write failed. A process that ends right after it has no line of the file in the journal yet, and the recovery would take it for a hand edit |
 | `units/<n>.json` | the manifest of a closed unit: each Tonel file of the sources root with its SHA-256 and its size |
 | `store/<hash>` | the content of each such file and of every file that was replaced, once |
 
@@ -510,10 +510,10 @@ Snapshots and the change journal recover a session (ADR-035 J; D122; WS-RJ1):
   checked against its target's prior state). A line that the host doesn't know ends the reading. It is set aside with what
   follows, and `image_info` tells how many lines lie where.
 - **What somebody edited.** A file that differs from the unit, and that the image has not written, is somebody's, and
-  stays. The files of one change belong together, for a method that moves is taken out of one and put into another. So if one of
-  them is somebody's, the others stay as well (`Journal::hands`). A change that is then whole in the files is not
-  offered. Of a change that was interrupted, no line names the files: together are those that the image had begun
-  to write, and the others of their classes. The start says on standard error and in the report (`told`) what stays and why,
+  stays. The files of one change belong together, for a method that moves is taken out of one and put into another, and so do the files
+  of one class. If one of them is somebody's, the others stay as well (`Journal::hands`). Their changes are offered
+  all the same, with a mark (`filesStayed`), for a part may have got into no file. Of a change that was interrupted, no line names the files: together
+  are those that the image had begun to write. The start says on standard error and in the report (`told`) what stays and why,
   and which change was interrupted. Whoever edits a file by hand to the very bytes that an interrupted write was to make
   can't be told from the image, and there the files go back.
 - **Rewind.** The host follows every write into the sources root, so that a comparison before each

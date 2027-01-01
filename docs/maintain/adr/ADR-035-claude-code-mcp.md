@@ -10707,9 +10707,11 @@ file system spells the letter is no matter then. `PackageManager` refuses to def
 would have to take any letter, compare names in one normal form, since a Mac hands out a letter and its mark apart, and keep Windows' names out.
 
 *Amended the same day, after the third review (J.4, J.5).* The recovery decided for each file by itself, and a person's file stayed while its partner was put back: a
-method that had moved was then in both files or in none. The files of one change belong together (`Journal::hands`): if one is somebody's, all stay, across
-changes that share a file. A change is known by its `filesWritten` line, and the interrupted one, which has none, by the notes of the writes begun, with the other files of
-the same classes, since it may not have come to them. What stays is in the image, which is built from the files, so it is not offered. The start's line says all this.
+method that had moved was then in both files or in none. The files of one change belong together, and those of one class (`Journal::hands`): if one is somebody's, all stay, across
+changes that share a file. A change is known by its `filesWritten` line, and the interrupted one, which has none, by the notes of the writes begun. The class counts because the line
+names only what was written: where the method could not be taken out of its old file, the warning tells the person to delete it there. What stays is offered all the
+same, marked `filesStayed`, since a part of the change may have got into no file. The start's line says all this, with a few names and no control characters, for they come from a
+file that anybody may have written.
 
 Known, and left so: after an end between the two writes, a person who takes the method out of the old file by hand, with exactly the bytes that the image had meant to
 write, finds both files put back. The time of a file could tell the two apart, and was refused as a rule: a clock that is set, a network drive, a synchronised

@@ -3116,7 +3116,7 @@ McpEndpoint >> textOfOffer: anOffer [
 	| change |
 	(anOffer at: 'kind') = 'evaluation' ifTrue: [ ^ 'evaluation: ', ((anOffer at: 'source') ifNil: [ '' ]) ].
 	change := anOffer at: 'change' ifAbsent: [ Dictionary new ].
-	^ (anOffer at: 'kind'), ' ', (change at: 'kind' ifAbsent: [ '' ]), ' ', ((change at: 'className' ifAbsent: [ change at: 'name' ifAbsent: [ change at: 'package' ifAbsent: [ '' ] ] ]) ifNil: [ '' ]), ((change at: 'selector' ifAbsent: [ nil ]) ifNil: [ '' ] ifNotNil: [ :selector | ' >> ', selector ])
+	^ (anOffer at: 'kind'), ' ', (change at: 'kind' ifAbsent: [ '' ]), ' ', ((change at: 'className' ifAbsent: [ change at: 'name' ifAbsent: [ change at: 'package' ifAbsent: [ '' ] ] ]) ifNil: [ '' ]), ((change at: 'selector' ifAbsent: [ nil ]) ifNil: [ '' ] ifNotNil: [ :selector | ' >> ', selector ]), ((anOffer at: 'filesStayed' ifAbsent: [ false ]) == true ifTrue: [ ' (its files stayed as they were: look whether it is there already)' ] ifFalse: [ '' ])
 ]
 
 { #category : #journal }
