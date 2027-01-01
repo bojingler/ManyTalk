@@ -5452,7 +5452,15 @@ notice.
 - **The asker alone has a clock.** An operation may wait for something that a worker at the gate has
   yet to do. So after 10 ms, and then after twice as long each time up to 80 ms, the asker opens the
   gate: everybody there goes on for a step. The time of other workers' rounds is not counted, for
-  they are what it waits for.
+  they are what it waits for. After a long wait it is an eighth of all the waiting: see "The wait has an end".
+- **Nobody fights for the lead.** Only the first round is opened without the gate, and only where nobody leads. Otherwise the
+  asker waits until all others stand at the gate, and takes the lead then.
+- **The wait has an end**, if every operation has one. Before the first opening each worker does at most one operation more than the
+  one that it is in. An opening lets each begin another one. With a longest patience, workers whose operations take longer could take
+  turns for ever. As the patience grows with the waiting, it is longer than the longest operation after eight or nine times
+  its length, and then all come to the gate before the next opening. There is no limit of time, and no error: an operation that
+  lasts for minutes holds up every stop of the world, a collection's too.
+- **An event that has to be prepared again keeps the gate** (`Heap::hold_the_gate`). Otherwise the others could put each preparation out of date.
 - **What a parked worker has published lasts through several rounds.** Before the gate each park of the
   executor was one round, so the `Process` object that it publishes for the diagnostics
   (`Scheduler::publish_parked`) could be read in that round alone, where nothing moved. At the gate a
@@ -5475,6 +5483,12 @@ didn't, eight workers that collected an image of 32 MB one after the other never
 each had left when the last one came. That was no matter of load; it showed on a quiet machine. And how
 many rounds it took was: 113 for ten stops on a full one, since a worker that was slow to wake found the
 next round open already and parked again. Now a round in vain is followed by one that all are ready for.
+
+The third form sent the others to the gate after a round in vain alone, and ran against them for the lead of the first. A worker that
+leads is awake when its round ends, and the asker has slept through it: where a process collects without pause, its next round came first, again
+and again. On the Mac, with 15 workers and two processes that do nothing but collect, 100 changes waited 33 ms each and one 485 ms, nearly all of
+it for the lead; on Windows, where a sleeper wakes later, 20 changes once took more than 10 s. Now 100 changes wait 7 ms each, none longer than 25 ms,
+and no more than two collections pass.
 
 Rejected: to let the workers run on to their next safepoint inside the round, which a worker that
 waits to lead never reaches; and to make every length in the runtime a traced one.

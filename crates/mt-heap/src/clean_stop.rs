@@ -12,12 +12,48 @@ use std::time::{Duration, Instant};
 use crate::handshake::{Backoff, Place, WorkerSlot};
 use crate::{ATTN_GATE, ATTN_STOP, Heap, Roots, SharedHeap, WorldStop};
 
-/// How long an asker waits until all others stand at the gate, at first and at the longest, before it
-/// opens the gate for a step: an operation may wait for something that a worker there has yet to do.
-/// The time of other workers' rounds is not counted.
+/// How long an asker waits until all others stand at the gate before it opens the gate for a step, for
+/// an operation may wait for something that a worker there has yet to do: at first, and at the
+/// longest after that, unless an [`OF_ALL`]th of all its waiting is more.
 const PATIENCE: [Duration; 2] = [Duration::from_millis(10), Duration::from_millis(80)];
+const OF_ALL: u32 = 8;
 
-/// A worker that waits for a clean stop after a round in vain, until this is dropped. It counts as one
+/// The waiting of an asker until all others stand at the gate, without the time of their rounds.
+///
+/// **It has an end**, provided that every operation has one. After an opening each worker does one more
+/// operation. If the patience had a longest value, workers whose operations take longer could take
+/// turns for ever: one begins its next at an opening while the other is still inside its own. But the
+/// patience grows with the waiting. Once it is longer than the longest operation, all of them
+/// come to the gate before the next opening: after eight or nine times that length at the most.
+struct Patience {
+    step: Duration,
+    left: Duration,
+    waited: Duration,
+}
+
+impl Patience {
+    fn new() -> Patience {
+        Patience {
+            step: PATIENCE[0],
+            left: PATIENCE[0],
+            waited: Duration::ZERO,
+        }
+    }
+
+    /// `time` more was waited. Whether the gate is to be opened.
+    fn ends_after(&mut self, time: Duration) -> bool {
+        self.waited += time;
+        self.left = self.left.saturating_sub(time);
+        if !self.left.is_zero() {
+            return false;
+        }
+        self.step = (self.step * 2).min(PATIENCE[1]);
+        self.left = self.step.max(self.waited / OF_ALL);
+        true
+    }
+}
+
+/// A worker that waits for a clean stop and didn't get the first round, or got it in vain, until this is dropped. It counts as one
 /// at the gate: two of them don't wait for each other.
 struct Asking(Arc<SharedHeap>, Arc<WorkerSlot>);
 
@@ -36,7 +72,29 @@ impl Drop for Asking {
     }
 }
 
+/// The gate asked for beyond one stop ([`Heap::hold_the_gate`]), until this is dropped.
+pub struct HeldGate(Arc<SharedHeap>);
+
+impl Drop for HeldGate {
+    fn drop(&mut self) {
+        self.0.handshake.has_got();
+    }
+}
+
 impl Heap {
+    /// Sends every other worker to the gate, where it stays until the answer is dropped, also between two
+    /// clean stops of this one's: for an asker that found in its stop that what it had prepared is out of
+    /// date, and prepares it again. Otherwise the others could change as much meanwhile as before,
+    /// and it would be a matter of luck when this ends. Until then this worker must wait for nobody but by
+    /// a stop: nothing opens the gate for it.
+    pub fn hold_the_gate(&self) -> HeldGate {
+        self.shared.handshake.asks();
+        let slots = self.shared.slots();
+        let others = slots.iter().filter(|slot| slot.id() != self.worker.0);
+        others.for_each(|slot| slot.send_to_the_gate());
+        HeldGate(Arc::clone(&self.shared))
+    }
+
     /// The executor's safepoint (ADR-011 A.2): [`safepoint`](Self::safepoint) for a worker that
     /// stands between two instructions of the process it runs, with nothing of an operation left
     /// in a local. The one park that a clean stop accepts; a primitive's own safepoint is no such
@@ -76,12 +134,17 @@ impl Heap {
     /// managed wait ([`idle`](Self::idle)) or itself waiting here (§28.3; ADR-011 A.2 as amended):
     /// no length, slot number or place of a word lies in a local of theirs.
     ///
-    /// A round that finds a worker inside an operation — it waits to lead a collection for an
-    /// allocation, say — is released. That worker goes on to the end of its operation, every other
-    /// stays where it is or stops at its next place between two instructions ([`ATTN_GATE`]), and
-    /// once all stand there, the next round is opened. So each does one more operation at most,
-    /// however many they are and however long it takes, and a stop seldom needs a third round: where
-    /// a worker came out of a managed wait meanwhile, or another asker opened the gate.
+    /// Where no other worker leads, the first round is opened at once. If it finds a worker inside an
+    /// operation — one waits to lead a collection for an allocation, say —, it is released. That worker goes
+    /// on to the end of its operation, every other stays where it is or stops at its next place between
+    /// two instructions ([`ATTN_GATE`]), and once all stand there, the next round is opened. So each does one
+    /// more operation at most, however many they are and however long it takes, and a stop seldom needs a
+    /// third round: where a worker came out of a managed wait meanwhile, or another asker opened
+    /// the gate.
+    ///
+    /// Where another worker leads, nobody is waited for but at the gate either. A worker that collects without pause has
+    /// its next round before one that slept through the last is awake, and would be ahead of it again and
+    /// again.
     ///
     /// Whoever waits here counts as clean, or each asker would cost the other ones rounds. So what
     /// the caller prepared before the stop may be out of date in it, and has to be checked
@@ -90,9 +153,14 @@ impl Heap {
         self.may_stop();
         let mut rounds = 0;
         let mut asking = None;
-        let mut patience = PATIENCE[0];
+        let mut patience = Patience::new();
+        let mut leads = self.shared.handshake.try_lead(self.worker.0);
         let (epoch, slots, others) = loop {
-            self.take_lead(roots, Place::Between);
+            if !leads {
+                asking.get_or_insert_with(|| Asking::of(self));
+                self.lead_from_the_gate(roots, &mut patience);
+            }
+            leads = false;
             // ADR-032 E.3 (M2): a collection may follow, and the room's test commits and gives back
             // pages. What this leaves undone, the next copy touches by itself.
             self.shared.copiers.background().cancel_and_join();
@@ -106,33 +174,32 @@ impl Heap {
             asking.get_or_insert_with(|| Asking::of(self));
             stopped.iter().for_each(|slot| slot.send_to_the_gate());
             self.shared.handshake.close(epoch, &stopped);
-            self.wait_for_the_others(roots, &mut patience);
         };
         drop(asking);
         WorldStop::new(self, epoch, slots, others, rounds)
     }
 
-    /// After the release of a stop that wasn't clean: waits until every other worker stands at the gate,
-    /// parking through their rounds. An operation that isn't over after `patience` may wait for
-    /// something that a worker at the gate has yet to do, so the gate is opened for a step, and the
-    /// patience doubled.
-    fn wait_for_the_others(&mut self, roots: &mut [&mut dyn Roots], patience: &mut Duration) {
+    /// Waits until every other worker stands at the gate, parking through their rounds, and takes the lead
+    /// then. An operation that isn't over after `patience` may wait for something that a worker at the
+    /// gate has yet to do, so the gate is opened for a step.
+    fn lead_from_the_gate(&mut self, roots: &mut [&mut dyn Roots], patience: &mut Patience) {
         let slots = self.shared.slots();
         let me = self.worker.0;
-        let (mut left, mut since) = (*patience, Instant::now());
+        let mut since = Instant::now();
         let mut backoff = Backoff::new();
         loop {
             let openings = self.shared.handshake.openings();
             let mut all = true;
             for slot in slots.iter().filter(|slot| slot.id() != me) {
-                // Not only the workers that the round stopped: one that has come out of a managed
+                // Not only the workers that a round stopped: one that has come out of a managed
                 // wait since is sent there as well.
                 if !slot.is_at_the_gate(openings) {
                     slot.send_to_the_gate();
                     all = false;
                 }
             }
-            if all {
+            // Another asker may lead.
+            if all && self.shared.handshake.try_lead(me) {
                 return;
             }
             if self.park_if_requested(roots, Place::Between) {
@@ -142,13 +209,10 @@ impl Heap {
             }
             backoff.snooze();
             let now = Instant::now();
-            left = left.saturating_sub(now - since);
-            since = now;
-            if left.is_zero() {
+            if patience.ends_after(now - since) {
                 self.shared.handshake.open_the_gate();
-                *patience = (*patience * 2).min(PATIENCE[1]);
-                left = *patience;
             }
+            since = now;
         }
     }
 }
@@ -392,6 +456,131 @@ mod tests {
         heap.idle(&mut [&mut RootSet::new()], || {
             others.into_iter().for_each(|other| other.join().unwrap());
         });
+    }
+
+    /// Workers that do nothing but collect, each of which has its next round before the asker has seen the
+    /// end of the last: it comes after one more of each. Where it ran against them for the lead,
+    /// they won for as long as the scheduler of the operating system liked.
+    #[test]
+    fn a_clean_stop_comes_beside_collections_without_pause() {
+        const COLLECTORS: u32 = 2;
+        let mut heap = Heap::new(HeapConfig {
+            workers: 1 + COLLECTORS,
+            ..HeapConfig::default()
+        });
+        let done = Arc::new(AtomicBool::new(false));
+        let handles: Vec<Heap> = (1..=COLLECTORS)
+            .map(|worker| heap.shared().attach(WorkerId(worker)))
+            .collect();
+        let others: Vec<_> = handles
+            .into_iter()
+            .map(|mut other| {
+                let done = Arc::clone(&done);
+                std::thread::spawn(move || {
+                    while !done.load(Ordering::Acquire) {
+                        other.collect(&mut [&mut RootSet::new()]);
+                        other.safepoint_between(&mut [&mut RootSet::new()]);
+                    }
+                    other.idle(&mut [], || {});
+                })
+            })
+            .collect();
+        let mut most = 0;
+        for _ in 0..200 {
+            let before = heap.stats().collections;
+            let stop = heap.stop_world_clean(&mut [&mut RootSet::new()]);
+            most = most.max(stop.stats().collections - before);
+        }
+        done.store(true, Ordering::Release);
+        heap.idle(&mut [&mut RootSet::new()], || {
+            others.into_iter().for_each(|other| other.join().unwrap());
+        });
+        // The one that each was inside of, and one that it began before it was sent to the gate.
+        assert!(most <= 2 * u64::from(COLLECTORS), "{most} collections");
+    }
+
+    /// Two workers whose operations take longer than the longest patience, and that begin their next at
+    /// an opening while the other is inside its own: a stop comes all the same, when the patience has
+    /// grown with the waiting.
+    #[test]
+    fn a_clean_stop_comes_beside_operations_longer_than_the_longest_patience() {
+        let operation = PATIENCE[1] + PATIENCE[1] / 4;
+        let mut heap = Heap::new(HeapConfig {
+            workers: 3,
+            ..HeapConfig::default()
+        });
+        let done = Arc::new(AtomicBool::new(false));
+        let begun = Arc::new(AtomicU32::new(0));
+        let others = [1, 2].map(|worker| {
+            let mut other = heap.shared().attach(WorkerId(worker));
+            let (done, begun) = (Arc::clone(&done), Arc::clone(&begun));
+            std::thread::spawn(move || {
+                std::thread::sleep(operation / 2 * (worker - 1));
+                while !done.load(Ordering::Acquire) {
+                    begun.fetch_add(1, Ordering::AcqRel);
+                    // A round finds it inside; where it didn't look, each round would wait for its end.
+                    let at = Instant::now();
+                    while at.elapsed() < operation {
+                        other.safepoint(&mut [&mut RootSet::new()]);
+                        std::thread::yield_now();
+                    }
+                    other.safepoint_between(&mut [&mut RootSet::new()]);
+                }
+                other.idle(&mut [], || {});
+            })
+        });
+        while begun.load(Ordering::Acquire) < 2 {
+            std::thread::yield_now();
+        }
+        let asked = Instant::now();
+        drop(heap.stop_world_clean(&mut [&mut RootSet::new()]));
+        let waited = asked.elapsed();
+        done.store(true, Ordering::Release);
+        heap.idle(&mut [&mut RootSet::new()], || {
+            others.into_iter().for_each(|other| other.join().unwrap());
+        });
+        assert!(waited < operation * 20, "{waited:?}");
+    }
+
+    /// Who holds the gate finds in its next stop what it left in the last: the others go no step on, and go
+    /// on when it is given back.
+    #[test]
+    fn a_held_gate_keeps_the_others_between_two_stops() {
+        let mut heap = Heap::new(HeapConfig {
+            workers: 2,
+            ..HeapConfig::default()
+        });
+        let steps = Arc::new(AtomicU32::new(0));
+        let done = Arc::new(AtomicBool::new(false));
+        let other = {
+            let mut heap = heap.shared().attach(WorkerId(1));
+            let (steps, done) = (Arc::clone(&steps), Arc::clone(&done));
+            std::thread::spawn(move || {
+                while !done.load(Ordering::Acquire) {
+                    steps.fetch_add(1, Ordering::AcqRel);
+                    heap.safepoint_between(&mut [&mut RootSet::new()]);
+                }
+                heap.idle(&mut [], || {});
+            })
+        };
+        let now = || steps.load(Ordering::Acquire);
+        for _ in 0..100 {
+            let gate = heap.hold_the_gate();
+            drop(heap.stop_world_clean(&mut [&mut RootSet::new()]));
+            // It was stopped at its first place after that, and comes to the gate from there.
+            let held = now();
+            for _ in 0..50 {
+                std::thread::yield_now();
+            }
+            drop(heap.stop_world_clean(&mut [&mut RootSet::new()]));
+            assert_eq!(now(), held);
+            drop(gate);
+            while now() == held {
+                std::thread::yield_now();
+            }
+        }
+        done.store(true, Ordering::Release);
+        heap.idle(&mut [&mut RootSet::new()], || other.join().unwrap());
     }
 
     /// Two workers that ask for clean stops at once, a thousand each, beside one that collects all the

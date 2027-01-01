@@ -278,8 +278,11 @@ An allocation that finds the space above the threshold leads a round of the safe
   the round and opens another. Meanwhile the others stay at the gate: an attention bit
   (`ATTN_GATE`) ends a worker's quantum, and its safepoint between two instructions keeps it until
   the stop has come. The asker opens the next round when all stand there, or lets them go on for a step
-  where that takes longer than 10 to 80 ms, for an operation may wait for one of them.
-  So each finishes the operation that it is in and begins no other. Whoever waits
+  where that takes longer than 10 to 80 ms, and longer yet after a long wait, for an operation may wait for one
+  of them. So each finishes the operation that it is in and begins no other. An asker that finds another
+  worker leading waits at the gate too, and never runs against a worker for the lead: one that collects without
+  pause would win each time. `Heap::hold_the_gate` keeps the others there while an asker prepares anew what it
+  found out of date. Whoever waits
   for a clean stop counts as between, and checks inside it what it prepared. A worker at the gate parks
   through several rounds without running between them, and one of them may collect: what it has made
   known for other workers to read and holds an oop has to be a root, as the process that it runs is

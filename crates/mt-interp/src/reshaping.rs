@@ -560,8 +560,15 @@ impl Interpreter {
     ) -> Result<Result<Reshaped, ReshapeRefusal>, VmError> {
         let mark = self.scratch.len();
         let mut collected = false;
+        // From the second time on the others wait while this is prepared, or they could put it out of
+        // date again and again.
+        let mut gate = None;
+        let mut again = false;
         loop {
             self.scratch.truncate(mark);
+            if std::mem::replace(&mut again, true) {
+                gate.get_or_insert_with(|| heap.hold_the_gate());
+            }
             let mut plan = match plan_of(self, heap)? {
                 Ok(plan) => plan,
                 Err(refusal) => return Ok(Err(refusal)),

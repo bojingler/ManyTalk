@@ -335,11 +335,10 @@ ConformanceLayoutChangeTest >> testWhatIsSeenOfOthersBesideChanges [
 	"§31 beside §28.3: a worker waits for a change's event between two instructions, through more than one
 	stop of the world, and collections move everything in between. What it has made known of the
 	process that it runs has to stay right meanwhile: every diagnostic that reads it, a cancellation, a
-	wait with a limit of time and every kind of collection go on beside one change after the other. One
-	worker for everybody waits for nobody: there few changes will do."
+	wait with a limit of time and every kind of collection go on beside one change after the other. Four
+	changes are enough: with eight workers or more each run found an address that no collection renewed."
 	self with: #normal do: [ :class |
-		| stop wrong rounds busy changes |
-		changes := (RuntimeDiagnostics workers at: 1) == #reference ifTrue: [ 3 ] ifFalse: [ 20 ].
+		| stop wrong rounds busy |
 		stop := SharedStorage size: 1 initial: false.
 		wrong := SharedStorage size: 1 initial: nil.
 		rounds := SharedStorage size: 7 initial: 0.
@@ -348,13 +347,13 @@ ConformanceLayoutChangeTest >> testWhatIsSeenOfOthersBesideChanges [
 				Processor activeProcess name: 'besideChanges' , index printString.
 				ConformanceLayoutChangeTest count: index in: rounds until: stop wrong: wrong do: [
 					ConformanceLayoutChangeTest perform: (#(#lookAtOthers: #lookAtOthers: #computeBeside: #computeBeside: #cancelBeside: #collectCopying: #collectOtherwise:) at: index) with: wrong ] ] ].
-		[ 1 to: changes do: [ :index | ConformanceLayoutChangeTest grow: class by: 'seen' , index printString ].
+		[ 1 to: 4 do: [ :index | ConformanceLayoutChangeTest grow: class by: 'seen' , index printString ].
 		"Each of them has come round beside the changes."
 		[ (1 to: 7) allSatisfy: [ :index | (rounds at: index) > 0 or: [ (wrong at: 1) notNil ] ] ] whileFalse: [ Processor yield ] ]
 			ensure: [ stop at: 1 put: true ].
 		busy do: [ :each | each observation value ].
 		self assert: nil equals: (wrong at: 1).
-		self assert: 2 + changes equals: class instSize ]
+		self assert: 2 + 4 equals: class instSize ]
 ]
 
 { #category : #'beside others' }

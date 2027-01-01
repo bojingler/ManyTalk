@@ -238,6 +238,7 @@ pub use alloc::{
 };
 pub use census::{CollectionHooks, FIRST_CENSUSED_TAG, TagCensus};
 pub use classes::{CLASS_CAPACITY, ClassRecord, ClassTable, ClassTableError, ImmediateClasses};
+pub use clean_stop::HeldGate;
 pub use compact::Compaction;
 pub use ephemeron::{EphemeronRootHolder, EphemeronRoots, SettledEphemeronRoot};
 #[cfg(feature = "level0-bound")]
