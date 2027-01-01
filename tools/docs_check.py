@@ -31,9 +31,10 @@ whole ``Behavior >> addSelector:`` on one line); no word changes. Fences opened 
 backticks or tildes are recognised at any indentation, as list items indent them.
 
 **The pages that describe the present** (D264, D268): ``docs/learn/``, ``docs/use/language.md``,
-``docs/use/language/`` and ``docs/use/library/`` hold no date, no decision number, no record, work slice or milestone, and no
-"since" (``PRESENT``, ``HISTORY``); the other pages of the first three layers follow as they are
-divided. A step of ``docs/learn/`` (``NN-name.md``) has at most 500 words, its examples counted, its
+``docs/use/language/`` and ``docs/use/library/``, the web tools' pages under ``docs/use/`` and the two architecture parts on
+their server and protocol hold no date, no decision number, no record, work slice or milestone, and no
+"since" (``PRESENT``, ``HISTORY``); a date or a "since" written as code is a name of the protocol (``NAMES_IN_CODE``).
+The other pages of the first three layers follow as they are divided. A step of ``docs/learn/`` (``NN-name.md``) has at most 500 words, its examples counted, its
 first paragraph names the layer and links to the step before and the step after, and the steps are
 numbered without a gap. In all of these pages a link's fragment names a heading of the page it leads to,
 or an ``<a id>`` there (the glossary's terms).
@@ -72,7 +73,9 @@ CODE_SPAN_RE = re.compile(r"(`+)(?:(?!\1).)+\1", re.DOTALL)
 # A fence line at any indentation (list items indent theirs): its character run and the rest.
 FENCE_LINE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 # The pages that describe the present, and what belongs to the record under docs/maintain/ alone.
-PRESENT = ("docs/learn/*.md", "docs/use/language.md", "docs/use/language/*.md", "docs/use/library/*.md")
+PRESENT = ("docs/learn/*.md", "docs/use/language.md", "docs/use/language/*.md", "docs/use/library/*.md",
+           "docs/use/web-tools.md", "docs/use/web-tools/*.md", "docs/understand/architecture/web-protocol.md",
+           "docs/understand/architecture/web-server-and-sessions.md")
 HISTORY = (
     ("a date", re.compile(r"\b(?:19|20)\d\d-\d\d(?:-\d\d)?\b")),
     ("a decision number", re.compile(r"\bD\d{1,3}\b")),
@@ -81,6 +84,8 @@ HISTORY = (
     ("a milestone", re.compile(r"\bM\d{1,2}(?:\.\d+)?\b|\bmilestones?\b")),
     ("\"since\"", re.compile(r"\bsince\b", re.IGNORECASE)),
 )
+# Names of a protocol, which its reference writes as code: an argument `since`, a revision `2026-07-28`.
+NAMES_IN_CODE = frozenset({"a date", "\"since\""})
 STEP_RE = re.compile(r"^(\d\d)-[a-z0-9-]+\.md$")
 STEP_WORDS = 500
 HEADING_RE = re.compile(r"^#{1,6}\s+(.*?)\s*#*$", re.MULTILINE)
@@ -219,9 +224,9 @@ def present_problems(root: Path) -> list[str]:
     for path in sorted(page for pattern in PRESENT for page in root.glob(pattern)):
         rel = path.relative_to(root).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
-        for number, line in enumerate(text.splitlines(), 1):
+        for number, (line, without_code) in enumerate(zip(text.splitlines(), prose(text).splitlines()), 1):
             for what, pattern in HISTORY:
-                match = pattern.search(line)
+                match = pattern.search(without_code if what in NAMES_IN_CODE else line)
                 if match:
                     problems.append(f"{rel}:{number}: {what} ({match.group(0)!r}): this page describes the "
                                     "present; the record belongs under docs/maintain/")

@@ -230,6 +230,12 @@ class PresentPagesTests(ToolCase):
         self.assertEqual(len(found), len(docs_check.HISTORY))
         self.assertTrue(all(problem.startswith("docs/use/library/x.md:1: ") for problem in found), found)
 
+    def test_a_date_and_since_written_as_code_are_names(self):
+        code = "`changes.subscribe { since? }` and the revision `2026-07-28`, but not `D268` nor `WS-DL`.\n"
+        self.write("docs/use/library/x.md", code + "```\nsince 2026-12-31\n```\n")
+        self.assertEqual([problem.split(": ")[1].split(" (")[0] for problem in self.problems()],
+                         ["a decision number", "a work slice"])
+
     def test_a_long_step_a_missing_neighbour_and_a_gap_are_reported(self):
         self.step("01-a.md", "*Learn, for whoever begins.*", "word " * 500)
         self.step("02-b.md", "*For whoever begins. You need: [1](01-a.md).*")
