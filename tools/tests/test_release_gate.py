@@ -7,7 +7,7 @@ reading its results, step 1c the stage-8 gate after both, reading theirs, and st
 collector's checks after them, at the machine's counts —, every one with its real command and its
 limit, and runs nothing; --with-benches, --no-browser and --no-build change what J.1 says they
 change; step 3 runs the statement without the flag and under either form; step 1d's selections
-are the stage-6 gate's; step 8 expects the release's version, 0.11.0 (ADR-021 G.2, D262), of Cargo.toml,
+are the stage-6 gate's; step 8 expects the release's version, 0.11.1 (ADR-021 G.2, D275), of Cargo.toml,
 the binary and the CHANGELOG, which its shell checks against stand-ins; since slice WS-J5a, the JIT on by
 default under the parallel executor, four runs state --jit off and step 3's check of the default,
 whose shell is run against stand-ins, fails when the default compiled nothing where the JIT
@@ -64,7 +64,7 @@ RUN_ORDER = ["0", "8", "3", "5", "2", "6", "4", "1", "1b", "1c", "1d", "7", "9"]
 # the fault-injection soak's among them.
 JIT_OFF_RUNS = {("1", "stage6-soak-jit-off"), ("1", "stage6-soak-fi-jit-off"), ("2", "fixpoint-jit-off"),
                 ("3", "statement-parallel-jit-off")}
-RELEASE_VERSION = "0.11.0"
+RELEASE_VERSION = "0.11.1"
 STAGE6 = REPO / "scripts" / "stage6-gate.sh"
 
 
@@ -521,7 +521,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertEqual(filters_of("jit_off_fi_soak_filters"), filters_of("fi_soak_filters", STAGE6))
 
     def test_step_8_expects_the_release_version_of_cargo_the_binary_and_the_changelog(self):
-        # 0.11.0, remote objects and loans of parts (the integrator's decision D262); the shell
+        # 0.11.1, the 0.11 series' patch release (the administrator's decision D275); the shell
         # checks all three, in a scratch tree.
         self.assertIn(f"release_version={RELEASE_VERSION}", script_text())
         program = re.search(r"^version_sh='\n(.*?)\n'$", script_text(), re.MULTILINE | re.DOTALL).group(1)
@@ -537,21 +537,21 @@ class ReleaseGateScriptTests(unittest.TestCase):
                 argv = [BASH, "-c", program, "release-gate-version", str(binary), RELEASE_VERSION]
                 return subprocess.run(proctree.args(argv), capture_output=True, text=True, cwd=root)
 
-            good = "manytalk 0.11.0 (image format 4, bytecode 2, runtime layout 16)"
-            result = attempt("0.11.0", good, "## [0.11.0] - 2026-12-XX")
+            good = "manytalk 0.11.1 (image format 4, bytecode 2, runtime layout 16)"
+            result = attempt("0.11.1", good, "## [0.11.1] - 2026-12-XX")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for part in ("workspace version 0.11.0 in Cargo.toml is the release version", "version line matches 0.11.0",
-                         "CHANGELOG.md has ## [0.11.0]"):
+            for part in ("workspace version 0.11.1 in Cargo.toml is the release version", "version line matches 0.11.1",
+                         "CHANGELOG.md has ## [0.11.1]"):
                 self.assertIn(part, result.stdout)
-            result = attempt("0.1.0", good, "## [0.11.0] - 2026-12-XX")
+            result = attempt("0.1.0", good, "## [0.11.1] - 2026-12-XX")
             self.assertEqual(result.returncode, 1)
-            self.assertIn("the workspace version in Cargo.toml is 0.1.0, not the release version 0.11.0", result.stderr)
-            result = attempt("0.11.0", "manytalk 0.1.0 (image format 4, bytecode 2, runtime layout 16)", "## [0.11.0]")
+            self.assertIn("the workspace version in Cargo.toml is 0.1.0, not the release version 0.11.1", result.stderr)
+            result = attempt("0.11.1", "manytalk 0.1.0 (image format 4, bytecode 2, runtime layout 16)", "## [0.11.1]")
             self.assertEqual(result.returncode, 1)
             self.assertIn("the version line is not", result.stderr)
-            result = attempt("0.11.0", good, "## [0.10.2] - 2026-12-28")
+            result = attempt("0.11.1", good, "## [0.10.2] - 2026-12-28")
             self.assertEqual(result.returncode, 1)
-            self.assertIn("CHANGELOG.md has no ## [0.11.0] heading", result.stderr)
+            self.assertIn("CHANGELOG.md has no ## [0.11.1] heading", result.stderr)
 
     def test_step_3_checks_the_jits_default_as_it_ships(self):
         # Slice WS-J5a (ADR-036 F, D164 (2)): the shell runs a stand-in binary under the parallel
@@ -677,10 +677,10 @@ class ReleaseGateScriptTests(unittest.TestCase):
             "none disagreeing with the oracle",
             "    level0_diff: DISAGREEMENT P.C>>testX: the oracle passed (results.json), under the flag failed: boom (x.json)",
             "fixpoint: 5953 methods, 6672 blocks, 0 differences",
-            "workspace version 0.11.0 in Cargo.toml is the release version (ADR-021 G.2, D262)",
-            "release-gate: the workspace version in Cargo.toml is 0.1.0, not the release version 0.11.0 (the round sets it, ADR-021 G.2, "
+            "workspace version 0.11.1 in Cargo.toml is the release version (ADR-021 G.2, D275)",
+            "release-gate: the workspace version in Cargo.toml is 0.1.0, not the release version 0.11.1 (the round sets it, ADR-021 G.2, "
             "D258)",
-            "release-gate: CHANGELOG.md has no ## [0.1.0] heading (the round cuts the section, ADR-021 G.6; D262)",
+            "release-gate: CHANGELOG.md has no ## [0.1.0] heading (the round cuts the section, ADR-021 G.6; D275)",
             "jit-default: parallel (run --parallel): exit 0, answer #(4501500 4501500), compiled=12 entries=40 "
             "attempt_entries=3",
             "jit-default: the JIT is on by default under the parallel executor and compiles on aarch64-apple-darwin, "

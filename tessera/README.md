@@ -45,10 +45,10 @@ For macOS on Apple Silicon and Windows 11 on x86-64. You need no Rust.
 
 1. Unpack the [download](https://github.com/bojingler/ManyTalk/releases) and go into its folder
    ([Installing](../docs/installing.md)).
-2. Get the sources of the same version, here 0.11.0, and put their directory `tessera` into that folder:
+2. Get the sources of the same version, here 0.11.1, and put their directory `tessera` into that folder:
 
    ```sh
-   git clone --depth 1 --branch v0.11.0 https://github.com/bojingler/ManyTalk.git sources
+   git clone --depth 1 --branch v0.11.1 https://github.com/bojingler/ManyTalk.git sources
    cp -R sources/tessera .
    ```
 

@@ -10,8 +10,8 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.11.0** (2026-12-31; D259, D262) is the current release. It brings TESSERA into the repository, lends parts of a
-shared collection, and lifts most of 0.10's known limits. The 0.11 series is the one supported series (D45); it is repaired
+**ManyTalk 0.11.1** (2027-01-01; D275) is the current release, with repairs alone of 0.11.0 (2026-12-31; D259, D262), which brought
+TESSERA into the repository, lends parts of a shared collection, and lifted most of 0.10's known limits. The 0.11 series is the one supported series (D45); it is repaired
 from a branch at its tag, since `main` goes on to 0.12. The 0.10 series, the first on the Foundation Specification of 2026-12-24
 (D221, D241), ended with 0.10.2 (2026-12-28; D260).
 - **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 4, bytecode 2,
@@ -121,7 +121,7 @@ v0.9.0:docs/roadmap.md` the slices one by one.
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
 What is released from `main` from now on is **0.12**. The 0.11 series is repaired from a branch at its last tag, now
-`v0.11.0`.
+`v0.11.1`.
 
 What follows 0.11, in this order (D258, D262): four features that the administrator had decided for 0.11, D243 to D246; the rest of
 what 0.10.0 leaves; and the extensions last.
@@ -595,3 +595,4 @@ age, in full in the release's tag) and `git show v0.4.0:docs/roadmap.md`.
 | The changes to the Foundation | 0.10.0 | 2026-12-27 | ADR-040 to ADR-042; ADR-018, ADR-019 (D221 to D255) | restarts and restart offers, answer plans, supervised children, a task scope that its owner cancels, array literals as values, stricter rules for transactions, cleanups and cancellations; image format 3, a full §34.4 baseline |
 | Repairs of 0.10.0 | 0.10.1, 0.10.2 | 2026-12-28 | ADR-003, ADR-011, ADR-018, ADR-019, ADR-040, ADR-041 (D258, D260) | nothing of an unfinished transaction or of another process gets out; a recursion without an end and a number too large end their own process, not the program |
 | TESSERA and the first two parts of what 0.10.0 left | 0.11.0 | 2026-12-31 | ADR-T01, ADR-018, ADR-003, ADR-004 (D256 to D262) | remote objects as an experiment in the repository; parts of a shared collection lent; secured connections; source text and numbers of any size in short steps; image format 4, a full §34.4 baseline |
+| Repairs of 0.11.0 | 0.11.1 | 2027-01-01 | none (D275) | nothing that a right program answers changes; images and TESSERA's files stay as they are, and a group can go back to 0.11.0 |

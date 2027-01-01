@@ -738,7 +738,7 @@ Only the current series is supported (the administrator's decision D45, 2026-10-
 | Version | Supported |
 |---|---|
 | `main`, from which ManyTalk 0.12 will be cut | not a release: security fixes land here first |
-| 0.11.x — ManyTalk 0.11, the tag `v0.11.0` (version `0.11.0`, as the integrator's decision D262 took it) | yes: security fixes are taken over from `main` into a branch at the tag, and ship in the next 0.11.x archive |
+| 0.11.x — ManyTalk 0.11, the tags `v0.11.0` and `v0.11.1` (version `0.11.1`, as the administrator's decision D275 took it) | yes: security fixes are taken over from `main` into a branch at the last tag, and ship in the next 0.11.x archive |
 | 0.10.x — ManyTalk 0.10, the tags `v0.10.0`, `v0.10.1` and `v0.10.2` | no: its support ended with the cut of 0.11.0; upgrade to 0.11.x and rebuild your images (`manytalk build`). Who stays on it for a while takes 0.10.2: 0.10.0 and 0.10.1 have faults by which a recursion without an end or a large number ends the program, and 0.10.0 faults of isolation too |
 | 0.9.x — ManyTalk 0.9, the tags `v0.9.0` to `v0.9.3` | no: its support ended with the cut of 0.10.0; upgrade to 0.11.x and rebuild your images (`manytalk build`) |
 | 0.8.x — ManyTalk 0.8, the tags `v0.8.0`, `v0.8.1` and `v0.8.2` | no: its support ended with the cut of 0.9.0; upgrade to 0.11.x and rebuild your images (`manytalk build`) |

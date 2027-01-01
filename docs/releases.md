@@ -25,3 +25,4 @@ A line for each. The [CHANGELOG](../CHANGELOG.md) has what changed and the known
 | 0.10.1 | 2026-12-28 | Repairs of 0.10.0: nothing of an unfinished transaction or of another process gets out by a name or a restart; a method's name may begin with any letter; very large projects start |
 | 0.10.2 | 2026-12-28 | Repairs of 0.10.1: a recursion without an end and a number too large for the heap end their own process, and no longer the whole program |
 | 0.11 | 2026-12-31 | [TESSERA](../tessera/README.md), objects that three machines keep together, as an experiment in the repository; a part of a shared collection can be lent; secured connections to other machines for `run`; many repairs; image format 4 |
+| 0.11.1 | 2027-01-01 | Repairs of 0.11: the browser says when a method's file was not written, and `run --parallel` loses no output; a TESSERA group no longer falls silent for a home after its leading machine has changed |

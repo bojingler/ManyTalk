@@ -7,10 +7,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
-## [0.11.1]
+## [0.11.1] - 2027-01-01
+
+ManyTalk 0.11.1, the 0.11 series' patch release (decision D275): 0.11.0 with repairs alone, cut from its tag. Nothing in a
+program has to change, and no option and no default is another.
+
+**Build your image again** with `manytalk build`, from the `corpus/` that comes with 0.11.1. An image of 0.11.0 runs on as it is,
+but half of the repairs are in the kernel's classes and in the browser's page, which an image carries. The image format
+stays 4 and the runtime layout 16. It keeps 0.11.0's baseline (D275).
+
+**Whoever runs a TESSERA group should update.** Stop one machine, start it again with the new version and the same files, and
+go on to the next when it says that it is ready: the group answers all the while. It can go back to 0.11.0 in the same way.
 
 ### Fixed
 
+- **A TESSERA group no longer falls silent for a home after its leading machine has changed**, which could happen on a slow
+  machine or network and did not end by itself. Three rarer faults are repaired too: a power failure at a certain moment no
+  longer looks like damage, the loss of a checkpoint file no longer passes to another machine, and a machine that keeps several
+  homes shortens its log in time. [TESSERA's own CHANGELOG](tessera/CHANGELOG.md) has each.
 - **A `Fraction` divided by zero can be resumed with any value** (§5.5.5). `[ (1/2) / 0 ] on: ZeroDivide do: [ :e | e
   resume: 5 ]` signalled `MessageNotUnderstood: reduced`, and `e dividend` was 1. The expression answers 5 now, and the
   dividend is `(1/2)`. The same goes for a division by a `Fraction` that is zero and for its `reciprocal`, and

@@ -17,8 +17,8 @@ each refusal tested by the row named (rows R-21.1-01 to R-21.1-11 of the conform
 Since the specification's revision of 2026-12-24 it does not claim full baseline conformance: what
 the revision requires and the image does not meet yet is in deviations.
 
-- version: the release version, '0.11.0' (ADR-021 G.2; the administrator's decision D259 and
-  the integrator's D262) — the version manytalk --version
+- version: the release version, '0.11.1' (ADR-021 G.2; the administrator's decision D275; 0.11.0
+  by the integrator's D262) — the version manytalk --version
   prints; no primitive answers the binary's version in the image, so the record states it and
   crates/manytalk/tests/statement.rs checks the two agree;
 - stages: the §34 stages the image implements under both executors, #(1 2 3 4 5 6);
@@ -93,7 +93,7 @@ StagedConformance class >> initialize [
 	the image (ADR-021 A.2, slice D7.1), and crates/manytalk/tests/statement.rs checks the record
 	against manytalk --version."
 	Current := self basicNew
-		setVersion: '0.11.0'
+		setVersion: '0.11.1'
 		stages: #(1 2 3 4 5 6)
 		levelZero: #disabled
 		replay: #absent
@@ -289,7 +289,7 @@ StagedConformance >> deviations [
 
 { #category : #printing }
 StagedConformance >> printOn: aStream [
-	"'ManyTalk 0.11.0 (the reference language, stages 1 to 6, Level 0 disabled)', or under
+	"'ManyTalk 0.11.1 (the reference language, stages 1 to 6, Level 0 disabled)', or under
 	manytalk --level0 '..., restricted Level 0 (--level0))' (ADR-022 A.3), under --level0=broad
 	'..., broader Level 0 (--level0=broad))' (ADR-028 A.4)."
 	aStream

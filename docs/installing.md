@@ -5,8 +5,8 @@ How to unpack the release archive on macOS and Windows, what the systems say to 
 
 ## The archive for macOS
 
-ManyTalk 0.11 for macOS on Apple Silicon comes as `manytalk-0.11.0-macos-arm64.tar.gz`, with its SHA-256 beside
-it, on the page of the repository's release `v0.11.0`: the `manytalk` binary, a `kernel.mtimage` built from the
+ManyTalk 0.11 for macOS on Apple Silicon comes as `manytalk-0.11.1-macos-arm64.tar.gz`, with its SHA-256 beside
+it, on the page of the repository's release `v0.11.1`: the `manytalk` binary, a `kernel.mtimage` built from the
 `corpus/` it also carries, this documentation and the third-party notice — no installer, nothing to build.
 
 **Coming from 0.10, rebuild your images.** 0.11 reads image format 4 (runtime layout 16), where 0.10 wrote
@@ -18,11 +18,11 @@ rebuild it or remove it. The commands with `--project` build the project's image
 need nothing. The [CHANGELOG](../CHANGELOG.md) says what to change in a program.
 
 ```sh
-shasum -a 256 -c manytalk-0.11.0-macos-arm64.tar.gz.sha256   # "manytalk-0.11.0-macos-arm64.tar.gz: OK"
-tar xzf manytalk-0.11.0-macos-arm64.tar.gz                   # unpacks into manytalk-0.11.0-macos-arm64/
-cd manytalk-0.11.0-macos-arm64
+shasum -a 256 -c manytalk-0.11.1-macos-arm64.tar.gz.sha256   # "manytalk-0.11.1-macos-arm64.tar.gz: OK"
+tar xzf manytalk-0.11.1-macos-arm64.tar.gz                   # unpacks into manytalk-0.11.1-macos-arm64/
+cd manytalk-0.11.1-macos-arm64
 xattr -dr com.apple.quarantine .                            # only if a browser downloaded the archive: see the Gatekeeper note
-./manytalk --version                                        # manytalk 0.11.0 (image format 4, bytecode 2, runtime layout 16)
+./manytalk --version                                        # manytalk 0.11.1 (image format 4, bytecode 2, runtime layout 16)
 ./manytalk run --eval '3 + 4'                               # 7 — the image is found next to the executable, no --image needed
 ./manytalk verify corpus kernel.mtimage                     # "ok: kernel.mtimage matches corpus": the image was built from these sources
 ./manytalk serve                                            # the browser tools, as above
@@ -33,22 +33,22 @@ xattr -dr com.apple.quarantine .                            # only if a browser 
 The archive is unsigned and not notarised. A copy that a browser downloaded carries macOS's quarantine attribute, and Gatekeeper
 then refuses to run `manytalk` ("cannot be opened because the developer cannot be verified" or
 "Apple could not verify …"). Either remove the attribute from the unpacked directory after checking
-the digest — `xattr -dr com.apple.quarantine manytalk-0.11.0-macos-arm64`, the line above — or, after
+the digest — `xattr -dr com.apple.quarantine manytalk-0.11.1-macos-arm64`, the line above — or, after
 the first refusal, allow it under System Settings › Privacy & Security ("Open Anyway") and run the
 command again. A copy fetched with `curl` or `git`, or built from source as above, carries no
 quarantine attribute.
 
 ## The archive for Windows
 
-For Windows 11 on x86_64 it comes as `manytalk-0.11.0-windows-x86_64.zip`, with the
+For Windows 11 on x86_64 it comes as `manytalk-0.11.1-windows-x86_64.zip`, with the
 same contents (`manytalk.exe` in place of `manytalk`) and its SHA-256 beside it. The executable needs no Visual C++ Redistributable. In PowerShell:
 
 ```powershell
-(Get-FileHash .\manytalk-0.11.0-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-0.11.0-windows-x86_64.zip.sha256).Split(' ')[0]   # True
-Unblock-File .\manytalk-0.11.0-windows-x86_64.zip                           # only if a browser downloaded the archive: see the SmartScreen note
-Expand-Archive .\manytalk-0.11.0-windows-x86_64.zip -DestinationPath .      # unpacks into manytalk-0.11.0-windows-x86_64\
-cd manytalk-0.11.0-windows-x86_64
-.\manytalk.exe --version                                                   # manytalk 0.11.0 (image format 4, bytecode 2, runtime layout 16)
+(Get-FileHash .\manytalk-0.11.1-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-0.11.1-windows-x86_64.zip.sha256).Split(' ')[0]   # True
+Unblock-File .\manytalk-0.11.1-windows-x86_64.zip                           # only if a browser downloaded the archive: see the SmartScreen note
+Expand-Archive .\manytalk-0.11.1-windows-x86_64.zip -DestinationPath .      # unpacks into manytalk-0.11.1-windows-x86_64\
+cd manytalk-0.11.1-windows-x86_64
+.\manytalk.exe --version                                                   # manytalk 0.11.1 (image format 4, bytecode 2, runtime layout 16)
 .\manytalk.exe run --eval '3 + 4'                                          # 7
 .\manytalk.exe verify corpus kernel.mtimage                                # "ok: kernel.mtimage matches corpus"
 .\manytalk.exe serve                                                       # the browser tools, as above; type stop to stop
