@@ -8,12 +8,14 @@
 //! and comes here out of line, `Plain`'s on twin calls the rest by its mode's constant
 //! (`Mode::LOW_LATENCY`), and the executor's paths test the switch where they run.
 
+use std::sync::Arc;
+
 use mt_core::layout::well_known_classes as wk;
 use mt_core::{Format, Oop, Tag};
 use mt_heap::{AllocRequest, FreezeCause, Heap, LocalCollection, LocalRefused, Roots, Visit};
 use mt_process::Process;
 
-use crate::{Interpreter, VmError};
+use crate::{ExportedValues, Interpreter, VmError};
 
 /// What the retention check keeps across a safe row's call (the brief's merge gate 3, RV-Y1's
 /// item (b)): the row, its receiver and arguments, and every oop the Rust holders outside D.2's
@@ -90,6 +92,22 @@ fn native_kind_name(kind: &mt_process::NativeKind) -> &'static str {
 
 /// The interpreter's side of the local space: the route, the collections, the freezes, the
 /// escapes and the checks (`RuntimeDiagnostics localSpace` reads the heap's own counters).
+/// The oops that the interpreter itself holds, roots of a local collection of any domain: `scratch`,
+/// `pinned` and what an export under way holds.
+fn trace_own_holders(
+    scratch: &[Oop],
+    pinned: &[Oop],
+    exported: &mut ExportedValues,
+    visit: &mut dyn FnMut(Oop),
+) {
+    scratch.iter().for_each(|&o| visit(o));
+    pinned.iter().for_each(|&o| visit(o));
+    for values in [&mut exported.carried, &mut exported.described] {
+        values.trace(&mut |o: &mut Oop| visit(*o));
+    }
+    exported.made.iter().for_each(|&o| visit(o));
+}
+
 impl Interpreter {
     /// The on twin's native step (ADR-037 B.2; WS-Y1's audit, slice WS-Y3b's per kind): the
     /// kinds the audit read run as the bytecodes do — `BuildDictionary`'s steps (read with its
@@ -444,20 +462,7 @@ impl Interpreter {
         };
         if heap.local_config().verify {
             self.local_check_holders(heap, process.pid, "a local collection");
-            // The frames and slots the mark skips name no plain local object of the domain.
-            let mut found = Vec::new();
-            process.trace_below(frame, stack, &mut |o: &mut Oop| {
-                if heap.is_attached_plain_local(*o) {
-                    found.push(*o);
-                }
-            });
-            for o in found {
-                heap.local_violation(&format!(
-                    "below the stack's mark (frame {frame}, slot {stack}) of process {} lies \
-                     the plain local object {o:?}",
-                    process.pid
-                ));
-            }
+            Self::local_check_below_the_mark(heap, process, frame, stack);
         }
         let frames_read = process.frames.len() - frame;
         let scratch = &self.scratch;
@@ -467,13 +472,7 @@ impl Interpreter {
         let collected = heap.local_collect(
             &mut |visit: &mut dyn FnMut(Oop)| {
                 process.trace_local_roots(frame, stack, &mut |o: &mut Oop| visit(*o));
-                scratch.iter().for_each(|&o| visit(o));
-                pinned.iter().for_each(|&o| visit(o));
-                for values in [&mut exported.carried, &mut exported.described] {
-                    values.trace(&mut |o: &mut Oop| visit(*o));
-                }
-                // What an export holds is a root for every collector, like the two sets above.
-                exported.made.iter().for_each(|&o| visit(o));
+                trace_own_holders(scratch, pinned, exported, visit);
                 parked
                     .iter_mut()
                     .for_each(|p| p.trace(Visit::Read, &mut |o: &mut Oop| visit(*o)));
@@ -593,23 +592,64 @@ impl Interpreter {
     /// The global stop that the checks ask for where what they read has grown by nothing but what waits
     /// for one ([`Heap::local_scan_wants_stop`]), after every check of every domain: the running one's
     /// at a local collection of its own, the others' at once. So the stop hides nothing that their own
-    /// collections would have found.
+    /// collections would have found. The checks and the collection are one stop of the world, in which no
+    /// other worker comes in between.
     #[cold]
     fn local_stop_for_the_checks(&mut self, heap: &mut Heap, process: &mut Process) {
-        self.local_collect(heap, process, None);
-        self.local_check_shared_holders(heap, process.pid);
-        let sched = &self.sched;
-        heap.local_verify_every_domain(&mut |visit: &mut dyn FnMut(u64, Oop)| {
-            let pid = process.pid;
-            process.trace(Visit::Read, &mut |o: &mut Oop| visit(pid, *o));
+        let mut roots: [&mut dyn Roots; 2] = [process, self];
+        let mut stop = heap.stop_for_the_checks(&mut roots);
+        // Another worker may have come while this one waited, or a collection.
+        if !stop.local_scan_wants_stop() {
+            return;
+        }
+        self.local_collect(&mut stop, process, None);
+        self.local_check_shared_holders(&stop, process.pid);
+        let sched = Arc::clone(&self.sched);
+        let check_stack = |parked: &mut Process| {
+            let mark = stop.local_parked_stack_mark(parked.pid);
+            let (frame, stack) = parked.local_roots_from(mark.generation, mark.frame);
+            Self::local_check_below_the_mark(&stop, parked, frame, stack);
+        };
+        for pid in sched.pids() {
+            sched.with_process(pid, check_stack);
+        }
+        self.parked.iter_mut().for_each(check_stack);
+        let (scratch, pinned) = (&self.scratch, &self.pinned);
+        let (exported, parked) = (&mut self.exported, &mut self.parked);
+        let all = stop.local_verify_every_domain(&mut |visit| {
+            let mut held_by = |process: &mut Process| {
+                let pid = Some(process.pid);
+                process.trace(Visit::Read, &mut |o: &mut Oop| visit(pid, *o));
+            };
+            held_by(process);
             for pid in sched.pids() {
-                sched.with_process(pid, |parked| {
-                    parked.trace(Visit::Read, &mut |o: &mut Oop| visit(pid.0, *o));
-                });
+                sched.with_process(pid, &mut held_by);
+            }
+            parked.iter_mut().for_each(held_by);
+            trace_own_holders(scratch, pinned, exported, &mut |o| visit(None, o));
+        });
+        if all {
+            let mut roots: [&mut dyn Roots; 2] = [process, self];
+            stop.collect_local_space(&mut roots);
+        }
+    }
+
+    /// The frames of `process` below `frame` and its slots below `stack`, which its stack's mark lets a
+    /// local collection skip, name no plain local object of its domain.
+    fn local_check_below_the_mark(heap: &Heap, process: &mut Process, frame: usize, stack: usize) {
+        let pid = process.pid;
+        let mut found = Vec::new();
+        process.trace_below(frame, stack, &mut |o: &mut Oop| {
+            if heap.is_plain_local_of(pid, *o) {
+                found.push(*o);
             }
         });
-        let mut roots: [&mut dyn Roots; 2] = [process, self];
-        heap.collect_for_local_space(&mut roots);
+        for o in found {
+            heap.local_violation(&format!(
+                "below the stack's mark (frame {frame}, slot {stack}) of process {pid} lies the \
+                 plain local object {o:?}"
+            ));
+        }
     }
 
     /// I1 over the shared holders for every domain but `pid`'s: the world, the authority tables and the

@@ -218,8 +218,10 @@ survivor names another domain's plain object, no escaped object a registry's rec
 names (an adopter takes its orphan's) and — the reference executor's one worker attached — no
 global object of the active space names one of the domain's. That scan reads all that is global. Where
 it has read mostly what waits for a global stop (garbage, and the escaped objects of ended domains),
-the checks ask for one, and check every domain at once before it (`Heap::local_scan_wants_stop`,
-`local_verify_every_domain`; ADR-037's note of 2027-01-01). `MANYTALK_LOCAL_RETAIN=N` checks every
+the checks ask for one (`Heap::local_scan_wants_stop`, with one worker attached). In that stop
+(`stop_for_the_checks`) every domain is checked first, by the parts of its own collection that
+recycle nothing (`local_verify_every_domain`: `mark_dom`, `line_map`, `check_holes`), and then it
+collects (`WorldStop::collect_local_space`; ADR-037's note of 2027-01-01). `MANYTALK_LOCAL_RETAIN=N` checks every
 N-th safe row's call (B.2's retention); the test build `heap-verify` asserts every `Unengaged`
 store's value is no plain local object (RV-Y2's (d)). Compiled code under the switch locates space 3
 (a span of four spaces) and, on arm64, tests (ii) inline from the context's owner table and running

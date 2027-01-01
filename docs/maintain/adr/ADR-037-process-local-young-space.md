@@ -1843,9 +1843,15 @@ together, and some three minutes each on a loaded Linux machine.
   stop costs in scans. A large live heap asks for none.
 - **Such a stop hides nothing.** After a stop nothing is local, and a wrong reference between two objects that were local
   or not is an ordinary one. So every domain is checked before it: the running one by a local collection of its own, with every check; the
-  others at once (`Heap::local_verify_every_domain`), for the same kinds of violation that their own next collections would
-  have looked for, a global, an escaped or a foreign object's slot, a process's, the world's, the ledger's and the authority tables'. The stops that the
-  program's allocation brings stay as they were, without these checks.
+  others at once (`Heap::local_verify_every_domain`), for every kind of violation that their own next collections would
+  have looked for: a global, an escaped or a foreign object's slot, a process's, the world's, the ledger's and the authority tables', an
+  object in a hole that the collection would hand out (a lost pin), the same in the chunk of an ended domain, which the next domain takes, and a
+  plain object below a process's stack mark. So each parked domain is marked and its line map made as its own collection
+  does it, by the same code, and nothing is recycled. The stops that the program's allocation brings stay as they were, without
+  these checks.
+- **Checks and collection are one stop** (`Heap::stop_for_the_checks`, `WorldStop::collect_local_space`). Otherwise a second worker could
+  attach after the stop was wanted, and the collection would follow with the active space unread. So in the stop it is asked again
+  whether it is still wanted, and with a second worker attached it is not.
 - **What is different.** An object that lives over such a stop is global afterwards, in this checking setting alone. In shard 1 that
   is 428 stops for 130 000 local collections, where there were 169; as many objects are allocated locally.
 - **Several workers.** With more than one attached, the active space is not read (see the delta review of WS-Y3b), and the rule doesn't count.
@@ -1853,5 +1859,6 @@ together, and some three minutes each on a loaded Linux machine.
 Shard 1 of the suite took 503 s on the Mac and takes 168 s, the seven tests 18 s together (untimed runs on a machine in use).
 
 Tests: `the_scans_ask_for_a_stop_where_garbage_grows_and_not_where_objects_live` and
-`every_domain_is_read_before_the_stop_that_the_checks_ask_for` in mt-heap, each kind of violation planted by itself;
+`every_domain_is_read_before_the_stop_that_the_checks_ask_for` in mt-heap, each kind of violation planted by itself,
+`a_lost_pin_is_found_with_the_stop_as_without_it` and `a_second_worker_keeps_the_stop_of_the_checks_away`;
 `a_stop_that_the_checks_ask_for_comes_after_every_domain_was_read` in mt-interp's `low_latency.rs`.

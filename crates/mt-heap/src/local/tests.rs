@@ -806,18 +806,44 @@ fn the_scans_ask_for_a_stop_where_garbage_grows_and_not_where_objects_live() {
 }
 
 /// Before a stop that the checks asked for, every domain is read at once: what its own next local
-/// collection would have found, which comes too late after the stop. Each kind by itself, for a
-/// parked domain and for the attached one's objects.
+/// collection would have found, which comes too late after the stop. Each kind by itself, in a parked
+/// domain, in one that has ended, and in the attached one's objects.
 #[cfg(not(feature = "heap-verify"))]
 #[test]
 fn every_domain_is_read_before_the_stop_that_the_checks_ask_for() {
     let _serial = serial();
-    for kind in 0..6 {
+    for kind in 0..12 {
         let (mut heap, class, holder) = local_heap(small_budget());
-        let local = |heap: &mut Heap| heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+        let weak = define(&mut heap, Format::Weak);
+        let worker = heap.worker();
+        let request = AllocRequest::new(weak, Format::Weak, 2);
+        let weak = heap.alloc(worker, &mut RootSet::new(), request).unwrap();
+        let of_words = |heap: &mut Heap, n| {
+            let request = AllocRequest::pointers(class, n);
+            heap.alloc_local(request).unwrap()
+        };
+        let local = |heap: &mut Heap| of_words(heap, 2);
+        let lose_the_pin = |heap: &Heap, oop: Oop| {
+            let line = heap.shared.local_index(oop) / LINE_WORDS;
+            let pins = &heap.shared.local.pins;
+            pins.store(line / 64, pins.load(line / 64) & !(1 << (line % 64)));
+        };
+        // A domain that ends below, its escaped objects several lines apart.
+        heap.local_attach(70);
+        let orphaned = local(&mut heap);
+        of_words(&mut heap, 200);
+        let other = local(&mut heap);
+        heap.set_slot_as::<Engaged>(holder, 3, orphaned);
+        heap.set_slot_as::<Engaged>(holder, 4, other);
+        heap.local_detach();
         heap.local_attach(71);
         let (a, escaped) = (local(&mut heap), local(&mut heap));
+        // Held by the worker, not by a process.
+        let scratch = local(&mut heap);
+        of_words(&mut heap, 200);
+        let far = local(&mut heap);
         heap.set_slot_as::<Engaged>(holder, 1, escaped);
+        heap.set_slot_as::<Engaged>(holder, 5, far);
         heap.local_detach();
         heap.local_attach(72);
         let b = local(&mut heap);
@@ -827,6 +853,9 @@ fn every_domain_is_read_before_the_stop_that_the_checks_ask_for() {
         heap.local_attach(73);
         let (c, own) = (local(&mut heap), local(&mut heap));
         heap.set_slot_as::<Engaged>(holder, 2, own);
+        // Last, so that no domain takes its chunk.
+        heap.local_end(70);
+        assert_eq!(lock(&heap.shared.local.pool).orphans.len(), 1);
         let mut roots = vec![(71, a), (72, b), (73, c), (72, holder), (73, escaped)];
         match kind {
             0 => {}
@@ -835,17 +864,111 @@ fn every_domain_is_read_before_the_stop_that_the_checks_ask_for() {
             3 => heap.set_slot_as::<Unengaged>(own, 0, a),
             // Reached through another object of its domain.
             4 => heap.set_slot_as::<Unengaged>(reached, 0, a),
-            _ => roots.push((73, a)),
+            5 => roots.push((73, a)),
+            6 => heap.set_slot_as::<Unengaged>(orphaned, 0, a),
+            7 => heap.set_slot_as::<Unengaged>(weak, 0, a),
+            8 => lose_the_pin(&heap, far),
+            9 => lose_the_pin(&heap, orphaned),
+            10 => heap.set_slot_as::<Unengaged>(scratch, 0, b),
+            _ => heap.set_slot_as::<Unengaged>(c, 0, a),
         }
-        heap.local_verify_every_domain(&mut |visit: &mut dyn FnMut(u64, Oop)| {
+        let (before, marks) = (heap.local_counters(), heap.shared.local.mark.load(0));
+        assert!(heap.local_verify_every_domain(&mut |visit| {
             for &(pid, oop) in &roots {
-                visit(pid, oop);
+                visit(Some(pid), oop);
             }
-        });
+            visit(None, scratch);
+        }));
+        let after = heap.local_counters();
+        // The attached domain's own objects are its collection's to read.
+        let found = u64::from((1..11).contains(&kind));
+        assert_eq!(after.violations, found, "kind {kind}");
+        // It reads, and recycles nothing.
+        assert_eq!(after.collections, before.collections);
+        assert_eq!(heap.shared.local.mark.load(0), marks);
+        collect_from(&mut heap, &[c], None);
         let found = heap.local_counters().violations;
-        assert_eq!(found, u64::from(kind > 0), "kind {kind}");
+        assert_eq!(found, u64::from(kind > 0), "kind {kind}, its own");
         heap.local_detach();
     }
+}
+
+/// A pin that a parked domain has lost: its own next collection finds that an escaped object would lie
+/// in a hole, and after a stop that the checks asked for no collection can. So they find it before.
+#[cfg(not(feature = "heap-verify"))]
+#[test]
+fn a_lost_pin_is_found_with_the_stop_as_without_it() {
+    let _serial = serial();
+    for stop_first in [false, true] {
+        let (mut heap, class, holder) = local_heap(small_budget());
+        heap.local_attach(82);
+        let escaped = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+        heap.alloc_local(AllocRequest::pointers(class, 200))
+            .unwrap();
+        heap.set_slot_as::<Engaged>(holder, 1, escaped);
+        let keep = heap
+            .alloc_local(AllocRequest::pointers(class, 200))
+            .unwrap();
+        let line = heap.shared.local_index(escaped) / LINE_WORDS;
+        let pins = &heap.shared.local.pins;
+        pins.store(line / 64, pins.load(line / 64) & !(1 << (line % 64)));
+        heap.local_detach();
+        heap.local_attach(83);
+        let own = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+        let mut roots = RootSet::new();
+        roots.push(holder);
+        roots.push(keep);
+        roots.push(own);
+        if stop_first {
+            let mut stop = heap.stop_for_the_checks(&mut [&mut roots]);
+            collect_from(&mut stop, &[own], None);
+            assert!(stop.local_verify_every_domain(&mut |visit| {
+                visit(Some(82), keep);
+                visit(Some(83), own);
+            }));
+            stop.collect_local_space(&mut [&mut roots]);
+            drop(stop);
+            assert_eq!(heap.local_counters().stops, 1);
+            assert!(!heap.in_local_space(roots[1]), "nothing is local any more");
+        } else {
+            collect_from(&mut heap, &[own], None);
+        }
+        heap.local_detach();
+        heap.local_attach(82);
+        let kept = if stop_first { vec![] } else { vec![keep] };
+        collect_from(&mut heap, &kept, None);
+        assert_eq!(
+            heap.local_counters().violations,
+            1,
+            "stop first: {stop_first}"
+        );
+        heap.local_detach();
+    }
+}
+
+/// A stop that was wanted while one worker was attached isn't made with two: the scan doesn't read the
+/// active space then, and nobody the other worker's domain.
+#[cfg(not(feature = "heap-verify"))]
+#[test]
+fn a_second_worker_keeps_the_stop_of_the_checks_away() {
+    let _serial = serial();
+    let (mut heap, class, holder) = local_heap(small_budget());
+    heap.local_attach(91);
+    let a = heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+    heap.set_slot_as::<Unengaged>(holder, 0, a);
+    heap.local_detach();
+    heap.shared.note_scan(1);
+    heap.shared.note_scan(40 * SCAN_BASE_WORDS);
+    assert!(heap.local_scan_wants_stop());
+    let id = heap.add_worker();
+    let other = heap.shared.clone().attach(id);
+    assert!(!heap.local_scan_wants_stop(), "another worker is attached");
+    assert!(!heap.local_verify_every_domain(&mut |_| {}));
+    assert_eq!(heap.local_counters().violations, 0);
+    drop(other);
+    assert!(heap.local_scan_wants_stop());
+    assert!(heap.local_verify_every_domain(&mut |_| {}));
+    assert_eq!(heap.local_counters().violations, 1);
 }
 
 /// A heap with the local space engaged at the smallest budget under `--gc-compact always`, a

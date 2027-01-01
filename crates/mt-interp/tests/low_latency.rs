@@ -319,6 +319,16 @@ fn compiled_stores_miss_to_the_on_twin() {
     );
 }
 
+/// What is wrong before the stop in `a_stop_that_the_checks_ask_for_comes_after_every_domain_was_read`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Planted {
+    Nothing,
+    /// A global object names an object of the process that waits.
+    InAGlobalObject,
+    /// So does a slot of its stack below the mark, which a local collection doesn't read as a root.
+    BelowTheMark,
+}
+
 /// ADR-037 H: where the checks' scans read mostly garbage they ask for a global stop, and every
 /// domain is checked before it. So a violation of a process that waits meanwhile is found, though its
 /// own next collection, which would have found it, comes after the stop. Without one, nothing is.
@@ -329,13 +339,24 @@ fn a_stop_that_the_checks_ask_for_comes_after_every_domain_was_read() {
         verify: true,
         ..LocalConfig::default()
     };
-    for planted in [false, true] {
+    for planted in [
+        Planted::Nothing,
+        Planted::InAGlobalObject,
+        Planted::BelowTheMark,
+    ] {
         let mut session =
             with_local_config(checked, || open(Mode::Reference { seed: 1 }, JIT_OFF, true));
+        // The store into a global leaves the process no local object (its row freezes), so that its
+        // frames until then lie below the mark; the array comes in a frame above it.
         let (answer, _) = session.eval(
-            "Task execute: [ | kept | kept := Array new: 3. \
-                 SystemClock sleepMillis: 100000000. kept at: 1 ]. \
-             1 to: 5 do: [ :i | Processor yield ]. RuntimeDiagnostics collectLocalGarbage. 1",
+            "Task execute: [ | var down | \
+                 down := [ :n | n = 0 \
+                     ifTrue: [ Smalltalk at: #Shared put: 1. \
+                         [ | kept | kept := Array new: 3. \
+                             SystemClock sleepMillis: 100000000. kept at: 1 ] value ] \
+                     ifFalse: [ (down value: n - 1) printString ] ]. \
+                 down value: 20 ]. \
+             1 to: 500 do: [ :i | Processor yield ]. RuntimeDiagnostics collectLocalGarbage. 1",
         );
         assert_eq!(answer, "1");
         let sched = Arc::clone(&session.interp.sched);
@@ -345,21 +366,32 @@ fn a_stop_that_the_checks_ask_for_comes_after_every_domain_was_read() {
             sched.with_process(pid, |process| {
                 process.trace(Visit::Read, &mut |o: &mut Oop| {
                     if heap.is_plain_local_of(pid.0, *o) {
-                        kept = Some(*o);
+                        kept = Some((pid, *o));
                     }
                 });
             });
         }
-        let kept = kept.expect("the process that waits has a local object");
-        if planted {
-            let array = session.interp.class_of(heap, kept).expect("its class");
-            let array = heap.class_index_of(array).expect("a class");
-            let worker = heap.worker();
-            let request = AllocRequest::pointers(array, 1);
-            let holder = heap
-                .alloc(worker, &mut RootSet::new(), request)
-                .expect("room for a global object");
-            heap.set_slot_as::<Unengaged>(holder, 0, kept);
+        let (pid, kept) = kept.expect("the process that waits has a local object");
+        match planted {
+            Planted::Nothing => {}
+            Planted::InAGlobalObject => {
+                let array = session.interp.class_of(heap, kept).expect("its class");
+                let array = heap.class_index_of(array).expect("a class");
+                let worker = heap.worker();
+                let request = AllocRequest::pointers(array, 1);
+                let holder = heap
+                    .alloc(worker, &mut RootSet::new(), request)
+                    .expect("room for a global object");
+                heap.set_slot_as::<Unengaged>(holder, 0, kept);
+            }
+            Planted::BelowTheMark => {
+                let mark = heap.local_parked_stack_mark(pid.0);
+                let below = sched.with_process(pid, |process| {
+                    let (_, stack) = process.local_roots_from(mark.generation, mark.frame);
+                    process.stack[..stack].last_mut().map(|slot| *slot = kept)
+                });
+                assert!(below.flatten().is_some(), "{mark:?}");
+            }
         }
         let stops = heap.local_counters().stops;
         // Objects past the size cut are global, and garbage at once; each collection scans.
@@ -370,7 +402,8 @@ fn a_stop_that_the_checks_ask_for_comes_after_every_domain_was_read() {
         assert_eq!(answer, "2");
         let counters = session.heap.local_counters();
         assert!(counters.stops > stops, "{counters:?}");
-        assert_eq!(counters.violations > 0, planted, "{counters:?}");
+        let found = u64::from(planted != Planted::Nothing);
+        assert_eq!(counters.violations, found, "{planted:?}: {counters:?}");
     }
 }
 

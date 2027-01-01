@@ -109,14 +109,17 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use mt_core::{Branch, ClassIndex, Format, Header0, Header1, Oop};
 
+use crate::handshake::{self, Place};
 use crate::space::{SPACE_SHIFT, SPACE_STRIDE, Space, body_words, header_words};
-use crate::{AllocRequest, Heap, SharedHeap, lock};
+use crate::{
+    AllocRequest, Cause, Heap, Roots, RoundKind, SharedHeap, Trigger, WorkerSlot, WorldStop, lock,
+};
 
 /// Space 3's place among the four spaces `locate`'s mask tells apart (ADR-037 A.4; ADR-033 A.2's
 /// numbering, G.2): the local spaces' chunks at `base + 3·SPACE_STRIDE`.
@@ -1417,6 +1420,16 @@ fn ns(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
+/// What a local collection leaves of a domain's chunks (`SharedHeap::line_map`).
+#[derive(Default)]
+struct LineMap {
+    /// The chunks that hold a survivor or a pinned line, and the free line runs in them.
+    kept: Vec<Run>,
+    holes: Vec<Run>,
+    /// The chunks that are free whole.
+    freed: Vec<Run>,
+}
+
 /// The free line runs of chunk `(start, end)` where `used` (a bit a line, from the chunk's first
 /// line) is clear, appended to `holes`.
 fn holes_from_bits(start: usize, end: usize, used: &[u64], holes: &mut Vec<(usize, usize)>) {
@@ -2164,9 +2177,9 @@ fn keep_spare(dom: Box<Dom>) {
 /// visitor it is given, read-only.
 pub type LocalRoots<'a> = dyn FnMut(&mut dyn FnMut(Oop)) + 'a;
 
-/// The oops that every process holds, each with its process's pid
-/// ([`Heap::local_verify_every_domain`]).
-pub type ProcessRoots<'a> = dyn FnMut(&mut dyn FnMut(u64, Oop)) + 'a;
+/// The oops that every process holds, each with its process's pid, and without one those that the worker
+/// itself holds, which are roots of every domain's collection ([`Heap::local_verify_every_domain`]).
+pub type ProcessRoots<'a> = dyn FnMut(&mut dyn FnMut(Option<u64>, Oop)) + 'a;
 
 /// The objects one local collection reached, its time and what it froze (the collection's
 /// answer, for the interpreter's checks and the tests).
@@ -2756,39 +2769,98 @@ impl Heap {
     /// stop that the stop is the smaller work. What they read is what is global: the garbage in it,
     /// and the escaped objects of domains that have ended, stay until a stop and only grow, where
     /// the program allocates locally for a long time without one. A heap of live objects asks for
-    /// none, however large it is. The caller checks every domain first
-    /// ([`local_verify_every_domain`](Self::local_verify_every_domain)), for after the stop nothing
-    /// is local any more, and what was wrong before it is no longer seen.
+    /// none, however large it is, and neither does one of several attached workers, whose domains and
+    /// active space nobody can read while they run. What to do then is
+    /// [`stop_for_the_checks`](Self::stop_for_the_checks).
     #[inline]
     pub fn local_scan_wants_stop(&self) -> bool {
         let local = &self.shared.local;
         local.config.verify
             && local.scan_beyond.load(Ordering::Acquire)
                 > SCAN_STOP_AFTER * local.scan_base.load(Ordering::Acquire)
+            && self.shared.alone()
     }
 
-    /// H's checks for every domain but the attached one at once, where that one has just had its own
-    /// local collection: no global or escaped object names a plain local object of any of them, and no
-    /// object and no process of a domain names one of another's. `roots` hands the oops of every
-    /// process with its pid, the attached one's too. Each domain's own collection would say the same
-    /// of it later; this is asked before a stop that the checks themselves want. For one attached
-    /// worker.
-    pub fn local_verify_every_domain(&mut self, roots: &mut ProcessRoots<'_>) {
+    /// The stop that the checks want ([`local_scan_wants_stop`](Self::local_scan_wants_stop)), to
+    /// check everything in it and then to collect: after the collection nothing is local any more,
+    /// and what was wrong before it is no longer seen. The caller asks `local_scan_wants_stop` again in
+    /// it: another worker may have come meanwhile, or a collection; one that attaches from now on
+    /// waits for the stop's end. Then it has the attached domain collected
+    /// ([`local_collect`](Self::local_collect)) and the others checked
+    /// ([`local_verify_every_domain`](Self::local_verify_every_domain)), and collects
+    /// ([`WorldStop::collect_local_space`]). A GC point.
+    pub fn stop_for_the_checks(&mut self, roots: &mut [&mut dyn Roots]) -> WorldStop<'_> {
+        self.may_stop();
+        self.take_lead(roots, Place::Inside);
+        // ADR-032 E.3 (M2): a collection follows.
+        self.shared.copiers.background().cancel_and_join();
+        let (epoch, slots, others) = self.open_stop();
+        WorldStop::new(self, epoch, slots, others, 0)
+    }
+
+    /// What every other domain's next local collection would check, for all of them at once, where
+    /// the attached one has just had its own: no global and no escaped object names a plain
+    /// local object of any, no process and no plain object names one of another process's, and no
+    /// object lies in a hole that a collection would hand out, the escaped objects of ended
+    /// domains included, whose chunks the next domain takes. `roots` hands the oops of every process
+    /// with its pid, the attached one's too, and the worker's own. Reads alone. `false`, and nothing
+    /// checked, where several workers are attached. The holders outside the heap are the caller's
+    /// part.
+    pub fn local_verify_every_domain(&mut self, roots: &mut ProcessRoots<'_>) -> bool {
+        if !self.shared.alone() {
+            return false;
+        }
         self.publish_tlab();
         let shared = self.shared.clone();
+        let epoch = shared.local.epoch.load(Ordering::Acquire);
         let own = SLOT.with(|slot| {
             let dom = slot.dom.borrow();
             let dom = dom.as_deref().filter(|dom| {
-                slot.serial.get() == shared.serial
-                    && slot.attached.get()
-                    && dom.epoch == shared.local.epoch.load(Ordering::Acquire)
+                slot.serial.get() == shared.serial && slot.attached.get() && dom.epoch == epoch
             });
             dom.map(|dom| (dom.id, dom.escaped_ranges.clone()))
         });
         let (attached, ranges) = own.unwrap_or_default();
         let of_another = |s: Oop| shared.plain_local_domain(s).filter(|&d| d != attached);
-        shared.scan_for(&ranges, &of_another);
-        shared.verify_processes(roots);
+        shared.scan_for(&ranges, &of_another, true);
+        let pids = lock(&shared.local.ids).pid.clone();
+        let mut held: HashMap<u64, Vec<Oop>> = HashMap::new();
+        roots(&mut |pid, oop| {
+            let Some(id) = shared.plain_local_domain(oop) else {
+                return;
+            };
+            let owner = pids.get(&id).copied();
+            match pid {
+                Some(pid) if owner != Some(pid) => shared.local_violation(&format!(
+                    "process {pid} names the plain local object {oop:?} of domain {id}"
+                )),
+                _ => {
+                    if let Some(owner) = owner {
+                        held.entry(owner).or_default().push(oop);
+                    }
+                }
+            }
+        });
+        for shard in &shared.local.registry {
+            for dom in lock(shard).values_mut() {
+                let roots = held.get(&dom.pid).map_or(&[][..], Vec::as_slice);
+                shared.check_dom(dom, roots);
+            }
+        }
+        for orphan in &lock(&shared.local.pool).orphans {
+            let map = shared.line_map(&[orphan.chunk], &[]);
+            let whose = format_args!("a domain that has ended");
+            shared.check_holes(&map.holes, &map.freed, orphan.escaped.iter(), whose);
+        }
+        true
+    }
+
+    /// The stack mark of process `pid`'s domain where it is parked ([`StackMark`]), for the checks;
+    /// [`StackMark::NONE`] where it has none.
+    pub fn local_parked_stack_mark(&self, pid: u64) -> StackMark {
+        lock(self.shared.local.shard(pid))
+            .get(&pid)
+            .map_or(StackMark::NONE, |dom| dom.mark)
     }
 
     /// The attached domain's chunks, for the checks (`(start, end)` word indices of space 3).
@@ -2823,6 +2895,36 @@ impl Heap {
         };
         let ids = lock(&self.shared.local.ids);
         ids.pid.get(&d) == Some(&pid)
+    }
+}
+
+impl WorldStop<'_> {
+    /// The collection of a stop that the checks asked for
+    /// ([`Heap::stop_for_the_checks`]), which empties the local space and leaves the scans a small
+    /// world. Counted as the local space's own stops are. Once a stop, and the last thing in it.
+    pub fn collect_local_space(&mut self, roots: &mut [&mut dyn Roots]) {
+        assert!(self.collected.is_none(), "one collection in a stop");
+        let others: Vec<&WorkerSlot> = self
+            .slots
+            .iter()
+            .map(|slot| &**slot)
+            .filter(|slot| self.others.contains(&slot.id()))
+            .collect();
+        let heap = &mut *self.heap;
+        let me = heap.worker.0;
+        let stopped = others.len();
+        let posted = handshake::or_abort_in_stop(me, RoundKind::Collect, stopped, || {
+            let shared = Arc::clone(&heap.shared);
+            let cause = Cause::Requested;
+            let wanted = shared.copy_threads_wanted(cause, stopped);
+            let round = shared.copiers.wake(wanted);
+            let trigger = Trigger::LocalSpaceFull;
+            heap.collect_in_round(roots, &others, cause, trigger, 0, round.woken, None);
+            drop(round);
+            heap.refresh();
+            shared.post_pages()
+        });
+        self.collected = Some(posted);
     }
 }
 
@@ -2888,16 +2990,139 @@ impl SharedHeap {
         let _ = top;
         let local = &self.local;
         let space = self.space3();
-        let space_top = space.top();
         let id = dom.id;
-        dom.marked.clear();
         dom.collections += 1;
         let mut collection = LocalCollection {
             collected: true,
             ..LocalCollection::default()
         };
-        // Mark: from the roots, every plain object of the domain reached; escaped, foreign and
-        // global objects are not entered (their referents are escaped or global by I1).
+        self.mark_dom(dom, roots);
+        let marked_words: usize = dom.marked.iter().map(|&(_, n)| n).sum();
+        collection.marked_objects = dom.marked.len() as u64;
+        collection.marked_words = marked_words as u64;
+        let live = marked_words + dom.escaped_words;
+        let bound = BOUND_BUDGETS * local.config.budget_words;
+        let escape = escape.or((live > bound).then_some(FreezeCause::Bound));
+        // A freeze by marking (D.3, E.1): every survivor escapes where it lies, its words counted.
+        if let Some(cause) = escape {
+            if dom.marked.is_empty() {
+                FREEZES_EMPTY.fetch_add(1, Ordering::Relaxed);
+                if reporting() {
+                    let what = LAST_FREEZE.with(|last| last.replace("other"));
+                    *lock(&FREEZES_EMPTY_BY)
+                        .get_or_insert_with(HashMap::new)
+                        .entry(what)
+                        .or_default() += 1;
+                }
+            }
+            for &(w, n) in &dom.marked {
+                LocalSpace::set_bit(&local.escaped, w / 2);
+                local.owner.words[w >> GRANULE_SHIFT].fetch_or(OWNER_LX, Ordering::Relaxed);
+                local.pin(w, n);
+                if local.config.verify {
+                    push_range(&mut dom.escaped_ranges, w, n);
+                }
+            }
+            dom.escaped_words += marked_words;
+            self.local_debit(marked_words);
+            let stats = &local.stats;
+            LocalStats::add(&stats.freezes[cause as usize], 1);
+            LocalStats::add(&stats.escaped_objects, dom.marked.len() as u64);
+            LocalStats::add(&stats.escaped_words, marked_words as u64);
+            collection.escaped = true;
+            dom.quiet = true;
+            dom.freezes += 1;
+            if dom.escaped_words > bound {
+                // D.3's whole freeze: the pinned words themselves pass the bound.
+                self.freeze_whole(dom, FreezeCause::Bound);
+                collection.froze = true;
+                return collection;
+            }
+        } else {
+            dom.quiet = dom.marked.is_empty();
+        }
+        // Recycle in place (D.2 3.): what the line maps leave free.
+        dom.marked.sort_unstable();
+        let LineMap { kept, freed, holes } = self.line_map(&dom.chunks, &dom.marked);
+        // I1's second clause (C.1), under the checking setting: an escaped object's referents are
+        // escaped or global — no slot of one names a plain object of the domain.
+        if local.config.verify {
+            for &(w, n) in &dom.escaped_ranges {
+                let mut at = w;
+                while at < w + n {
+                    let Some(shape) = space.shape_at(at) else {
+                        break;
+                    };
+                    if shape.format.holds_oops() {
+                        for k in 0..shape.len {
+                            let s = Oop::from_raw(space.load(at + shape.body_offset + k));
+                            if self.plain_local_domain(s) == Some(id) {
+                                self.local_violation(&format!(
+                                    "the escaped object at word {at} of domain {id} (pid {}) \
+                                     names the plain local object {s:?} in its slot {k}",
+                                    dom.pid
+                                ));
+                            }
+                        }
+                    }
+                    at += shape.total_words();
+                }
+            }
+        }
+        // H's main clause (the review RV-Y3's F5 (a)), under the checking setting: no global or
+        // escaped object names a plain object of the domain.
+        if local.config.verify {
+            self.verify_main_clause(id);
+        }
+        if local.config.verify {
+            let objects = dom.marked.iter().chain(&dom.escaped_ranges);
+            let whose = format_args!("domain {} (pid {})", dom.id, dom.pid);
+            self.check_holes(&holes, &freed, objects, whose);
+        }
+        // Every cache keyed by an address learns of it at its next lookup (the item 9 of the
+        // brief: a String's positions).
+        local.recycles.fetch_add(1, Ordering::Release);
+        // The holes opened (D.2 3.: a filler header each, so that the space stays parsable) or
+        // poisoned whole (ADR-030 L.3).
+        for &(s, e) in &holes {
+            self.local_fill(space, s, e);
+        }
+        for &(s, e) in &freed {
+            local.set_owner(s, e, 0);
+            self.local_fill(space, s, e);
+        }
+        collection.holes = holes.len() as u64;
+        collection.hole_words = holes.iter().map(|&(s, e)| (e - s) as u64).sum();
+        collection.chunks_freed = freed.len() as u64;
+        if !freed.is_empty() {
+            lock(&local.pool).free.extend(freed);
+        }
+        dom.chunks = kept;
+        dom.holes = holes;
+        dom.hole = 0;
+        dom.since = 0;
+        dom.stress = 0;
+        // The footprint bound (D193 (2), (6)): chunk words past the knob's budgets after a
+        // collection freeze the domain whole, counted apart.
+        let footprint = local.config.footprint_budgets;
+        if footprint > 0 && dom.chunk_words() > footprint * local.config.budget_words {
+            self.freeze_whole(dom, FreezeCause::Footprint);
+            collection.froze = true;
+        } else {
+            self.local_publish(dom);
+        }
+        collection
+    }
+
+    /// A local collection's mark: from `roots` every plain object of `dom` that is reached, into its
+    /// `marked`; escaped, foreign and global objects are not entered (their referents are escaped
+    /// or global by I1). Under the checking setting a reference into another domain is a violation.
+    fn mark_dom(&self, dom: &mut Dom, roots: &mut LocalRoots<'_>) {
+        let local = &self.local;
+        let space = self.space3();
+        let space_top = space.top();
+        let id = dom.id;
+        dom.marked.clear();
         let mut stack: Vec<usize> = Vec::new();
         {
             let push = |o: Oop, stack: &mut Vec<usize>| {
@@ -2946,71 +3171,27 @@ impl SharedHeap {
                 }
             }
         }
-        let marked_words: usize = dom.marked.iter().map(|&(_, n)| n).sum();
-        collection.marked_objects = dom.marked.len() as u64;
-        collection.marked_words = marked_words as u64;
         // The marks cleared before anything else reads the bitmap.
         for &(w, _) in &dom.marked {
             LocalSpace::clear_bit(&local.mark, w / 2);
         }
-        let live = marked_words + dom.escaped_words;
-        let bound = BOUND_BUDGETS * local.config.budget_words;
-        let escape = escape.or((live > bound).then_some(FreezeCause::Bound));
-        // A freeze by marking (D.3, E.1): every survivor escapes where it lies, its words counted.
-        if let Some(cause) = escape {
-            if dom.marked.is_empty() {
-                FREEZES_EMPTY.fetch_add(1, Ordering::Relaxed);
-                if reporting() {
-                    let what = LAST_FREEZE.with(|last| last.replace("other"));
-                    *lock(&FREEZES_EMPTY_BY)
-                        .get_or_insert_with(HashMap::new)
-                        .entry(what)
-                        .or_default() += 1;
-                }
-            }
-            for &(w, n) in &dom.marked {
-                LocalSpace::set_bit(&local.escaped, w / 2);
-                local.owner.words[w >> GRANULE_SHIFT].fetch_or(OWNER_LX, Ordering::Relaxed);
-                local.pin(w, n);
-                if local.config.verify {
-                    push_range(&mut dom.escaped_ranges, w, n);
-                }
-            }
-            dom.escaped_words += marked_words;
-            self.local_debit(marked_words);
-            let stats = &local.stats;
-            LocalStats::add(&stats.freezes[cause as usize], 1);
-            LocalStats::add(&stats.escaped_objects, dom.marked.len() as u64);
-            LocalStats::add(&stats.escaped_words, marked_words as u64);
-            collection.escaped = true;
-            dom.quiet = true;
-            dom.freezes += 1;
-            if dom.escaped_words > bound {
-                // D.3's whole freeze: the pinned words themselves pass the bound.
-                self.freeze_whole(dom, FreezeCause::Bound);
-                collection.froze = true;
-                return collection;
-            }
-        } else {
-            dom.quiet = dom.marked.is_empty();
-        }
-        // Recycle in place (D.2 3.): per chunk the line map — its pinned lines and the marked
-        // objects' lines — and the free runs between; a wholly free chunk to the pool.
-        dom.marked.sort_unstable();
-        let mut holes = Vec::new();
-        let mut kept = Vec::with_capacity(dom.chunks.len());
-        let mut freed = Vec::new();
-        for &(s, e) in &dom.chunks {
+    }
+
+    /// What a local collection leaves of `chunks`, its survivors `marked` in address order: per chunk
+    /// the line map, its pinned lines and the marked objects' lines, and the free runs between.
+    fn line_map(&self, chunks: &[Run], marked: &[Run]) -> LineMap {
+        let mut map = LineMap::default();
+        for &(s, e) in chunks {
             let lines = (e - s) / LINE_WORDS;
             let mut used = vec![0u64; lines.div_ceil(64)];
             for (l, word) in used.iter_mut().enumerate() {
                 let line = s / LINE_WORDS + l * 64;
-                *word = local.pins.load(line / 64);
+                *word = self.local.pins.load(line / 64);
                 // The pins table's words align with the chunk's lines: chunks begin on a granule,
                 // whose lines are a whole number of the table's words.
             }
-            let from = dom.marked.partition_point(|&(w, _)| w < s);
-            for &(w, n) in &dom.marked[from..] {
+            let from = marked.partition_point(|&(w, _)| w < s);
+            for &(w, n) in &marked[from..] {
                 if w >= e {
                     break;
                 }
@@ -3021,94 +3202,54 @@ impl SharedHeap {
                 }
             }
             if used.iter().all(|&word| word == 0) {
-                freed.push((s, e));
+                map.freed.push((s, e));
                 continue;
             }
-            kept.push((s, e));
-            holes_from_bits(s, e, &used, &mut holes);
+            map.kept.push((s, e));
+            holes_from_bits(s, e, &used, &mut map.holes);
         }
-        // I1's second clause (C.1), under the checking setting: an escaped object's referents are
-        // escaped or global — no slot of one names a plain object of the domain.
-        if local.config.verify {
-            for &(w, n) in &dom.escaped_ranges {
-                let mut at = w;
-                while at < w + n {
-                    let Some(shape) = space.shape_at(at) else {
-                        break;
-                    };
-                    if shape.format.holds_oops() {
-                        for k in 0..shape.len {
-                            let s = Oop::from_raw(space.load(at + shape.body_offset + k));
-                            if self.plain_local_domain(s) == Some(id) {
-                                self.local_violation(&format!(
-                                    "the escaped object at word {at} of domain {id} (pid {}) \
-                                     names the plain local object {s:?} in its slot {k}",
-                                    dom.pid
-                                ));
-                            }
-                        }
-                    }
-                    at += shape.total_words();
-                }
+        map
+    }
+
+    /// The hole check (K.2; build notes 2), independent of the line map's code: no word of `objects`,
+    /// the survivors and the escaped objects of `whose` domain, lies in a hole or a chunk that is
+    /// handed out.
+    fn check_holes<'a>(
+        &self,
+        holes: &[Run],
+        freed: &[Run],
+        objects: impl Iterator<Item = &'a Run>,
+        whose: std::fmt::Arguments<'_>,
+    ) {
+        let mut sorted = [holes, freed].concat();
+        sorted.sort_unstable();
+        for &(w, n) in objects {
+            let i = sorted.partition_point(|&(_, e)| e <= w);
+            if i < sorted.len() && sorted[i].0 < w + n {
+                self.local_violation(&format!(
+                    "hole check: words {w}..{} of {whose} lie in the hole {}..{}",
+                    w + n,
+                    sorted[i].0,
+                    sorted[i].1
+                ));
             }
         }
-        // H's main clause (the review RV-Y3's F5 (a)), under the checking setting: no global or
-        // escaped object names a plain object of the domain.
-        if local.config.verify {
-            self.verify_main_clause(id);
+    }
+
+    /// What its next local collection would check of the parked `dom`, whose process holds `roots`,
+    /// with nothing recycled: the mark with its foreign references, and the holes that it would leave.
+    fn check_dom(&self, dom: &mut Dom, roots: &[Oop]) {
+        if dom.epoch != self.local.epoch.load(Ordering::Acquire) {
+            return;
         }
-        // The hole check (K.2; build notes 2), independent of the line map's code: no word of a
-        // survivor, an escaped object or a pin lies in a hole the collection hands out.
-        if local.config.verify {
-            let mut sorted = holes.clone();
-            sorted.sort_unstable();
-            for &(w, n) in dom.marked.iter().chain(&dom.escaped_ranges) {
-                let i = sorted.partition_point(|&(_, e)| e <= w);
-                if i < sorted.len() && sorted[i].0 < w + n {
-                    self.local_violation(&format!(
-                        "hole check: words {w}..{} of domain {} (pid {}) lie in the hole {}..{}",
-                        w + n,
-                        dom.id,
-                        dom.pid,
-                        sorted[i].0,
-                        sorted[i].1
-                    ));
-                }
-            }
-        }
-        // Every cache keyed by an address learns of it at its next lookup (the item 9 of the
-        // brief: a String's positions).
-        local.recycles.fetch_add(1, Ordering::Release);
-        // The holes opened (D.2 3.: a filler header each, so that the space stays parsable) or
-        // poisoned whole (ADR-030 L.3).
-        for &(s, e) in &holes {
-            self.local_fill(space, s, e);
-        }
-        for &(s, e) in &freed {
-            local.set_owner(s, e, 0);
-            self.local_fill(space, s, e);
-        }
-        collection.holes = holes.len() as u64;
-        collection.hole_words = holes.iter().map(|&(s, e)| (e - s) as u64).sum();
-        collection.chunks_freed = freed.len() as u64;
-        if !freed.is_empty() {
-            lock(&local.pool).free.extend(freed);
-        }
-        dom.chunks = kept;
-        dom.holes = holes;
-        dom.hole = 0;
-        dom.since = 0;
-        dom.stress = 0;
-        // The footprint bound (D193 (2), (6)): chunk words past the knob's budgets after a
-        // collection freeze the domain whole, counted apart.
-        let footprint = local.config.footprint_budgets;
-        if footprint > 0 && dom.chunk_words() > footprint * local.config.budget_words {
-            self.freeze_whole(dom, FreezeCause::Footprint);
-            collection.froze = true;
-        } else {
-            self.local_publish(dom);
-        }
-        collection
+        self.mark_dom(dom, &mut |visit: &mut dyn FnMut(Oop)| {
+            roots.iter().for_each(|&oop| visit(oop));
+        });
+        dom.marked.sort_unstable();
+        let map = self.line_map(&dom.chunks, &dom.marked);
+        let objects = dom.marked.iter().chain(&dom.escaped_ranges);
+        let whose = format_args!("domain {} (pid {})", dom.id, dom.pid);
+        self.check_holes(&map.holes, &map.freed, objects, whose);
     }
 
     /// H's main clause at a local collection of domain `id` (the review RV-Y3's F5 (a)): no slot
@@ -3128,7 +3269,9 @@ impl SharedHeap {
     /// region verifier (`frozen-verify`) guards them.
     fn verify_main_clause(&self, id: u32) {
         let own = |s: Oop| self.plain_local_domain(s).filter(|&d| d == id);
-        if let Some(read) = self.scan_for(&[], &own) {
+        let alone = self.alone();
+        let read = self.scan_for(&[], &own, alone);
+        if alone {
             self.note_scan(read);
         }
     }
@@ -3149,10 +3292,17 @@ impl SharedHeap {
         }
     }
 
+    /// Whether one worker at most is attached: H's scan reads the active space then alone.
+    fn alone(&self) -> bool {
+        let slots = self.slots.read();
+        let slots = slots.unwrap_or_else(std::sync::PoisonError::into_inner);
+        slots.iter().filter(|slot| slot.is_attached()).count() <= 1
+    }
+
     /// The scan of [`verify_main_clause`](Self::verify_main_clause), and of the escaped objects in
-    /// `ranges` beside: a slot whose object `plain` gives a domain for is a violation. Answers the
-    /// words read, `None` where the active space was not (several workers are attached).
-    fn scan_for(&self, ranges: &[Run], plain: &dyn Fn(Oop) -> Option<u32>) -> Option<usize> {
+    /// `ranges` beside: a slot whose object `plain` gives a domain for is a violation. The active space
+    /// is read where `active` says so. Answers the words read.
+    fn scan_for(&self, ranges: &[Run], plain: &dyn Fn(Oop) -> Option<u32>, active: bool) -> usize {
         let local = &self.local;
         let space = self.space3();
         let top = space.top();
@@ -3215,15 +3365,8 @@ impl SharedHeap {
                 }
             }
         }
-        let attached = self
-            .slots
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .filter(|slot| slot.is_attached())
-            .count();
-        if attached > 1 {
-            return None;
+        if !active {
+            return read.get();
         }
         let chunks: Vec<(usize, usize)> = lock(&self.chunks)
             .chunks
@@ -3235,51 +3378,7 @@ impl SharedHeap {
         for (start, end) in chunks {
             parse(active, start, end, "the global object");
         }
-        Some(read.get())
-    }
-
-    /// No process and no plain local object that one reaches names a plain local object of another
-    /// process's domain ([`Heap::local_verify_every_domain`]). Marks in a set of its own, so that the
-    /// bitmaps stay as they are.
-    fn verify_processes(&self, roots: &mut ProcessRoots<'_>) {
-        let space = self.space3();
-        let pids = lock(&self.local.ids).pid.clone();
-        let mut seen = std::collections::HashSet::new();
-        let mut stack = Vec::new();
-        let mut visit = |pid: u64, oop: Oop| {
-            let Some(id) = self.plain_local_domain(oop) else {
-                return;
-            };
-            if pids.get(&id) != Some(&pid) {
-                self.local_violation(&format!(
-                    "process {pid} names the plain local object {oop:?} of domain {id}"
-                ));
-            }
-            stack.push((id, self.local_index(oop)));
-            while let Some((id, w)) = stack.pop() {
-                if !seen.insert(w) {
-                    continue;
-                }
-                let Some(shape) = space.shape_at(w).filter(|shape| shape.format.holds_oops())
-                else {
-                    continue;
-                };
-                for k in 0..shape.len {
-                    let s = Oop::from_raw(space.load(w + shape.body_offset + k));
-                    let Some(other) = self.plain_local_domain(s) else {
-                        continue;
-                    };
-                    if other != id {
-                        self.local_violation(&format!(
-                            "the object at word {w} of domain {id} names the plain object {s:?} \
-                             of domain {other} in its slot {k}"
-                        ));
-                    }
-                    stack.push((other, self.local_index(s)));
-                }
-            }
-        };
-        roots(&mut visit);
+        read.get()
     }
 
     /// Words `s..e` of space 3 handed back: poisoned under the poisoning setting, else opened by a

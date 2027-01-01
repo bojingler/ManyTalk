@@ -267,8 +267,10 @@ executor, and costs nothing where it is off
   (`Context >> sender`'s), in every form but the off twins', which have nothing there; under
   `MANYTALK_LOCAL_VERIFY` the frames below the mark are read and a plain local object there is a
   violation. The stop that these checks ask for where they read mostly garbage is made at an
-  allocation (`local_stop_for_the_checks`; ADR-037's note of 2027-01-01). A recursion 8 000 deep through a `Freeze` row reads four frames a level where it read
-  the whole stack at each (`young_space_stops.rs`).
+  allocation, and every parked process's frames below its mark are read in it
+  (`local_stop_for_the_checks`; ADR-037's note of 2027-01-01). A recursion 8 000 deep through a
+  `Freeze` row reads four frames a level where it read the whole stack at each
+  (`young_space_stops.rs`).
 - **Allocation's off form** (WS-Y4; the reviews RV-Y3's F7, RV-Y4's N3). `basicNew`, `basicNew:`
   and `shallowCopy` allocate in their mode's form (`alloc_instance_as::<M::Store>`,
   `alloc_as::<M::Store>`): their rows' `::<Plain>` call `alloc_instance_unengaged` or
