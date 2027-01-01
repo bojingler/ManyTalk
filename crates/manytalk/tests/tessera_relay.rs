@@ -29,7 +29,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -456,6 +456,40 @@ fn the_relay_does_what_it_is_told() {
     assert!(matches!(far.read(&mut [0]), Ok(0)));
 }
 
+/// The relay knows who ended a connection also where the sender goes on writing meanwhile: then a
+/// failed write is the first that it hears of the end, or a limit that the system refuses to set.
+#[test]
+fn an_end_is_noticed_while_the_other_side_writes() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let relay = Relay::to(listener.local_addr().unwrap().port());
+    for round in 0..60 {
+        let mut near = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
+        let (far, _) = within(SOON, "the relay's connection", || listener.accept().ok());
+        // One small record after another, never so many that a buffer fills: on a Mac a write that
+        // waits for room in a connection that ended may wait for ever, whatever limit it was given.
+        near.set_nonblocking(true).unwrap();
+        let done = Arc::new(AtomicBool::new(false));
+        let its = Arc::clone(&done);
+        let writer = std::thread::spawn(move || {
+            let bytes = record(23, &[7; 20]);
+            while !its.load(SeqCst) && near.write(&bytes).is_ok() {
+                std::thread::sleep(Duration::from_micros(20));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(1 + round % 7));
+        drop(far);
+        let link = within(SOON, "the connection", || {
+            relay.links().get(round as usize).cloned()
+        });
+        within(SOON, "its end", || link.is_over().then_some(()));
+        done.store(true, SeqCst);
+        writer.join().unwrap();
+        let (way, _) = link.ended().expect("a side ended it, and not the relay");
+        assert_eq!(way, Way::Down, "the one that listens ended it");
+    }
+}
+
 /// Every window of sixteen bytes at each eighth byte of the files under `dir`, those with too few
 /// different bytes to be anybody's left out: whatever run of 24 bytes of a file goes over a wire
 /// holds one of them.
@@ -762,13 +796,24 @@ type Blow = (&'static str, fn(&Seen) -> bool, fn(&mut Vec<u8>) -> Act);
 
 /// Lets each of `blows` fall on the connections through `relay`, one after the other, each on a
 /// connection made for it: the connection must end, whichever side ends it, and the next one must
-/// carry protocol messages again and the group commit. `relays` finds the relay in the group.
+/// carry protocol messages again and the group commit. `relay` finds the relay in the group.
+///
+/// The connections there are go on until they are cut, so a blow is for those after them: one that
+/// fell on a request in between would strike a connection that nobody but this test ends then.
 fn let_fall(group: &mut Group, what: &str, relay: fn(&Group, usize) -> &Relay, blows: &[Blow]) {
     for (name, wanted, act) in blows {
         let leader = group.commits(1);
         let its = relay(group, leader);
-        let struck = strike(its, *wanted, *act);
-        its.cut();
+        let (present, wanted) = (its.links(), *wanted);
+        let next = present.len();
+        let struck = strike(
+            its,
+            move |seen| seen.connection >= next && wanted(seen),
+            *act,
+        );
+        for link in present {
+            link.cut();
+        }
         let number = within(SOON, &format!("{what}, {name}: a connection"), || {
             struck.number()
         });

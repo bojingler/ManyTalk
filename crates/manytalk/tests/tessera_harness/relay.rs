@@ -40,6 +40,14 @@ pub enum Way {
 
 impl Way {
     pub const BOTH: [Way; 2] = [Way::Up, Way::Down];
+
+    /// The direction in which the receiver of this one sends.
+    fn back(self) -> Way {
+        match self {
+            Way::Up => Way::Down,
+            Way::Down => Way::Up,
+        }
+    }
 }
 
 /// How far a connection is, as its records show from outside.
@@ -158,6 +166,13 @@ impl Link {
     /// keep it, and where the relay cut it.
     pub fn ended(&self) -> Option<(Way, Instant)> {
         *lock(&self.ended)
+    }
+
+    /// The side that sends in direction `way` ended the connection, unless the relay did before.
+    fn note_end(&self, way: Way) {
+        if !self.over.load(SeqCst) {
+            lock(&self.ended).get_or_insert((way, Instant::now()));
+        }
     }
 
     /// How long it lasted, once a side ended it.
@@ -430,7 +445,9 @@ fn carry(told: &Told, link: &Link, way: Way) -> std::io::Result<()> {
         Way::Up => (link.near.try_clone()?, link.far.try_clone()?),
         Way::Down => (link.far.try_clone()?, link.near.try_clone()?),
     };
-    to.set_write_timeout(Some(LOOK))?;
+    // A system may refuse a limit on a connection that the other side has ended already. The read or
+    // the write that follows says so at once, and a read has the last that was sent before.
+    let _ = to.set_write_timeout(Some(LOOK));
     let mut buffer = vec![0; 64 * 1024];
     let mut arrived = Vec::new();
     let mut behind: Option<Vec<u8>> = None;
@@ -484,7 +501,12 @@ fn carry(told: &Told, link: &Link, way: Way) -> std::io::Result<()> {
             }
             while due.front().is_some_and(|(at, ..)| *at <= Instant::now()) {
                 let (_, bytes, cut) = due.pop_front().expect("it is there");
-                give(told, link, way, &mut to, &bytes)?;
+                if let Err(error) = give(told, link, way, &mut to, &bytes) {
+                    // The receiver ended it while the sender went on, and this is the first to
+                    // hear of it: the other direction may not get to read its end any more.
+                    link.note_end(way.back());
+                    return Err(error);
+                }
                 if cut {
                     return Ok(());
                 }
@@ -505,7 +527,7 @@ fn carry(told: &Told, link: &Link, way: Way) -> std::io::Result<()> {
             at.saturating_duration_since(Instant::now())
                 .clamp(Duration::from_micros(100), LOOK)
         });
-        from.set_read_timeout(Some(rest))?;
+        let _ = from.set_read_timeout(Some(rest));
         match from.read(&mut buffer) {
             Ok(0) => ended = true,
             Ok(count) => {
@@ -515,8 +537,8 @@ fn carry(told: &Told, link: &Link, way: Way) -> std::io::Result<()> {
             Err(error) if is_waiting(&error) => {}
             Err(_) => ended = true,
         }
-        if ended && !link.over.load(SeqCst) {
-            lock(&link.ended).get_or_insert((way, Instant::now()));
+        if ended {
+            link.note_end(way);
         }
     }
     Ok(())
