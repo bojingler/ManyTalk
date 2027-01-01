@@ -23,7 +23,7 @@
 //! A class that the runtime protects or knows by name is never picked, nor one above it
 //! ([`Interpreter::picks`]): its layout can't change in a shipped build either.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -65,6 +65,10 @@ pub(crate) struct Stress {
     /// The classes whose instances don't have the variables in their declared order. Written in the
     /// stop alone.
     orders: Mutex<BTreeMap<ClassIndex, Order>>,
+    /// In a control run, which changes nothing: the classes that would have another order. An operation
+    /// that needs the declared one makes its events for them too, so a control run has the events of the run
+    /// that it is compared with, at the same quanta.
+    would_have: Mutex<BTreeSet<ClassIndex>>,
     /// How many operations are under way that need the declared order: until they are done no class
     /// loses it.
     paused: AtomicUsize,
@@ -149,6 +153,7 @@ impl Stress {
     pub(crate) fn new() -> Stress {
         Stress {
             orders: Mutex::default(),
+            would_have: Mutex::default(),
             paused: AtomicUsize::new(0),
             real_epoch: AtomicU64::new(0),
             own_epochs: AtomicU64::new(0),
@@ -212,8 +217,30 @@ impl Stress {
         lock(&self.orders).get(&class).cloned()
     }
 
-    fn is_declared_everywhere(&self) -> bool {
-        lock(&self.orders).is_empty()
+    /// The classes that have another order than the declared one, or in a control run would have it.
+    fn reordered(&self) -> Vec<ClassIndex> {
+        if what() == What::Layouts {
+            lock(&self.orders).keys().copied().collect()
+        } else {
+            lock(&self.would_have).iter().copied().collect()
+        }
+    }
+
+    /// Notes what an event with `picks` would have done, in a control run.
+    fn note_what_would_be(&self, picks: &HashMap<ClassIndex, Option<Order>>) {
+        let paused = self.paused.load(Ordering::Acquire) > 0;
+        let mut would_have = lock(&self.would_have);
+        for (class, order) in picks {
+            match order {
+                Some(_) if paused => {}
+                Some(order) if !(0..).map(Some).take(order.len()).eq(order.iter().copied()) => {
+                    would_have.insert(*class);
+                }
+                _ => {
+                    would_have.remove(class);
+                }
+            }
+        }
     }
 }
 
@@ -300,9 +327,9 @@ impl Interpreter {
         class: Option<ClassIndex>,
     ) -> Option<Quiet> {
         let other = {
-            let orders = lock(&self.world.stress.orders);
+            let orders = self.world.stress.reordered();
             match class {
-                Some(class) => line(heap, class).any(|class| orders.contains_key(&class)),
+                Some(class) => line(heap, class).any(|class| orders.contains(&class)),
                 None => !orders.is_empty(),
             }
         };
@@ -336,8 +363,11 @@ impl Interpreter {
     ) -> Quiet {
         let quiet = Quiet(Arc::clone(&self.world.stress));
         quiet.0.paused.fetch_add(1, Ordering::AcqRel);
-        while !self.world.stress.is_declared_everywhere() {
-            let orders: Vec<ClassIndex> = lock(&self.world.stress.orders).keys().copied().collect();
+        loop {
+            let orders = self.world.stress.reordered();
+            if orders.is_empty() {
+                break;
+            }
             let declared = orders.into_iter().map(|class| (class, None)).collect();
             let cleared = self.give_orders(heap, process, &declared);
             cleared.expect("the layout stress");
@@ -347,7 +377,8 @@ impl Interpreter {
 
     /// Whether the events are to discard every attempt, as a change does, and change no layout
     /// (`MANYTALK_RESHAPE_STRESS_CONTROL=discard`; `epoch` only advances the code epoch): the control
-    /// runs. What fails there too fails because attempts are discarded, and not because of a layout.
+    /// runs, with as many events, at the same quanta. What fails there too fails because attempts are discarded, and
+    /// not because of a layout.
     pub(crate) fn stress_discards_alone(&self) -> bool {
         every() > 0 && what() == What::Discard
     }
@@ -364,12 +395,16 @@ impl Interpreter {
             renamed: Some(Vec::new()),
             ..LayoutRequest::default()
         };
+        let changes = what() == What::Layouts;
+        if !changes {
+            self.world.stress.note_what_would_be(orders);
+        }
         let plan = |interp: &Interpreter, heap: &Heap| {
             let paused = interp.world.stress.paused.load(Ordering::Acquire) > 0;
             let mut own = HashMap::new();
             for (&class, order) in orders
                 .iter()
-                .filter(|(_, order)| !paused || order.is_none())
+                .filter(|(_, order)| changes && (!paused || order.is_none()))
             {
                 let vars = interp.declared_variables(heap, class)?;
                 let vars = in_order(class, vars, order.as_deref());
@@ -437,9 +472,6 @@ impl Interpreter {
     /// below them.
     fn picks(&self, heap: &Heap) -> Result<HashMap<ClassIndex, Option<Order>>, VmError> {
         let mut picks = HashMap::new();
-        if what() != What::Layouts {
-            return Ok(picks);
-        }
         let known: HashSet<ClassIndex> = (0..well_known_classes::NAMES.len())
             .filter_map(|k| self.well_known_class(k))
             .chain(self.kernel_classes())
