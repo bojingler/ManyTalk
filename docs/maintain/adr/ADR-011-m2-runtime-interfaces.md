@@ -5508,6 +5508,7 @@ operation (16,677 stops of the image's suite; 1 in 22 under a heap limit of 48 M
 - **The class of the exception, its selector and `resume:` are as before.** An operand that understands one of the four, a class of an
   application that works with Integers alone, for instance, gets the text with the selector that it lacks.
 - *Not chosen*: methods in `Object` that answer the four. `RemoteObject` is below `Object`, and a stand-in would answer there what its
-  object should be asked. `Object >> isFraction` and `isScaledDecimal` are new and answer false, as `isFloat` does: a `Fraction` and a
-  `ScaledDecimal` ask the operand that before they dispatch.
+  object should be asked. Nor `isFraction` and `isScaledDecimal` there, which a `Fraction` and a `ScaledDecimal` ask the operand
+  before they dispatch: an application that has added one of them to `Object` could no longer be built. Of these two the text says
+  that they are a question for a number.
 - Compiled and interpreted arithmetic is untouched: all of this runs after the dispatch has failed.

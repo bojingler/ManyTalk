@@ -247,8 +247,10 @@ ExceptionProtocolTest >> testAnOperandThatIsNoNumberIsNamed [
 	is the same MessageNotUnderstood, and its text says what was wrong, also beyond a boundary."
 	| wrong |
 	wrong := '+ takes a number, not a String'.
-	{ [ 3 + 'a' ]. [ 1.5 + 'a' ]. [ 1 / 2 + 'a' ]. [ 1.5s2 + 'a' ]. [ (2 raisedTo: 80) + 'a' ] } do: [ :each |
+	{ [ 3 + 'a' ]. [ 1.5 + 'a' ]. [ (2 raisedTo: 80) + 'a' ] } do: [ :each |
 		self assert: wrong equals: (self descriptionOf: each) ].
+	self assert: 'isFraction is a question for a number, not a String' equals: (self descriptionOf: [ 1 / 2 + 'a' ]).
+	self assert: 'isScaledDecimal is a question for a number, not nil' equals: (self descriptionOf: [ 1.5s2 * nil ]).
 	self assert: '< takes a number, not nil' equals: (self descriptionOf: [ 3 < nil ]).
 	self assert: '>= takes a number, not true' equals: (self descriptionOf: [ 1.5 >= true ]).
 	self assert: 'quo: takes a number, not an Array' equals: (self descriptionOf: [ 3 quo: (Array new: 1) ]).
@@ -267,4 +269,20 @@ ExceptionProtocolTest >> testAnOperandOfOneKindOfNumberIsToldWhatItLacks [
 	"An object that takes part in some arithmetic is no number either; whoever writes it needs the selector."
 	self assert: 9 equals: 3 + IntegerOperandFixture new.
 	self assert: 'Message not understood: adaptToFloat:andSend:' equals: (self descriptionOf: [ 1.5 + IntegerOperandFixture new ])
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testAnOperandThatForwardsTakesPart [
+	"A proxy answers by a doesNotUnderstand: of its own, whatever its class has methods for."
+	| to |
+	to := [ :target | ForwardingFixture to: target ].
+	self assert: 7 / 2 equals: 3 + (to value: 1 / 2).
+	self assert: 3.5 equals: 1.5 + (to value: 2).
+	self assert: 5 / 6 equals: 1 / 2 + (to value: 1 / 3).
+	self assert: 3 / 2 equals: 1 / 2 + (to value: 1).
+	self assert: 1 / 6 equals: 1 / 2 * (to value: 1 / 3).
+	self assert: 2.00s2 equals: 1.5s2 + (to value: 0.5s2).
+	self assert: 3.00s2 equals: 1.5s2 * (to value: 2).
+	self assert: 3 < (to value: 7 / 2).
+	self assert: 1 / 2 < (to value: 4)
 ]

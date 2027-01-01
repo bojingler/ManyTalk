@@ -219,7 +219,8 @@ is rarely what you want: a `Fraction`, a `ScaledDecimal`, an `Interval`, an obje
 ```
 
 - A text that is no JSON is an `Error`. It says at which byte, counted from 1. A letter beyond A to Z takes several.
-- An infinity and `NaN` become `null`, for JSON has no form for them.
+- A number that is too large for a `Float`, such as `1e999`, is read as `Infinity`, without an error.
+- An infinity and `NaN` are written as `null`, for JSON has no form for them.
 - If a name stands twice in an object, the last one counts.
 - The order of a dictionary's names is not that of the text.
 - At most 1024 arrays and objects can stand one in another. `Json parse: aText maxDigits: 100` keeps somebody else's text from costing time with

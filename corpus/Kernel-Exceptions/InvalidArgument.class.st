@@ -20,6 +20,18 @@ InvalidArgument class >> signal: aString not: anObject [
 ]
 
 { #category : #private }
+InvalidArgument class >> isAnswerOf: anObject to: aSelector [
+	"Whether anObject may answer aSelector: its class has a method for it, or the object forwards what it does
+	not understand, by a doesNotUnderstand: of its own or as the stand-in of a remote object. Read without a
+	message to anObject. Who refuses an argument asks this first, so that whatever answers goes on."
+	| class |
+	class := Behavior classOf: anObject.
+	^ (Behavior lookupSelector: aSelector in: class) notNil or: [
+		class describesRemoteObjects or: [
+			(Behavior lookupSelector: #doesNotUnderstand: in: class) ~~ (Behavior lookupSelector: #doesNotUnderstand: in: Object) ] ]
+]
+
+{ #category : #private }
 InvalidArgument class >> kindOf: anObject [
 	"What an error calls an object that it did not expect: nil, true and false by themselves, any other by
 	its class, with an article. Read without a message to anObject (Behavior class >> classOf:)."

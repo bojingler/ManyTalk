@@ -74,3 +74,12 @@ StringTest >> testASurrogateIsACharacterThatNoTextHolds [
 		self assert: code equals: (Character value: code) asString first codePoint ].
 	self should: [ Character value: 16r110000 ] raise: Error
 ]
+
+{ #category : #tests }
+StringTest >> testComparingWithATextThatForwards [
+	| to |
+	to := [ :target | ForwardingFixture to: target ].
+	self assert: 'pen' < (to value: 'pencil').
+	self deny: 'pen' < (to value: #ink).
+	self assert: 0 equals: ('pen' compare: (to value: 'pen'))
+]

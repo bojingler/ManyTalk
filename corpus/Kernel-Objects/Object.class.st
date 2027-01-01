@@ -171,16 +171,6 @@ Object >> isFloat [
 ]
 
 { #category : #testing }
-Object >> isFraction [
-	^ false
-]
-
-{ #category : #testing }
-Object >> isScaledDecimal [
-	^ false
-]
-
-{ #category : #testing }
 Object >> isDictionary [
 	^ false
 ]

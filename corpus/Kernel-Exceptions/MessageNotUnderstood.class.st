@@ -38,21 +38,26 @@ MessageNotUnderstood >> receiver [
 { #category : #accessing }
 MessageNotUnderstood >> receiver: anObject [
 	receiver := anObject.
-	self refusesArithmetic ifTrue: [
-		messageText := message arguments last , ' takes a number, not ' , (InvalidArgument kindOf: anObject) ]
+	self textOfArithmetic ifNotNil: [ :text | messageText := text ]
 ]
 
 { #category : #private }
-MessageNotUnderstood >> refusesArithmetic [
-	"Whether a number asked my receiver to take part in its arithmetic (Number, double dispatch) and the receiver understands that of
-	no kind of number: one that understands some has to be told the selector that it lacks. Asked for every
-	message that is not understood, so the selectors are compared one by one."
+MessageNotUnderstood >> textOfArithmetic [
+	"What to say where a number asked my receiver, an operand that is no number, to take part in its
+	arithmetic (Number, double dispatch), else nil. An operand that understands that of some kind of number
+	gets nil as well: it has to be told the selector that it lacks. A Fraction and a ScaledDecimal ask an
+	operand first whether it is one. Asked for every message that is not understood, so the selectors are
+	compared one by one."
 	| class |
 	(selector == #adaptToInteger:andSend: or: [ selector == #adaptToFloat:andSend: or: [
-		selector == #adaptToFraction:andSend: or: [ selector == #adaptToScaledDecimal:andSend: ] ] ]) ifFalse: [ ^ false ].
-	(message numArgs = 2 and: [ message arguments last isSymbol ]) ifFalse: [ ^ false ].
+		selector == #adaptToFraction:andSend: or: [ selector == #adaptToScaledDecimal:andSend: ] ] ]) ifFalse: [
+			^ (selector == #isFraction or: [ selector == #isScaledDecimal ]) ifTrue: [
+				selector , ' is a question for a number, not ' , (InvalidArgument kindOf: receiver) ] ].
+	(message numArgs = 2 and: [ message arguments last isSymbol ]) ifFalse: [ ^ nil ].
 	class := Behavior classOf: receiver.
-	^ #(#adaptToInteger:andSend: #adaptToFloat:andSend: #adaptToFraction:andSend: #adaptToScaledDecimal:andSend:) noneSatisfy: [ :each | (Behavior lookupSelector: each in: class) notNil ]
+	(#(#adaptToInteger:andSend: #adaptToFloat:andSend: #adaptToFraction:andSend: #adaptToScaledDecimal:andSend:)
+		anySatisfy: [ :each | (Behavior lookupSelector: each in: class) notNil ]) ifTrue: [ ^ nil ].
+	^ message arguments last , ' takes a number, not ' , (InvalidArgument kindOf: receiver)
 ]
 
 { #category : #accessing }

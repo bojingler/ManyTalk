@@ -233,7 +233,7 @@ ValueSequence >> copyFrom: start to: stop [
 { #category : #copying }
 ValueSequence >> , aSequence [
 	| joined |
-	(aSequence isCollection or: [ aSequence respondsTo: #do: ]) ifFalse: [ ^ self refuseToJoin: aSequence ].
+	(aSequence class == LiteralArray or: [ (aSequence isKindOf: Collection) or: [ InvalidArgument isAnswerOf: aSequence to: #do: ] ]) ifFalse: [ ^ self refuseToJoin: aSequence ].
 	joined := OrderedCollection new.
 	self do: [ :each | joined add: each ].
 	aSequence do: [ :each | joined add: each ].

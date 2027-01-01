@@ -138,7 +138,9 @@ String >> , aSequence [
 
 { #category : #private }
 String >> refuseToJoin: anObject [
-	^ InvalidArgument signal: '#, takes a String, not ' , (InvalidArgument kindOf: anObject) , ': send it printString first'
+	"The printString of a Character has the $ of its literal."
+	^ InvalidArgument signal: '#, takes a String, not ' , (InvalidArgument kindOf: anObject) , ': send it ' ,
+		(anObject isCharacter ifTrue: [ 'asString' ] ifFalse: [ 'printString' ]) , ' first'
 ]
 
 { #category : #comparing }
@@ -146,8 +148,8 @@ String >> compare: aString [
 	"-1, 0 or 1 by code-point order, shorter prefix first. aString is a String, a Symbol or another sequence
 	of Characters."
 	| mine others |
-	aString class == String ifFalse: [
-		(aString isString or: [ aString respondsTo: #size ]) ifFalse: [ ^ InvalidArgument signal: 'a String is compared with a String' not: aString ] ].
+	(aString class == String or: [ aString class == Symbol ]) ifFalse: [
+		(InvalidArgument isAnswerOf: aString to: #size) ifFalse: [ ^ InvalidArgument signal: 'a String is compared with a String' not: aString ] ].
 	mine := self size.
 	others := aString size.
 	1 to: (mine < others ifTrue: [ mine ] ifFalse: [ others ]) do: [ :index |

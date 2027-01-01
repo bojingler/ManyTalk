@@ -215,7 +215,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     variable another name. Otherwise give it its value in the header, `'local Tariff := [ 7 ]'` or `'once Tariff := [ 7 ]'`, or set the
     `var` right after the save, with `Account classVarNamed: 'Tariff' put: 7`.
 
-22. **A few mistakes signal another error, or signal at all.** *With an error,* but for the last row:
+22. **A few mistakes signal another error, or signal at all.** *With an error,* but for the last two rows:
 
     | | in 0.11.0 | now |
     |---|---|---|
@@ -224,9 +224,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     | `WriteStream on: ByteArray new` | a stream that failed at its first `nextPut:` | `InvalidArgument` |
     | `Json parse: '123456' maxDigits: 5` | `Infinity` | an `Error` |
     | `Json render: Float nan` | `NaN`, which is no JSON | `null` |
+    | `(Character value: 16rD800) asString`, or in any other text, up to `16rDFFF` | an `Error` | `'�'`, the replacement character |
 
+    An object that forwards what it doesn't understand, by a `doesNotUnderstand:` of its own, is taken in the first row as before.
     A program that handles `MessageNotUnderstood` there names `InvalidArgument` or `Error`. One that counts on the infinity
-    sends `Json parse: aText maxDigits: 5 unread: Float infinity`. `3 + nil` signals `MessageNotUnderstood` as before. Its
+    sends `Json parse: aText maxDigits: 5 unread: Float infinity`. One that has to tell those characters apart keeps their
+    `codePoint`, for two such texts are equal now. `3 + nil` signals `MessageNotUnderstood` as before. Its
     text is another, and so are those of `Json parse:` and of `CannotReturn`.
 
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has

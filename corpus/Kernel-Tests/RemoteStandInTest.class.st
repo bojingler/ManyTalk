@@ -805,3 +805,12 @@ RemoteStandInTest >> testADeepCopyInsideAnotherWalksOnce [
 	self assert: copy remote first equals: #copied.
 	self assert: chain copies first <= 24 description: chain copies first printString , ' copies of 12 links'
 ]
+
+{ #category : #tests }
+RemoteStandInTest >> testAnArgumentThatIsAStandInIsNotRefused [
+	"The kernel refuses an argument that does not answer a message (InvalidArgument). A stand-in forwards it,
+	although respondsTo: says no; the fixture's answer adds nothing to the list."
+	self assert: 1 equals: (#(1) , self standIn) size.
+	self assert: (InvalidArgument isAnswerOf: self standIn to: #size).
+	self deny: (InvalidArgument isAnswerOf: 3 to: #size)
+]

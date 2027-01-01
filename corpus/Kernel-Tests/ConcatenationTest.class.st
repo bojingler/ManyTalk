@@ -57,5 +57,16 @@ ConcatenationTest >> testWhatIsNoSequenceIsNamed [
 	textOf := [ :block | block on: InvalidArgument do: [ :e | e return: e messageText ] ].
 	self assert: '#, takes a String, not a SmallInteger: send it printString first' equals: (textOf value: [ 'pen' , 3 ]).
 	self assert: '#, takes a String, not nil: send it printString first' equals: (textOf value: [ #pen , nil ]).
+	self assert: '#, takes a String, not a Character: send it asString first' equals: (textOf value: [ 'pen' , $s ]).
 	self assert: '#, takes a collection, not a SmallInteger' equals: (textOf value: [ #(1 2) , 3 ])
+]
+
+{ #category : #tests }
+ConcatenationTest >> testASequenceThatForwardsIsJoined [
+	| to |
+	to := [ :target | ForwardingFixture to: target ].
+	self assert: 'pencil' equals: 'pen' , (to value: 'cil').
+	self assert: 'pencil' equals: #pen , (to value: #cil).
+	self assert: #(1 2 3) asArray equals: (1 to: 2) , (to value: #(3)).
+	self assert: 3 equals: (#(1 2) , (to value: (OrderedCollection with: 3))) last
 ]
