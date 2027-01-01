@@ -549,6 +549,12 @@ fn a_fixed_heap_refuses_the_first_word_that_is_too_many() {
             }
         );
         assert_eq!(short.missing_words(), 1);
+        assert!(
+            short
+                .to_string()
+                .ends_with("--heap-limit, or --heap-fixed where that is set"),
+            "{short}"
+        );
         assert_eq!(digest(&heap, &roots), before);
         // What the refusal left works on, and a smaller heap has the room after a collection.
         roots.truncate(N / 2);
@@ -594,6 +600,11 @@ fn a_given_ceiling_holds_and_a_default_one_gives_way_for_the_stop() {
             Err(short) => {
                 assert_eq!(short.limit, Limit::Ceiling, "{compaction:?}");
                 assert_eq!(short.limit_words, ceiling);
+                let text = short.to_string();
+                assert!(
+                    text.ends_with("a larger --heap-limit, or with none"),
+                    "{text}"
+                );
                 assert!((11 * N..13 * N).contains(&short.needed_words), "{short:?}");
             }
         }

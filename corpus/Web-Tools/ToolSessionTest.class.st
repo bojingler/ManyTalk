@@ -4749,6 +4749,32 @@ ToolSessionTest >> testAnswersTheReferencesToAClassThroughItsBlocks [
 ]
 
 { #category : #'tests - menus' }
+ToolSessionTest >> testAClassVariableByTheNameOfAClassIsNoReferenceToIt [
+	"ADR-014, ADR-021 C.6: a class variable has a binding of its own. A method that reads one which bears the name of a class, and holds it, refers to no class of that name by it, neither the bound one nor a retired one; so for a plain variable, for one declared var and for an inherited one."
+	| session package name |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'LyNamed') asString.
+	self define: (self header: name keys: ', #superclass : #IdentityObject') in: package through: session.
+	#( '' 'var ' ) do: [ :form |
+		| holder below found result |
+		holder := (self freshName: 'LyHolder') asString.
+		below := (self freshName: 'LyHolderBelow') asString.
+		self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: holder keys: ', #superclass : #IdentityObject, #classVars : [ ''' , form , name , ''' ]'. 'methods'. { self args: { 'side'. 'class'. 'source'. 'initialize ' , name , ' := Smalltalk at: #' , name } } }).
+		self define: (self header: below keys: ', #superclass : #' , holder) in: package through: session.
+		(Smalltalk at: holder asSymbol) addSelector: #held withMethod: (Compiler compile: 'held ^ ' , name in: (Smalltalk at: holder asSymbol) classified: #checks).
+		(Smalltalk at: below asSymbol) addSelector: #heldBelow withMethod: (Compiler compile: 'heldBelow ^ ' , name in: (Smalltalk at: below asSymbol) classified: #checks).
+		self assert: (Smalltalk at: name asSymbol) == (Smalltalk at: below asSymbol) new heldBelow.
+		found := Behavior methodsHoldingBindingsNamed: name asSymbol.
+		self assert: ({ holder. below } allSatisfy: [ :each | found includes: (Smalltalk at: each asSymbol) ]).
+		result := (self ask: session op: 'code.references' args: (self args: { 'name'. name })) at: 'result'.
+		self assert: { 0. #() asArray } equals: { result at: 'total'. result at: 'methods' }.
+		self deny: ((result at: 'retiredTotal' ifAbsent: [ 0 ]) > 0).
+		self ask: session op: 'code.removeClass' args: (self args: { 'name'. below }).
+		self ask: session op: 'code.removeClass' args: (self args: { 'name'. holder }) ]
+]
+
+{ #category : #'tests - menus' }
 ToolSessionTest >> testAnswersTheMethodsBoundToARetiredVersionApart [
 	"Slice WS-K43 (ADR-021 C.5, C.6; section 28.6.2, 28.6.6; TESSERA's observation of 2026-11-25): a method compiled against a class that was removed keeps its binding, and its value, for its code — never rebound by itself. code.removeClass says how many methods keep the removed class (retiredReferences, and a warning); code.references of the name, no class bound to it, answers them under retired and none under methods; code.defineClass of the name again warns with their count and the fix; code.references of the new class answers them apart — retired, retiredTotal, retiredText, each row with retiredVersion { name, version, identityHash } of the removed class — and its own references under methods; a method saved again with its source refers to the bound class and moves to methods. A new version rebinds the name's binding in place (C.5): the methods compiled before it refer to the new version, under methods, and the retired list keeps only the removed class's."
 	| session package name first var class var reply var result |

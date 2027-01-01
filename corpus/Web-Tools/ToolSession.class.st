@@ -2908,8 +2908,16 @@ ToolSession >> collectReferencesTo: aSymbol binding: aBindingOrNil into: bound r
 			binding == aBindingOrNil
 				ifTrue: [ bound add: (Array with: name with: side with: (found at: index + 1)) ]
 				ifFalse: [
-					(self isRetiredBinding: binding of: aSymbol current: aBindingOrNil)
+					((self isClassVariable: binding of: aSymbol in: class) not and: [ self isRetiredBinding: binding of: aSymbol current: aBindingOrNil ])
 						ifTrue: [ retired add: (Array with: name with: side with: (found at: index + 1) with: (binding at: 2)) ] ] ] ]
+]
+
+{ #category : #'operations - references' }
+ToolSession >> isClassVariable: aBinding of: aSymbol in: aClass [
+	"Whether aBinding, which a method of aClass holds, is that of the class variable aSymbol that aClass or a superclass declares: a variable by the name of a class refers to no class of that name, whatever it holds."
+	^ [ (Behavior classVariableBindingOf: aClass at: aSymbol) == aBinding ]
+		on: KeyNotFound
+		do: [ :error | error return: false ]
 ]
 
 { #category : #'operations - references' }
@@ -4581,11 +4589,14 @@ ToolSession >> askSourcesWriter: aSelector with: someArguments [
 
 { #category : #'operations - editing' }
 ToolSession >> reply: id refusal: aCodeChangeRefusal [
-	"PackageManager's refusal (ADR-021 C.2, D.1, D.2) as D.1's error reply: compileFailed { line, column, text } (the compiler's position parsed from its message — a class header's that does not read; null for a class definition's methods, which its text lists, ADR-021's notes of slice C8.2), stale { epoch } (the epoch of the method's last change: the new base a deliberate replacement names), refused { reason, properties } (the refusing exception's class name and what the refusal concerns: the selectors, a header's deciding properties, the subclasses that keep a class) and, for a refused header change or new version, classification { kind, properties, newVersionPossible, subclasses, text } (describeClassification:; slice WS-E8.2), and the other tags — notFound, unavailable — with their text."
+	"PackageManager's refusal (ADR-021 C.2, D.1, D.2) as D.1's error reply: compileFailed { line, column, text } (the compiler's position parsed from its message — a class header's that does not read; null for a class definition's methods, which its text lists, ADR-021's notes of slice C8.2), stale { epoch } (the epoch of the method's last change: the new base a deliberate replacement names), stale with the refusal's own text alone where the change expected its target's state and not an epoch — a replay's, an MCP write's: the text names the class, the method or the package —, refused { reason, properties } (the refusing exception's class name and what the refusal concerns: the selectors, a header's deciding properties, the subclasses that keep a class) and, for a refused header change or new version, classification { kind, properties, newVersionPossible, subclasses, text } (describeClassification:; slice WS-E8.2), and the other tags — notFound, unavailable — with their text."
 	| tag |
 	tag := aCodeChangeRefusal tag.
 	tag == #compileFailed ifTrue: [ ^ self replyCompileFailed: id text: aCodeChangeRefusal text ].
-	tag == #stale ifTrue: [ ^ self replyStale: id epoch: aCodeChangeRefusal epoch ].
+	tag == #stale ifTrue: [
+		^ aCodeChangeRefusal epoch isNil
+			ifTrue: [ self replyError: id tag: 'stale' text: aCodeChangeRefusal text ]
+			ifFalse: [ self replyStale: id epoch: aCodeChangeRefusal epoch ] ].
 	tag == #refused ifTrue: [
 		| error |
 		error := Dictionary new

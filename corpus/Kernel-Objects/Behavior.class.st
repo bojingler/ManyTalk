@@ -166,9 +166,10 @@ Behavior class >> commentOf: aBehavior [
 { #category : #reflection }
 Behavior class >> methodsHoldingBindingsNamed: aSymbol [
 	"Every method of every class and metaclass the class table records whose literal frame, or a
-	nested block's, holds a global binding of the key aSymbol — the { key. value } Array Smalltalk
-	bindingAt: answers, the name's bound binding or one a removal left its value (§28.6.6) —, as a
-	flat Array of behavior, selector, binding triples (the methodsHoldingBindingsNamed primitive;
+	nested block's, holds a binding of the key aSymbol — the { key. value } Array Smalltalk
+	bindingAt: answers, the name's bound binding or one a removal left its value (§28.6.6), or a
+	class variable's of any form, what Class >> classVariableBindingAt: answers —, as a flat Array
+	of behavior, selector, binding triples (the methodsHoldingBindingsNamed primitive;
 	slice WS-K43's review). The walk copies no method dictionary and no frame, and sees every
 	dictionary in one published version. A retired version's methods are among them, which the
 	tools leave out; a class no path of the image reaches — an abandoned definition's, one not

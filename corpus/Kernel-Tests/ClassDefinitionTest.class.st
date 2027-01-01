@@ -1631,6 +1631,120 @@ ClassDefinitionTest >> testAMethodThatUsedTheNameOfANewVariableMeansTheVariable 
 ]
 
 { #category : #'tests - layout' }
+ClassDefinitionTest >> assertARateDeclared: aDeclaration initialize: aSource twice: aTwiceSource [
+	"Of a class with the class variable Rate declared as aDeclaration, 7 in its class side's initialize
+	aSource or by its own rule, and of one below it: whoever reads Rate reads 7; once the class has an
+	instance variable Rate, each method of both instance sides means it, in a block too, and the answer
+	names every one. The class sides go on with the class variable."
+	| package name below object result texts |
+	package := self scratchPackage.
+	name := self freshName: 'LyForm'.
+	PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #IdentityObject, #classVars : [ ''' , aDeclaration , ''' ]')
+		in: package
+		methods: ((aSource isNil ifTrue: [ #() ] ifFalse: [ { { #class. aSource. nil } } ]) , {
+			{ #class. 'rate ^ Rate'. nil }.
+			{ #instance. 'rate ^ Rate'. nil }.
+			{ #instance. 'inABlock ^ [ :x | [ Rate ] value ] value: 1'. nil } })).
+	below := Smalltalk at: (PackageManager apply: (self
+		save: (self header: (self freshName: 'LyFormBelow') keys: ', #superclass : #' , name)
+		in: package
+		methods: { { #class. 'below ^ Rate'. nil }. { #instance. aTwiceSource. nil } })) className.
+	object := below new.
+	self assert: { 7. 7. 14. 7. 7 } equals: { object rate. object inABlock. object twice. below rate. below below }.
+	result := PackageManager apply: (ClassUpdate
+		className: name
+		definition: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''Rate'' ], #classVars : [ ''' , aDeclaration , ''' ]')
+		comment: nil).
+	self assert: { nil. nil. 7. 7 } equals: { object rate. object inABlock. below rate. below below }.
+	self should: [ object twice ] raise: MessageNotUnderstood.
+	texts := result warnings asArray sorted.
+	self assert: 3 equals: texts size.
+	{ name , '>>inABlock'. name , '>>rate'. below name , '>>twice' } do: [ :each |
+		self assert: (texts anySatisfy: [ :text | text = (each , ' used the class variable Rate, and means the new instance variable now') ]) description: aDeclaration , ': ' , texts printString ]
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testAMethodThatUsedAPlainClassVariableMeansTheNewVariable [
+	"§28.3, D274: a class variable without a keyword, sealed after its class side's initialize."
+	self assertARateDeclared: 'Rate' initialize: 'initialize Rate := 7' twice: 'twice ^ Rate * 2'
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testAMethodThatUsedAVarClassVariableMeansTheNewVariable [
+	"§28.3, D274, ADR-014: a class variable declared var, whose binding is never sealed; a method that
+	stores into it too."
+	self assertARateDeclared: 'var Rate' initialize: 'initialize Rate := 7' twice: 'twice ^ Rate * 2'.
+	self assertARateDeclared: 'var Rate' initialize: 'initialize Rate := 7' twice: 'twice | old | old := Rate. Rate := old. ^ old * 2'
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testAMethodThatUsedALocalClassVariableMeansTheNewVariable [
+	"§28.3, D274: a class variable declared local."
+	self assertARateDeclared: 'local Rate := [ 7 ]' initialize: nil twice: 'twice ^ Rate * 2'
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testAMethodThatUsedADynamicClassVariableMeansTheNewVariable [
+	"§28.3, D274: a class variable declared dynamic."
+	self assertARateDeclared: 'dynamic Rate := 7' initialize: nil twice: 'twice ^ Rate * 2'
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testAMethodThatUsedAOnceClassVariableMeansTheNewVariable [
+	"§28.3, D274: a class variable declared once."
+	self assertARateDeclared: 'once Rate := [ 7 ]' initialize: nil twice: 'twice ^ Rate * 2'
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testAMethodThatUsedAnInheritedClassVariableMeansTheNewVariable [
+	"§28.3, D274: a class variable, plain or declared var, that a class above the changed one declares.
+	The methods of the class above keep it."
+	#( 'Rate' 'var Rate' ) do: [ :declaration |
+		| package above name object result |
+		package := self scratchPackage.
+		above := Smalltalk at: (PackageManager apply: (self
+			save: (self header: (self freshName: 'LyAbove') keys: ', #superclass : #IdentityObject, #classVars : [ ''' , declaration , ''' ]')
+			in: package
+			methods: { { #class. 'initialize Rate := 7'. nil }. { #instance. 'above ^ Rate'. nil } })) className.
+		name := (PackageManager apply: (self
+			save: (self header: (self freshName: 'LyHeir') keys: ', #superclass : #' , above name)
+			in: package
+			methods: { { #instance. 'rate ^ Rate'. nil } })) className.
+		object := (Smalltalk at: name) new.
+		self assert: { 7. 7 } equals: { object above. object rate }.
+		result := PackageManager apply: (ClassUpdate
+			className: name
+			definition: (self header: name keys: ', #superclass : #' , above name , ', #instVars : [ ''Rate'' ]')
+			comment: nil).
+		self assert: { 7. nil } equals: { object above. object rate }.
+		self assert: { name , '>>rate used the class variable Rate, and means the new instance variable now' } equals: result warnings asArray ]
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testAMethodThatUsedAGlobalMeansTheNewVariable [
+	"§28.3, D274: a global that is no class."
+	| package global |
+	package := self scratchPackage.
+	global := self freshName: 'LyGlobalRate'.
+	Smalltalk at: global put: 7.
+	[ | class object result |
+	class := Smalltalk at: (PackageManager apply: (self
+		save: (self header: (self freshName: 'LyGlobal') keys: ', #superclass : #IdentityObject')
+		in: package
+		methods: { { #instance. 'rate ^ [ ' , global , ' ] value'. nil } })) className.
+	object := class new.
+	self assert: 7 equals: object rate.
+	result := PackageManager apply: (ClassUpdate
+		className: class name
+		definition: (self header: class name keys: ', #superclass : #IdentityObject, #instVars : [ ''' , global , ''' ]')
+		comment: nil).
+	self assert: nil equals: object rate.
+	self assert: { class name , '>>rate used the global ' , global , ', and means the new instance variable now' } equals: result warnings asArray ]
+		ensure: [ Smalltalk removeKey: global ]
+]
+
+{ #category : #'tests - layout' }
 ClassDefinitionTest >> testTheClassifierSaysWhatToWriteInstead [
 	"D274, §28.3: each header whose new variables the objects that exist can't take is classified with
 	a reason that says what to do, and with a new version where one is possible."

@@ -210,15 +210,27 @@ impl std::fmt::Display for Short {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Rounded up: what is missing is never 0.
         let mib = |words: usize| words.saturating_mul(8).div_ceil(1 << 20);
-        let what = match self.limit {
-            Limit::Reservation => "the address space of the heap",
-            Limit::Heap => "what the heap may hold",
-            Limit::Ceiling => "the heap limit",
-            Limit::Commit => "what the system grants",
+        let (what, advice) = match self.limit {
+            Limit::Reservation => (
+                "the address space of the heap",
+                "start the program with a larger --heap-limit",
+            ),
+            Limit::Heap => (
+                "what the heap may hold",
+                "start the program with a larger --heap-limit, or --heap-fixed where that is set",
+            ),
+            Limit::Ceiling => (
+                "the heap limit",
+                "start the program with a larger --heap-limit, or with none",
+            ),
+            Limit::Commit => (
+                "what the system grants",
+                "end other programs, or give the system a larger paging file",
+            ),
         };
         write!(
             f,
-            "{} MiB more than {what}: {} MiB needed, {} MiB there",
+            "{} MiB more than {what}, {} MiB needed and {} MiB there: {advice}",
             mib(self.missing_words()),
             mib(self.needed_words),
             mib(self.limit_words)

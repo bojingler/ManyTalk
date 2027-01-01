@@ -313,13 +313,15 @@ project's files. Recovery goes back to a unit, never to a single message.
   are kept, the methods evaluations installed are installed again (not written). `image_info`'s
   `recovery` and the next reply list the files restored and kept and the **offered** entries:
   apply the changes you still want with `replay_entry` (`seq`) or `replay_unit` (`unit`); each is
-  applied only if its target is as the entry found it, and refused otherwise. An offered
+  applied only if its target is as the entry found it, and refused otherwise: of two changes of one
+  class or method, replay the earlier first. An offered
   evaluation is never run again by itself: `evaluate` it again if it is still needed.
 - **`filesChanged`**: the project's files no longer match the image — Claude Code's `/rewind`, a
   checkout, a hand edit. A code tool that writes a changed file's class or package is refused
   before any effect; others go on and report it. `rewind_image` rebuilds the image from the files
   — by default the unit they match (the reply names it), else the last closed unit — and offers
-  what came after; `replay_unit` undoes a rewind that went too far. The workspaces close; open a
+  what came after; `replay_unit` undoes a rewind that went too far. The image starts anew: its
+  objects are gone, and a replay brings back code, never an object. The workspaces close; open a
   new one. Under `manytalk serve --mcp`, restart the server instead.
 - **When files differ, ask the user**: name the files `filesChanged` lists and ask whether to take
   their changes into the image (`adopt_changes`, section 10) or rebuild the image from them

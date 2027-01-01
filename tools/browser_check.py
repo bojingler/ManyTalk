@@ -199,7 +199,9 @@ then edited there — a comment and Kernel-Collections more —, the bar naming 
 BrowserDisk<n>, Load from disk… and Load taking it in (the status "taken in", the dialog closed,
 code.package answering the file's record), a package.st naming a package the image does not hold
 refused with the manager's text, the dialog left open and the record as it was, and the file put
-back, code.diskChanges then answering no file and the bar hidden again; screenshots of the dialog (<name>-dialog.png)
+back, code.diskChanges then answering no file and the bar hidden again; a class of that package
+given a new instance variable, its file written and named in the status line (disk_variable_steps);
+screenshots of the dialog (<name>-dialog.png)
 and of the browser after. Without MT_DISK_DIR the
 leg is skipped with its reason and `disk.complete` is false.
 
@@ -296,7 +298,9 @@ objects, one of them open in the Inspector, gets a new instance variable (variab
 D274): Save says "Saved …: 1,205 objects have the new variable" (<name>-variable.png), the Inspector
 shows the field without being asked, and the class keeps its version; a variable written before the
 others is not saved, and the class pane says what to write instead and offers Create new version
-(<name>-variable-refused.png). (10) Export as Tonel of the
+(<name>-variable-refused.png). Then a class whose only objects are lent to a child, sealed by a
+task and waiting to be claimed (variable_held_steps): three objects in the dry run and in Save's
+line, and who holds them goes on with them. (10) Export as Tonel of the
 class and of the package: one file, the bound version's (<name>-export.png). (11) Remove class… the
 class (confirmed): unbound, both versions listed retired; Remove package…: gone from both tabs.
 `edit.ok` summarises the checks and `edit.complete` is true: D.9's leg is whole. What the leg made is
@@ -4273,6 +4277,81 @@ def save_warnings_steps(cdp, klass, selector, suffix):
     return out
 
 VARIABLE_OBJECTS = 1204  # how many objects the new variable of variable_leg reaches, but for the one in the Inspector
+HELD_ANSWER = "#borrowed nil, then #borrowed #euro, #waiting nil, #sealed nil"  # what held_doit answers
+
+def refresh_browser(cdp):
+    """The browser's lists read again, waited for: what this tab changed by a request of its own is no
+    event for it, and a refresh that still runs selects again what was selected."""
+    cdp.evaluate("(async () => { await document.querySelector('mt-browser').refresh(); return 'refreshed'; })()", await_promise=True)
+
+def variable_header(klass, package, names):
+    """The header of an identity class with the instance variables names."""
+    return "\n".join(["Class {", f"\t#name : #{klass},", "\t#superclass : #IdentityObject,",
+                      f"\t#instVars : [ {', '.join(repr(name) for name in names)} ],", f"\t#category : '{package}'", "}"])
+
+def held_doit(klass):
+    """Three objects of klass that nobody but one process may touch while the class changes: one lent
+    exclusively to a task scope's child, one in a unit that waits to be claimed, one in a unit that a
+    task has sealed and not yet transferred. It waits up to a minute for the change of the layout, then
+    the child writes the new variable. The answer is what the child saw, and what each object has."""
+    changed = ("[ RuntimeDiagnostics layoutEpoch = epoch and: [ SystemClock monotonicMillis < until ] ] "
+               "whileTrue: [ SystemClock sleepMillis: 10 ]")
+    has = lambda name: f"({name} instVarNamed: 'owner') printString, ' ', ({name} instVarNamed: 'currency') printString"
+    return ("| epoch until region lent part waiting sealed producer seen first second | "
+            "epoch := RuntimeDiagnostics layoutEpoch. until := SystemClock monotonicMillis + 60000. "
+            f"region := OwnedRegion create. lent := region allocateDuring: [ {klass} new instVarNamed: 'owner' put: #lent; yourself ]. "
+            "part := region registerSubregionContaining: (Array with: lent). "
+            "waiting := TransferReceiver new. sealed := TransferReceiver new. "
+            f"(Task execute: [ TransferResult build: [ {klass} new instVarNamed: 'owner' put: #waiting; yourself ] ] transferTo: waiting) observation value. "
+            f"producer := Task execute: [ | result | result := TransferResult build: [ {klass} new instVarNamed: 'owner' put: #sealed; yourself ]. {changed}. result ] transferTo: sealed. "
+            "seen := SharedStorage size: 1 initial: nil. "
+            "TaskScope run: [ :scope | "
+            f"scope fork: [ lent instVarNamed: 'owner' put: #borrowed. {changed}. "
+            f"seen at: 1 put: ({has('lent')}). lent instVarNamed: 'currency' put: #euro ] under: (BorrowRequest exclusive: part). "
+            "scope join ]. "
+            "producer observation value. first := waiting claim. second := sealed claim. "
+            f"(seen at: 1), ', then ', {has('lent')}, ', ', {has('first')}, ', ', {has('second')}")
+
+def variable_held_steps(cdp, package, suffix):
+    """A new instance variable for a class whose only objects are lent, sealed or waiting to be claimed
+    (§28.3): the dry run counts them, Save reaches them, and who holds them goes on with them."""
+    klass = f"BrowserHeld{suffix}"
+    out = {"class_name": klass}
+    grown = variable_header(klass, package, ["owner", "currency"])
+    try:
+        defined = request_through_client(cdp, "code.defineClass", {"package": package, "definition": variable_header(klass, package, ["owner"])})
+        refresh_browser(cdp)
+        show_workspace(cdp)
+        start_doit(cdp, held_doit(klass))
+        classify = lambda: request_through_client(cdp, "code.classify", {"definition": grown, "package": package}).get("result") or {}
+        until = time.time() + 20.0
+        found = classify()
+        while found.get("objects") != 3 and time.time() < until:
+            time.sleep(0.1)
+            found = classify()
+        out["classified"] = {"kind": found.get("kind"), "objects": found.get("objects")}
+        show_browser(cdp)
+        select_in_browser(cdp, "packages", package)
+        select_in_browser(cdp, "classes", klass)
+        wait_until(cdp, f"{SHOWN_HEADER}.includes('#name : #{klass}')", 10.0)
+        hear_gaps(cdp)
+        set_class_pane(cdp, grown)
+        click_element(cdp, pane_button("classpane", "Save"))
+        browser_idle(cdp, heard_status(f"Saved {klass}: "), 20.0)
+        status = class_state(cdp)["status"]
+        said = own_status(status, heard_gaps(cdp), f"Saved {klass}: 3 objects have the new variable")
+        show_workspace(cdp)
+        wait_until(cdp, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 30.0)
+        answer = json.loads(cdp.evaluate("(() => { const s = document.querySelector('mt-workspace .mt-workspace-status'); "
+                                         "return JSON.stringify({ result: s.textContent, kind: s.dataset.kind }); })()"))
+        out.update({"status": status, "answer": answer,
+                    "ok": defined.get("error") is None and out["classified"] == {"kind": "layoutChanging", "objects": 3} and said
+                          and HELD_ANSWER in (answer["result"] or "") and answer["kind"] == "result"})
+    finally:
+        show_browser(cdp)
+        request_through_client(cdp, "code.removeClass", {"name": klass})
+        cdp.evaluate("document.querySelector('mt-browser').refresh(); 'asked'")
+    return out
 
 def variable_leg(cdp, package, suffix, saved_shot, refused_shot):
     """--edit's new instance variable (§28.3, D274): a class with objects, one of them open in the
@@ -4282,8 +4361,7 @@ def variable_leg(cdp, package, suffix, saved_shot, refused_shot):
     new version. The class goes afterwards."""
     klass = f"BrowserAccount{suffix}"
     out = {"class_name": klass}
-    header = lambda names: "\n".join(["Class {", f"\t#name : #{klass},", "\t#superclass : #IdentityObject,",
-                                      f"\t#instVars : [ {', '.join(repr(name) for name in names)} ],", f"\t#category : '{package}'", "}"])
+    header = lambda names: variable_header(klass, package, names)
     try:
         defined = request_through_client(cdp, "code.defineClass", {
             "package": package, "definition": header(["owner"]), "comment": "An account the browser check defines.",
@@ -4315,7 +4393,7 @@ def variable_leg(cdp, package, suffix, saved_shot, refused_shot):
         out["saved"] = {"status": state["status"], "classification": state["classification"], "kind": state["classificationKind"],
                         "gaps": heard["gaps"], "inspector": {"ref": ref, "before": before, "after": after},
                         "screenshot": saved_shot,
-                        "ok": own_status(state["status"], heard, said) and state["classificationKind"] == "layoutChanging"
+                        "ok": own_status(state["status"], heard, said) and "wrote" not in state["status"] and state["classificationKind"] == "layoutChanging"
                               and not state["newVersionShown"] and "version 1" in state["heading"] and entry.get("retired") == "false"
                               and before == ["owner"] and after == ["owner", "currency"]}
         set_class_pane(cdp, state["header"].replace("'owner', 'currency'", "'limit', 'owner', 'currency'"))
@@ -4330,7 +4408,8 @@ def variable_leg(cdp, package, suffix, saved_shot, refused_shot):
                                 and "Create new version makes a new class" in (state["classification"] or "")}
         click_element(cdp, pane_button("classpane", "Revert"))
         browser_idle(cdp, f"!{SHOWN_HEADER}.includes('limit')", 10.0)
-        out["ok"] = defined.get("error") is None and out["saved"]["ok"] and out["refused"]["ok"]
+        out["held"] = variable_held_steps(cdp, package, suffix)
+        out["ok"] = defined.get("error") is None and out["saved"]["ok"] and out["refused"]["ok"] and out["held"]["ok"]
     finally:
         request_through_client(cdp, "code.removeClass", {"name": klass})
         cdp.evaluate("document.querySelector('mt-browser').refresh(); 'asked'")
@@ -4645,9 +4724,6 @@ def edit(page_url, shot_path):
         result["ok"] = bool(all(result[key]["ok"] for key in (
             "package", "edit_package", "edit_package_more", "define_class", "panes", "template", "inspect_it", "compile_error", "save", "save_warnings", "other_tab",
             "changed_elsewhere", "references", "writers", "remove_method", "derived", "reason", "classified", "classification_rendering",
-            "new_version", "retired_view", "descriptors", "export_class", "export_package", "remove_class",
-            "package", "edit_package", "edit_package_more", "define_class", "panes", "template", "inspect_it", "compile_error", "save", "other_tab",
-            "changed_elsewhere", "references", "writers", "remove_method", "derived", "classified", "classification_rendering",
             "new_version", "retired_view", "descriptors", "variable", "export_class", "export_package", "remove_class",
             "remove_package")))
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
@@ -7509,7 +7585,7 @@ def disk_package_steps(cdp, root, suffix):
     return out
 
 def disk_warning_steps(cdp, path):
-    """--disk's last step: a method of the file is saved and then removed in the page while nothing can be written
+    """--disk's step before the last: a method of the file is saved and then removed in the page while nothing can be written
     into its folder. The image keeps both changes, and the page goes on saying that the file was not written."""
     if os.name == "nt":
         return {"ok": True, "note": "not run on Windows, where a folder's mode keeps nobody from writing"}
@@ -7536,6 +7612,30 @@ def disk_warning_steps(cdp, path):
         out["kept"] = {"ok": "inThePage" not in handle.read()}
     out["ok"] = all(part["ok"] for part in out.values())
     return out
+
+def disk_variable_steps(cdp, root, suffix):
+    """--disk's new instance variable (§28.3, D274): with a sources directory Save writes the class's
+    file, and its status line names it, after the sentence that no object of the class exists yet.
+    (Without one, --edit's variable_leg, the change stays in the image and the line names no file.)"""
+    package, klass = f"BrowserDisk{suffix}", f"BrowserDiskAccount{suffix}"
+    rel = f"{package}/{klass}.class.st"
+    defined = request_through_client(cdp, "code.defineClass", {"package": package, "definition": variable_header(klass, package, ["owner"])})
+    if defined.get("error"):
+        return {"defined": defined, "ok": False}
+    refresh_browser(cdp)
+    select_in_browser(cdp, "packages", package)
+    select_in_browser(cdp, "classes", klass)
+    wait_until(cdp, f"{SHOWN_HEADER}.includes('#name : #{klass}')", 10.0)
+    hear_gaps(cdp)
+    set_class_pane(cdp, variable_header(klass, package, ["owner", "currency"]))
+    click_element(cdp, pane_button("classpane", "Save"))
+    browser_idle(cdp, heard_status(f"Saved {klass}: "), 20.0)
+    status = class_state(cdp)["status"]
+    with open(os.path.join(root, package, f"{klass}.class.st"), encoding="utf-8") as handle:
+        text = handle.read()
+    return {"status": status, "file": text,
+            "ok": own_status(status, heard_gaps(cdp), f"Saved {klass}: it has the new variable; no object of it exists yet") and f"wrote {rel}" in status
+                  and "'currency'" in text}
 
 def disk_leg(page_url, shot_path):
     """--disk (ADR-035 K.7, K.8; slice WS-MV5): a file changed on disk, noticed by the page and taken in
@@ -7586,10 +7686,13 @@ def disk_leg(page_url, shot_path):
         pane = browser_pane(cdp)
         result["browsed"] = {"text": pane["text"], "ok": "#fromDisk" in (pane["text"] or "")}
         # since slice WS-K45: a package.st changed on disk, taken in and refused
-        result["package"] = disk_package_steps(cdp, root, str(int(time.time())))
+        suffix = str(int(time.time()))
+        result["package"] = disk_package_steps(cdp, root, suffix)
         screenshot(cdp, shot_path)
         result["warnings"] = disk_warning_steps(cdp, path)
-        result["ok"] = all(result[key]["ok"] for key in ("before", "noticed", "listed", "dialog", "loaded", "browsed", "package", "warnings"))
+        result["variable"] = disk_variable_steps(cdp, root, suffix)
+        screenshot(cdp, shot_path)
+        result["ok"] = all(result[key]["ok"] for key in ("before", "noticed", "listed", "dialog", "loaded", "browsed", "package", "warnings", "variable"))
         result["complete"] = True
     except Exception as error:  # a step that never came true: the summary says which
         result["ok"] = False

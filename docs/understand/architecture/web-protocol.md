@@ -547,6 +547,9 @@ The image compares in the manager's turn, so that a change which comes in betwee
 removal and its definition count as a change of each of its methods. `absent` together with an `epoch`, a `base` or
 `newVersion` is a `badRequest`. A save without any of them overwrites.
 
+A change that a coding agent makes or replays is compared with the state of its target. Its `stale` has a `text` alone, which
+names the class, the method or the package, with its state then and now.
+
 ### Under a project
 
 Under `--project` every change that would alter what the kernel defines is `refused` with the reason `kernel`, before any effect:

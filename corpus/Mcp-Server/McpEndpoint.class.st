@@ -2946,7 +2946,7 @@ McpEndpoint >> adoptPending: aPending [
 
 { #category : #journal }
 McpEndpoint >> answerRewind: aPending [
-	"The rewind_image call the image before left unanswered, answered with the recovery's report (or a tool error naming why it failed)."
+	"The rewind_image call the image before left unanswered, answered with the recovery's report and with what a rewind does not bring back, the objects (or a tool error naming why it failed)."
 	| call structured |
 	call := McpCall
 		id: (aPending at: 'id')
@@ -2962,7 +2962,8 @@ McpEndpoint >> answerRewind: aPending [
 		^ self fail: call tag: 'unavailable' text: (journalNote ifNil: [ 'the image restarted without a recovery' ]) ].
 	structured := Dictionary new at: 'recovery' put: (self summaryOfRecovery: recovery); yourself.
 	recoveryReported := true.
-	self finish: call structured: structured text: (self textOfRecovery: recovery)
+	self finish: call structured: structured text: (self textOfRecovery: recovery), '
+The image started anew from these files: the objects of the image before are gone, and with them what was stored in them, in a new instance variable for example. A replay brings back code, never an object.'
 ]
 
 { #category : #journal }

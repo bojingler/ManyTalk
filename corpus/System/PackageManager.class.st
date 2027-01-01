@@ -1292,12 +1292,15 @@ PackageManager >> expectation: anExpectation metBy: aStateText for: aCodeChange 
 
 { #category : #journal }
 PackageManager >> staleTextOf: aCodeChange expected: anExpectation now: aStateText [
-	"The text of the refusal of a change whose target is not as anExpectation expects."
+	"The text of the refusal of a change whose target is not as anExpectation expects, a replay's text
+	or an expectation list's entry: it names the target, the class, the method or the package."
+	| target |
+	target := 'the ', ((self keyOfChange: aCodeChange) ifNil: [ 'target of ', aCodeChange printString ]).
 	(anExpectation isKindOf: String) ifTrue: [
-		^ 'the target of ', aCodeChange printString, ' is no longer as the change journal''s entry found it — then: ', (self briefState: anExpectation), '; now: ', (self briefState: aStateText) ].
+		^ target, ' is not as the change journal''s entry found it — then: ', (self briefState: anExpectation), '; now: ', (self briefState: aStateText), '. Replay the entries before this one that change it first, or make the change on what is there now' ].
 	anExpectation size > 2 ifTrue: [
-		^ 'the class of ', aCodeChange printString, ' changed since the base its save names: its header or its comment — then: ', (self briefState: (anExpectation at: 2)), '; now: ', (self briefState: aStateText) ].
-	^ 'the target of ', aCodeChange printString, ' changed after its base was checked — then: ', (self briefState: (anExpectation at: 2)), '; now: ', (self briefState: aStateText)
+		^ target, ' changed since the base its save names: its header or its comment — then: ', (self briefState: (anExpectation at: 2)), '; now: ', (self briefState: aStateText) ].
+	^ target, ' changed after its base was checked — then: ', (self briefState: (anExpectation at: 2)), '; now: ', (self briefState: aStateText)
 ]
 
 { #category : #journal }

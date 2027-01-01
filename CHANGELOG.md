@@ -236,6 +236,8 @@ one that has the same image format and runtime layout.
   - `classify_class` answers `layoutChanging` and about how many objects there are. The journal keeps the methods with the
     change, so that `replay_entry` makes the whole of it again. `RuntimeDiagnostics collections` counts these collections as
     `byLayoutChange`.
+  - **Version 0.11 stops reading a change journal at a line of such a change that has methods with it**, and sets the rest of the
+    journal aside: it recovers nothing that follows. The project's files stay as they are. Think of it before you go back to 0.11.
 - **`manytalk lint --loop-variables`** lists the `var` temporaries that all rounds of a loop shared before this version. See "What
   to change in a program of 0.11", item 11.
 - **`manytalk new <path>` makes the folder of a new project** (ADR-035 B.2). `manytalk new bank` makes `bank` with
@@ -481,6 +483,11 @@ one that has the same image format and runtime layout.
 - **A unit goes to an actor only when nothing of it is lent** (§15.11.3; ADR-017's amendment). A region can be lent after its
   `TransferUnit` has been defined, and the send did not ask, in 0.11.0 and before. Now it signals `BorrowConflict`. See "What to
   change in a program of 0.11".
+- **The refusal of a replay names what has changed** (ADR-035 J.4). `replay_entry` called everything a method, also a class or a
+  package. It names the target now, says what it was and what it is, and that the earlier entries come first. The answer to
+  `rewind_image` says that the image's objects are gone, with what was stored in them.
+- **A class variable by the name of a class is no reference to that class** (ADR-021 C.6). If it held the class, the browser's
+  Class references listed the methods that read it as using a removed class.
 - **No owned object gets into a shared region through `parallelCollect:`** (§4.21.2, §11.6; ADR-018 F.4). While a shared region is
   selected, the result collection lies in it. The runtime stored the results there without the check that every other store
   into the region makes, in 0.11.0 and before, outside a transaction and inside one. See "What to change in a program of 0.11".

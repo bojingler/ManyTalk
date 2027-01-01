@@ -24,7 +24,8 @@ user names — and every change after that unit is offered again, never lost.
 3. Report from its answer: the unit, with its label and time, the files restored, kept as found and
    removed, the methods installed again (not written to any file), and the entries offered by `seq`
    and unit. Say that `replay_entry` and `replay_unit` apply the offered changes again — each only
-   if its target is as it was —, and that an offered evaluation is never run again by itself.
+   if its target is as it was —, that an offered evaluation is never run again by itself, and that
+   the objects of the image before are gone, with what was stored in them.
 
 Under `manytalk serve --mcp` the image cannot restart in place: say so, and that a restart of the
 server recovers its files the same way.

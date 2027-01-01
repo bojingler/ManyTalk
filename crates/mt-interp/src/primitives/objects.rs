@@ -4,8 +4,8 @@
 use mt_authority::{AccessFault, read_slot_resolving};
 use mt_bytecode::layout::{block, method};
 use mt_core::layout::{
-    class_object, footprint_descriptor_object as fd, global_binding, method_dictionary,
-    special_objects, well_known_classes,
+    IMAGE_SHARED_TAG, class_object, footprint_descriptor_object as fd, global_binding,
+    method_dictionary, special_objects, well_known_classes,
 };
 use mt_core::{Branch, Format, Oop, Tag};
 use mt_heap::method_dictionary::{
@@ -2580,10 +2580,13 @@ pub fn class_table_includes(
 
 /// `Behavior class >> methodsHoldingBindingsNamed: aSymbol` (slice WS-K43's review; ADR-021 B.2,
 /// C.6; §28.6.6): every method of every class and metaclass the class table records whose literal
-/// frame, or a nested block's, holds a global binding of the key `aSymbol` — an `Array` of
-/// [`global_binding::SLOT_COUNT`] slots tagged [`Tag::IMMUTABLE`], what `Smalltalk bindingAt:`
-/// answers, bound or left by a removal —, as a flat `Array` of `behavior, selector, binding`
-/// triples. A behavior whose class is not linked ([`is_linked_class`]: an abandoned definition's, a
+/// frame, or a nested block's, holds a binding of the key `aSymbol`, a global's or a class
+/// variable's — an `Array` of [`global_binding::SLOT_COUNT`] slots, what `Smalltalk bindingAt:`
+/// and `Class >> classVariableBindingAt:` answer: tagged [`Tag::IMMUTABLE`] once sealed, bound or
+/// left by a removal, and a cell of region 0 for a class variable declared `var`, which is never
+/// sealed (ADR-014 decision 2) —, as a flat `Array` of `behavior, selector, binding` triples. A
+/// literal array is none: it is a `LiteralArray`.
+/// A behavior whose class is not linked ([`is_linked_class`]: an abandoned definition's, a
 /// definition's not bound yet) is never answered. The walk allocates nothing, so no safepoint comes
 /// in it and no publication completes meanwhile: every method dictionary is read in one published
 /// version, as `behaviorMethodDictionary`'s snapshot is. It answers what the tools' references walk found in
@@ -2672,10 +2675,10 @@ fn is_linked_class(interp: &Interpreter, heap: &Heap, behavior: Oop) -> Result<b
     crate::subclasses::links(heap, superclass, class)
 }
 
-/// The global binding of the key `key` the literal frame of `code` — a `CompiledMethod` or a
-/// `CompiledBlock` the runtime made —, or a nested block's, holds; `None` when it holds none
-/// ([`methods_holding_bindings_named`]). Blocks nest as deep as a source does, so it takes no
-/// native stack for a level.
+/// The binding of the key `key`, a global's or a class variable's, the literal frame of `code` — a
+/// `CompiledMethod` or a `CompiledBlock` the runtime made —, or a nested block's, holds; `None`
+/// when it holds none ([`methods_holding_bindings_named`]). Blocks nest as deep as a source does,
+/// so it takes no native stack for a level.
 fn binding_named_in(
     interp: &Interpreter,
     heap: &Heap,
@@ -2699,7 +2702,7 @@ fn binding_named_in(
         }
         if compiled_code_kind(interp, heap, literal) == Some(false) {
             open.push((literal, method::LITERALS_START));
-        } else if heap.tag(literal) == Tag::IMMUTABLE
+        } else if matches!(heap.tag(literal), Tag::IMMUTABLE | Tag(IMAGE_SHARED_TAG))
             && interp.is_instance_of_well_known(heap, literal, well_known_classes::ARRAY)
             && heap.len(literal) == global_binding::SLOT_COUNT
             && heap.slot(literal, global_binding::KEY) == key

@@ -1216,7 +1216,8 @@ The workflow skill's section 9 tells Claude the same.
   the image from the files as they were at a unit's close — by default the unit the files match,
   else the last closed one —, keeps hand edits as found unless `force` restores over them (they stay
   in the store either way), and offers every later change for `replay_entry` and `replay_unit`, so
-  that a rewind that went too far is undone with `replay_unit`. The old workspaces' handles answer
+  that a rewind that went too far is undone with `replay_unit`. The image starts anew: the objects
+  that it had are gone, with what was stored in them. The old workspaces' handles answer
   `closed`, and calls in flight `restarted`: open a new workspace. Attached, the image cannot
   restart in place: `rewind_image` is refused with the fix, and a restart of the server recovers
   the same way (the supervisor holds the port across its child's restarts, but a rewind there is a

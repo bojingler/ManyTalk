@@ -469,7 +469,8 @@ Snapshots and the change journal recover a session (ADR-035 J; D122; WS-RJ1):
   checked against its target's prior state).
 - **Rewind.** The host follows every write into the sources root, so that a comparison before each
   call finds files that no longer match — Claude Code's rewind. `rewind_image` rebuilds the image
-  from a unit's files in the same process, the channel kept.
+  from a unit's files in the same process, the channel kept. The objects of the image before are
+  gone with what was stored in them, and the answer says so: a replay brings back code alone.
 
 ## The change stream and the dependency registry
 

@@ -9801,7 +9801,8 @@ it (§28.3; D274): by the header change that they make anyway.
 - **Methods that meant something else.** Smalltalk finds an instance variable before a class variable and a global. A method that used
   one by the new variable's name would go on with it until somebody saves the method, and then silently mean the variable. So it is compiled
   anew in the same event, in the class and in the classes below it that have a name, and the answer names it. Such a method is found
-  by the bindings that it holds (`methodsHoldingBindingsNamed:`), not by parsing sources.
+  by the bindings that it holds (`methodsHoldingBindingsNamed:`), not by parsing sources: a global's, and a class variable's of every
+  form. A variable declared `var` has a binding that is never sealed (ADR-014), and counts as well.
 - **The layout epoch is read first**, before the variables of the class. Where another change of a layout came between, the manager's
   turn begins again; no tool sees that.
 - **The record.** One `#classChanged` for the one advance of the epoch, with `properties`, the header properties that changed. Each
@@ -9809,7 +9810,9 @@ it (§28.3; D274): by the header change that they make anyway.
   What a workspace wrote in a method is its own only so: the writers are remembered by method.
 - **The journal.** The line of the header change has the methods. Its `prior` has the variables before, its `definition` those
   after. A rewind goes back to the files of a unit and so undoes the change; a replay makes it again with its methods, if the class
-  is as the line found it.
+  is as the line found it. Of two changes of a class the first has to be replayed first, and the refusal of the other says so. The
+  image that a rewind makes has none of the objects that there were: what was stored in the variable is gone, and the answer says it.
+  A version 0.11 doesn't read a line with `methods`, and sets aside what follows it.
 - **A base of each method.** An expectation list may name methods beside the class. The manager compares them in its turn too, for a class
   definition as for a header change: a method that somebody saved after the endpoint had checked its base is not replaced unseen.
 - **Create new version** is offered only where the change can't be made in place. `newVersion: true` is carried out all the same.

@@ -1202,6 +1202,71 @@ fn a_new_variable_is_undone_by_a_rewind_and_replayed_with_its_methods() {
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// Of two changes of a class the second can't be made again before the first: the refusal names the
+/// class and says what to do. And the answer to a rewind says that the objects are gone.
+#[test]
+fn the_second_of_two_class_changes_is_replayed_after_the_first() {
+    const SESSION: &str = "6c5a4d3e-2f1b-4a0c-9d9e-8f7a6b5c4d32";
+    let Some(project) = shapes("second") else {
+        return;
+    };
+    let file = project.join("src/Shapes/Tag.class.st");
+    let mut mcp = Mcp::start(&project);
+    let workspace = open_for(&mut mcp, Some(SESSION));
+    let define = |mcp: &mut Mcp, variables: &str, base: &str| {
+        let header = format!(
+            "Class {{\n\t#name : #Tag,\n\t#superclass : #IdentityObject,\n\t#instVars : [ {variables} ],\n\t#category : 'Shapes'\n}}"
+        );
+        let defined = mcp.call(
+            "define_class",
+            &format!(
+                r#"{{"workspace":"{workspace}","package":"Shapes","definition":{},"base":"{base}"}}"#,
+                quoted(&header)
+            ),
+        );
+        assert!(defined.contains(r#""isError":false"#), "{defined}");
+        base_in(&defined).expect("the class's base")
+    };
+    let base = define(&mut mcp, "'size'", "absent");
+    mcp.checkpoint();
+    let base = define(&mut mcp, "'size', 'colour'", &base);
+    define(&mut mcp, "'size', 'colour', 'weight'", &base);
+    let with_both = read(&file);
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    let seqs: Vec<_> = journal
+        .lines()
+        .filter(|l| l.contains(r#""kind":"classUpdate""#))
+        .map(|l| number(l, "seq").expect("the line's seq"))
+        .collect();
+    let [first, second] = seqs[..] else {
+        panic!("two changes: {seqs:?}");
+    };
+
+    let rewound = mcp.call("rewind_image", "{}");
+    assert!(
+        rewound.contains("the objects of the image before are gone"),
+        "{rewound}"
+    );
+    let early = mcp.call("replay_entry", &format!(r#"{{"seq":{second}}}"#));
+    assert!(early.contains(r#""outcome":"refused""#), "{early}");
+    assert!(
+        early.contains("the class Tag is not as the change journal's entry found it"),
+        "{early}"
+    );
+    assert!(
+        early.contains("Replay the entries before this one that change it first"),
+        "{early}"
+    );
+    assert!(!early.contains("the method changed"), "{early}");
+    for seq in [first, second] {
+        let replayed = mcp.call("replay_entry", &format!(r#"{{"seq":{seq}}}"#));
+        assert!(replayed.contains(r#""outcome":"applied""#), "{replayed}");
+    }
+    assert_eq!(read(&file), with_both);
+    mcp.stop();
+    let _ = std::fs::remove_dir_all(&project);
+}
+
 #[test]
 fn a_class_whose_class_side_overrides_name_is_written_recovered_and_replayed_by_its_defined_name() {
     // Slice WS-K43 (ADR-021 C.5, C.6; §28.6.6; D6): a class-side `name` override is legal, and the
