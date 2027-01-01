@@ -105,7 +105,10 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 		raft releaseOutbox: arguments first.
 		^ self reply: true to: cell ].
 	selector = #compactThrough ifTrue: [
-		^ [ raft store compactThrough: arguments first by: 1 ]
+		"Of several homes one's checkpoint is seldom as late as the other's: what every one covers goes, and never nothing for want of the rest. A node of one home was not given its ID."
+		^ [ (arguments at: 2) isNil
+			ifTrue: [ raft store compactThrough: arguments first by: 1 ]
+			ifFalse: [ raft store compactThrough: arguments first home: (arguments at: 2) by: 1 ] ]
 			on: TesseraStoreRefused, TesseraLogFault
 			do: [ :e | e return: nil ] ].
 	selector = #status ifTrue: [ ^ self reply: self status to: cell ].
