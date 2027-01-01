@@ -1451,17 +1451,18 @@ fn serve_with(
     let method = session
         .compile(&source)
         .map_err(|error| format!("{error} (does the image contain the {package} package?)"))?;
-    let pid = session
-        .spawn_eval(method)
-        .map_err(|error| error.to_string())?;
     // Slice WS-RJ3 (ADR-035 C.5, D.3): the port the doit binds answers a connection only once it
     // sent its request, and the connections that have not are bounded by the descriptor limit
     // (`mt_net::admission`); the listeners the image binds later are left as they were. A
     // supervised child's private listener takes only its parent's connections, which the parent
-    // admitted (`crate::supervisor::serve_http`).
+    // admitted (`crate::supervisor::serve_http`). Set before the doit is admitted: another worker
+    // of the parallel executor may bind the port right after that.
     if child.is_none() {
         session.admit_listens(Some(admission_rule(tokens)));
     }
+    let pid = session
+        .spawn_eval(method)
+        .map_err(|error| error.to_string())?;
     let ran = session.run_bounded(pid);
     session.admit_listens(None);
     let pair = match ran {

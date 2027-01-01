@@ -3363,7 +3363,24 @@ fn an_accept_that_finds_no_descriptor_keeps_the_server_serving() {
     let Some(image) = kernel("exhausted") else {
         return;
     };
-    let mut mcp = McpServer::start_from(common::manytalk_with_descriptors(24), &image, &[]);
+    serves_without_descriptors(&image, &[]);
+}
+
+/// The same on the parallel executor, where another worker may bind the port before the command goes
+/// on: the rule is set before the start is admitted (ADR-011's amendment). Without it the image held
+/// every silent connection, and answered nobody any more.
+#[test]
+fn an_accept_that_finds_no_descriptor_keeps_a_server_on_several_workers_serving() {
+    let Some(image) = kernel("exhausted-parallel") else {
+        return;
+    };
+    for _ in 0..2 {
+        serves_without_descriptors(&image, &["--parallel", "--workers", "4"]);
+    }
+}
+
+fn serves_without_descriptors(image: &Path, extra: &[&str]) {
+    let mut mcp = McpServer::start_from(common::manytalk_with_descriptors(24), image, extra);
     let port = mcp.server.port;
     let tabs: Vec<TcpStream> = (0..24)
         .map(|_| {

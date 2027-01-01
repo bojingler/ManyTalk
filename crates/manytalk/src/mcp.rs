@@ -1780,19 +1780,22 @@ fn serve_body(
     let method = session
         .compile(&source)
         .map_err(|error| format!("{error} (does the image contain the Mcp-Server package?)"))?;
-    let pid = session
-        .spawn_eval(method)
+    let process = session
+        .eval_process(method)
         .map_err(|error| error.to_string())?;
     // Slice WS-RJ3 (ADR-035 C.5, D.3): `--web-port`'s listener, which the doit binds, answers a
     // connection only once it sent its request, as `manytalk serve`'s does; the page's token is
-    // the image's here, so a whole head admits it (`mt_net::admission`).
+    // the image's here, so a whole head admits it (`mt_net::admission`). This and the channel's
+    // owner after it stand before the doit is admitted: another worker of the parallel executor may run
+    // it right after that.
     if config.web_port.is_some() {
         session.admit_listens(Some(mt_net::AdmissionRule::for_descriptors(
             mt_platform::descriptor_limit(),
         )));
     }
     // The channel is this process's alone (the review's m1): no other may read or write a line.
-    *session.settings.channel_owner.borrow_mut() = Some(pid.0);
+    *session.settings.channel_owner.borrow_mut() = Some(process.pid);
+    let pid = session.admit(process).map_err(|error| error.to_string())?;
     // The setup in slices, the channel's end read between them (the review's m4).
     let setup_started = Instant::now();
     let pair = loop {
@@ -1863,20 +1866,22 @@ fn serve_body(
         .interp
         .start_send(&mut session.heap, &mut process, carrier, selector, &[])
         .map_err(|error| error.to_string())?;
-    session
-        .executor()
-        .readmit(process)
-        .map_err(|error| error.to_string())?;
-    progress.enter(Phase::Serving);
     // Slice WS-K89 (ADR-035's amendment): the endpoint waits for its input without polling; every
     // line the channel queues, and the input's end, signals its process (weakly: a rewind's next
-    // image has a scheduler of its own, and the waker goes at the end of serving).
+    // image has a scheduler of its own, and the waker goes at the end of serving). Set before the
+    // process is admitted, which another worker of the parallel executor may run right after that: a
+    // line that came between its first look and the waker would signal nobody.
     let waker_sched = Arc::downgrade(&session.sched);
     channel.input.set_waker(Some(Box::new(move || {
         if let Some(sched) = waker_sched.upgrade() {
             sched.signal_event(pid);
         }
     })));
+    session
+        .executor()
+        .readmit(process)
+        .map_err(|error| error.to_string())?;
+    progress.enter(Phase::Serving);
     // ADR-021 D.5: from now on an unhandled error's report goes to the Transcript, which the
     // endpoint keeps and standard error shows.
     session.settings.report_to_transcript.set(true);

@@ -15,6 +15,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   resume: 5 ]` signalled `MessageNotUnderstood: reduced`, and `e dividend` was 1. The expression answers 5 now, and the
   dividend is `(1/2)`. The same goes for a division by a `Fraction` that is zero and for its `reciprocal`, and
   `0s2 raisedTo: -1` can be resumed with a value that is no number.
+- **`serve --parallel` and `mcp --parallel --web-port` hold their port to its rule** (ADR-011's amendment; ADR-035 C.5). A
+  connection reaches the image only once it has sent a request, and a fixed number of others may wait. With `--parallel` or
+  `--workers` the port was often open before that rule was set. Then a local program that connected many times and sent
+  nothing took the server's file descriptors, and the browser got no answer any more.
 
 ## [0.11.0] - 2026-12-31
 

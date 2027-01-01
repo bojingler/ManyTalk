@@ -5196,3 +5196,16 @@ these sends have returned, so that it is 0 whenever a worker takes up a process.
 
 Test: `SendMadeAgainTest`, with chains around 16 and of 20,000, some of which end in a wait or are repeated with their
 transaction, and with two that have no end, until a cancellation or a limit of steps ends them.
+
+## Amendment (what a process runs under is set before it is admitted, 2026-12-31)
+
+`serve` and `mcp` admitted the process of their start and set what it runs under afterwards: the rule that holds the port's
+connections until they send a request (ADR-035 C.5), and the channel's owner. With one worker, the host's own, nothing ran in
+between. With several, another worker had often bound the port by then, so the rule never applied: silent connections reached
+the image, and under a limit of 24 descriptors the server answered nobody any more.
+
+**What a command sets for a process it sets before it admits it** (`Session::eval_process`, then `Session::admit`). The
+endpoint's waker is set before the endpoint is admitted, for the same reason: a line that came between the endpoint's first
+look and the waker would have signalled nobody.
+
+Test: `an_accept_that_finds_no_descriptor_keeps_a_server_on_several_workers_serving`.
