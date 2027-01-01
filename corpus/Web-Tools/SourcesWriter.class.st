@@ -201,6 +201,7 @@ SourcesWriter >> writePackage: aPackageName [
 	record isNil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file for the package ', aPackageName asString, ': PackageManager knows no such package' } ].
 	self noteApplicationPackage: aPackageName.
 	(self mayWrite: aPackageName) ifFalse: [ ^ self answerWritten: #() warnings: { aPackageName asString, '/package.st was not written: ', aPackageName asString, ' is a package of the kernel, whose files a project never writes' } ].
+	owedPackages add: aPackageName asSymbol.
 	path := aPackageName asString, '/package.st'.
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
@@ -208,15 +209,12 @@ SourcesWriter >> writePackage: aPackageName [
 	missing := record requires select: [ :each | self lacksPackageFile: each ].
 	missing isEmpty ifFalse: [
 		warnings add: path, ' was not written: the package requires ', (missing inject: '' into: [ :all :each | all isEmpty ifTrue: [ each asString ] ifFalse: [ all, ', ', each asString ] ]), ', and with no package.st of ', (missing size = 1 ifTrue: [ 'that one' ] ifFalse: [ 'those' ]), ' no build would take the project'.
-		owedPackages add: aPackageName asSymbol.
 		^ self answerWritten: written asArray warnings: warnings asArray ].
 	(self write: (self tonelOfPackage: record) to: path)
 		ifTrue: [
-			owedPackages remove: aPackageName asSymbol ifAbsent: [ nil ].
+			owedPackages remove: aPackageName asSymbol.
 			written add: path ]
-		ifFalse: [
-			owedPackages add: aPackageName asSymbol.
-			warnings add: (self notWritten: path) ].
+		ifFalse: [ warnings add: (self notWritten: path) ].
 	^ self answerWritten: written asArray warnings: warnings asArray
 ]
 
@@ -274,31 +272,30 @@ SourcesWriter >> packageRemoved: aPackageName [
 
 { #category : #syncing }
 SourcesWriter >> sync: aClassName categories: someCategories only: aKeyOrNil header: aBoolean [
-	"sync:packages:only:header: for the chunk aKeyOrNil ({ side. selector }) names, or every one, and the files of the packages that someCategories name, with what is owed to aClassName's files from before."
-	| known packages before keys |
+	"sync:packages:only:header: for the chunk aKeyOrNil ({ side. selector }) names, or every one, and the files of the packages that someCategories name."
+	| known packages |
 	known := PackageManager packageNames.
 	packages := Set new.
 	someCategories do: [ :category | (self packageOfCategory: category among: known) ifNotNil: [ :package | packages add: package asString ] ].
-	before := owed at: aClassName asSymbol ifAbsent: [ nil ].
-	before isNil ifTrue: [ ^ self sync: aClassName packages: packages only: (aKeyOrNil isNil ifTrue: [ nil ] ifFalse: [ { aKeyOrNil } ]) header: aBoolean ].
-	packages addAll: (before at: 2).
-	keys := (aKeyOrNil isNil or: [ (before at: 1) isNil ])
-		ifTrue: [ nil ]
-		ifFalse: [ ((before at: 1) includes: aKeyOrNil) ifTrue: [ before at: 1 ] ifFalse: [ (before at: 1), { aKeyOrNil } ] ].
-	^ self sync: aClassName packages: packages only: keys header: (aBoolean or: [ (before at: 1) isNil ])
+	^ self sync: aClassName packages: packages only: (aKeyOrNil isNil ifTrue: [ nil ] ifFalse: [ { aKeyOrNil } ]) header: aBoolean
 ]
 
 { #category : #syncing }
-SourcesWriter >> sync: aClassName packages: somePackages only: someKeysOrNil header: aBoolean [
-	"Update every file of aClassName — its class file and the extension files of somePackages and of those its methods name now —, only the chunks that someKeysOrNil ({ side. selector } each) name or every chunk, the header too when aBoolean. Answers a read-only { written. warnings }.
+SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil header: aHeaderToo [
+	"Update every file of aClassName — its class file and the extension files of morePackages and of those its methods name now —, only the chunks that moreKeysOrNil ({ side. selector } each) name or every chunk, the header too when aHeaderToo; and with them whatever these files lack from before (owed). Answers a read-only { written. warnings }.
 
-	A method that changes its file is written into the new one first, and only once it is there taken out of the old one: if the new one can't be written, or the process ends between the two, the method is in a file all the same. What can't be written is owed: the next save of whatever class writes it, or says it again."
-	| class known written warnings own places unwritten |
+	A method that changes its file is written into the new one first, and only once it is there taken out of the old one: if the new one can't be written, or the process ends between the two, the method is in a file all the same. What can't be written is owed: the next save of whatever class writes it, or says it again. All of it is owed from the start, until every file has been seen to have it."
+	| class known written warnings own places unwritten debt somePackages someKeysOrNil aBoolean gone |
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
 	class := Smalltalk classNamed: aClassName asSymbol.
-	owed removeKey: aClassName asSymbol ifAbsent: [ nil ].
-	class == nil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file was written: no class named ', aClassName asString } ].
+	class == nil ifTrue: [
+		owed removeKey: aClassName asSymbol ifAbsent: [ nil ].
+		^ self answerWritten: #() warnings: { 'no source file was written: no class named ', aClassName asString } ].
+	debt := self owe: moreKeysOrNil in: morePackages of: aClassName.
+	someKeysOrNil := debt at: 1.
+	somePackages := debt at: 2.
+	aBoolean := aHeaderToo or: [ someKeysOrNil isNil ].
 	known := PackageManager packageNames.
 	own := Behavior packageOf: class.
 	places := OrderedCollection new.
@@ -312,22 +309,40 @@ SourcesWriter >> sync: aClassName packages: somePackages only: someKeysOrNil hea
 		select: [ :each | (known includes: each asSymbol) and: [ self mayWrite: each ] ])
 		sorted do: [ :package | places add: (ClassFileUpdate of: class kind: #extension package: package) ].
 	places do: [ :each | self write: each only: someKeysOrNil header: (aBoolean and: [ each isClassFile ]) moving: nil written: written warnings: warnings ].
-	places do: [ :each |
-		each staying isEmpty ifFalse: [
-			| gone |
-			gone := each staying select: [ :key | places anySatisfy: [ :other | other holds: key ] ].
-			gone isEmpty ifFalse: [ self write: each only: gone header: false moving: gone written: written warnings: warnings ].
-			(each staying reject: [ :key | gone includes: key ]) do: [ :key |
-				warnings add: (self nameOf: key in: class), ' stays in ', each path, ' as it was, ', ((places anySatisfy: [ :other | other misses: key ])
-					ifTrue: [ 'until its new file is written' ]
-					ifFalse: [ 'for no file of its new category is written' ]) ] ] ].
+	"The second time over all that the file lacks, and not only what leaves it: what it says then that it lacks is all."
+	gone := places collect: [ :each | each staying select: [ :key | places anySatisfy: [ :other | other holds: key ] ] ].
+	1 to: places size do: [ :index | | each |
+		each := places at: index.
+		(gone at: index) isEmpty ifFalse: [ self write: each only: someKeysOrNil header: (aBoolean and: [ each isClassFile ]) moving: (gone at: index) written: written warnings: warnings ].
+		each staying do: [ :key |
+			self say: (self nameOf: key in: class), ' stays in ', each path, ' as it was, ', ((places anySatisfy: [ :other | other owns: key ])
+				ifTrue: [ 'until its new file is written' ]
+				ifFalse: [ 'for no file of its new category is written' ]) in: warnings ] ].
 	self warnOfMethodsInNoFile: class only: someKeysOrNil but: (places inject: #() into: [ :all :each | all, each staying ]) among: known in: warnings.
 	unwritten := places select: [ :each | each isUnfinished ].
-	unwritten isEmpty ifFalse: [
-		owed at: (Behavior nameOf: class) asSymbol put: {
+	unwritten isEmpty ifTrue: [ owed removeKey: aClassName asSymbol ] ifFalse: [
+		owed at: aClassName asSymbol put: {
 			(someKeysOrNil isNil or: [ unwritten anySatisfy: [ :each | each missed isNil ] ]) ifTrue: [ nil ] ifFalse: [ (unwritten inject: #() into: [ :all :each | all, each missed, each staying ]) asSet asArray ].
 			(places collect: [ :each | each package ]) asSet asArray } ].
 	^ self answerWritten: written asArray warnings: warnings asArray
+]
+
+{ #category : #syncing }
+SourcesWriter >> owe: someKeysOrNil in: somePackages of: aClassName [
+	"Add to what the files of aClassName lack, in the files of somePackages too: the chunks that someKeysOrNil name, or nil for every one and the header. Answers all of it, { keys or nil. packages }."
+	| before debt |
+	before := owed at: aClassName asSymbol ifAbsent: [ { #(). #() } ].
+	debt := {
+		(someKeysOrNil isNil or: [ (before at: 1) isNil ]) ifTrue: [ nil ] ifFalse: [ ((before at: 1) asArray, someKeysOrNil asArray) asSet asArray ].
+		((before at: 2) asArray, (somePackages asArray collect: [ :each | each asString ])) asSet asArray }.
+	owed at: aClassName asSymbol put: debt.
+	^ debt
+]
+
+{ #category : #syncing }
+SourcesWriter >> say: aText in: warnings [
+	"Add the sentence aText to warnings, unless it is there: a file may be tried twice."
+	(warnings includes: aText) ifFalse: [ warnings add: aText ]
 ]
 
 { #category : #syncing }
@@ -359,7 +374,7 @@ SourcesWriter >> writeOwed [
 	owedPackages asArray sorted do: [ :each |
 		(PackageManager packageNamed: each) isNil
 			ifTrue: [ owedPackages remove: each ]
-			ifFalse: [ self add: (self writePackage: each) to: written and: warnings ] ].
+			ifFalse: [ self add: (self answerOf: [ self writePackage: each ] for: 'the package ', each) to: written and: warnings ] ].
 	owed keys sorted do: [ :each | self add: (self writeOwedOf: each) to: written and: warnings ].
 	^ self answerWritten: written asArray warnings: warnings asArray
 ]
@@ -394,13 +409,18 @@ SourcesWriter >> owedTargets [
 { #category : #syncing }
 SourcesWriter >> writeOwedOf: aClassName [
 	"Write what aClassName's files still lack. Nothing for a class that is gone: its file is deleted by hand."
-	| entry |
 	"A class that was written for a subclass's sake in the same turn owes nothing any more."
-	entry := owed at: aClassName ifAbsent: [ ^ self answerWritten: #() warnings: #() ].
+	(owed includesKey: aClassName) ifFalse: [ ^ self answerWritten: #() warnings: #() ].
 	(Smalltalk classNamed: aClassName) == nil ifTrue: [
 		owed removeKey: aClassName.
 		^ self answerWritten: #() warnings: #() ].
-	^ self sync: aClassName packages: (entry at: 2) only: (entry at: 1) header: (entry at: 1) isNil
+	^ self answerOf: [ self sync: aClassName packages: #() only: #() header: false ] for: 'the class ', aClassName
+]
+
+{ #category : #syncing }
+SourcesWriter >> answerOf: aBlock for: aText [
+	"The answer of aBlock, which writes what is owed to what aText names, or a sentence where it fails: that one stays owed, and keeps no other from being written."
+	^ aBlock on: Error do: [ :error | error return: (self answerWritten: #() warnings: { 'the files of ', aText, ' were not written: ', (error messageText ifNil: [ error class name ]) asString }) ]
 ]
 
 { #category : #syncing }
@@ -421,11 +441,11 @@ SourcesWriter >> warnOfMethodsInNoFile: aClass only: someKeysOrNil but: stayingK
 
 { #category : #syncing }
 SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: goneKeysOrNil written: written warnings: warnings [
-	"Make the file of anUpdate, a ClassFileUpdate, hold the image's methods that belong to it — only the chunks someKeysOrNil name, or all —, the header too when aBoolean; add its path to written when it was written, a sentence to warnings when it could not be read or written. A file that would not change is not written, nor one whose new text would not read back (text:readsBackAs:only:, slice WS-MC5). A chunk whose method belongs to another file now stays, and is among anUpdate's staying; with goneKeysOrNil these are taken out."
+	"Make the file of anUpdate, a ClassFileUpdate, hold the image's methods that belong to it — only the chunks someKeysOrNil name, or all —, the header too when aBoolean; add its path to written when it was written, a sentence to warnings when it could not be read or written. A file that would not change is not written, nor one whose new text would not read back (text:readsBackAs:only:, slice WS-MC5). A chunk whose method belongs to another file now stays, and is among anUpdate's staying, but for those that goneKeysOrNil names: they are taken out. What anUpdate misses and what stays in it is set anew, for all of someKeysOrNil."
 	| path methods bytes missed var text |
 	path := anUpdate path.
 	methods := self methodsOf: anUpdate subject kind: anUpdate kind package: anUpdate package.
-	anUpdate keys: (methods collect: [ :each | self keyOf: each ]).
+	anUpdate keys: (methods collect: [ :each | self keyOf: each ]); staying: #().
 	bytes := self read: path.
 	missed := [ self keysIn: bytes differingFrom: methods only: someKeysOrNil ].
 	bytes isNil
@@ -438,31 +458,30 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 				ifFalse: [ renderer tonelOfExtensionsOf: anUpdate subject inPackage: anUpdate package ] ]
 		ifFalse: [
 			| staying |
-			staying := goneKeysOrNil isNil ifTrue: [ self keysIn: bytes movedFrom: methods of: anUpdate subject only: someKeysOrNil ] ifFalse: [ #() ].
+			staying := (self keysIn: bytes movedFrom: methods of: anUpdate subject only: someKeysOrNil) reject: [ :key | goneKeysOrNil notNil and: [ goneKeysOrNil includes: key ] ].
 			text := self edit: bytes class: anUpdate subject methods: methods only: someKeysOrNil staying: staying header: aBoolean.
 			text isNil ifTrue: [
-				warnings add: path, ' was not written: it does not read as a Tonel class or extension file'.
+				self say: path, ' was not written: it does not read as a Tonel class or extension file' in: warnings.
 				^ anUpdate missed: someKeysOrNil ].
 			anUpdate staying: staying.
 			text = (bytes decodeUtf8From: 1 to: bytes size) ifTrue: [ ^ anUpdate finished ] ].
 	(self text: text readsBackAs: methods onlyKeys: someKeysOrNil) ifFalse: [
-		warnings add: path, ' was not written: its new text would not read back as the image''s methods, a file the next build could not read; the image keeps the change — report it with the method''s source'.
+		self say: path, ' was not written: its new text would not read back as the image''s methods, a file the next build could not read; the image keeps the change — report it with the method''s source' in: warnings.
 		^ anUpdate missed: missed value ].
 	"Where the file is new, or its class may have another superclass."
 	(bytes isNil or: [ aBoolean ]) ifTrue: [
 		(self writeClassBefore: anUpdate written: written warnings: warnings) ifNotNil: [ :name |
-			warnings add: path, ' was not written: ', name, ', ', (anUpdate isClassFile ifTrue: [ 'its superclass' ] ifFalse: [ 'the class that it extends' ]), ', is in no file, and no build would take the project'.
+			self say: path, ' was not written: ', name, ', ', (anUpdate isClassFile ifTrue: [ 'its superclass' ] ifFalse: [ 'the class that it extends' ]), ', is in no file, and no build would take the project' in: warnings.
 			^ anUpdate missed: missed value ] ].
 	self writePackageFileOf: anUpdate package written: written warnings: warnings.
 	(self write: text to: path) ifTrue: [
 		(written includes: path) ifFalse: [ written add: path ].
 		^ anUpdate finished ].
-	warnings add: (self notWritten: path).
-	goneKeysOrNil isNil ifTrue: [ ^ anUpdate missed: missed value ].
+	self say: (self notWritten: path) in: warnings.
 	"Written into the new file and not taken out of the old one: the next build would refuse both."
-	goneKeysOrNil do: [ :key |
-		warnings add: (self nameOf: key in: anUpdate subject), ' is in two files now, and no build takes that: delete it in ', path, ', or save again' ].
-	^ anUpdate missed: goneKeysOrNil
+	goneKeysOrNil isNil ifFalse: [ goneKeysOrNil do: [ :key |
+		self say: (self nameOf: key in: anUpdate subject), ' is in two files now, and no build takes that: delete it in ', path, ', or save again' in: warnings ] ].
+	^ anUpdate missed: missed value
 ]
 
 { #category : #syncing }
@@ -1640,14 +1659,31 @@ SourcesWriter >> writeNewNames: someMethods [
 
 { #category : #'disk changes' }
 SourcesWriter >> writeOwedIn: aPath [
-	"Write what is owed to the files of the classes that aPath is one of. A package.st that is taken in or came back is the package's record by now."
+	"Write what is owed to the files of the classes that aPath is one of, or to aPath, a package.st. One that was taken in is the package's record by now; one that only came back to its base may still lack what was defined."
 	| written warnings |
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
-	(aPath endsWith: '/package.st') ifTrue: [ owedPackages remove: (aPath copyFrom: 1 to: (aPath indexOf: $/) - 1) asSymbol ifAbsent: [ nil ] ].
+	(aPath endsWith: '/package.st') ifTrue: [ | name |
+		name := (aPath copyFrom: 1 to: (aPath indexOf: $/) - 1) asSymbol.
+		(owedPackages includes: name) ifTrue: [
+			(self holdsPackage: name)
+				ifTrue: [ owedPackages remove: name ]
+				ifFalse: [ self add: (self writePackage: name) to: written and: warnings ] ] ].
 	(owed keys select: [ :each | (self pathsOfTarget: { #class. each }) includes: aPath ]) sorted do: [ :each |
 		self add: (self writeOwedOf: each) to: written and: warnings ].
 	^ self answerWritten: written asArray warnings: warnings asArray
+]
+
+{ #category : #syncing }
+SourcesWriter >> holdsPackage: aPackageName [
+	"Whether the package.st of aPackageName declares what its record does, or there is no such package any more."
+	| record bytes parts |
+	record := PackageManager packageNamed: aPackageName.
+	record isNil ifTrue: [ ^ true ].
+	bytes := self read: aPackageName asString, '/package.st'.
+	bytes isNil ifTrue: [ ^ false ].
+	parts := self class partsOfPackageText: (bytes decodeUtf8From: (self bomSizeOf: bytes) + 1 to: bytes size).
+	^ parts isArray and: [ self class package: record hasParts: parts named: aPackageName ]
 ]
 
 { #category : #requests }

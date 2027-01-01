@@ -1538,13 +1538,14 @@ PackageManager >> expectation: anExpectation metBy: aStateText for: aCodeChange 
 PackageManager >> staleTextOf: aCodeChange expected: anExpectation now: aStateText [
 	"The text of the refusal of a change whose target is not as anExpectation expects, a replay's text
 	or an expectation list's entry: it names the target, the class, the method or the package."
-	| target |
+	| target states |
 	target := 'the ', ((self keyOfChange: aCodeChange) ifNil: [ 'target of ', aCodeChange printString ]).
+	states := self briefStates: ((anExpectation isKindOf: String) ifTrue: [ anExpectation ] ifFalse: [ anExpectation at: 2 ]) and: aStateText.
 	(anExpectation isKindOf: String) ifTrue: [
-		^ target, ' is not as the change journal''s entry found it — then: ', (self briefState: anExpectation), '; now: ', (self briefState: aStateText), '. Replay the entries before this one that change it first, or make the change on what is there now' ].
+		^ target, ' is not as the change journal''s entry found it — then: ', (states at: 1), '; now: ', (states at: 2), '. Replay the entries before this one that change it first, or make the change on what is there now' ].
 	anExpectation size > 2 ifTrue: [
-		^ target, ' changed since the base its save names: its header or its comment — then: ', (self briefState: (anExpectation at: 2)), '; now: ', (self briefState: aStateText) ].
-	^ target, ' changed after its base was checked — then: ', (self briefState: (anExpectation at: 2)), '; now: ', (self briefState: aStateText)
+		^ target, ' changed since the base its save names: its header or its comment — then: ', (states at: 1), '; now: ', (states at: 2) ].
+	^ target, ' changed after its base was checked — then: ', (states at: 1), '; now: ', (states at: 2)
 ]
 
 { #category : #journal }
@@ -1597,6 +1598,24 @@ PackageManager >> stateTextOf: aTargetKey [
 			ifNil: [ #absent ]
 			ifNotNil: [ :record | self priorStateOfPackage: record ]) ].
 	^ 'absent'
+]
+
+{ #category : #journal }
+PackageManager >> briefStates: aStateText and: anotherText [
+	"Two states for a refusal, the first lines, or where these look the same, the first place at which the two differ: 'line 3: …'."
+	| first second var line var start var index |
+	first := self briefState: aStateText.
+	second := self briefState: anotherText.
+	(first = second and: [ aStateText ~= anotherText ]) ifFalse: [ ^ { first. second } ].
+	line := 1.
+	start := 1.
+	index := 1.
+	[ index <= aStateText size and: [ index <= anotherText size and: [ (aStateText at: index) = (anotherText at: index) ] ] ] whileTrue: [
+		(aStateText at: index) = Character lf ifTrue: [ line := line + 1. start := index + 1 ].
+		index := index + 1 ].
+	start := start max: index - 60.
+	^ { aStateText. anotherText } collect: [ :each |
+		'line ', line printString, ': ', (start > each size ifTrue: [ 'nothing more' ] ifFalse: [ self briefState: (each copyFrom: start to: each size) ]) ]
 ]
 
 { #category : #journal }

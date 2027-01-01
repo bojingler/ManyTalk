@@ -57,6 +57,12 @@ ClassFileUpdate >> keys: someKeys [
 ]
 
 { #category : #testing }
+ClassFileUpdate >> owns: aKey [
+	"Whether the method aKey names belongs to the file, be it there or not."
+	^ keys includes: aKey
+]
+
+{ #category : #testing }
 ClassFileUpdate >> holds: aKey [
 	"Whether the method aKey names belongs to the file and is there as the image has it."
 	^ (keys includes: aKey) and: [ (self misses: aKey) not ]

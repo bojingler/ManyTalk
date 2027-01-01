@@ -50,7 +50,8 @@ Any of these stops the server cleanly:
 - press Ctrl-D in the terminal (on Windows, Ctrl-Z and then Return);
 - press **Stop server…** in the tab *Processes*. It asks first.
 
-Ctrl-C ends the server at once. That harms no file, but evaluations that run get no chance to clean up.
+Ctrl-C ends the server at once. That harms no file, but evaluations that run get no chance to clean up. Nor
+is anything written then that a warning had called *not written*: stop the server in one of the other ways, and it tries once more and names what is missing.
 
 ### In the background
 

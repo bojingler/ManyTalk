@@ -163,6 +163,40 @@ McpJournalTest >> testAReplayedRedefinitionExpectsTheRecordsComment [
 ]
 
 { #category : #tests }
+McpJournalTest >> testARefusedReplayShowsWhereTwoTextsDiffer [
+	"A method's first line is the same as a rule, then and now: the refusal shows the first place at which the two differ."
+	| save refusal long |
+	save := [ :body :expected | PackageManager apply: (MethodSave className: #ToolSessionEditFixture side: #instance source: 'replayed', body category: #probe epoch: nil) origin: nil writer: 'test' filesFollow: false expecting: expected ifRefused: [ :each | each ] ].
+	refusal := [ :before :after | | prior |
+		save value: before value: nil.
+		prior := PackageManager stateTextOf: 'method ToolSessionEditFixture instance replayed'.
+		save value: after value: nil.
+		(save value: ' ^ 3' value: prior) text ].
+	long := (1 to: 200) inject: '' into: [ :text :each | text, 'a' ].
+	[ | var text |
+	text := refusal value: '
+	"Two lines."
+	^ 1' value: '
+	"Two lines."
+	^ 2'.
+	self assert: (text includesSubstring: '; now: line 3: ').
+	self assert: (text includesSubstring: '^ 1; now').
+	self assert: (text includesSubstring: '^ 2. Replay').
+	text := refusal value: '
+	^ 1' value: '
+	^ 1
+	"More."'.
+	self assert: (text includesSubstring: '; now: line 2: ').
+	"A long line, from a little before the place."
+	text := refusal value: ' ^ ''', long, '1''' value: ' ^ ''', long, '2'''.
+	self assert: (text includesSubstring: 'aaa1''; now: line 1: aaa').
+	"Two whose first lines tell them apart."
+	text := refusal value: ' ^ 1' value: ' ^ 2'.
+	self assert: (text includesSubstring: 'replayed ^ 1; now: ') ]
+		ensure: [ (ToolSessionEditFixture includesSelector: #replayed) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #replayed ] ]
+]
+
+{ #category : #tests }
 McpJournalTest >> testAFilesEntryWithoutItsCodeChangeIsNotWritten [
 	"A files entry whose code change this recorder never saw (it was installed after the change) has no line to pair with: none is written, so that the reader's pairing holds."
 	| journal |

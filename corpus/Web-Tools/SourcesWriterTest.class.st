@@ -1100,3 +1100,186 @@ SourcesWriterTest >> testAClassThatAnEvaluationDefinedIsWrittenBeforeWhatNeedsIt
 			#(#LowerProbe #UpperProbe) do: [ :each | PackageManager apply: (ClassRemoval className: each) ifRefused: [ :refusal | nil ] ].
 			PackageManager apply: (PackageRemoval name: shop) ifRefused: [ :each | nil ] ]
 ]
+
+{ #category : #support }
+SourcesWriterTest >> owing: aBlock [
+	"Evaluate aBlock with a world in which much can be owed: three packages, two classes of the first, one under the other, and no file of them yet. It takes the packages' and the classes' names; all of it is gone afterwards."
+	| packages classes |
+	packages := #(#'Owe-probe' #'Owe-probe-more' #'Owe-other').
+	classes := #(#OweUpper #OweLower).
+	[ packages doWithIndex: [ :name :index |
+		PackageManager apply: (PackageDefinition name: name requires: (index = 1 ifTrue: [ #(#'Kernel-Objects') ] ifFalse: [ { packages at: 1 } ]) comment: 'A probe.') ifRefused: [ :refusal | self fail: refusal text ] ].
+	classes do: [ :name | PackageManager apply: (ClassSave package: (packages at: 1) definition: (self oweHeaderOf: name) comment: 'c0') ifRefused: [ :refusal | self fail: refusal text ] ].
+	aBlock value: packages value: classes ]
+		ensure: [
+			packages reverse do: [ :name |
+				classes reverse do: [ :each | (Smalltalk includesKey: each) ifTrue: [
+					{ Smalltalk at: each. Behavior classOf: (Smalltalk at: each) } do: [ :behavior |
+						(Behavior selectorsOf: behavior) do: [ :selector | behavior privateRemoveSelector: selector ] ] ] ].
+				name == (packages at: 1) ifTrue: [ classes reverse do: [ :each | PackageManager apply: (ClassRemoval className: each) ifRefused: [ :refusal | nil ] ] ].
+				PackageManager apply: (PackageRemoval name: name) ifRefused: [ :refusal | nil ] ] ]
+]
+
+{ #category : #support }
+SourcesWriterTest >> oweHeaderOf: aName [
+	^ 'Class { #name : #', aName, ', #superclass : #', (aName = #OweUpper ifTrue: [ 'IdentityObject' ] ifFalse: [ 'OweUpper' ]), ', #category : ''Owe-probe'' }'
+]
+
+{ #category : #support }
+SourcesWriterTest >> lostIn: packages classes: classes selectors: selectors [
+	"What the image has of owing:'s world and the files do not, or the other way round, and owedTargets does not name: each method in one file, its own, as the image has it; each comment in its file."
+	| lost owed |
+	lost := OrderedCollection new.
+	owed := writer owedTargets.
+	packages do: [ :name | | text |
+		text := files textAt: '/sources/', name, '/package.st'.
+		((text notNil and: [ text includesSubstring: (PackageManager packageNamed: name) comment ]) or: [ owed includes: 'the package ', name ]) ifFalse: [ lost add: name ] ].
+	classes do: [ :name | | class var chunks |
+		class := Smalltalk at: name.
+		(owed includes: 'the class ', name) ifFalse: [
+			chunks := OrderedCollection new.
+			packages doWithIndex: [ :package :index |
+				(index = 1 ifTrue: [ #('.class.st' '.extension.st') ] ifFalse: [ #('.extension.st') ]) do: [ :suffix | | path bytes |
+					path := '/sources/', package, '/', name, suffix.
+					bytes := [ files read: path ] on: Error do: [ :error | error return: nil ].
+					bytes isNil ifFalse: [ ((writer chunksOf: bytes) at: 2) do: [ :each |
+						chunks add: { each at: 4. each at: 5. suffix = '.class.st' ifTrue: [ nil ] ifFalse: [ package ]. each. bytes } ] ] ] ].
+			(((files textAt: '/sources/', (packages at: 1), '/', name, '.class.st') ifNil: [ '' ]) includesSubstring: (Behavior commentOf: class))
+				ifFalse: [ lost add: name ].
+			#(#instance #class) do: [ :side | selectors do: [ :selector | | behavior method found |
+				behavior := side == #class ifTrue: [ Behavior classOf: class ] ifFalse: [ class ].
+				method := Behavior methodOf: behavior at: selector.
+				found := chunks select: [ :each | (each at: 1) = side and: [ (each at: 2) = selector ] ].
+				((method isNil
+					ifTrue: [ found isEmpty ]
+					ifFalse: [ found size = 1 and: [
+						(found first at: 3) = ((writer packageOfCategory: method category among: packages) ifNotNil: [ :each | each asSymbol ]) and: [
+						writer chunk: (found first at: 4) of: (found first at: 5) holds: method ] ] ])
+					or: [ owed includes: (Behavior nameOf: behavior) asString, ' >> ', selector ]) ifFalse: [ lost add: { name. side. selector. found size. method ifNotNil: [ :each | each category ] } ] ] ] ] ].
+	^ lost asArray
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testASaveOwedBesideAMoveStaysOwed [
+	"The old file of a method that moves can't be written, and lacked another one already: both are owed."
+	self owing: [ :packages :classes | | path upper |
+		path := '/sources/Owe-probe/OweUpper.class.st'.
+		upper := Smalltalk at: #OweUpper.
+		self install: 'mv
+	^ 1' in: upper classified: #x.
+		packages do: [ :each | writer syncPackage: each ].
+		classes do: [ :each | writer syncClass: each categories: #() ].
+		files refuse: path.
+		self install: 'lost
+	^ 2' in: upper classified: #x.
+		writer syncMethod: #lost side: #instance className: 'OweUpper' categories: #().
+		self install: 'mv
+	^ 1' in: upper classified: #'*Owe-other-y'.
+		writer syncMethod: #mv side: #instance className: 'OweUpper' categories: #().
+		self assert: #('OweUpper >> lost' 'OweUpper >> mv') asArray equals: writer owedTargets asArray sorted.
+		"The folder can be written again between the two times that the file is tried."
+		files afterEachWrite: [ files accept: path ].
+		writer writeOwed.
+		files afterEachWrite: nil.
+		files accept: path.
+		writer writeOwed.
+		self assert: #() asArray equals: (self lostIn: packages classes: classes selectors: #(#mv #lost)).
+		self assert: ((files textAt: path) includesSubstring: '^ 2') ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testADefinitionStaysOwedWhenItsPackageStComesBack [
+	"The package.st can't be written, somebody edits it and puts it back: it lacks the definition still."
+	self owing: [ :packages :classes | | path base |
+		path := '/sources/Owe-other/package.st'.
+		packages do: [ :each | writer syncPackage: each ].
+		files takeBases.
+		base := files textAt: path.
+		files refuse: path.
+		PackageManager apply: (PackageDefinition redefining: #'Owe-other' requires: #(#'Owe-probe') comment: 'Another one.') ifRefused: [ :refusal | self fail: refusal text ].
+		writer syncPackage: #'Owe-other'.
+		self assert: #('the package Owe-other') asArray equals: writer owedTargets.
+		files at: path put: base, '
+'.
+		files at: path put: '"Edited." ', base.
+		writer poll.
+		files at: path put: base.
+		writer poll.
+		self assert: #('the package Owe-other') asArray equals: writer owedTargets.
+		files accept: path.
+		writer writeOwed.
+		self assert: ((files textAt: path) includesSubstring: 'Another one.').
+		self assert: #() asArray equals: writer owedTargets ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testWhatIsSavedIsInAFileOrIsNamed [
+	1 to: 3 do: [ :seed | self saveAtRandom: seed steps: 25 ]
+]
+
+{ #category : #support }
+SourcesWriterTest >> saveAtRandom: seed steps: count [
+	"Saves, moves, removals, comments and packages in a random order, while files can't be written by turns, also between the two writes of a move: after each step every method is in its file, and in no other, or is named as owed. Once all can be written, nothing is owed and everything is there."
+	self owing: [ :packages :classes |
+		| random selectors categories paths toggle pick |
+		files := RecordingFiles new.
+		writer := SourcesWriter on: '/sources' files: files.
+		random := Random seed: seed.
+		pick := [ :things | things at: (random nextInt: things size) ].
+		selectors := #(#a #b #c #d).
+		categories := #(#x #y #'*Owe-other' #'*Owe-probe-more-z' #'*Owe-probe-own').
+		paths := #('Owe-probe/OweUpper.class.st' 'Owe-probe/OweLower.class.st' 'Owe-probe/OweUpper.extension.st' 'Owe-other/OweUpper.extension.st' 'Owe-other/OweLower.extension.st' 'Owe-probe-more/OweUpper.extension.st' 'Owe-probe/package.st' 'Owe-other/package.st').
+		toggle := [ | path |
+			path := '/sources/', (pick value: paths).
+			(random nextInt: 2) = 1 ifTrue: [ files refuse: path ] ifFalse: [ files accept: path ] ].
+		packages do: [ :each | writer syncPackage: each ].
+		classes do: [ :each | writer syncClass: each categories: #() ].
+		files afterEachWrite: [ (random nextInt: 3) = 1 ifTrue: [ toggle value ] ].
+		1 to: count do: [ :step | | kind name side behavior selector before |
+			kind := random nextInt: 12.
+			name := pick value: classes.
+			side := pick value: #(#instance #instance #class).
+			behavior := side == #class ifTrue: [ Behavior classOf: (Smalltalk at: name) ] ifFalse: [ Smalltalk at: name ].
+			selector := pick value: selectors.
+			before := Behavior methodOf: behavior at: selector.
+			kind <= 6 ifTrue: [
+				self install: selector, '
+	^ ', step printString in: behavior classified: (pick value: categories) ].
+			(kind between: 7 and: 8) ifTrue: [ before isNil ifFalse: [ behavior privateRemoveSelector: selector ] ].
+			kind <= 8 ifTrue: [ writer syncMethod: selector side: side className: name categories: (before isNil ifTrue: [ #() ] ifFalse: [ { before category } ]) ].
+			kind = 9 ifTrue: [
+				PackageManager apply: (ClassUpdate className: name definition: (self oweHeaderOf: name) comment: 'c', step printString, '.') ifRefused: [ :refusal | self fail: refusal text ].
+				writer syncClass: name categories: #() ].
+			kind = 10 ifTrue: [ | package |
+				package := pick value: packages.
+				PackageManager apply: (PackageDefinition redefining: package requires: (PackageManager packageNamed: package) requires comment: 'p', step printString, '.') ifRefused: [ :refusal | self fail: refusal text ].
+				writer syncPackage: package ].
+			kind > 10 ifTrue: [ toggle value ].
+			self assert: { seed. step. #() asArray } equals: { seed. step. self lostIn: packages classes: classes selectors: selectors } ].
+		files afterEachWrite: nil.
+		paths do: [ :each | files accept: '/sources/', each ].
+		self assert: #() asArray equals: (writer writeOwed at: 2).
+		self assert: #() asArray equals: writer owedTargets.
+		self assert: { seed. #() asArray } equals: { seed. self lostIn: packages classes: classes selectors: selectors } ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testASuperclassWrittenForItsSubclassStaysOwedWhatItWas [
+	"The superclass's file is gone, and a method of it still has to leave an extension file: written first for its subclass's sake, it is brought there too."
+	self owing: [ :packages :classes | | upper |
+		upper := Smalltalk at: #OweUpper.
+		packages do: [ :each | writer syncPackage: each ].
+		self install: 'mv
+	^ 1' in: upper classified: #'*Owe-other-y'.
+		writer syncClass: 'OweUpper' categories: #().
+		files remove: '/sources/Owe-probe/OweUpper.class.st'.
+		files refuse: '/sources/Owe-probe/OweUpper.class.st'.
+		self install: 'mv
+	^ 1' in: upper classified: #x.
+		writer syncMethod: #mv side: #instance className: 'OweUpper' categories: #(#'*Owe-other-y').
+		self assert: #('OweUpper >> mv') asArray equals: writer owedTargets.
+		files accept: '/sources/Owe-probe/OweUpper.class.st'.
+		writer syncClass: 'OweLower' categories: #().
+		self assert: #() asArray equals: writer owedTargets.
+		self assert: #() asArray equals: (self lostIn: packages classes: classes selectors: #(#mv)) ]
+]

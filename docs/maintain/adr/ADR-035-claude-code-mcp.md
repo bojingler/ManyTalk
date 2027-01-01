@@ -10721,3 +10721,6 @@ image.
 What is owed is tried once more at a clean stop and at a `checkpoint`, whose snapshot is of the files, and named there and in `image_info` (`writesOwed`). The stop's word goes to standard error;
 where the page stops the server, `server.stop` answers it. An evaluation's class without a file is written before its subclass's file and before an extension of it, as a required
 package is. A class whose file somebody deleted is told from it by the host's base of the file, and stays deleted.
+
+What is owed is added to and never replaced (`SourcesWriter >> owe:in:of:`), and is owed before the first write rather than after the last. A file that is written twice for a
+move gets all that it lacks both times. Before, the second time replaced what the first had found missing: of two methods one was forgotten, and the stop said that all was well.

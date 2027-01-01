@@ -297,7 +297,12 @@ fn stop_at_write(point: &str, file: &str) {
         return;
     };
     if PASSED.fetch_add(1, Ordering::Relaxed) + 1 == at {
-        errln!("MANYTALK_TEST_STOP_AT_WRITE={at}: the process ends {point} {file} (a test knob)");
+        // Straight to the stream: under `mcp` another thread writes what `errln!` is given, and the exit
+        // does not wait for it.
+        let _ = writeln!(
+            std::io::stderr(),
+            "MANYTALK_TEST_STOP_AT_WRITE={at}: the process ends {point} {file} (a test knob)"
+        );
         std::process::exit(86);
     }
 }

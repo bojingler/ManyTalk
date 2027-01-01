@@ -360,7 +360,7 @@ file can't be written, it stays in the old one as it was. A process that ends be
 places and what to delete.
 
 **Failures.** A file that can't be written becomes a sentence in the reply's `warnings`, and the image keeps its change. What
-the file lacks is owed: each later save, of whatever class or package, writes it, or says it again. So does a file that is taken in from the disk, a
+the file lacks is owed, from before the first write until a file has been seen to have it, and a later save adds to it: each later save, of whatever class or package, writes it, or says it again. So does a file that is taken in from the disk, a
 `checkpoint`, and a clean stop, which has the last word on standard error or on the page that asked for it. `image_info` lists what is owed. A method of the class that no file holds, because its category names no package, or
 one of the kernel, is such a sentence too, by whatever way it came into the image.
 
