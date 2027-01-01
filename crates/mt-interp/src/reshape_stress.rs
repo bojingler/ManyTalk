@@ -265,7 +265,7 @@ impl Interpreter {
             Ok(Ok(plan.expect("no class of the plan is below another")))
         };
         let mark = self.scratch.len();
-        let result = self.reshape_prepared(heap, process, &plan, &request, &mut [], &[]);
+        let result = self.reshape_prepared(heap, process, &plan, &request, &mut [], &[], false);
         self.scratch.truncate(mark);
         match result? {
             Ok(_) => Ok(()),

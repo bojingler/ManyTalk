@@ -272,23 +272,10 @@ fn reshape(
         add_method(&mut groups, class, behavior, method);
     }
     let mut groups: Vec<MethodGroup> = groups.into_iter().map(|(_, group)| group).collect();
-    let classes = match interp.reshape(heap, process, &request, &mut groups, &updates)? {
-        Ok(classes) => classes,
-        Err(refusal) => return refused(interp, heap, process, call, &refusal),
-    };
-    let answer = interp.scratch.len();
-    let array = interp.new_array(heap, process, classes.len())?;
-    interp.scratch.push(array);
-    for (k, each) in classes.iter().enumerate() {
-        let entry = interp.new_array(heap, process, 3)?;
-        let class = interp.class_object(heap, each.class)?;
-        let counts = [each.instances as i64, each.renumbered as i64].map(small);
-        for (slot, value) in [class, counts[0], counts[1]].into_iter().enumerate() {
-            heap.set_slot(entry, slot, value);
-        }
-        heap.set_slot(interp.scratch[answer], k, entry);
+    match interp.reshape(heap, process, &request, &mut groups, &updates)? {
+        Ok(answer) => Ok(PrimResult::Return(answer)),
+        Err(refusal) => refused(interp, heap, process, call, &refusal),
     }
-    Ok(PrimResult::Return(interp.scratch[answer]))
 }
 
 /// Whether `class` is `above` or has it among its superclasses.

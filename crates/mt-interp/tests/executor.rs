@@ -3716,6 +3716,45 @@ fn a_clean_stop_comes_beside_workers_that_allocate_and_collect() {
     s.heap.idle(&mut [&mut s.interp], || drop(pool));
 }
 
+/// §28.3: a change of a layout is made whole or not at all, whichever of its allocations fails: none
+/// comes after the event, where a failure would end the caller with the class changed.
+#[test]
+fn a_change_of_a_layout_allocates_nothing_after_its_event() {
+    let mut s = Session::open(1, None);
+    s.interp.set_load_step(true);
+    let size = |s: &mut Session| s.int("ConformanceGraphNode instSize");
+    let (mut failed, mut done) = (0, 0);
+    for after in 0..400 {
+        let before = size(&mut s);
+        let method = s.compile(&format!(
+            "(Behavior privateReshape: {{ #layoutEpoch -> RuntimeDiagnostics layoutEpoch. #classes -> {{ {{ \
+             ConformanceGraphNode. ConformanceGraphNode instanceVariableNames copyWith: 'v{after}' }} }} \
+             }}) size"
+        ));
+        let nil = s.interp.nil();
+        let process = s
+            .interp
+            .spawn(&mut s.heap, nil, method, &[])
+            .expect("spawn");
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        let pid = executor.admit(process).expect("admitted");
+        let application = mt_core::AllocationClass::Application;
+        s.heap.inject_allocation_failure(application, after);
+        let run = Executor::new(&mut s.interp, &mut s.heap).run_until(pid, Some(1_000_000), None);
+        s.heap.inject_allocation_failure(application, u64::MAX);
+        let answered = matches!(run, Run::Done(v) if v.small_integer_value() == Some(1));
+        let grown = size(&mut s) - before;
+        assert_eq!(grown, i64::from(answered), "allocation {after}: {run:?}");
+        failed += u32::from(!answered);
+        done += u32::from(answered);
+        // The program has fewer allocations than that.
+        if done == 2 {
+            break;
+        }
+    }
+    assert!(failed > 5 && done == 2, "{failed} failed, {done} done");
+}
+
 /// §28.3: a worker sent to the gate from inside the last operation of its process is idle when the
 /// clean stop comes, so it does not pass the executor's safepoint there. What runs on it next has to
 /// come on, with no other stop to help it: where the executor asked only for a stop, the bit ended

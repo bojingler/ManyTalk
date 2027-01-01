@@ -12,8 +12,9 @@
 //!
 //! 1. **Before the stop** ([`Interpreter::reshape`]): the plan ([`mt_core::reshape`]) for every
 //!    class at or below a changed one, by the class table, which has the classes too that no name is
-//!    bound to; what the change may not do is refused here. Then what has to be allocated: the lists
-//!    of names, the new methods, larger dictionaries.
+//!    bound to; what the change may not do is refused here. Then what has to be allocated: the
+//!    answer, the lists of names, the new methods, larger dictionaries. Nothing is allocated once the
+//!    event has happened: a failure then would hide it from the caller.
 //! 2. **In the stop**: whatever changed while this worker waited for it is found, and the preparation
 //!    made again. The walk counts the instances, and the room is tested.
 //! 3. **The stores**: methods, names, formats, class records.
@@ -37,7 +38,7 @@ use std::sync::atomic::Ordering;
 
 use mt_core::layout::{class_object, well_known_classes};
 use mt_core::reshape::{LayoutChange, PlanError, ReshapePlan, SlotMap, Var};
-use mt_core::{Branch, ClassIndex, Format, Tag};
+use mt_core::{Branch, ClassIndex, Format, Oop, Tag};
 use mt_heap::{AllocRequest, Heap, Roots, SharedHeap};
 use mt_process::Process;
 
@@ -71,6 +72,16 @@ pub(crate) struct ReshapedClass {
     pub(crate) instances: u64,
     /// Its methods and blocks with new slot numbers.
     pub(crate) renumbered: usize,
+}
+
+/// What the event did to the classes, and the image's answer of it.
+#[derive(Clone, Debug)]
+pub(crate) struct Reshaped {
+    /// What became of each class at or below a changed one.
+    pub(crate) classes: Vec<ReshapedClass>,
+    /// Where in the scratch the Array `{ aClass. instances. renumbered }` of each of them lies, whose
+    /// places nobody has filled; `None` for a caller that wanted none.
+    answer: Option<usize>,
 }
 
 /// Why a change was not carried out. Nothing has changed.
@@ -474,8 +485,8 @@ impl Interpreter {
     }
 
     /// Carries `request` out with the methods `groups`, which lie compiled for the new layout in the
-    /// scratch, and answers what became of each class at or below a changed one; or changes nothing
-    /// and says why. A GC point. Outside every transaction.
+    /// scratch, and answers `{ aClass. instances. renumbered }` for each class at or below a changed
+    /// one; or changes nothing and says why. A GC point. Outside every transaction.
     pub(crate) fn reshape(
         &mut self,
         heap: &mut Heap,
@@ -483,20 +494,60 @@ impl Interpreter {
         request: &LayoutRequest,
         groups: &mut [MethodGroup],
         updates: &[PreparedUpdate],
-    ) -> Result<Result<Vec<ReshapedClass>, ReshapeRefusal>, VmError> {
+    ) -> Result<Result<Oop, ReshapeRefusal>, VmError> {
         debug_assert!(
             process.txn.is_none(),
             "§28.3: no change of code in an attempt"
         );
         let mark = self.scratch.len();
         let plan = |interp: &Interpreter, heap: &Heap| interp.plan_of(heap, request);
-        let result = self.reshape_prepared(heap, process, &plan, request, groups, updates);
+        let result = self.reshape_prepared(heap, process, &plan, request, groups, updates, true);
+        let result = match result {
+            Ok(Ok(done)) => self.filled(heap, &done).map(Ok),
+            Ok(Err(refusal)) => Ok(Err(refusal)),
+            Err(error) => Err(error),
+        };
         self.scratch.truncate(mark);
         result
     }
 
+    /// The image's answer, filled. Allocates nothing.
+    fn filled(&self, heap: &Heap, done: &Reshaped) -> Result<Oop, VmError> {
+        let answer = done.answer.ok_or(VmError::Layout("an answer prepared"))?;
+        let answer = self.scratch[answer];
+        for (k, each) in done.classes.iter().enumerate() {
+            let class = self.class_object(heap, each.class)?;
+            let counts = [each.instances as i64, each.renumbered as i64].map(small);
+            let entry = heap.slot(answer, k);
+            for (slot, value) in [class, counts[0], counts[1]].into_iter().enumerate() {
+                heap.set_slot(entry, slot, value);
+            }
+        }
+        Ok(answer)
+    }
+
+    /// The Arrays of an answer about `classes` classes onto the scratch, the whole one at the place
+    /// answered.
+    fn push_answer(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        classes: usize,
+    ) -> Result<usize, VmError> {
+        let at = self.scratch.len();
+        let answer = self.new_array(heap, process, classes)?;
+        self.scratch.push(answer);
+        for k in 0..classes {
+            let entry = self.new_array(heap, process, 3)?;
+            heap.set_slot(self.scratch[at], k, entry);
+        }
+        Ok(at)
+    }
+
     /// The event, with the plan that `plan_of` makes by the classes as they are: outside the stop, and
-    /// in it where something has changed meanwhile.
+    /// in it where something has changed meanwhile. With `answers` the Arrays for the image's answer are
+    /// made too.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn reshape_prepared(
         &mut self,
         heap: &mut Heap,
@@ -505,7 +556,8 @@ impl Interpreter {
         request: &LayoutRequest,
         groups: &mut [MethodGroup],
         updates: &[PreparedUpdate],
-    ) -> Result<Result<Vec<ReshapedClass>, ReshapeRefusal>, VmError> {
+        answers: bool,
+    ) -> Result<Result<Reshaped, ReshapeRefusal>, VmError> {
         let mark = self.scratch.len();
         let mut collected = false;
         loop {
@@ -514,6 +566,9 @@ impl Interpreter {
                 Ok(plan) => plan,
                 Err(refusal) => return Ok(Err(refusal)),
             };
+            let answers = answers
+                .then(|| self.push_answer(heap, process, plan.maps().len()))
+                .transpose()?;
             let names = self.scratch.len();
             for (_, own) in &request.classes {
                 self.push_names(heap, process, own)?;
@@ -559,7 +614,7 @@ impl Interpreter {
             };
             let mut instances = walked.instances;
             if request.check {
-                return Ok(Ok(answer(&plan, instances)));
+                return Ok(Ok(answer(&plan, instances, answers)));
             }
 
             // From here on nothing is refused and nothing is allocated. A panic ends the process.
@@ -622,7 +677,7 @@ impl Interpreter {
             }
             drop(stop);
             process.authority.flush();
-            return Ok(Ok(answer(&plan, instances)));
+            return Ok(Ok(answer(&plan, instances, answers)));
         }
     }
 
@@ -664,17 +719,23 @@ impl Interpreter {
     }
 }
 
-/// What became of each class of `plan`, of which there are `instances`.
-fn answer(plan: &ReshapePlan, instances: Vec<(ClassIndex, u64)>) -> Vec<ReshapedClass> {
+/// What became of each class of `plan`, of which there are `instances`, `answer` the place of the
+/// image's Array in the scratch.
+fn answer(
+    plan: &ReshapePlan,
+    instances: Vec<(ClassIndex, u64)>,
+    answer: Option<usize>,
+) -> Reshaped {
     let instances: HashMap<ClassIndex, u64> = instances.into_iter().collect();
-    plan.maps()
-        .iter()
-        .map(|map| ReshapedClass {
-            class: map.class(),
-            instances: instances.get(&map.class()).copied().unwrap_or(0),
-            renumbered: 0,
-        })
-        .collect()
+    let classes = plan.maps().iter().map(|map| ReshapedClass {
+        class: map.class(),
+        instances: instances.get(&map.class()).copied().unwrap_or(0),
+        renumbered: 0,
+    });
+    Reshaped {
+        classes: classes.collect(),
+        answer,
+    }
 }
 
 /// Two variables of one name.

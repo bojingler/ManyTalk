@@ -9756,7 +9756,8 @@ A program reaches it by `Behavior class >> primReshape:`, the tools by `PackageM
 
 - **One primitive, one event.** `classReshape` takes all that belongs to one change: the classes with their own
   variables, the methods as models, `classUpdate`'s header changes, and stated renamings. Two primitives in a row would show a class
-  without its methods, and could stop half way. What needs memory or can fail is done before the stop, where nothing is published.
+  without its methods, and could stop half way. What needs memory or can fail is done before the stop, where nothing is published: the
+  Arrays of the answer too, for a caller whose answer fails would not learn that the classes have changed.
 - **The methods are compiled before the change.** So the host is told what the class is going to have
   (`mt_core::reshape::ClassAfter`): how many variables, for the verifier, and the bindings of class variables that
   the same change adds.
