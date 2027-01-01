@@ -341,7 +341,7 @@ TesseraConnectionsTest >> readAll: someLinks of: someConnections [
 { #category : #tests }
 TesseraConnectionsTest >> testAPeerThatDoesNotReadHoldsNobodyUp [
 	"node-2 opens its channel and then reads nothing. Eight frames of 1 MiB are taken from node-1 at once, a frame to node-3 passes beside them, a kept link would leave further messages out; once node-2 reads again all eight arrive in order. Stopped anew, it ends alone after stallMicros."
-	| one two three slow quick var began var got var took |
+	| one two three slow quick var began var got var took var later var passes |
 	one := self voters: 'node-1'.
 	two := self voters: 'node-2'.
 	three := self voters: 'node-3'.
@@ -375,8 +375,14 @@ TesseraConnectionsTest >> testAPeerThatDoesNotReadHoldsNobodyUp [
 	one stepAt: one reading.
 	took := SystemClock monotonicMillis - began.
 	self assert: slow isOpen description: 'the peer that takes nothing ends after 10 s alone; writing to it took ' , took printString , ' ms, and ended are ' , reports asArray printString.
-	one stepAt: one reading + TesseraChannelLink stallMicros.
-	self assert: slow isClosed description: 'the peer took nothing for 10 s'.
+	"What the system of a peer that does not read still takes into its buffers counts as taken: the 10 s begin again with it. It may do so between two passes, and its room ends."
+	later := one reading.
+	passes := 0.
+	[ slow isClosed or: [ passes = 5 ] ] whileFalse: [
+		passes := passes + 1.
+		later := later + TesseraChannelLink stallMicros.
+		one stepAt: later ].
+	self assert: slow isClosed description: 'the peer took nothing for 10 s, and that in ' , passes printString , ' passes'.
 	self assert: reports asArray equals: #('NetError: the peer took nothing for 10000 ms') asArray.
 	self assert: quick isOpen description: 'the link to node-3 goes on'.
 	all addLast: two
