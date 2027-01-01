@@ -40,7 +40,7 @@
 
 mod tm_support;
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Barrier, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
@@ -231,15 +231,27 @@ fn contended_writers_get_unique_increasing_versions_and_never_tick_the_clock() {
 #[test]
 fn readers_never_see_a_partially_published_pair() {
     // Writers publish fresh pairs {x. 100 - x} through one cell while allocating enough to
-    // collect many times; readers always find x + y = 100 (§3.4, ADR-011 E.2).
+    // collect many times; readers always find x + y = 100 (§3.4, ADR-011 E.2). Readers go on until
+    // the last writer has ended and look once more: on a busy machine a number of rounds alone was
+    // over before any writer had published.
     const WRITERS: u32 = 3;
     const READERS: u32 = 3;
     const ROUNDS: i64 = 3_000;
+    /// One writer fewer, also when it panics.
+    struct Ended(Arc<AtomicU32>);
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
     let (mut heap, mut roots, class) = world(WRITERS + READERS + 1, 1, 1 << 13);
     let storage = roots[0];
+    let writing = Arc::new(AtomicU32::new(WRITERS));
     let mut bodies: Vec<Body<u64>> = Vec::new();
     for w in 0..WRITERS {
+        let ended = Ended(Arc::clone(&writing));
         bodies.push(Box::new(move |mut heap: Heap| {
+            let _ended = ended;
             let mut roots = RootSet::new();
             roots.push(storage);
             for k in 0..ROUNDS {
@@ -264,11 +276,15 @@ fn readers_never_see_a_partially_published_pair() {
         }));
     }
     for _ in 0..READERS {
+        let writing = Arc::clone(&writing);
         bodies.push(Box::new(move |mut heap: Heap| {
             let mut roots = RootSet::new();
             roots.push(storage);
-            let mut seen = 0u64;
-            for _ in 0..ROUNDS * 2 {
+            let (mut seen, mut round) = (0u64, 0);
+            let mut last = false;
+            while !last {
+                round += 1;
+                last = round >= ROUNDS * 2 && writing.load(Ordering::SeqCst) == 0;
                 let storage = storage_after_poll(&mut heap, &mut roots);
                 let pair = read_cell(&heap, storage, 0).expect("a cell reads");
                 if pair.is_reference() {
