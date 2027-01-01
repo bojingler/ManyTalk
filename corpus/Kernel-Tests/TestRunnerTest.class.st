@@ -228,6 +228,43 @@ TestRunnerTest >> regionFixtureOutcomes [
 		{ #testSkipsInASealedRegionWhenArmed. #skipped. 'the skip''s text' } }
 ]
 
+{ #category : #private }
+TestRunnerTest >> tearDownFixtureOutcomes [
+	"Selector, outcome and message of each test of TestRunnerTearDownFixture when it is armed."
+	^ {
+		{ #testAHandledErrorThenASkip. #skipped. 'the tearDown' }.
+		{ #testAnAssertionInAScopeThenASkip. #failed. 'failed assertion: the test; in tearDown: skipped: the tearDown' }.
+		{ #testAnAssertionThenAnAssertion. #failed. 'the tearDown' }.
+		{ #testAnAssertionThenAnError. #error. 'the tearDown' }.
+		{ #testAnErrorThenASkip. #error. 'Error: the test; in tearDown: skipped: the tearDown' }.
+		{ #testAnErrorThenAnAssertion. #error. 'Error: the test; in tearDown: failed assertion: the tearDown' }.
+		{ #testNothingThenAnAssertion. #failed. 'the tearDown' } }
+]
+
+{ #category : #tests }
+TestRunnerTest >> testTearDownHidesNoErrorAndATestCountsOnce [
+	"What fails in tearDown, or is skipped there, does not turn an error of the test into a failure, nor either into a skip,
+	and a test whose body and tearDown both fail is one test: in the calling process, in the isolated runner, and
+	in the isolated runner that records a failure in its handler, as one with a limit or hooks does."
+	| runners |
+	TestRunnerFixture arm.
+	runners := {
+		TestRunner new.
+		TestRunner isolated.
+		TestRunner isolated limitMillis: 60000 clock: SystemClock; yourself }.
+	runners doWithIndex: [ :runner :index | | result recorded |
+		result := runner runCases: (TestRunner casesOf: (Array with: TestRunnerTearDownFixture) selector: nil).
+		recorded := OrderedCollection new.
+		result failures do: [ :each | recorded add: { each key selector. #failed. each value } ].
+		result errors do: [ :each | recorded add: { each key selector. #error. each value } ].
+		result skipped do: [ :each | recorded add: { each key selector. #skipped. each value } ].
+		result passed do: [ :each | recorded add: { each selector. #passed. nil } ].
+		self
+			assert: { index. self tearDownFixtureOutcomes }
+			equals: { index. (recorded sorted: [ :a :b | (a at: 1) <= (b at: 1) ]) asArray }.
+		self assert: 7 equals: result runCount ]
+]
+
 { #category : #tests }
 TestRunnerTest >> testAnOutcomeInsideARefusingRegionIsRecorded [
 	"§4.12.2: a test that ends inside allocateDuring: with a region it sealed or handed over is

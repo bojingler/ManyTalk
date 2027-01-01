@@ -28,14 +28,32 @@ TestResult >> initialize [
 { #category : #running }
 TestResult >> runCase: aTestCase [
 	"Run aTestCase in the calling process and record it. A handler runs on the test's stack, under the allocation domain the test selected, and a region the test sealed or handed over refuses every allocation (§4.12.2): AllocationDomain reporting: makes the record in the process's default domain then, so that the test's own failure is recorded, and under the test's selection otherwise."
+	| before |
+	before := self runCount.
 	[ [ [ aTestCase runCase.
-	      AllocationDomain reporting: [ passed add: aTestCase ] ]
+	      AllocationDomain reporting: [ self record: aTestCase of: aTestCase in: passed since: before ] ]
 		on: TestSkipped
-		do: [ :skip | AllocationDomain reporting: [ skipped add: aTestCase -> skip messageText ]. skip return ] ]
+		do: [ :skip | AllocationDomain reporting: [ self record: aTestCase -> skip messageText of: aTestCase in: skipped since: before ]. skip return ] ]
 		on: TestFailure
-		do: [ :failure | AllocationDomain reporting: [ failures add: aTestCase -> failure messageText ]. failure return ] ]
+		do: [ :failure | AllocationDomain reporting: [ self record: aTestCase -> failure messageText of: aTestCase in: failures since: before ]. failure return ] ]
 		on: Error
-		do: [ :error | AllocationDomain reporting: [ errors add: aTestCase -> error messageText ]. error return ]
+		do: [ :error | AllocationDomain reporting: [ self record: aTestCase -> error messageText of: aTestCase in: errors since: before ]. error return ]
+]
+
+{ #category : #private }
+TestResult >> record: anObject of: aTestCase in: aCollection since: anInteger [
+	"Add the outcome of aTestCase, which began when I had anInteger, once for each test. A handler of mine can take
+	a failure and something else follow it, while the stack unwinds: another failure, from tearDown or from a
+	child of a scope that the first one leaves, and the last tells how the test has ended; but no
+	assertion replaces an error, and no skip either of them. Or a cleanup block returns from the test, and the test ends as if
+	nothing had been: the failure stays."
+	self runCount > anInteger ifTrue: [
+		aCollection == passed ifTrue: [ ^ self ].
+		(aCollection ~~ errors and: [ errors notEmpty and: [ errors last key == aTestCase ] ]) ifTrue: [ ^ self ].
+		(aCollection == skipped and: [ failures notEmpty and: [ failures last key == aTestCase ] ]) ifTrue: [ ^ self ].
+		{ failures. errors. skipped } do: [ :each |
+			(each notEmpty and: [ each last key == aTestCase ]) ifTrue: [ each removeLast ] ] ].
+	aCollection add: anObject
 ]
 
 { #category : #running }

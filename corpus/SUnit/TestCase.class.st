@@ -155,12 +155,16 @@ TestCase >> runCase [
 	use of it from the run's seed, this method on the process's stack (Random class >> newDefault;
 	decision D174 (4)), so that atRandom and shuffled draw the same in every run of the test with
 	the seed; a process the test forks seeds its own default from entropy at its first use, which a
-	transaction refuses (Random's comment)."
+	transaction refuses (Random's comment). What fails in tearDown, or is skipped there, hides neither an error of
+	the test nor, a skip, its failed assertion (TestEnding)."
+	| ending |
+	ending := AllocationDomain reporting: [ TestEnding new ].
 	[ [ self setUp.
 	    self performTest ]
-		on: ScopeFailure
-		do: [ :failure | self unwrapScopeFailure: failure ] ]
-		ensure: [ self tearDown ]
+		on: ending
+		do: [ :failure | self unwrapScopeFailure: failure ].
+	  ending finish ]
+		ensure: [ ending tearDown: [ self tearDown ] ]
 ]
 
 { #category : #running }

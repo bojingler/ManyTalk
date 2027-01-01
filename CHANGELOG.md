@@ -41,6 +41,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   evaluation ended while other processes never did could lose the last lines of its Transcript, with exit status 0, when
   their reader was slow. A large result could be printed as `an Array`, without `--parallel` too. And with `--parallel`
   other processes could still write after the result; they stop before it now, as they always did without it.
+- **`tearDown` hides no error and no failed assertion of its test.** When a test had ended by an error and its `tearDown` then
+  failed an assertion, `manytalk test`, `run_tests` and `TestRunner` counted a failure, and where `tearDown` skipped, a skip,
+  also after a failed assertion. Now the error counts, or the failure, and the message names both: `Error: no ink; in
+  tearDown: failed assertion: …`.
+- **`TestResult >> runCase:` counts a test once.** A test whose `tearDown` failed after it, or whose assertion failed in the body
+  of a scope while a child of the scope failed too, was counted as two.
 
 ## [0.11.0] - 2026-12-31
 

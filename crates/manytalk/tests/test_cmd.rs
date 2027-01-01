@@ -1333,16 +1333,116 @@ JobsProbeDTest >> testD2 [
     ),
 ];
 
-/// Writes the `--jobs` probe project into a temporary directory and builds its image: the
-/// project's directory, the kernel's and the image, `None` without a corpus.
+/// A project whose tests end by an error or a failed assertion before their `tearDown` fails an assertion or
+/// skips.
+const TEAR_DOWN_FILES: [(&str, &str); 3] = [
+    (
+        "project.st",
+        r#"Project { #name : 'TearDownProbe', #sources : 'st' }
+"#,
+    ),
+    (
+        "st/TearDownProbe/package.st",
+        r#""The probes of a tearDown that fails after the test has."
+Package { #name : #TearDownProbe, #requires : [ #SUnit, #System ] }
+"#,
+    ),
+    (
+        "st/TearDownProbe/TearDownProbeTest.class.st",
+        r#""Each test ends badly before its tearDown."
+Class {
+	#name : #TearDownProbeTest,
+	#superclass : #TestCase,
+	#category : 'TearDownProbe'
+}
+
+{ #category : #running }
+TearDownProbeTest >> tearDown [
+	self selector == #testAnErrorBeforeAnAssertion ifTrue: [ self fail: 'the tearDown' ].
+	self skip: 'the tearDown'
+]
+
+{ #category : #tests }
+TearDownProbeTest >> testAnAssertionBeforeASkip [
+	self assert: 4 equals: 3
+]
+
+{ #category : #tests }
+TearDownProbeTest >> testAnErrorBeforeASkip [
+	Error signal: 'the test'
+]
+
+{ #category : #tests }
+TearDownProbeTest >> testAnErrorBeforeAnAssertion [
+	Error signal: 'the test'
+]
+"#,
+    ),
+];
+
+#[test]
+fn a_tear_down_hides_no_error_and_no_failed_assertion_of_its_test() {
+    let Some((project, _, image)) = project_image("tear-down", &TEAR_DOWN_FILES, "TearDownProbe")
+    else {
+        return;
+    };
+    for executor in [&[][..], &["--parallel"]] {
+        let image = image.to_str().unwrap();
+        let ran = manytalk(
+            &[
+                &["test", "--image", image, "--filter", "TearDownProbe"],
+                executor,
+            ]
+            .concat(),
+        );
+        let out = stdout(&ran);
+        assert_eq!(ran.status.code(), Some(1), "{out}");
+        for (test, says) in [
+            (
+                "testAnAssertionBeforeASkip ... FAIL: ",
+                "failed assertion: Expected 4 but was 3; in tearDown: skipped: the tearDown",
+            ),
+            (
+                "testAnErrorBeforeASkip ... ERROR: ",
+                "Error: the test; in tearDown: skipped: the tearDown",
+            ),
+            (
+                "testAnErrorBeforeAnAssertion ... ERROR: ",
+                "Error: the test; in tearDown: failed assertion: the tearDown",
+            ),
+        ] {
+            assert!(
+                out.lines().any(|l| l.contains(test) && l.ends_with(says)),
+                "{test}{says}\n{out}"
+            );
+        }
+        assert!(
+            out.contains("3 tests: 0 passed, 1 failed, 2 errors, 0 skipped"),
+            "{out}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+/// Writes the `--jobs` probe project into a temporary directory and builds its image.
 fn jobs_image(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    project_image(name, &JOBS_FILES, "JobsProbe")
+}
+
+/// Writes a project's `files` into a temporary directory and builds its image: the
+/// project's directory, the kernel's and the image, `None` without a corpus.
+fn project_image(
+    name: &str,
+    files: &[(&str, &str)],
+    project_name: &str,
+) -> Option<(PathBuf, PathBuf, PathBuf)> {
     let Some(kernel) = repo_root().join("corpus").canonicalize().ok() else {
         println!("skipped: no corpus directory");
         return None;
     };
     let project = std::env::temp_dir().join(format!("manytalk-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&project);
-    for (path, contents) in JOBS_FILES {
+    for (path, contents) in files {
         let path = project.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, contents).unwrap();
@@ -1350,7 +1450,7 @@ fn jobs_image(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
     let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
     let built = manytalk(&["build", "--project", p, "--kernel", k]);
     assert!(built.status.success(), "{}", stderr(&built));
-    let image = project.join("build/JobsProbe.mtimage");
+    let image = project.join(format!("build/{project_name}.mtimage"));
     Some((project, kernel, image))
 }
 
