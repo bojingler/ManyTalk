@@ -687,6 +687,9 @@ with the version that has built it, or with a later one that has the same image 
 
 ### Fixed
 
+- **A cancelled consumer leaves the element in the queue.** With several consumers at a `SharedQueue`, one that was cancelled could take an
+  element with it that `next` had not answered yet. Now it has the element or hasn't taken it. Whoever is cancelled with an element in its hand
+  still loses that: [what to do](docs/use/library/shared-collections.md#sharedqueue-one-after-the-other).
 - **Errors of every day say what is wrong.** `3 + nil` said `Message not understood: adaptToInteger:andSend:`, and says `+ takes a number, not
   nil`. `'pen' , 3`, `'pen' < 3` and `Base64 encode: 'hi'` named an inner message in the same way, and have a sentence of their own. `Error signal: 3`
   has `its text is a SmallInteger, not a String` in the workspace. `Json parse:` says at which byte its text is wrong. See "What to change in a

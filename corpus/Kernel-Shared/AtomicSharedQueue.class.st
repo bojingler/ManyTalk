@@ -121,17 +121,17 @@ AtomicSharedQueue >> nextPut: anObject [
 AtomicSharedQueue >> next [
 	"Consumer side: remove and answer the oldest element, waiting while the queue is empty; for
 	many consumers in one transaction, so that two of them never take the same element."
-	| var taken |
 	(manyConsumers not or: [ Transaction isActive ]) ifTrue: [ ^ super next ].
-	"I answer myself for nothing: a process-owned object is no element."
-	[ (taken := Transaction atomic: [
-		| read |
-		read := self readCount.
-		self writeCount = read ifTrue: [ self ] ifFalse: [ self takeAt: read ] ]) == self ] whileTrue: [
+	[ true ] whileTrue: [
 		| write |
+		"The return leaves the transaction, which commits, and this method at once. Nothing is sent once
+		the element is taken, so a cancellation comes before that, or when the caller has the element."
+		Transaction atomic: [
+			| read |
+			read := self readCount.
+			self writeCount = read ifFalse: [ ^ self takeAt: read ] ].
 		write := self writeCount.
-		write = self readCount ifTrue: [ self awaitElementAfter: write ] ].
-	^ taken
+		write = self readCount ifTrue: [ self awaitElementAfter: write ] ]
 ]
 
 { #category : #removing }

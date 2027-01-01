@@ -3859,7 +3859,9 @@ Where the record left room:
   many on both sides: with the gap between the counter and the element held open, a second producer of
   the other kind took the first one's cell, and one element was gone. `producers: #one consumers: #one`
   asks for the quick form: 109 steps and about 27,000 instructions for a `nextPut:` and a `next`, against
-  163 and 67,000. Outside a caller's transaction a side of many no longer polls inside its attempt: an
+  158 and 67,000. A consumer of many leaves its transaction with a return from `next` itself: where a send
+  lay between the commit and the answer, a cancellation accepted there took the element with it (up to
+  84 in 2,000 rounds with two cancelled consumers each; now none). Outside a caller's transaction a side of many no longer polls inside its attempt: an
   attempt that finds nothing ends, and the process sleeps (ADR-011's amendment "A queue's wait").
 - `SharedDictionary`'s enumerations are consistent snapshots, beyond H.3's compound updates.
 - `at:ifAbsentPut:` evaluates its block outside the transaction, at most once; when another writer

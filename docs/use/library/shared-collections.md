@@ -106,6 +106,8 @@ TaskScope run: [ :scope |
   time can lose an element.
 - **Nobody tells you that no more will come.** Put a last element that says so, as `#done` above. If the other side ends without it, `next` waits for ever. Once
   everybody waits, `manytalk run` ends with a report: `deadlock: process 1 waiting for an element of a SharedQueue (…)`.
+- **Who is cancelled at the queue leaves the element there.** But if `next` has answered it, it is yours, and it goes with you if you are cancelled before you have done
+  something with it. So don't cancel a consumer that mustn't lose anything: put an element that tells it to stop, as `#done` above, one for each consumer.
 - **Who waits sleeps.** It costs nothing meanwhile, and can be cancelled. Only inside a transaction it asks again and again.
 - A transaction can't put in more than there is room for: nobody takes anything out before it has ended.
 

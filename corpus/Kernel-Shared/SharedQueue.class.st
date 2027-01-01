@@ -36,6 +36,12 @@ consumer that its producer has ended. If then every process waits, the run ends 
 report that names the queue; a consumer that has to know watches the producer's Future too
 (Future >> watchSettlement), as Generator does.
 
+A consumer that is cancelled in next has not taken an element: taking is the last thing that next does,
+in both classes, and a cancellation is accepted where something is sent or waits (§8.2). What next has
+answered is the caller's, who can be cancelled with it at its next send. So a consumer that may lose
+nothing is not cancelled but told to stop, by an element; or it takes the element in the transaction
+that does the work.
+
 Inside the caller's transaction my operations are part of it, so several of them are one atomic
 step (Transaction atomic: [ queue nextPut: a; nextPut: b ] puts both or neither). A wait there looks
 again and again, a yield between the looks, for a transaction has no wait for another's change: the

@@ -431,3 +431,25 @@ SharedQueueTest >> testAWaitInsideATransactionEndsToo [
 	[ :reference | [ 40 timesRepeat: [ Processor yield ]. (SharedQueue on: reference) nextPut: 1; nextPut: 2 ] future ] value: queue reference.
 	self assert: 3 equals: (Transaction atomic: [ queue next + queue next ])
 ]
+
+{ #category : #tests }
+SharedQueueTest >> testACancelledConsumerHasTheElementOrLeavesIt [
+	"Two of five consumers are cancelled, at another moment each time, and each says on its way out what next has answered it. What nobody has is still in the queue. An element taken and not answered would be missing."
+	| queue got |
+	queue := SharedQueue new: 2.
+	got := SharedStorage size: 5 initial: nil.
+	1 to: 300 do: [ :round | | tasks putting var left |
+		1 to: 5 do: [ :i | got at: i put: nil ].
+		tasks := (1 to: 5) collect: [ :i |
+			[ :reference | Task execute: [ | var mine |
+				[ mine := (SharedQueue on: reference) next ] ensure: [ got at: i put: mine ] ] ] value: queue reference ].
+		putting := [ :reference | [ 1 to: 5 do: [ :i | (SharedQueue on: reference) nextPut: i ] ] future ] value: queue reference.
+		round \\ 50 timesRepeat: [ Processor yield ].
+		(tasks at: 1) cancel.
+		(tasks at: 3) cancel.
+		tasks do: [ :each | each awaitOutcome ].
+		left := ((1 to: 5) select: [ :i | (got at: i) isNil ]) size.
+		left timesRepeat: [ queue next ].
+		putting value.
+		self assert: queue isEmpty ]
+]
