@@ -247,7 +247,7 @@ alone, and after it the debugger.
 - **Its platforms:**
   - arm64 macOS first, x86-64 Windows second (J2);
   - Windows on arm64 keeps compiling;
-  - nothing ships for Linux.
+  - Linux on x86-64 since 0.12 (ADR-036 C.6).
 - **WS-J6, done:** G.5's loss with the JIT on came from the quantum counted in steps, not from
   the entry into compiled code: a compiled body passed through the scheduler 13 times as often.
   The quantum outside an attempt is now 8 times the steps under the JIT; G.5 reads at least 8×

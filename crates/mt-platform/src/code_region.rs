@@ -42,7 +42,8 @@
 //! readable and writable for the compiler, readable and executable for the workers. No view is both, for
 //! any thread, as on Windows. Its pages are taken by `fallocate`, a megabyte at a time,
 //! before the first write to them: a system without memory then refuses the write, and doesn't end the
-//! process with `SIGBUS` at a store. `getrlimit` is asked first whether the process may make a file of that
+//! process with `SIGBUS` at a store. A dump of the process leaves both views out (`madvise`), since reading
+//! them would take memory for the whole limit. `getrlimit` is asked first whether the process may make a file of that
 //! length, since `ftruncate` past the limit is a signal. x86-64 keeps its instruction caches coherent
 //! itself, and a worker's own instruction stream is B.6's `cpuid`, so a publication calls nothing. The
 //! functions are the C library's.
@@ -163,6 +164,13 @@ impl CodeRegion {
         region
             .commit(commit)
             .map_err(|_| imp::commit_refused(commit))?;
+        // The first pages here, so that a system that refuses them is asked before anything is written and
+        // the refusal says why.
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        region
+            .file
+            .back(1, len)
+            .map_err(|error| imp::failed_with("fallocate", &error))?;
         Ok(region)
     }
 
@@ -230,7 +238,7 @@ impl CodeRegion {
             return Err(RegionError::Full);
         }
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-        if !self.file.back(at + bytes.len(), self.len) {
+        if self.file.back(at + bytes.len(), self.len).is_err() {
             return Err(RegionError::Full);
         }
         imp::write(self.write_base + at, bytes);
@@ -766,6 +774,8 @@ mod imp {
         ) -> *mut c_void;
         /// `int munmap(void *addr, size_t len)`.
         fn munmap(addr: *mut c_void, len: usize) -> c_int;
+        /// `int madvise(void *addr, size_t length, int advice)`.
+        fn madvise(addr: *mut c_void, len: usize, advice: c_int) -> c_int;
     }
 
     /// `struct rlimit`: the limit that holds, and the one it can be raised to.
@@ -781,6 +791,8 @@ mod imp {
     /// Since Linux 6.3 a file in memory says whether it may be executed; before, the flag is unknown.
     const MFD_EXEC: c_uint = 0x10;
     const EINVAL: i32 = 22;
+    /// Left out of a dump of the process.
+    const MADV_DONTDUMP: c_int = 16;
     const RLIMIT_FSIZE: c_int = 1;
     const PROT_READ: c_int = 0x1;
     const PROT_WRITE: c_int = 0x2;
@@ -795,10 +807,27 @@ mod imp {
 
     /// A refusal for the call `what`, which failed with the thread's last error.
     fn failed(what: &str) -> Refused {
+        failed_with(what, &std::io::Error::last_os_error())
+    }
+
+    /// A refusal for the call `what`, which failed with `error`.
+    pub(super) fn failed_with(what: &str, error: &std::io::Error) -> Refused {
         Refused(format!(
-            "the system refused a code region: {what} failed ({})",
-            std::io::Error::last_os_error()
+            "the system refused a code region: {what} failed ({error})"
         ))
+    }
+
+    /// Makes `call`, which answers 0 or fails with the thread's last error, until no signal interrupts it.
+    fn uninterrupted(mut call: impl FnMut() -> c_int) -> std::io::Result<()> {
+        loop {
+            if call() == 0 {
+                return Ok(());
+            }
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
     }
 
     /// The region's file in memory, kept open for [`back`](Self::back).
@@ -836,33 +865,24 @@ mod imp {
             // SAFETY: the descriptor just made, which nothing else owns.
             let fd = unsafe { OwnedFd::from_raw_fd(fd) };
             // SAFETY: a call on this descriptor alone, before anything maps the file.
-            if unsafe { ftruncate(fd.as_raw_fd(), len as i64) } != 0 {
-                return Err(failed("ftruncate"));
-            }
+            uninterrupted(|| unsafe { ftruncate(fd.as_raw_fd(), len as i64) })
+                .map_err(|error| failed_with("ftruncate", &error))?;
             Ok(File { fd, backed: 0 })
         }
 
-        /// Whether the file's pages up to offset `end`, at most its length `len`, are there, taken from the
-        /// system now where they are not.
-        pub(super) fn back(&mut self, end: usize, len: usize) -> bool {
+        /// Takes the file's pages up to offset `end`, at most its length `len`, from the system, where they
+        /// are not there yet.
+        pub(super) fn back(&mut self, end: usize, len: usize) -> std::io::Result<()> {
             if end <= self.backed {
-                return true;
+                return Ok(());
             }
             let to = end.next_multiple_of(BACKING_STEP).min(len);
+            let (from, more) = (self.backed as i64, (to - self.backed) as i64);
             // SAFETY: a call on the region's own file, inside its length: pages that were not there come to
             // be, all zero, which is what the views showed before. Pages that are there keep their bytes.
-            let taken = unsafe {
-                fallocate(
-                    self.fd.as_raw_fd(),
-                    0,
-                    self.backed as i64,
-                    (to - self.backed) as i64,
-                )
-            };
-            if taken == 0 {
-                self.backed = to;
-            }
-            taken == 0
+            uninterrupted(|| unsafe { fallocate(self.fd.as_raw_fd(), 0, from, more) })?;
+            self.backed = to;
+            Ok(())
         }
     }
 
@@ -893,6 +913,12 @@ mod imp {
             // SAFETY: the view just made, which nothing else knows of.
             let _ = unsafe { munmap(writable, len) };
             return Err(refusal);
+        }
+        // Who dumps the process reads every page of a shared mapping, and the file would get them all, twice
+        // over. A failure leaves the views in the dump: ignored.
+        for view in [writable, executable] {
+            // SAFETY: a view just made, whole; the advice changes what a dump holds and no byte of it.
+            let _ = unsafe { madvise(view, len, MADV_DONTDUMP) };
         }
         Ok((executable as usize, writable as usize))
     }
@@ -1080,6 +1106,25 @@ mod tests {
         // SAFETY: the executable view is mapped readable and `publish` covered these bytes.
         let read = unsafe { std::slice::from_raw_parts(region.base() as *const u8, code.len()) };
         assert_eq!(read, &code);
+    }
+
+    /// A dump of the process leaves both views out (`dd` among a mapping's flags). It would read a page of
+    /// each for every page of the limit, and a region of 24 KiB would take 2 GiB.
+    #[test]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn a_dump_leaves_both_views_out() {
+        let region = CodeRegion::reserve(1 << 30, 1 << 16).expect("a dual-mapped region");
+        let maps = std::fs::read_to_string("/proc/self/smaps").expect("the process's own mappings");
+        for start in [region.base, region.write_base] {
+            let from = maps
+                .find(&format!("{start:x}-{:x} ", start + region.len))
+                .unwrap_or_else(|| panic!("no mapping at {start:x}:\n{maps}"));
+            let flags = maps[from..]
+                .lines()
+                .find(|line| line.starts_with("VmFlags:"));
+            let flags = flags.expect("the mapping's flags");
+            assert!(flags.split_whitespace().any(|flag| flag == "dd"), "{flags}");
+        }
     }
 
     /// kernel32's calls the Windows tests of slice WS-K80W read the memory's state with.

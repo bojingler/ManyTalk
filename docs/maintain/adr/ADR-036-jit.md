@@ -930,9 +930,11 @@ the costs. J2 repeats the passing form in `manytalk.exe` itself, with the ACG te
 
 - *The mapping*: C.3's, in Linux's calls. `memfd_create` makes a file that lives in memory, `ftruncate` gives it the limit's length, which costs
   nothing yet, and two shared mappings show it: one readable and writable, one readable and executable. C.1's rule holds at every address for every thread.
-- *The pages* come from `fallocate`, a megabyte at a time, before the first write to them. A store into such a mapping for which the system has no
+- *The pages* come from `fallocate`, a megabyte at a time, before the first write to them, the first with the region itself. A store into such a mapping for which the system has no
   memory would end the process with `SIGBUS`; `fallocate` answers instead, and the region counts as full. All 64 MiB at the start would cost
   every session that memory, however little it compiles.
+- *Dumps* leave both views out (`madvise` with `MADV_DONTDUMP`). Who dumps a process reads every page of a shared mapping, which makes the page: `gcore` on a running
+  loop took the region from 24 KiB to 2 GiB, the limit counted twice, until this was added (found by the review).
 - *Who refuses*: a seccomp filter or `vm.memfd_noexec=2` at `memfd_create`, SELinux for a confined service at the executable mapping. Both were tried with a
   filter that answers so. A limit on the size of files is asked for first, because `ftruncate` beyond it is the signal `SIGXFSZ`. In each case C.1's
   notice names the call. systemd's `MemoryDenyWriteExecute` allows the two mappings, and was tried too.

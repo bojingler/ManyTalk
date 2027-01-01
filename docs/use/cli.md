@@ -908,7 +908,8 @@ System view of the browser shows it.
 decision D185) the address space of its limit, **`--jit-code-limit <size>`** (1 GiB by default),
 and 4 KiB of trampolines, of which the first 64 MiB are usable. On macOS the pages are committed
 as code is written. So they are on Linux, a megabyte at a time: the region is a file in memory there, `/memfd:manytalk-code` in
-`/proc/<pid>/maps`, mapped twice, writable and executable, and a container's memory limit counts its pages as shared memory. On Windows the region is one section backed by the paging file and mapped
+`/proc/<pid>/maps`, mapped twice, writable and executable, and a container's memory limit counts its pages as shared memory. A core dump leaves it out, so there is no compiled code in
+one. On Windows the region is one section backed by the paging file and mapped
 twice, writable and executable; since slice WS-K80 the section is reserved and its pages committed
 as the region grows, so that its commit charge is the region's size — 64 MiB at first, at most
 the limit and 4 KiB —, beside the heap's (ADR-034 C.6); until then the section was charged whole

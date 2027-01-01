@@ -449,7 +449,7 @@ sandbox, and never something to get around: if one stops you, tell the user why.
 | Command | Executor | Order of processes | JIT |
 |---|---|---|---|
 | `manytalk mcp` (the plugin's server), `test`, `verify --fixpoint` | `reference`, 1 worker | drawn from seed 1: repeats | never |
-| `manytalk run`, `serve`, `serve --mcp` | `parallel`, hardware threads less one | differs between runs | on (macOS arm64, Windows x86_64) |
+| `manytalk run`, `serve`, `serve --mcp` | `parallel`, hardware threads less one | differs between runs | on (macOS arm64, Windows and Linux x86_64) |
 
 `--reference`, `--parallel`, `--workers N` choose for any of them, the last one given; `--seed N`
 alone gives `run` and `serve` the reference executor. The plugin's server passes no runtime option,
