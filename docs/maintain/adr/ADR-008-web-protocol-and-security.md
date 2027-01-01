@@ -1626,3 +1626,6 @@ reconnection and reload, to whatever program listened at `[::1]` by then, and th
 - **`/ws`, `/web/` and `/mcp` take either name** as before, for clients that are no page.
 - **What remains.** The first request goes to `localhost`, if that is what somebody typed. A program that listened at `[::1]` already gets that
   token. ManyTalk prints `127.0.0.1` and opens nothing else.
+- **A forwarded port that is there at `[::1]` alone no longer works.** `ssh -L P:127.0.0.1:P` listens at both addresses of the reader's
+  computer; where another program of theirs has `127.0.0.1:P` already, it gets `[::1]:P` alone. There `localhost` worked and is sent on to that
+  other program now, with the token. Nothing here promises tunnels; whoever makes one takes a port that is free, and opens `127.0.0.1`.
