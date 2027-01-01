@@ -783,9 +783,13 @@ saved. It stops the server, sees that the page only waits, and starts another se
 - the page says that ManyTalk was started again, and tries no further connection;
 - the Workspace reacts again, its text can be selected, and its status line says that the evaluation ended with its server;
   the typed class is there, and **Save** says why it can't be saved;
-- something that is no address, the old address and one of another port are each answered with what to do, and open nothing;
+- what ManyTalk did not print, such as a script, a foreign host or half an address, the old address and one of another port
+  are each answered with what to do, leave the field empty and open nothing;
 - the line that the new server printed opens a fresh page in a tab of its own, with a new session that evaluates and the
-  Workspace's text, while the old page stays as it is.
+  Workspace's text, while the old page stays as it is;
+- a page that was opened as `localhost`, where another program listens at `[::1]` by then, opens nothing and says how to go
+  on, and that program has not seen the new token. Where nothing can listen at `[::1]` the step is skipped, and the check
+  says so on standard error and in its summary.
 
 ### The agent check
 

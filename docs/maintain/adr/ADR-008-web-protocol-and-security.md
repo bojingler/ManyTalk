@@ -1608,7 +1608,11 @@ the token to at every try. The token that it puts on the browser's console, as a
 - **The page goes on in place with the new token.** The image is a new one: objects, regions and epochs are gone, and a class that
   was defined in the image alone does not exist. The page that the new address opens begins as every page does.
 
-The new address is typed or pasted by the person. The page takes the token out of it if it names this page's port on loopback, and opens
-`/?token=…` in a tab of its own, where it is what the printed address is; nothing keeps it in the old page. The browser gives the new tab a
-copy of the old one's `sessionStorage`, so the workspace's text and the dead session's id come along, and that id starts a new
+The new address is pasted by the person, and the page opens exactly this one in a tab of its own, if it is `http:`, holds a token,
+names this page's port and `127.0.0.1`, and the page itself was opened under that name; nothing keeps it in the old page. It never
+puts an address together from its own. A page that was opened as `localhost` may reach another program by now: ManyTalk listens at
+`127.0.0.1` alone, and a browser asks `[::1]` first. Such a program can answer `403` as a new start does, and an address made of the
+page's own name would hand it the valid token. That page says to open the printed address oneself. What such a page sends to its
+own name all the same, at every reconnection, is the token that it was opened with; ManyTalk prints `127.0.0.1` only. The
+browser gives the new tab a copy of the old one's `sessionStorage`, so the workspace's text and the dead session's id come along, and that id starts a new
 session, as an unknown one does.

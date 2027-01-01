@@ -41,8 +41,9 @@ import { client, selectedView, selectView, timeLeft } from './app.js';
 import { inspectedObject } from './mt-inspector.js';
 
 const TEXT_KEY = 'manytalk.workspace';
-// A line that holds a comment and nothing else.
-const COMMENT_LINE = /^\s*"(?:[^"]|"")*"\s*$/;
+// A line that holds comments and nothing else. A quote inside a comment is written twice, and so reads here
+// as the end of one and the beginning of the next.
+const COMMENT_LINE = /^\s*(?:"[^"]*"\s*)+$/;
 // After a choice the panel stands still this long: the next wait, a refusal or the result mostly comes
 // sooner and takes its place without a flicker.
 const GOING_ON_MS = 300;
@@ -63,6 +64,14 @@ function rememberedText() {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether a line of comments belongs to the code above it: as the answer of an example, "=> 70", or as the
+ * last line of its paragraph, but not as the comment of a method, which stands indented below the header.
+ */
+function belongsAbove(line, previous, next) {
+  return /^\s*"=>/.test(line) || (next.trim() === '' && !(/^\s/.test(line) && /^\S/.test(previous)));
 }
 
 /** The status line's sentence for an evaluation's MtError. */
@@ -168,7 +177,10 @@ class MtWorkspace extends HTMLElement {
     return this.dataset.busy === 'true';
   }
 
-  /** The selected text, or the current line when nothing is selected. */
+  /**
+   * The selected text, or the current line when nothing is selected; with a line of comments that belongs to
+   * the code above it, that code too, and null for one that doesn't: nobody has pointed at any code.
+   */
   selection() {
     const { value, selectionStart, selectionEnd } = this.#textarea;
     if (selectionStart !== selectionEnd) {
@@ -177,10 +189,13 @@ class MtWorkspace extends HTMLElement {
     let start = value.lastIndexOf('\n', selectionStart - 1) + 1;
     const nextBreak = value.indexOf('\n', selectionStart);
     const end = nextBreak === -1 ? value.length : nextBreak;
-    if (COMMENT_LINE.test(value.slice(start, end))) {
-      // An example pasted with its answer in a comment: what the comment belongs to is meant.
+    const line = value.slice(start, end);
+    if (COMMENT_LINE.test(line)) {
       const before = value.slice(0, start).split('\n');
       before.pop();
+      if (!belongsAbove(line, before.at(-1) ?? '', value.slice(end + 1).split('\n', 1)[0])) {
+        return null;
+      }
       while (before.length > 0 && before[before.length - 1].trim() !== '') {
         start -= before.pop().length + 1;
       }
@@ -188,9 +203,22 @@ class MtWorkspace extends HTMLElement {
     return { text: value.slice(start, end), start, end };
   }
 
-  async doIt() {
+  /** The selection to evaluate, or null where nothing is to be: a wait, a comment and nothing else, and an empty line. */
+  #toEvaluate() {
+    if (this.#refusedWhileWaiting() || this.busy) {
+      return null;
+    }
     const selection = this.selection();
-    if (this.#refusedWhileWaiting() || !selection.text.trim() || this.busy) {
+    if (selection === null) {
+      this.#setStatus('Nothing was evaluated: this line is only a comment. Select what to evaluate.', 'error');
+      return null;
+    }
+    return selection.text.trim() ? selection : null;
+  }
+
+  async doIt() {
+    const selection = this.#toEvaluate();
+    if (selection === null) {
       return;
     }
     const result = await this.#evaluate(selection.text, 'do');
@@ -201,8 +229,8 @@ class MtWorkspace extends HTMLElement {
   }
 
   async printIt() {
-    const selection = this.selection();
-    if (this.#refusedWhileWaiting() || !selection.text.trim() || this.busy) {
+    const selection = this.#toEvaluate();
+    if (selection === null) {
       return;
     }
     const result = await this.#evaluate(selection.text, 'print', selection.end);
@@ -249,8 +277,8 @@ class MtWorkspace extends HTMLElement {
    * immediate) has no handle and stays in the status line.
    */
   async inspectIt() {
-    const selection = this.selection();
-    if (this.#refusedWhileWaiting() || !selection.text.trim() || this.busy) {
+    const selection = this.#toEvaluate();
+    if (selection === null) {
       return;
     }
     const result = await this.#evaluate(selection.text, 'inspect');

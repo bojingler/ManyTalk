@@ -450,6 +450,8 @@ locked on Windows.
 """
 import base64, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler
+from socketserver import ThreadingTCPServer
 
 import proctree
 
@@ -779,12 +781,16 @@ def run_steps(cdp, summary):
     summary["first_work"] = first_work_steps(cdp)
 
 def comment_line_steps(cdp):
-    """Print it without a selection, the cursor in a line that holds only a comment: the lines above it are evaluated,
-    up to an empty one. A comment with nothing above it, and a line with more than a comment, are evaluated alone."""
+    """Print it without a selection, the cursor in a line that holds only comments: where that is an example's answer,
+    "=> 70", or the last line of its paragraph, the lines above it are evaluated, up to an empty one. Where it heads the
+    code below it, and below a method's header, nothing is evaluated, and the status line says to select. A comment
+    with nothing above it, and a line with more than a comment, are evaluated alone."""
     example = '3 + 4\n\n| sum |\nsum := 50.\nsum + 20\n"=> 70"'
     out = {"wrong": []}
     for name, text, at, answer in (("example", example, len(example), "70"), ("alone", '3 + 4\n\n"a ""note"" alone"', 9, "nil"),
-                                   ("more", '1 + 1\n"a" 3 + 4 "b"', 8, "7"), ("first", '3 + 4\n"=> 7"', 2, "7")):
+                                   ("more", '1 + 1\n"a" 3 + 4 "b"', 8, "7"), ("first", '3 + 4\n"=> 7"', 2, "7"),
+                                   ("between", '3 + 4\n"=> 7"\n5 + 6', 9, "7"), ("last", '3 + 4\n"a sum"\n\n5 + 6', 9, "7"),
+                                   ("two", '3 + 4\n"=> 7" "a sum"', 9, "7")):
         set_workspace_text(cdp, text, at, at)
         click_element(cdp, "[...document.querySelectorAll('mt-workspace button')].find(b => b.textContent === 'Print it')")
         wait_until(cdp, f"document.querySelector('mt-workspace textarea').value !== {json.dumps(text)}", 5.0)
@@ -793,6 +799,15 @@ def comment_line_steps(cdp):
         end = len(text) if end < 0 else end
         if out[name] != f"{text[:end]} {answer}{text[end:]}":
             out["wrong"].append(name)
+    for name, text, at in (("heads", '1 + 1\n"and now"\n3 + 4', 9), ("method", 'balance\n\t"Answer it."\n\n\t^ 3', 12)):
+        for button in ("Do it", "Print it", "Inspect it"):
+            set_workspace_text(cdp, "0", 0, 0)
+            run_doit(cdp, "0")
+            set_workspace_text(cdp, text, at, at)
+            click_element(cdp, f"[...document.querySelectorAll('mt-workspace button')].find(b => b.textContent === '{button}')")
+            said = wait_until(cdp, "document.querySelector('mt-workspace .mt-workspace-status').textContent.endsWith('Select what to evaluate.')", 5.0)
+            if not said or cdp.evaluate("document.querySelector('mt-workspace textarea').value") != text:
+                out["wrong"].append(f"{name}, {button}")
     out["ok"] = out["wrong"] == []
     return out
 
@@ -7538,6 +7553,37 @@ def shown_text(cdp, selector):
     """The text of an element that is shown, or null."""
     return cdp.evaluate(f"(() => {{ const e = document.querySelector({json.dumps(selector)}); return e && e.offsetParent !== null ? e.textContent.trim() : null; }})()")
 
+class AtIPv6Loopback:
+    """Another program at [::1] and a server's port, while the server listens at 127.0.0.1 alone: a page that was
+    opened as localhost talks to it. It answers as a ManyTalk that was started again, and keeps what it was asked."""
+
+    def __init__(self, port):
+        asked = self.asked = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                styles = self.path == "/web/style.css"
+                self.send_response(200 if styles else 403)
+                self.send_header("Content-Type", "text/css" if styles else "text/plain")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *arguments):  # the paths hold tokens
+                pass
+
+        class Server(ThreadingTCPServer):
+            address_family = socket.AF_INET6
+            allow_reuse_address = True
+            daemon_threads = True
+
+        self.server = Server(("::1", port), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
 def restart_address(cdp, text):
     """Types `text` into the field for the new address and presses the button; answers what the page says to it.
     The text may hold a token, so it is in no report."""
@@ -7550,9 +7596,10 @@ def restart_address(cdp, text):
 def restart_leg(page_url, shot_path):
     """--restart: the server is stopped and another one started on its port, with its own token, while the page is
     open. The page says so and stops trying; what was typed in the Workspace, while an evaluation ran there, and in
-    a class that was never saved is there to be selected and copied; an address that is none, the old one and one of
-    another port are answered with what to do; the new one opens a fresh page in a tab of its own, with the
-    Workspace's text, and the old page stays as it is."""
+    a class that was never saved is there to be selected and copied; what ManyTalk did not print, the old address and
+    one of another port are answered with what to do; the new one opens a fresh page in a tab of its own, with the
+    Workspace's text, and the old page stays as it is. A page that was opened as localhost, where another program has
+    taken [::1] meanwhile, opens nothing, and that program never sees the new token."""
     summary = not_run("restart", "MT_MANYTALK", "MT_IMAGE") or {"restart": {}}
     result = summary["restart"]
     if result:
@@ -7560,9 +7607,16 @@ def restart_leg(page_url, shot_path):
     stem, ext = os.path.splitext(shot_path)
     parts = urllib.parse.urlsplit(page_url)
     cdp = open_tab(page_url)
-    fresh = served = None
+    fresh = served = local = other = None
     try:
         attach_wait(cdp)
+        local = open_tab(page_url.replace("//127.0.0.1:", "//localhost:"))
+        attach_wait(local)
+        try:
+            other = AtIPv6Loopback(parts.port)
+        except OSError as error:
+            print(f"browser_check: --restart's step 'other' is skipped: nothing can listen at [::1] here ({error})", file=sys.stderr)
+        cdp.call("Page.bringToFront")
         show_browser(cdp)
         select_in_browser(cdp, "packages", "Kernel-Numbers")
         choose_menu(cdp, "classes", "New class…")
@@ -7608,9 +7662,16 @@ def restart_leg(page_url, shot_path):
         result["editor"] = {"status": after["status"], "ok": pane["header"] == typed and pane["comment"] == "Typed, and never saved."
                             and after["header"] == typed and after["status"].startswith("Not") and "started again" in after["status"]}
         before = page_targets()
-        answers = {"nothing": restart_address(cdp, "the address"), "old": restart_address(cdp, page_url),
-                   "elsewhere": restart_address(cdp, served.url.replace(f":{parts.port}/", f":{parts.port + 1}/"))}
-        result["refused"] = {"answers": answers, "ok": page_targets().keys() == before.keys() and "whole address" in answers["nothing"]
+        unprinted = {"nothing": "the address", "cut": served.url[:-1], "script": "javascript:alert(1)", "data": "data:text/html,a",
+                     "secure": served.url.replace("http:", "https:"), "foreign": served.url.replace("127.0.0.1", "example.invalid"),
+                     "user": served.url.replace("127.0.0.1", "127.0.0.1@example.invalid")}
+        answers, left = {}, []
+        for name, text_of_it in {**unprinted, "old": page_url, "elsewhere": served.url.replace(f":{parts.port}/", f":{parts.port + 1}/")}.items():
+            answers[name] = restart_address(cdp, text_of_it)
+            if cdp.evaluate("document.getElementById('restart-address').value") != "":
+                left.append(name)
+        result["refused"] = {"answers": answers, "left": left, "ok": page_targets().keys() == before.keys() and left == []
+                             and all("no address that ManyTalk printed" in answers[name] and "new tab" not in answers[name] for name in unprinted)
                              and "from before" in answers["old"] and "another server" in answers["elsewhere"]}
         said = restart_address(cdp, f"serving {served.url}")
         new = None
@@ -7629,17 +7690,31 @@ def restart_leg(page_url, shot_path):
                                  and carried == text and (answer.get("result") or {}).get("printString") == "42" and kept == text
                                  and cdp.evaluate("document.getElementById('restart-address').value") == ""
                                  and cdp.evaluate("document.getElementById('status').dataset.state") == "restarted"}
-        result["ok"] = all(result[key]["ok"] for key in ("same", "down", "said", "workspace", "editor", "refused", "fresh"))
+        if other is None:
+            result["other"] = {"ok": True, "note": "skipped: nothing can listen at [::1] here"}
+        else:
+            local.call("Page.bringToFront")
+            noticed = wait_until(local, "document.getElementById('status').dataset.state === 'restarted'", 40.0)
+            before = page_targets()
+            answers = [restart_address(local, served.url), restart_address(local, served.url.replace("//127.0.0.1:", "//localhost:"))]
+            time.sleep(2.0)  # a tab that was opened would have asked by now
+            token = urllib.parse.parse_qs(urllib.parse.urlsplit(served.url).query)["token"][0]
+            result["other"] = {"answers": answers, "asked": len(other.asked), "told": any(token in path for path in other.asked),
+                               "ok": bool(noticed) and len(other.asked) > 0 and not any(token in path for path in other.asked)
+                                     and page_targets().keys() == before.keys() and all("opened as localhost" in each and "yourself" in each for each in answers)}
+        result["ok"] = all(result[key]["ok"] for key in ("same", "down", "said", "workspace", "editor", "refused", "fresh", "other"))
     except Exception as error:  # a step that never came true: the summary says which
         result["ok"] = False
         result["error"] = redact_token(str(error))
     finally:
         if served is not None:
             served.stop()
+        if other is not None:
+            other.stop()
     # The browser logs each request that fails, at a server that is away and at one that refuses: everything else counts.
     expected = ("status of 403", "net::ERR_CONNECTION_REFUSED", "net::ERR_CONNECTION_RESET", "net::ERR_EMPTY_RESPONSE", "Error during WebSocket handshake",
                 "Error in connection establishment")
-    summary["browser_problems"] = [each for tab in (cdp, fresh) if tab is not None for each in problems_of(tab)
+    summary["browser_problems"] = [each for tab in (cdp, fresh, local) if tab is not None for each in problems_of(tab)
                                    if not any(word in each for word in expected)]
     return summary
 

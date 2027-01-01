@@ -243,7 +243,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 45343 bytes, in 6 literals of at most 8192 bytes."
+	"web/app.js, 45847 bytes, in 6 literals of at most 8192 bytes."
 	^ (self join: {
 		'// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
@@ -1254,51 +1254,56 @@ if (notice) {
   }
 }
 
+const NOT_PRINTED = ''This is no address that ManyTalk printed. Copy the whole one that it shows now, from http:// to its end.'';
+
 /**
- * The token of an address as the server prints it, or of the line that holds it, or of a token alone:
- * { token }, or { problem } with what to do instead. `port` is this page''s: another port is another
- * server''s, to which this page doesn''t lead, because what is kept of its text is kept for this one.
+ * The address for a fresh page in what somebody pasted, an address or the line that holds it: { address,
+ * token }, or { problem } with what to do instead. `here` is this page''s location. The address is opened as
+ * it was pasted and never put together from this page''s own: a page that was opened as localhost may
+ * talk to another program by now, one that listens at [::1] beside the server''s 127.0.0.1, and that one
+ * must not be given the new token. So only the name that the server listens at and prints is opened.
  */
-export function tokenOfAddress(text, port = location.port) {
-  const word = /http:\/\/\S+/.exec(text)?.[0] ?? text.trim();
-  if (/^[0-9a-f]{32}$/i.test(word)) {
-    return { token: word };
-  }
+export function freshAddress(text, here = location) {
   let address = null;
   try {
-    address = new URL(word);
+    address = new URL(/http:\/\/\S+/.exec(text)?.[0] ?? text.trim());
   } catch {
-    // Said below.
+    return { problem: NOT_PRINTED };
   }
-  const token = address?.searchParams.get(''token'') ?? '''';
-  if (!/^[0-9a-f]{32}$/i.test(token)) {
-    return { problem: ''Copy the whole address, from http:// to its end.'' };
+  const token = address.searchParams.get(''token'') ?? '''';
+  if (address.protocol !== ''http:'' || ![''127.0.0.1'', ''localhost''].includes(address.hostname) || address.pathname !== ''/''
+      || !/^[0-9a-f]{32}$/i.test(token)) {
+    return { problem: NOT_PRINTED };
   }
-  if (![''127.0.0.1'', ''localhost''].includes(address.hostname) || address.port !== port) {
+  if (address.port !== here.port) {
     return { problem: ''This address is another server\''s. Open it in a new tab of your browser.'' };
   }
-  return { token };
+  if (address.hostname !== ''127.0.0.1'' || address.hostname !== here.hostname) {
+    return { problem: `This page was opened as ${here.hostname}, and ManyTalk answers at 127.0.0.1. Open the address in a new tab yourself, as ManyTalk shows it.` };
+  }
+  return { address: address.href, token };
 }
 
 if (restart) {
-  const address = document.getElementById(''restart-address'');
+  const field = document.getElementById(''restart-address'');
   const note = document.getElementById(''restart-note'');
   document.getElementById(''restart-form'').addEventListener(''submit'', (event) => {
     event.preventDefault();
-    const found = tokenOfAddress(address.value);
-    if (found.token !== undefined && found.token === rememberedToken()) {
-      note.textContent = ''This is the address from before. Copy the one that ManyTalk shows now.'';
-      return;
-    }
+    const found = freshAddress(field.value);
+    field.value = '''';
     if (found.problem) {
       note.textContent = found.problem;
       return;
     }
-    address.value = '''';
+    if (found.token === rememberedToken()) {
+      note.textContent = ''This is the address from before. Copy the one that ManyTalk shows now.'';
+      return;
+    }
     // A tab of its own, so that this page and every text in it stay. The browser gives the new tab a copy
     // of what this one keeps (sessionStorage), and so the Workspace''s text comes along.
-    const opened = window.open(`/?token=${encodeURIComponent(found.token)}`, ''_blank'');
-    note.textContent = opened === null
+    const opened = window.open(found.address, ''_blank'');
+'.
+		'    note.textContent = opened === null
       ? ''Your browser did not let this page open a tab. Open the address in a new tab yourself.''
       : ''The fresh page is open in a tab of its own. This page stays as it is: close it once you have copied what you need.'';
   });
@@ -1311,8 +1316,7 @@ if (initialToken) {
 client.connect(initialToken);
 
 // ---------------------------------------------------------------------------------------------
-'.
-		'// Main menu: one view at a time.
+// Main menu: one view at a time.
 
 const VIEW_KEY = ''manytalk.view'';
 const menu = document.querySelector(''.mt-menu'');
@@ -1544,7 +1548,7 @@ customElements.define(''mt-transcript'', MtTranscript);
 
 { #category : #assets }
 WebAssets class >> mtWorkspaceJs [
-	"web/mt-workspace.js, 34452 bytes, in 5 literals of at most 8192 bytes."
+	"web/mt-workspace.js, 35482 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-workspace>: a textarea whose selection (or current line) is evaluated by the image.
 // "Do it" (Ctrl/Cmd-D) shows the result''s printString in the status line; "Print it"
@@ -1589,8 +1593,9 @@ import { client, selectedView, selectView, timeLeft } from ''./app.js'';
 import { inspectedObject } from ''./mt-inspector.js'';
 
 const TEXT_KEY = ''manytalk.workspace'';
-// A line that holds a comment and nothing else.
-const COMMENT_LINE = /^\s*"(?:[^"]|"")*"\s*$/;
+// A line that holds comments and nothing else. A quote inside a comment is written twice, and so reads here
+// as the end of one and the beginning of the next.
+const COMMENT_LINE = /^\s*(?:"[^"]*"\s*)+$/;
 // After a choice the panel stands still this long: the next wait, a refusal or the result mostly comes
 // sooner and takes its place without a flicker.
 const GOING_ON_MS = 300;
@@ -1611,6 +1616,14 @@ function rememberedText() {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether a line of comments belongs to the code above it: as the answer of an example, "=> 70", or as the
+ * last line of its paragraph, but not as the comment of a method, which stands indented below the header.
+ */
+function belongsAbove(line, previous, next) {
+  return /^\s*"=>/.test(line) || (next.trim() === '''' && !(/^\s/.test(line) && /^\S/.test(previous)));
 }
 
 /** The status line''s sentence for an evaluation''s MtError. */
@@ -1680,7 +1693,8 @@ class MtWorkspace extends HTMLElement {
       client.events.on(''session.attached'', (session) => this.#onAttached(session)),
       client.events.on(''client.waiting'', (wait) => this.#onWaiting(wait)),
       client.events.on(''client.waitTick'', (wait) => this.#showTime(wait)),
-      client.events.on(''client.waitEnded'', (reason) => this.#onWaitEnded(reason)),
+'.
+		'      client.events.on(''client.waitEnded'', (reason) => this.#onWaitEnded(reason)),
       client.events.on(''client.state'', () => this.#onConnection()),
     );
     document.addEventListener(''mt-wait'', this.#leadToWait);
@@ -1692,8 +1706,7 @@ class MtWorkspace extends HTMLElement {
     if (client.waiting !== null) {
       this.#onWaiting(client.waiting);
     }
-'.
-		'    this.#showResumed(client.takeOutcome());
+    this.#showResumed(client.takeOutcome());
     window.addEventListener(''pagehide'', this.#remember);
   }
 
@@ -1717,7 +1730,10 @@ class MtWorkspace extends HTMLElement {
     return this.dataset.busy === ''true'';
   }
 
-  /** The selected text, or the current line when nothing is selected. */
+  /**
+   * The selected text, or the current line when nothing is selected; with a line of comments that belongs to
+   * the code above it, that code too, and null for one that doesn''t: nobody has pointed at any code.
+   */
   selection() {
     const { value, selectionStart, selectionEnd } = this.#textarea;
     if (selectionStart !== selectionEnd) {
@@ -1726,10 +1742,13 @@ class MtWorkspace extends HTMLElement {
     let start = value.lastIndexOf(''\n'', selectionStart - 1) + 1;
     const nextBreak = value.indexOf(''\n'', selectionStart);
     const end = nextBreak === -1 ? value.length : nextBreak;
-    if (COMMENT_LINE.test(value.slice(start, end))) {
-      // An example pasted with its answer in a comment: what the comment belongs to is meant.
+    const line = value.slice(start, end);
+    if (COMMENT_LINE.test(line)) {
       const before = value.slice(0, start).split(''\n'');
       before.pop();
+      if (!belongsAbove(line, before.at(-1) ?? '''', value.slice(end + 1).split(''\n'', 1)[0])) {
+        return null;
+      }
       while (before.length > 0 && before[before.length - 1].trim() !== '''') {
         start -= before.pop().length + 1;
       }
@@ -1737,9 +1756,22 @@ class MtWorkspace extends HTMLElement {
     return { text: value.slice(start, end), start, end };
   }
 
-  async doIt() {
+  /** The selection to evaluate, or null where nothing is to be: a wait, a comment and nothing else, and an empty line. */
+  #toEvaluate() {
+    if (this.#refusedWhileWaiting() || this.busy) {
+      return null;
+    }
     const selection = this.selection();
-    if (this.#refusedWhileWaiting() || !selection.text.trim() || this.busy) {
+    if (selection === null) {
+      this.#setStatus(''Nothing was evaluated: this line is only a comment. Select what to evaluate.'', ''error'');
+      return null;
+    }
+    return selection.text.trim() ? selection : null;
+  }
+
+  async doIt() {
+    const selection = this.#toEvaluate();
+    if (selection === null) {
       return;
     }
     const result = await this.#evaluate(selection.text, ''do'');
@@ -1750,8 +1782,8 @@ class MtWorkspace extends HTMLElement {
   }
 
   async printIt() {
-    const selection = this.selection();
-    if (this.#refusedWhileWaiting() || !selection.text.trim() || this.busy) {
+    const selection = this.#toEvaluate();
+    if (selection === null) {
       return;
     }
     const result = await this.#evaluate(selection.text, ''print'', selection.end);
@@ -1798,8 +1830,8 @@ class MtWorkspace extends HTMLElement {
    * immediate) has no handle and stays in the status line.
    */
   async inspectIt() {
-    const selection = this.selection();
-    if (this.#refusedWhileWaiting() || !selection.text.trim() || this.busy) {
+    const selection = this.#toEvaluate();
+    if (selection === null) {
       return;
     }
     const result = await this.#evaluate(selection.text, ''inspect'');
@@ -1889,7 +1921,8 @@ class MtWorkspace extends HTMLElement {
       this.#printAfterWait(result.printString, this.#printAt);
       return;
     }
-    this.#setStatus(`${result.printString} — the answer of the evaluation started before this page connected`, ''result'');
+'.
+		'    this.#setStatus(`${result.printString} — the answer of the evaluation started before this page connected`, ''result'');
     this.#focusEnd();
   }
 
@@ -1920,8 +1953,7 @@ class MtWorkspace extends HTMLElement {
   // ---- an evaluation that waits at its error ----------------------------------------------------
 
   /** The wait begins, a choice for it is on its way or has been refused, or, with null, it is over. */
-'.
-		'  #onWaiting(wait) {
+  #onWaiting(wait) {
     clearTimeout(this.#goingOn);
     this.#setBusy(client.evaluating);
     if (wait === null) {
@@ -2102,7 +2134,8 @@ class MtWorkspace extends HTMLElement {
       rows.push(again);
     }
     const giveUp = this.#choiceRow(''giveUp'', ''Give up'', ''End the evaluation with this error'', () => ({ choice: ''giveUp'' }));
-    const time = this.#waitNote(''It gives up by itself in '');
+'.
+		'    const time = this.#waitNote(''It gives up by itself in '');
     time.title = ''The image\''s limit in seconds: Smalltalk at: #EvaluationWaitSeconds put: 1800 gives every later wait half an hour'';
     this.#waitTime = document.createElement(''span'');
     this.#waitTime.className = ''mt-workspace-wait-time'';
@@ -2126,8 +2159,7 @@ class MtWorkspace extends HTMLElement {
     const row = this.#choiceRow(''restart'', label, `The restart ${restart.name}, which the program offers`, () => {
       const choice = { choice: ''restart'', restart: restart.name };
       if (count > 0) {
-'.
-		'        choice.sources = fields.map((field) => field.value);
+        choice.sources = fields.map((field) => field.value);
       }
       return choice;
     });
@@ -2312,7 +2344,8 @@ class MtWorkspace extends HTMLElement {
     this.#waitBox = document.createElement(''input'');
     this.#waitBox.type = ''checkbox'';
     this.#waitBox.addEventListener(''change'', this.#remember);
-    waitLabel.append(this.#waitBox, '' Wait at errors'');
+'.
+		'    waitLabel.append(this.#waitBox, '' Wait at errors'');
     bar.append(...this.#buttons, waitLabel);
 
     this.#textarea = document.createElement(''textarea'');
@@ -2337,8 +2370,7 @@ class MtWorkspace extends HTMLElement {
     }
 
     this.#status = document.createElement(''div'');
-'.
-		'    this.#status.className = ''mt-workspace-status'';
+    this.#status.className = ''mt-workspace-status'';
     this.#status.id = ''mt-workspace-status'';
     this.#status.setAttribute(''role'', ''status'');
     this.#status.dataset.kind = ''idle'';

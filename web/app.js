@@ -1003,50 +1003,54 @@ if (notice) {
   }
 }
 
+const NOT_PRINTED = 'This is no address that ManyTalk printed. Copy the whole one that it shows now, from http:// to its end.';
+
 /**
- * The token of an address as the server prints it, or of the line that holds it, or of a token alone:
- * { token }, or { problem } with what to do instead. `port` is this page's: another port is another
- * server's, to which this page doesn't lead, because what is kept of its text is kept for this one.
+ * The address for a fresh page in what somebody pasted, an address or the line that holds it: { address,
+ * token }, or { problem } with what to do instead. `here` is this page's location. The address is opened as
+ * it was pasted and never put together from this page's own: a page that was opened as localhost may
+ * talk to another program by now, one that listens at [::1] beside the server's 127.0.0.1, and that one
+ * must not be given the new token. So only the name that the server listens at and prints is opened.
  */
-export function tokenOfAddress(text, port = location.port) {
-  const word = /http:\/\/\S+/.exec(text)?.[0] ?? text.trim();
-  if (/^[0-9a-f]{32}$/i.test(word)) {
-    return { token: word };
-  }
+export function freshAddress(text, here = location) {
   let address = null;
   try {
-    address = new URL(word);
+    address = new URL(/http:\/\/\S+/.exec(text)?.[0] ?? text.trim());
   } catch {
-    // Said below.
+    return { problem: NOT_PRINTED };
   }
-  const token = address?.searchParams.get('token') ?? '';
-  if (!/^[0-9a-f]{32}$/i.test(token)) {
-    return { problem: 'Copy the whole address, from http:// to its end.' };
+  const token = address.searchParams.get('token') ?? '';
+  if (address.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(address.hostname) || address.pathname !== '/'
+      || !/^[0-9a-f]{32}$/i.test(token)) {
+    return { problem: NOT_PRINTED };
   }
-  if (!['127.0.0.1', 'localhost'].includes(address.hostname) || address.port !== port) {
+  if (address.port !== here.port) {
     return { problem: 'This address is another server\'s. Open it in a new tab of your browser.' };
   }
-  return { token };
+  if (address.hostname !== '127.0.0.1' || address.hostname !== here.hostname) {
+    return { problem: `This page was opened as ${here.hostname}, and ManyTalk answers at 127.0.0.1. Open the address in a new tab yourself, as ManyTalk shows it.` };
+  }
+  return { address: address.href, token };
 }
 
 if (restart) {
-  const address = document.getElementById('restart-address');
+  const field = document.getElementById('restart-address');
   const note = document.getElementById('restart-note');
   document.getElementById('restart-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    const found = tokenOfAddress(address.value);
-    if (found.token !== undefined && found.token === rememberedToken()) {
-      note.textContent = 'This is the address from before. Copy the one that ManyTalk shows now.';
-      return;
-    }
+    const found = freshAddress(field.value);
+    field.value = '';
     if (found.problem) {
       note.textContent = found.problem;
       return;
     }
-    address.value = '';
+    if (found.token === rememberedToken()) {
+      note.textContent = 'This is the address from before. Copy the one that ManyTalk shows now.';
+      return;
+    }
     // A tab of its own, so that this page and every text in it stay. The browser gives the new tab a copy
     // of what this one keeps (sessionStorage), and so the Workspace's text comes along.
-    const opened = window.open(`/?token=${encodeURIComponent(found.token)}`, '_blank');
+    const opened = window.open(found.address, '_blank');
     note.textContent = opened === null
       ? 'Your browser did not let this page open a tab. Open the address in a new tab yourself.'
       : 'The fresh page is open in a tab of its own. This page stays as it is: close it once you have copied what you need.';

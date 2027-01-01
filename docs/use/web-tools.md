@@ -146,7 +146,8 @@ Nothing can be evaluated or saved in it any more, and an evaluation that ran has
 Workspace and in an open editor, to be selected and copied.
 
 To go on, copy the address that the terminal shows now into the field, and press **Open a fresh page**. It opens in a tab of
-its own, with the text of the Workspace, and the old page stays as it is. Close it once you have copied what you need. The
+its own, with the text of the Workspace, and the old page stays as it is. Close it once you have copied what you need. If you
+had opened the page as `localhost`, it asks you to open the address in a new tab yourself: copy the text before. The
 page can't find the new address by itself: [it is a key](#the-address-is-a-key), and only the one who started ManyTalk has
 it.
 
@@ -163,8 +164,9 @@ Type an expression, select it, and press one of the buttons:
 | **Inspect it** | Ctrl-I | the answer opens in the [Inspector](web-tools/looking-inside.md#inspector). A number, a character, `true`, `false` and `nil` have nothing inside, so the line at the bottom shows them |
 
 If nothing is selected, the line with the cursor is evaluated, and only that one. So select all of an example that has several
-lines. There is one exception: in a line that holds nothing but a comment, such as `"=> 70"` after an example, the lines above it
-are evaluated too, up to an empty line.
+lines. There is one exception: in a line that holds nothing but a comment, the lines above it are evaluated too, up to an empty
+line, if the comment is an answer such as `"=> 70"` or the last line of its paragraph. A comment that stands over code evaluates
+nothing, and the line at the bottom asks you to select what you mean.
 
 **If the expression fails**, you see the error and below it the methods that led there, beginning where it happened.
 `SmallInteger>>/` is the method `/` of SmallInteger, `[] in` before a name means a block in that method, and `DoIt` is your

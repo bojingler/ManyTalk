@@ -431,8 +431,9 @@ one that has the same image format and runtime layout.
   this page the writer. It named the MCP endpoint and a command for its token. A refused save points to it.
 - **The Changes view names the method that was changed on disk**, and not only its class, and a package as a package.
 - **The Browser's status line says "above"** of the reason of a refusal and of the two versions to compare, which stand above it.
-- **Print it in a line that holds only a comment** evaluates the lines above it too, up to an empty one, and so do **Do it** and **Inspect it**.
-  An example that was pasted with its answer, `"=> 70"`, printed nil.
+- **Print it in a line that holds only a comment** evaluates the lines above it too, up to an empty one, if the comment is an example's answer
+  or ends its paragraph, and so do **Do it** and **Inspect it**. An example that was pasted with its answer, `"=> 70"`, printed nil. In a comment
+  that stands over code nothing is evaluated, and the workspace asks for a selection.
 - **A unit goes to an actor only when nothing of it is lent** (§15.11.3; ADR-017's amendment). A region can be lent after its
   `TransferUnit` has been defined, and the send did not ask, in 0.11.0 and before. Now it signals `BorrowConflict`. See "What to
   change in a program of 0.11".
