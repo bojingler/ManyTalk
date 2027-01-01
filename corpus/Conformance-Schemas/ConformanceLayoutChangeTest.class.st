@@ -318,7 +318,8 @@ ConformanceLayoutChangeTest >> testAnAttemptThatWroteAFieldRunsAgain [
 	"§28.3, 'Transactions': an attempt that has written a named field of an instance depends on the
 	layout and is discarded, 'and its next attempt runs against the new layout'. The attempt wrote
 	fields of its process's own object, indexed slots behind them, and a field of a shared one;
-	what it wrote is gone before the next attempt begins."
+	what it wrote is gone before the next attempt begins. The change is one event and saves no method: a
+	method saved afterwards is a change of code too, and would discard the second attempt."
 	self with: #variable do: [ :class |
 		| shared script var task |
 		shared := SharedRegion create allocateDuring: [ class new alpha: 1; yourself ].
@@ -332,11 +333,11 @@ ConformanceLayoutChangeTest >> testAnAttemptThatWroteAFieldRunsAgain [
 		self runSchedule: script during: [
 			task := Task execute: [ ConformanceLayoutChangeTest changeUnderAnAttempt: class shared: shared ].
 			Checkpoint reach: #changes248.
-			self class add: 'beta' to: class.
+			self class grow: class by: 'beta'.
 			Checkpoint reach: #changed248.
 			self assert: '#tentative #tentative #tentative' equals: task observation value ].
 		self
-			assert: #('found248 1 #a #b' 'found248 1 #a #b and beta nil') asArray
+			assert: #('found248 1 #a #b, 2 variables, the last nil' 'found248 1 #a #b, 3 variables, the last nil') asArray
 			equals: ((RuntimeDiagnostics checkpointTrace collect: [ :each | each asString ]) select: [ :each | each beginsWith: 'found248' ]) asArray.
 		self assert: 2 equals: shared alpha ]
 ]
@@ -351,7 +352,7 @@ ConformanceLayoutChangeTest class >> changeUnderAnAttempt: aClass shared: anObje
 	own alpha: 1; basicAt: 1 put: #a; basicAt: 2 put: #b.
 	describe := [ own alpha printString , ' ' , (own basicAt: 1) printString , ' ' , (own basicAt: 2) printString ].
 	Transaction atomic: [
-		Checkpoint reach: ('found248 ' , describe value , ((aClass includesSelector: #beta) ifTrue: [ ' and beta ' , (own perform: #beta) printString ] ifFalse: [ '' ])) asSymbol.
+		Checkpoint reach: ('found248 ' , describe value , ', ' , aClass instSize printString , ' variables, the last ' , (own instVarAt: aClass instSize) printString) asSymbol.
 		own alpha: #tentative; basicAt: 1 put: #tentative; basicAt: 2 put: #tentative.
 		anObject alpha: anObject alpha + 1.
 		Checkpoint reach: #wrote248.

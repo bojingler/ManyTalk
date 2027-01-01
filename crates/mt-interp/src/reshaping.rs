@@ -1061,7 +1061,8 @@ impl Interpreter {
             #[cfg(feature = "reshape-stress")]
             let discards = {
                 self.world.stress.count_epoch(asked);
-                self.stress_discards_alone()
+                // What somebody asked for discards what it discards in a shipped build.
+                !asked && self.stress_discards_alone()
             };
             #[cfg(not(feature = "reshape-stress"))]
             let discards = false;

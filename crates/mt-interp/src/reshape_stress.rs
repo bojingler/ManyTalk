@@ -66,8 +66,8 @@ pub(crate) struct Stress {
     /// stop alone.
     orders: Mutex<BTreeMap<ClassIndex, Order>>,
     /// In a control run, which changes nothing: the classes that would have another order. An operation
-    /// that needs the declared one makes its events for them too, so a control run has the events of the run
-    /// that it is compared with, at the same quanta.
+    /// that needs the declared one makes its events for them too, so a control run has about as many events as
+    /// the run that it is compared with.
     would_have: Mutex<BTreeSet<ClassIndex>>,
     /// How many operations are under way that need the declared order: until they are done no class
     /// loses it.
@@ -377,8 +377,8 @@ impl Interpreter {
 
     /// Whether the events are to discard every attempt, as a change does, and change no layout
     /// (`MANYTALK_RESHAPE_STRESS_CONTROL=discard`; `epoch` only advances the code epoch): the control
-    /// runs, with as many events, at the same quanta. What fails there too fails because attempts are discarded, and
-    /// not because of a layout.
+    /// runs, with about as many events. What fails there too fails because attempts are discarded, and not because of
+    /// a layout.
     pub(crate) fn stress_discards_alone(&self) -> bool {
         every() > 0 && what() == What::Discard
     }
