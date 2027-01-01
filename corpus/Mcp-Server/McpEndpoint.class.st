@@ -2388,7 +2388,7 @@ McpEndpoint >> removePackage: aCall [
 
 { #category : #tools }
 McpEndpoint >> methodsWithoutBases: someMethods [
-	"define_class's methods as code.defineClass takes them: each { side, source, category }, the base each carried left out (the endpoint's to check)."
+	"define_class's methods as code.defineClass takes them: each { class?, side, source, category }, the base each carried left out (the endpoint's to check)."
 	^ (someMethods collect: [ :each | | copy |
 		copy := Dictionary new.
 		each keysAndValuesDo: [ :key :value | key = 'base' ifFalse: [ copy at: key put: value ] ].
@@ -2397,11 +2397,11 @@ McpEndpoint >> methodsWithoutBases: someMethods [
 
 { #category : #tools }
 McpEndpoint >> existingMethodTargetOf: aMethodItem class: aClassName [
-	"The target of a define_class method item ({ side, source, category, base? }) when the method exists, else nil (a new method needs no base)."
+	"The target of a define_class method item ({ class?, side, source, category, base? }) when the method exists, else nil (a new method needs no base). Its class is the one that the item names, which has to be below aClassName, or this."
 	| selector target |
 	selector := [ (Parser parseMethod: (aMethodItem at: 'source' ifAbsent: [ '' ])) selector ] on: Error do: [ :error | error return: nil ].
 	selector isNil ifTrue: [ ^ nil ].
-	target := self methodTarget: aClassName side: (aMethodItem at: 'side' ifAbsent: [ 'instance' ]) selector: selector asString.
+	target := self methodTarget: ((aMethodItem at: 'class' ifAbsent: [ nil ]) ifNil: [ aClassName ]) side: (aMethodItem at: 'side' ifAbsent: [ 'instance' ]) selector: selector asString.
 	^ ((self stateOf: target) at: 'exists') ifTrue: [ target ] ifFalse: [ nil ]
 ]
 

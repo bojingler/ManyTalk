@@ -79,8 +79,8 @@ VariableRenamer >> visitName: aVariableNode hiding: someNames [
 	name := aVariableNode name asSymbol.
 	(someNames includes: name) ifTrue: [ ^ self ].
 	new := names at: name ifAbsent: [
-		^ (names includes: name) ifTrue: [ self impossible: 'uses something else that is called ' , name asString ] ].
-	(someNames includes: new) ifTrue: [ ^ self impossible: 'has an argument or a temporary that is called ' , new asString ].
+		^ (names includes: name) ifTrue: [ self impossible: 'uses something else that is called `' , name asString , '`' ] ].
+	(someNames includes: new) ifTrue: [ ^ self impossible: 'has an argument or a temporary that is called `' , new asString , '`' ].
 	places add: { aVariableNode start. aVariableNode end. new }
 ]
 

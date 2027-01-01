@@ -1071,7 +1071,8 @@ McpEndpointTest >> testANewVariableReachesTheObjectsWithItsMethods [
 	"Another name and another place: the reader comes along, and the contents stay."
 	classified := self structured: (self call: 'classify_class' arguments: (Dictionary new at: 'definition' put: (header value: '''unit'', ''owner'''); at: 'renamed' put: (Dictionary new at: 'currency' put: 'unit'; yourself); yourself)).
 	self assert: 'layoutChanging' equals: (classified at: 'kind').
-	self assert: ((classified at: 'text') includesSubstring: '>>currency: uses currency, which is called unit then') description: (classified at: 'text').
+	self assert: ((classified at: 'text') includesSubstring: '`currency` is called `unit`, and its values stay') description: (classified at: 'text').
+	self assert: ((classified at: 'text') includesSubstring: 'The new name comes into ' , name , '>>currency:') description: (classified at: 'text').
 	base := (self structured: (self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: a; at: 'class' put: name asString; yourself))) at: 'base'.
 	methodBase := (self structured: (self call: 'method_source' arguments: (Dictionary new at: 'workspace' put: a; at: 'class' put: name asString; at: 'side' put: 'instance'; at: 'selector' put: 'currency:'; yourself))) at: 'base'.
 	reply := self call: 'define_class' arguments: (Dictionary new
@@ -1083,7 +1084,13 @@ McpEndpointTest >> testANewVariableReachesTheObjectsWithItsMethods [
 		at: 'methods' put: { self method: 'currency: aSymbol unit := aSymbol' base: methodBase };
 		yourself).
 	self deny: (reply at: 'isError') description: (self text: reply).
-	self assert: { #chf. nil } equals: { objects first instVarNamed: #unit. objects first perform: #owner } ]
+	self assert: { #chf. nil } equals: { objects first instVarNamed: #unit. objects first perform: #owner }.
+	self assert: (((self structured: reply) at: 'report') includesSubstring: '`currency` is called `unit` now') description: ((self structured: reply) at: 'report').
+	"A key that nobody reads is refused, and a class that is not below."
+	base := (self structured: reply) at: 'base'.
+	{ 'className' -> 'with no other key'. 'class' -> 'is not below' } do: [ :each |
+		reply := define value: '''unit''' value: base value: { (self method: 'more ^ 2' base: nil) at: each key put: 'McpEndpoint'; yourself }.
+		self assert: ((reply at: 'isError') and: [ (self text: reply) includesSubstring: each value ]) description: (self text: reply) ] ]
 		ensure: [
 			PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ].
 			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]

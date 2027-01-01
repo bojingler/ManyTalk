@@ -37,13 +37,15 @@ subclass of RemoteObject): a new version is offered to nobody there, and whoever
 many words (ClassSave newVersion: true) gets it with a warning. reason is what keeps a change of the
 variables, or of such a class, from being made in place, as a sentence that says what to do, nil
 where nothing of the kind does. objects is how many objects a #layoutChanging edit reaches, nil
-where nobody counted them (the dry run does; some of them may be garbage). A value of Symbols, a
-Boolean, Strings, an Integer and read-only Arrays of Symbols, so I cross every boundary as data."
+where nobody counted them (the dry run does; some of them may be garbage). changes are the
+VariableChanges of a #layoutChanging edit, and of one that is refused only because nobody has said
+whether a variable that comes is one that goes (isOpen), nil for every other. A value of Symbols, a
+Boolean, Strings, read-only Arrays of Symbols and a value of such, so I cross every boundary as data."
 Class {
 	#name : #Classification,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #kind, #properties, #newVersionPossible, #subclasses, #text, #reason, #objects ],
+	#fields : [ #kind, #properties, #newVersionPossible, #subclasses, #text, #reason, #changes ],
 	#category : 'System'
 }
 
@@ -55,12 +57,12 @@ Classification class >> kinds [
 
 { #category : #'instance creation' }
 Classification class >> kind: aKind properties: aCollection newVersionPossible: aBoolean subclasses: names text: aString [
-	"The classification without a reason and a number of objects."
-	^ self kind: aKind properties: aCollection newVersionPossible: aBoolean subclasses: names text: aString reason: nil objects: nil
+	"The classification without a reason and changes of variables."
+	^ self kind: aKind properties: aCollection newVersionPossible: aBoolean subclasses: names text: aString reason: nil changes: nil
 ]
 
 { #category : #'instance creation' }
-Classification class >> kind: aKind properties: aCollection newVersionPossible: aBoolean subclasses: names text: aString reason: aStringOrNil objects: anIntegerOrNil [
+Classification class >> kind: aKind properties: aCollection newVersionPossible: aBoolean subclasses: names text: aString reason: aStringOrNil changes: aVariableChangesOrNil [
 	"The classification with every field given; the collections are copied into read-only Arrays
 	of Symbols. InvalidArgument for a kind outside kinds."
 	(self kinds includes: aKind) ifFalse: [ ^ InvalidArgument signal: 'a classification kind is one of ', self kinds printString ].
@@ -71,19 +73,19 @@ Classification class >> kind: aKind properties: aCollection newVersionPossible: 
 			subclasses: (names asArray collect: [ :each | each asSymbol ]) asReadOnlyCopy
 			text: aString asString
 			reason: aStringOrNil
-			objects: anIntegerOrNil;
+			changes: aVariableChangesOrNil;
 		complete
 ]
 
 { #category : #initialization }
-Classification >> setKind: aKind properties: anArray newVersionPossible: aBoolean subclasses: names text: aString reason: aStringOrNil objects: anIntegerOrNil [
+Classification >> setKind: aKind properties: anArray newVersionPossible: aBoolean subclasses: names text: aString reason: aStringOrNil changes: aVariableChangesOrNil [
 	kind := aKind.
 	properties := anArray.
 	newVersionPossible := aBoolean.
 	subclasses := names.
 	text := aString.
 	reason := aStringOrNil.
-	objects := anIntegerOrNil
+	changes := aVariableChangesOrNil
 ]
 
 { #category : #accessing }
@@ -126,7 +128,13 @@ Classification >> reason [
 { #category : #accessing }
 Classification >> objects [
 	"How many objects a #layoutChanging edit reaches, or nil where nobody counted them."
-	^ objects
+	^ changes isNil ifTrue: [ nil ] ifFalse: [ changes count ]
+]
+
+{ #category : #accessing }
+Classification >> changes [
+	"The VariableChanges, or nil (the class comment)."
+	^ changes
 ]
 
 { #category : #testing }
@@ -141,7 +149,7 @@ Classification >> isOrdinary [
 
 { #category : #testing }
 Classification >> isLayoutChanging [
-	"Whether the edit adds instance variables to the class and to the objects that exist."
+	"Whether the edit changes the instance variables of the class and of the objects that exist."
 	^ kind == #layoutChanging
 ]
 

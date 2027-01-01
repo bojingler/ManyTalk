@@ -431,8 +431,8 @@ Each of these is one change that the package manager applies or refuses in its t
 | `code.save { class, side?, source, category?, epoch? \| absent? }` | `{ selector, category, epoch, warnings }`: compiles and installs a method |
 | `code.removeMethod { class, side?, selector }` | `{ epoch }` |
 | `code.removeProtocol { class, side?, protocol, selectors? }` | `{ protocol, removed, epoch }`: removes every method of the protocol, in the order of their selectors. `selectors` are the methods that the user confirmed |
-| `code.classify { definition, package?, class? }` | `{ kind, properties, newVersionPossible, subclasses, text, reason, objects }`: what a header would change. Changes nothing |
-| `code.defineClass { package, definition, comment?, methods?, newVersion?, absent? \| base? }` | `{ name, kind, version, epoch, change, package, variables?, objects?, warnings? }` |
+| `code.classify { definition, package?, class?, renamed? }` | `{ kind, properties, newVersionPossible, subclasses, text, reason, objects, changes }`: what a header would change. Changes nothing |
+| `code.defineClass { package, definition, comment?, methods?, renamed?, newVersion?, absent? \| base? }` | `{ name, kind, version, epoch, change, package, variables?, objects?, changes?, report?, warnings? }` |
 | `code.removeClass { name }` | `{ epoch, retiredReferences, warnings? }`. `retiredReferences` counts the methods that still name the class |
 | `code.definePackage { name, requires?, comment? }` | `{ name, epoch }` |
 | `code.definePackage { name, redefine: true, requires?, comment?, base? }` | `{ name, epoch, change }`, `change` being `packageChanged` or `noChange`. A missing argument keeps what the record has; null requires nothing, or removes the comment |
@@ -484,31 +484,40 @@ a header that names another one is a rename and refused. `renamed` is as for `co
 |---|---|
 | `noChange` | the header is as the class is |
 | `ordinary` | the comment, the category, the package under equal policies, or a class variable added. It applies in place |
-| `layoutChanging` | the instance variables of an ordinary identity class, and nothing else but what is ordinary. `text` says what becomes of them, and names the methods that have to come along. It applies in place, to the class and to the objects that exist (§28.3) |
+| `layoutChanging` | the instance variables of an ordinary identity class, and nothing else but what is ordinary. `text` and `changes` say what becomes of them, and name the methods that it concerns. It applies in place, to the class and to the objects that exist (§28.3) |
 | `descriptorChanging` | anything else that a class is made of. It is never applied to the class that exists (§28.6.1) |
-| `refused` | a rename, `Object` as the superclass, a privileged `#domain`, an unknown package, an `Extension` header, and anything beyond comment and category of a class of `Kernel-*`, `System` or `SUnit` |
+| `refused` | a rename, `Object` as the superclass, a privileged `#domain`, an unknown package, an `Extension` header, and anything beyond comment and category of a class of `Kernel-*`, `System` or `SUnit`. Also instance variables of which one goes and another comes, as long as `renamed` doesn't say whether they are the same: `changes` has `open` true then |
 
 `properties` names what decides, in this order: `name`, `superclass`, `kind`, `type`, `instanceVariables`, `fields`,
 `equalityKey`, `constraints`, `domain`, `escapeSchema`, `exportProjection`, `classVariables`, `classInstanceVariables`,
 `package`, `category`, `comment`. `newVersionPossible` is false for a refused header, a class of the kernel's packages, a
 class with `subclasses`, an abstract value class with fields, a subclass of `RemoteObject`, and a class of which the image
 lacks a source. `reason` is null, or says why the objects that exist can't have the variables and what to write instead.
-`objects`, for `layoutChanging`, is about how many objects the change would reach; it counts them in a short stop of the
+`objects`, for other instance variables, is about how many objects the change would reach; it counts them in a short stop of the
 image. `notFound` answers the header of a class that does not exist yet.
+
+`changes` says what becomes of each instance variable, before the change and after it: `added`, `[name]`; `removed`,
+`[{ name, objects }]` with how many objects have a value other than `nil` in it, `null` after the change; `renamed`, `{ old: new }`;
+`moved`, whether those that stay have another order; `open`; `classes`, `[{ name, objects }]`, the class and those below it that have
+objects; `users`, `[{ class, side, selector, variable, why }]`, the methods that have to come along corrected, `why` `null` for one that
+uses a variable which goes, else what keeps the new name out of it; and `methods`, `[{ class, side, selector }]`, those that get a new name into their source in the same save. The browser asks by
+these numbers before values go.
 
 `code.defineClass` does one of three things:
 
-- **A name that no class has** defines the class, of any kind, in `package`. `methods`, `[{ side, source, category }]`, are
+- **A name that no class has** defines the class, of any kind, in `package`. `methods`, `[{ class, side, source, category }]`, are
   all compiled first, against the class that does not exist yet; then the class-side `initialize` runs, and the class gets
   its name last.
 - **`newVersion: true`** makes a new class under the name (§28.6.2): every method of the old one is compiled anew against the
   new header, `methods` replace those of their side and selector, and the old class is retired with its instances.
 - **A name that a class has, without `newVersion`,** is a change in place. It is classified first, and a `descriptorChanging`
   or `refused` header is refused with its `classification`. `package` names the class's package, or the one that the header's
-  `#package` moves it to. Other instance variables (`layoutChanging`) reach every object that exists, together with `methods`;
-  the answer has the names of the new ones, `variables`, and how many objects changed, `objects`. `renamed`, `{ old: new }`, names
-  the variables that only get another name, and is `{}` where none does; it has to be there where one goes and another comes. Any
-  other change in place takes no `methods`.
+  `#package` moves it to. Other instance variables (`layoutChanging`) reach every object that exists, together with `methods`, where
+  `class` names a class below the changed one whose method it is. The answer has the names of the new ones, `variables`, how many
+  objects changed, `objects`, `changes`, and `report`, the same as the end of a sentence about the class, in which names stand in
+  backticks. `renamed`, `{ old: new }`, names the variables that only get another name, and is `{}` where none does; it has to be
+  there where one goes and another comes. The methods that use such a variable get the new name by themselves. Any
+  other change in place takes no `methods`. A key of a method that isn't one of the four is a `badRequest`.
 
 `change` is `classDefined`, `classVersioned`, `classChanged` or `noChange`. `compileFailed` has the header's line and column;
 for methods both are null and `text` lists each one that doesn't compile. `refused` has the property `package` for a kernel
@@ -519,7 +528,7 @@ that stored an object which is not shareable, and `InvalidDeclaration` for a hea
 → { "id": 42, "op": "code.classify", "args": { "class": "Point2", "package": "Shapes",
       "definition": "Class { #name : #Point2, #superclass : #ValueObject, #kind : #value, #fields : [ #x, #y ], #category : 'Shapes' }" } }
 ← { "id": 42, "result": { "kind": "descriptorChanging", "properties": [ "fields", "equalityKey" ], "newVersionPossible": true, "subclasses": [],
-      "reason": null, "objects": null,
+      "reason": null, "objects": null, "changes": null,
       "text": "a descriptor-changing change of Point2 (fields, equalityKey): never applied to the existing class (§28.6.1); a new version applies it (§28.6.2)" } }
 ```
 

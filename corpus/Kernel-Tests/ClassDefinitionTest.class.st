@@ -877,8 +877,7 @@ ClassDefinitionTest >> testTheClassifiersOrdinaryRows [
 
 { #category : #'tests - classifier' }
 ClassDefinitionTest >> testTheClassifiersDescriptorChangingRows [
-	"ADR-021 C.4's descriptor-changing rows, each named: an instance variable that goes while another
-	comes, of which nobody has said whether it is the same; a class variable removed, its form or its rule changed; a class-side instance
+	"ADR-021 C.4's descriptor-changing rows, each named: a class variable removed, its form or its rule changed; a class-side instance
 	variable added (a departure: the class object's layout cannot grow in place); the superclass;
 	the type; the kind; a value class's fields, equality key and constraints; an exception's escape
 	schema (§19.11.12); the export projection (ADR-016 §3) — a new version possible for each."
@@ -888,8 +887,6 @@ ClassDefinitionTest >> testTheClassifiersDescriptorChangingRows [
 	name := self freshName: 'C82Changing'.
 	rest := ', #classVars : [ ''Limit'', ''local Cache := [ 3 ]'' ], #classInstVars : [ ''count'' ]'.
 	class := self define: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]' , rest) in: package.
-	#( '''alpha'', ''gamma''' '''gamma'', ''delta''' ) do: [ :ivars |
-		self assert: (self classify: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ' , ivars , ' ]' , rest) against: class) is: #descriptorChanging deciding: #(#instanceVariables) ].
 	#( '''local Cache := [ 3 ]''' '''var Limit'', ''local Cache := [ 3 ]''' '''Limit'', ''local Cache := [ 4 ]''' '''Limit'', ''dynamic Cache := 3''' ) do: [ :cvars |
 		self assert: (self classify: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ], #classVars : [ ' , cvars , ' ], #classInstVars : [ ''count'' ]') against: class) is: #descriptorChanging deciding: #(#classVariables) ].
 	self assert: (self classify: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ], #classVars : [ ''Limit'', ''local Cache := [ 3 ]'' ], #classInstVars : [ ''count'', ''extra'' ]') against: class) is: #descriptorChanging deciding: #(#classInstanceVariables).
@@ -1432,9 +1429,9 @@ ClassDefinitionTest >> testRefusedHeaderChangesLeaveTheClassAsItWas [
 		self assert: refusal classification isRefused ].
 	refusal := self refusalOf: (ClassUpdate className: name definition: (self header: (self freshName: 'C82Other') keys: ', #superclass : #IdentityObject' , keys) comment: nil).
 	self assert: #(#name) asArray equals: refusal properties asArray.
-	refusal := self refusalOf: (ClassUpdate className: name definition: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''beta'' ]') comment: nil).
+	refusal := self refusalOf: (ClassUpdate className: name definition: (self header: name keys: ', #superclass : #IdentityObject' , keys , ', #classInstVars : [ ''count'' ]') comment: nil).
 	self assert: #refused equals: refusal tag.
-	self assert: #(#instanceVariables) asArray equals: refusal properties asArray.
+	self assert: #(#classInstanceVariables) asArray equals: refusal properties asArray.
 	self assert: refusal classification isDescriptorChanging.
 	self assert: refusal classification newVersionPossible.
 	kernel := (ToolSession on: nil) definitionOf: OrderedCollection.
@@ -1578,9 +1575,10 @@ ClassDefinitionTest >> testNewInstanceVariablesReachTheObjectsThatExist [
 ClassDefinitionTest >> testVariablesGoAndMoveAndGetOtherNames [
 	"§28.3, D274: a header that takes a variable away, puts one before another and calls one something
 	else reaches every object, those of a class below with variables of its own among them. Nobody guesses
-	whether a variable that goes is one that comes, and the methods that used what goes or is called
-	something else come along, or nothing happens and the refusal names them."
-	| package name below class lower object under update epoch var refusal var result |
+	whether a variable that goes is one that comes: the refusal says what to send. The methods that use
+	what goes come along, those of the class below too, or nothing happens and the refusal names them. The
+	ones whose variable is only called something else get the new name into their sources by themselves."
+	| package name below class lower object under update epoch var refusal var result records |
 	package := self scratchPackage.
 	name := self freshName: 'LyMoves'.
 	below := self freshName: 'LyMovesBelow'.
@@ -1602,22 +1600,36 @@ ClassDefinitionTest >> testVariablesGoAndMoveAndGetOtherNames [
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	refusal := self refusalOf: (update value: #() value: nil).
 	self assert: #refused equals: refusal tag.
-	self assert: (refusal text includesSubstring: 'loses amount and limit and gets currency and balance') description: refusal text.
+	self assert: (refusal text includesSubstring: 'loses `amount` and `limit` and gets `currency` and `balance`') description: refusal text.
+	self assert: (refusal text includesSubstring: '"renamed": {"amount": "currency"} (a ClassUpdate: renamed: { #amount -> #currency })') description: refusal text.
+	self assert: { #refused. false. true } equals: { refusal classification kind. refusal classification newVersionPossible. refusal classification changes isOpen }.
 	#( (#owing #balance) (#amount #total) ) do: [ :pair |
 		self assert: #refused equals: (self refusalOf: (update value: #() value: { pair })) tag ].
 	self assert: #refused equals: (self refusalOf: (update value: #() value: { #amount -> #balance. #limit -> #balance })) tag.
 	refusal := self refusalOf: (update value: #() value: { #amount -> #balance }).
 	self assert: #compileFailed equals: refusal tag.
-	#('>>amount uses amount, which is called balance then' '>>limited uses limit, which goes' 'Below') do: [ :each |
-		self assert: (refusal text includesSubstring: each) description: refusal text ].
+	self assert: '1 method uses `limit`, which goes: ' , name , '>>limited. Send each of them corrected in the same save (methods: { class, side, source, category }), or save it without the variable before, or remove it' equals: refusal text.
+	refusal := self refusalOf: (update value: #() value: #()).
+	self assert: (refusal text beginsWith: '3 methods use `amount` and `limit`, which go: ' , name , '>>amount, ' , name , '>>limited, ' , below , '>>interest') description: refusal text.
 	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch.
 	self assert: { 'Ada'. 5. 9 } equals: ((1 to: 3) collect: [ :index | object instVarAt: index ]) asArray.
-	"The method of the class below has to come as well, and a ClassUpdate brings its own class's: removed first."
-	PackageManager apply: (MethodRemoval behavior: lower selector: #interest).
-	result := PackageManager apply: (update
-		value: { { #instance. 'amount ^ balance'. nil }. { #instance. 'limited ^ nil'. nil } }
-		value: { #amount -> #balance }).
+	"One method comes along, the others get the name: a class below may bring its methods too, a stranger not."
+	#( (#OrderedCollection 'is not below') (#NoSuchClassAnywhere 'is no class') ) do: [ :pair |
+		refusal := self refusalOf: (update value: { { #instance. 'limited ^ nil'. nil }. { #instance. 'more ^ 1'. nil. pair first } } value: { #amount -> #balance }).
+		self assert: { #refused. #(#methods) asArray } equals: { refusal tag. refusal properties asArray }.
+		self assert: (refusal text beginsWith: pair first , ' ' , pair last) description: refusal text ].
+	records := self recordsDuring: [
+		result := PackageManager apply: (update
+			value: { { #instance. 'limited ^ nil'. nil }. { #instance. 'rate ^ rate + 0 * balance'. #rates. below }. { #class. 'label ^ 3'. nil. below } }
+			value: { #amount -> #balance }) ].
 	self assert: { #classChanged. #(#currency) asArray. 1 } equals: { result kind. result variables asArray. result version }.
+	self assert: { { name. #instance. #amount }. { below. #instance. #interest } } equals: (result changes methods collect: [ :each | each asArray ]) asArray.
+	self assert: { 'amount ^ balance'. 'interest ^ balance * rate'. 'rate ^ rate + 0 * balance'. 42. 3 } equals: {
+		(class >> #amount) sourceCode. (lower >> #interest) sourceCode. (lower >> #rate) sourceCode. under interest. lower label }.
+	self assert: #rates equals: (lower >> #rate) category.
+	self assert: { { below. #instance } } equals: ((PackageManager implementorsOf: #interest) select: [ :each | (each at: 1) == below ]) asArray.
+	self assert: { { below. #class } } equals: ((PackageManager implementorsOf: #label) select: [ :each | (each at: 1) == below ]) asArray.
+	self assert: #(#amount #interest #label #limited #rate) asArray equals: ((records select: [ :each | each isMethodChange and: [ { name. below } includes: each className ] ]) collect: [ :each | each selector ]) asArray sorted.
 	self assert: result objects >= 2.
 	self assert: { nil. 5. 'Ada' } equals: ((1 to: 3) collect: [ :index | object instVarAt: index ]) asArray.
 	self assert: { nil. 6. 'Bob'. 7 } equals: ((1 to: 4) collect: [ :index | under instVarAt: index ]) asArray.
@@ -1625,8 +1637,39 @@ ClassDefinitionTest >> testVariablesGoAndMoveAndGetOtherNames [
 	"An order alone: no method changes, and nothing is asked."
 	result := PackageManager apply: (ClassUpdate className: name definition: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''owner'', ''currency'', ''balance'' ]') comment: nil).
 	self assert: { #classChanged. 0 } equals: { result kind. result variables size }.
-	self assert: (result printString includesSubstring: 'objects changed with the class').
+	self assert: (result report beginsWith: 'the order of the variables has changed, every value stays') description: result report.
 	self assert: { 'Ada'. 5. 'Bob'. 6 } equals: { object owner. object amount. under owner. under amount }
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testANewNameThatAMethodCannotTakeByItself [
+	"D274: where the new name means something else in a method that uses the variable, the whole change is
+	refused and names the method and why; with the method corrected in the same save it is made. A dry run
+	counts the objects that have something in a variable that goes, before anybody has said whether it goes."
+	| var classification package name class below update refusal kept epoch |
+	package := self scratchPackage.
+	name := self freshName: 'LyClash'.
+	class := self define: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''ceiling'' ]') in: package methods: {
+		{ #instance. 'atMost: limit ^ ceiling min: limit'. #testing } }.
+	below := self define: (self header: (self freshName: 'LyClashBelow') keys: ', #superclass : #' , name) in: package methods: {
+		{ #instance. 'ceiling ^ "the ceiling" ceiling'. nil } }.
+	kept := { class new. below new. below new }.
+	kept doWithIndex: [ :each :index | index > 1 ifTrue: [ each instVarNamed: #ceiling put: index ] ].
+	update := [ :methods | ClassUpdate className: name definition: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''limit'' ]') comment: nil methods: methods renamed: { #ceiling -> #limit } ].
+	classification := self classify: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''limit'' ]') against: class.
+	self assert: { true. #(2) asArray. true } equals: {
+		classification changes isOpen. classification changes held asArray. classification text includesSubstring: 'then `ceiling` goes with the values in it' }.
+	self assert: { { name. #instance. #atMost:. #ceiling. nil }. { below name. #instance. #ceiling. #ceiling. nil } } equals: ((classification changes users collect: [ :each | each asArray ]) asArray sorted: [ :one :other | (one at: 3) <= (other at: 3) ]).
+	classification := PackageManager classify: (ClassDefinitionReader read: (update value: #()) definition) package: nil renamed: #(#(#ceiling #limit)) against: class.
+	self assert: { #layoutChanging. #atMost:. 'has an argument or a temporary that is called `limit`'. { { below name. #instance. #ceiling } } } equals: {
+		classification kind. classification changes users first at: 3. classification changes users first at: 5. (classification changes methods collect: [ :each | each asArray ]) asArray }.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	refusal := self refusalOf: (update value: #()).
+	self assert: { #compileFailed. epoch } equals: { refusal tag. RuntimeDiagnostics codeModificationEpoch }.
+	self assert: (refusal text beginsWith: '1 method can''t get the new name without you: ' , name , '>>atMost: has an argument or a temporary that is called `limit`. Send each') description: refusal text.
+	PackageManager apply: (update value: { { #instance. 'atMost: aNumber ^ limit min: aNumber'. #testing } }).
+	self assert: 'ceiling ^ "the ceiling" limit' equals: (below >> #ceiling) sourceCode.
+	self assert: { 2. 3. 1 } equals: { (kept at: 2) ceiling. (kept at: 3) ceiling. (kept at: 3) atMost: 1 }
 ]
 
 { #category : #'tests - layout' }
@@ -2147,15 +2190,15 @@ ClassDefinitionTest >> testTheClassifierSaysWhatToWriteInstead [
 		self assert: classification is: kind deciding: #(#instanceVariables).
 		self assert: offered equals: classification newVersionPossible.
 		self assert: ((classification reason ifNil: [ classification text ]) includesSubstring: text) description: classification text ].
-	check value: '''owner'', ''limit'', ''currency''' value: #layoutChanging value: 'holding nil' value: true.
-	check value: '''currency'', ''owner'', ''limit''' value: #layoutChanging value: 'holding nil' value: true.
-	check value: '''limit'', ''owner''' value: #layoutChanging value: 'change their places, and each keeps what it holds' value: true.
-	check value: '''owner''' value: #layoutChanging value: 'limit goes with what it holds' value: true.
-	check value: '''owner'', ''currency''' value: #descriptorChanging value: 'loses limit and gets currency, and nobody has said' value: true.
+	check value: '''owner'', ''limit'', ''currency''' value: #layoutChanging value: '`currency` comes and holds nil' value: true.
+	check value: '''currency'', ''owner'', ''limit''' value: #layoutChanging value: '`currency` comes and holds nil' value: true.
+	check value: '''limit'', ''owner''' value: #layoutChanging value: 'the order of the variables changes, every value stays' value: true.
+	check value: '''owner''' value: #layoutChanging value: '`limit` goes, and no object has a value in it' value: true.
+	check value: '''owner'', ''currency''' value: #refused value: 'loses `limit` and gets `currency`, and nobody has said' value: false.
 	sub := self freshName: 'LyReasonBelow'.
 	below := self define: (self header: sub keys: ', #superclass : #' , name , ', #instVars : [ ''rate'' ]') in: package.
 	check value: '''owner'', ''limit'', ''rate''' value: #refused value: sub , ' below ' , name , ' has a variable rate' value: false.
-	check value: '''owner'', ''limit'', ''currency''' value: #layoutChanging value: 'holding nil' value: false.
+	check value: '''owner'', ''limit'', ''currency''' value: #layoutChanging value: 'holds nil' value: false.
 	self assert: (self classify: (self header: sub keys: ', #superclass : #' , name , ', #instVars : [ ''rate'', ''owner'' ]') against: below) is: #refused deciding: #(#instanceVariables).
 	PackageManager apply: (ClassRemoval className: sub).
 	failure := self define: (self header: (self freshName: 'LyFailure') keys: ', #superclass : #Error, #instVars : [ ''code'' ], #escapeSchema : { #tag : #LyFailure, #delivery : #typed, #fields : { #messageText : #immutableText, #code : #completedValue }, #omitting : { #signalContext : nil } }') in: package.

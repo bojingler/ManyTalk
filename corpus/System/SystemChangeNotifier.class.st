@@ -76,7 +76,7 @@ SystemChangeNotifier class >> announcingMethods [
 		{ PackageManager. #abandoned:by:since:advances: }.
 		{ PackageManager. #publish:for: }.
 		{ PackageManager. #publishClass:of:replacing:since:advances: }.
-		{ PackageManager. #publishChangeOf:properties:lists:since:warnings:variables:objects:methods: }.
+		{ PackageManager. #publishChangeOf:properties:lists:since:warnings:changes:methods: }.
 		{ #SourcesWriter. #announce:in: } }
 ]
 

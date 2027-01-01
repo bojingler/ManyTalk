@@ -2108,19 +2108,21 @@ ToolSessionTest >> testClassifiesAHeaderWithoutEffect [
 	self define: (self header: name keys: keys , ', #category : ''E82''') in: package through: session.
 	definition := ((self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result') at: 'definition'.
 	result := (self ask: session op: 'code.classify' args: (self args: { 'definition'. definition. 'package'. package })) at: 'result'.
-	self assert: #('kind' 'newVersionPossible' 'objects' 'properties' 'reason' 'subclasses' 'text') asArray equals: (self keysOf: result).
+	self assert: #('changes' 'kind' 'newVersionPossible' 'objects' 'properties' 'reason' 'subclasses' 'text') asArray equals: (self keysOf: result).
 	self assert: { 'noChange'. #() asArray. #() asArray } equals: { result at: 'kind'. result at: 'properties'. result at: 'subclasses' }.
 	result := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: name keys: keys , ', #category : ''E82-Other'''. 'package'. package })) at: 'result'.
 	self assert: { 'ordinary'. #('category') asArray } equals: { result at: 'kind'. result at: 'properties' }.
-	self assert: { nil. nil } equals: { result at: 'reason'. result at: 'objects' }.
+	self assert: { nil. nil. nil } equals: { result at: 'reason'. result at: 'objects'. result at: 'changes' }.
 	kept := { (Smalltalk at: name asSymbol) new. (Smalltalk at: name asSymbol) new }.
 	changing := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ], #category : ''E82''' })) at: 'result'.
 	self assert: { 'layoutChanging'. #('instanceVariables') asArray. true. #() asArray. nil } equals: { changing at: 'kind'. changing at: 'properties'. changing at: 'newVersionPossible'. changing at: 'subclasses'. changing at: 'reason' }.
 	RuntimeDiagnostics localSpace first ifFalse: [ self assert: (changing at: 'objects') >= kept size ].
 	changing := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''beta'' ], #category : ''E82''' })) at: 'result'.
-	self assert: { 'descriptorChanging'. #('instanceVariables') asArray. true. nil } equals: { changing at: 'kind'. changing at: 'properties'. changing at: 'newVersionPossible'. changing at: 'objects' }.
-	self assert: ((changing at: 'reason') includesSubstring: 'loses alpha and gets beta').
-	self assert: ((changing at: 'text') includesSubstring: 'a new version').
+	self assert: { 'refused'. #('instanceVariables') asArray. false. nil } equals: { changing at: 'kind'. changing at: 'properties'. changing at: 'newVersionPossible'. changing at: 'reason' }.
+	self assert: ((changing at: 'text') includesSubstring: 'send this again with "renamed": {"alpha": "beta"}').
+	self assert: { true. #('beta') asArray. false } equals: { (changing at: 'changes') at: 'open'. (changing at: 'changes') at: 'added'. (changing at: 'changes') at: 'moved' }.
+	self assert: 'alpha' equals: (((changing at: 'changes') at: 'removed') first at: 'name').
+	self assert: kept size equals: 2.
 	renamed := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: (self freshName: 'E82Renamed') asString keys: keys. 'class'. name })) at: 'result'.
 	self assert: { 'refused'. #('name') asArray. false } equals: { renamed at: 'kind'. renamed at: 'properties'. renamed at: 'newVersionPossible' }.
 	broken := self errorOf: (self ask: session op: 'code.classify' args: (self args: { 'definition'. 'Class { #name : #', name, ',
@@ -2192,7 +2194,7 @@ ToolSessionTest >> testChangesAHeaderInPlaceOrRefusesItWithItsClassification [
 	self assert: 'refused' equals: (refusal at: 'tag').
 	self assert: #('instanceVariables') asArray equals: (refusal at: 'properties').
 	classification := refusal at: 'classification'.
-	self assert: { 'descriptorChanging'. #('instanceVariables') asArray. true. #() asArray } equals: { classification at: 'kind'. classification at: 'properties'. classification at: 'newVersionPossible'. classification at: 'subclasses' }.
+	self assert: { 'refused'. #('instanceVariables') asArray. false. #() asArray } equals: { classification at: 'kind'. classification at: 'properties'. classification at: 'newVersionPossible'. classification at: 'subclasses' }.
 	self assert: #(#alpha) asArray equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
 	self assert: class == (Smalltalk at: name asSymbol).
 	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: {
@@ -2200,6 +2202,9 @@ ToolSessionTest >> testChangesAHeaderInPlaceOrRefusesItWithItsClassification [
 		'methods'. { self args: { 'side'. 'instance'. 'source'. 'alpha ^ alpha'. 'category'. 'accessing' } } })).
 	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys. 'renamed'. 'beta' }))) at: 'tag').
 	self assert: { 'refused'. #('methods') asArray } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: {
+		'package'. package. 'definition'. self header: name keys: keys. 'methods'. { self args: { 'source'. 'alpha ^ alpha'. 'className'. name } } })).
+	self assert: { 'badRequest'. true } equals: { refusal at: 'tag'. (refusal at: 'text') includesSubstring: 'and no ''className''' }.
 	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. 'Web-Tools'. 'definition'. self header: name keys: keys , ', #category : ''E82-Edited''' }))) at: 'tag').
 	result := (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''gamma'', ''beta'' ], #category : ''E82-Edited'''. 'renamed'. self args: { 'alpha'. 'beta' } })) at: 'result'.
 	self assert: { 'classChanged'. 1. #('gamma') asArray. 0 } equals: { result at: 'change'. result at: 'version'. result at: 'variables'. result at: 'objects' }.
@@ -2385,7 +2390,7 @@ ToolSessionTest >> testRefusesANewVersionOfAClassWithSubclassesNamingThem [
 	self define: (self header: parent keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ]') in: package through: session.
 	self define: (self header: child keys: ', #superclass : #' , parent) in: package through: session.
 	class := Smalltalk at: parent asSymbol.
-	classification := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: parent keys: ', #superclass : #IdentityObject, #instVars : [ ''beta'' ]' })) at: 'result'.
+	classification := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: parent keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ], #classInstVars : [ ''count'' ]' })) at: 'result'.
 	self assert: { 'descriptorChanging'. false. { child } } equals: { classification at: 'kind'. classification at: 'newVersionPossible'. classification at: 'subclasses' }.
 	self assert: ((classification at: 'text') includesSubstring: child).
 	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: parent keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]'. 'newVersion'. true })).

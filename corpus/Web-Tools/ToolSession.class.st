@@ -4736,7 +4736,7 @@ ToolSession >> packageArgument: aStringOrNil [
 
 { #category : #'operations - class editing' }
 ToolSession >> describeClassification: aClassification [
-	"A Classification (ADR-021 C.4; PackageManager's value) as D.1's code.classify answer: { kind, properties, newVersionPossible, subclasses } — the kind (noChange, ordinary, descriptorChanging, refused), the properties that decide it, whether the new-version workflow may apply the header, the subclasses that prevent one — and text, the classification's sentence for the page, reason, what keeps the change from being made in place and what to write instead, or null, and objects, how many objects new variables would reach, null for any other change."
+	"A Classification (ADR-021 C.4; PackageManager's value) as D.1's code.classify answer: { kind, properties, newVersionPossible, subclasses } — the kind (noChange, ordinary, descriptorChanging, refused), the properties that decide it, whether the new-version workflow may apply the header, the subclasses that prevent one — and text, the classification's sentence for the page, reason, what keeps the change from being made in place and what to write instead, or null, objects, how many objects a change of the instance variables would reach, null for any other change, and changes, what becomes of each variable (describeChanges:), or null."
 	^ Dictionary new
 		at: 'kind' put: aClassification kind asString;
 		at: 'properties' put: (aClassification properties collect: [ :each | each asString ]) asArray;
@@ -4745,6 +4745,39 @@ ToolSession >> describeClassification: aClassification [
 		at: 'text' put: aClassification text;
 		at: 'reason' put: aClassification reason;
 		at: 'objects' put: aClassification objects;
+		at: 'changes' put: (aClassification changes isNil ifTrue: [ nil ] ifFalse: [ self describeChanges: aClassification changes ]);
+		yourself
+]
+
+{ #category : #'operations - class editing' }
+ToolSession >> describeChanges: aVariableChanges [
+	"What becomes of a class's instance variables (VariableChanges; section 28.3): { added, removed: [{ name, objects }], renamed: { old: new }, moved, open, classes: [{ name, objects }], users: [{ class, side, selector, variable, why }], methods: [{ class, side, selector }] }. removed's objects are those that have a value other than nil in the variable, null where nobody counted; moved, whether the variables that stay have another order; open, whether nobody has said yet if one that comes is one that goes; classes, the class and those below it that have objects; users, the methods that have to come along corrected, why null for one that uses a variable which goes, else what keeps a new name out of it; methods, those that get a new name into their source in the same save."
+	| renamed |
+	renamed := Dictionary new.
+	aVariableChanges renamed do: [ :pair | renamed at: (pair at: 1) asString put: (pair at: 2) asString ].
+	^ Dictionary new
+		at: 'added' put: (aVariableChanges added collect: [ :each | each asString ]) asArray;
+		at: 'removed' put: (aVariableChanges removed withIndexCollect: [ :each :index |
+			Dictionary new
+				at: 'name' put: each asString;
+				at: 'objects' put: (aVariableChanges held isNil ifTrue: [ nil ] ifFalse: [ aVariableChanges held at: index ]);
+				yourself ]) asArray;
+		at: 'renamed' put: renamed;
+		at: 'moved' put: aVariableChanges isMoved;
+		at: 'open' put: aVariableChanges isOpen;
+		at: 'classes' put: ((aVariableChanges objects ifNil: [ #() ]) collect: [ :each | Dictionary new at: 'name' put: (each at: 1) asString; at: 'objects' put: (each at: 2); yourself ]) asArray;
+		at: 'users' put: (aVariableChanges users collect: [ :each | (self describeMethodKey: each) at: 'variable' put: (each at: 4) asString; at: 'why' put: (each at: 5); yourself ]) asArray;
+		at: 'methods' put: (aVariableChanges methods collect: [ :each | self describeMethodKey: each ]) asArray;
+		yourself
+]
+
+{ #category : #'operations - class editing' }
+ToolSession >> describeMethodKey: anArray [
+	"{ class, side, selector } of { className. side. selector ... }."
+	^ Dictionary new
+		at: 'class' put: (anArray at: 1) asString;
+		at: 'side' put: (anArray at: 2) asString;
+		at: 'selector' put: (anArray at: 3) asString;
 		yourself
 ]
 
@@ -4868,9 +4901,23 @@ ToolSession >> updateClass: aClass header: aString definition: aDefinition packa
 	result := self describeClassChange: outcome.
 	outcome kind == #noChange ifFalse: [
 		self writeSourcesOfClass: outcome categories: categories movedFrom: oldPackage into: result.
+		self writeSourcesBelow: outcome methods: triples into: result.
 		self addBlockWarningsOf: triples into: result.
 		self journalFilesOfResult: result change: outcome ].
 	self reply: id result: result
+]
+
+{ #category : #'operations - class editing' }
+ToolSession >> writeSourcesBelow: aCodeChangeResult methods: someMethods into: aResult [
+	"The files of the classes below the changed one that have other methods now: those that came along from there (someMethods, which name their class) and those that got a variable's new name."
+	| names |
+	sourcesWriter isNil ifTrue: [ ^ self ].
+	names := Set new.
+	someMethods do: [ :each | each size > 3 ifTrue: [ names add: (each at: 4) asSymbol ] ].
+	aCodeChangeResult changes isNil ifFalse: [ aCodeChangeResult changes methods do: [ :each | names add: (each at: 1) asSymbol ] ].
+	names asArray sorted do: [ :each |
+		each == aCodeChangeResult className asSymbol ifFalse: [
+			self askSourcesWriter: #syncClass:categories: with: { each asString. self extensionCategoriesOf: (self boundClassNamed: each) } into: aResult ] ]
 ]
 
 { #category : #'operations - class editing' }
@@ -4895,30 +4942,36 @@ ToolSession >> renamedOf: args id: id [
 
 { #category : #'operations - class editing' }
 ToolSession >> methodTriplesOf: args id: id [
-	"code.defineClass's methods — [{ side, source, category }], side instance or class (instance when absent), source a string, category a string or null (as yet unclassified) — as ClassSave's { #instance or #class. source. category Symbol or nil } triples, #() without methods, or nil after a badRequest reply."
+	"code.defineClass's methods — [{ class, side, source, category }], class the name of a class below the changed one whose method it is (the changed class when absent), side instance or class (instance when absent), source a string, category a string or null (as yet unclassified) — as CodeChange class >> methodTriples: takes them, { #instance or #class. source. category Symbol or nil } with the class's name behind them where one is given, #() without methods, or nil after a badRequest reply: a key that has another name is refused, for whoever wrote it would believe that it was heard."
 	| methods |
 	methods := args at: 'methods' ifAbsent: [ nil ].
 	methods isNil ifTrue: [ ^ #() ].
 	methods isArray ifFalse: [
-		self replyError: id tag: 'badRequest' text: 'methods must be an array of { side, source, category }'.
+		self replyError: id tag: 'badRequest' text: 'methods must be an array of { class, side, source, category }'.
 		^ nil ].
 	^ methods collect: [ :each |
-		| side source category |
+		| class side source category |
 		(each isKindOf: Dictionary) ifFalse: [
-			self replyError: id tag: 'badRequest' text: 'a method of code.defineClass is an object { side, source, category }'.
+			self replyError: id tag: 'badRequest' text: 'a method of code.defineClass is an object { class, side, source, category }'.
 			^ nil ].
+		(each keys detect: [ :key | (#('class' 'side' 'source' 'category') includes: key) not ] ifNone: [ nil ]) ifNotNil: [ :key |
+			self replyError: id tag: 'badRequest' text: 'a method of code.defineClass has class, side, source and category, and no ', key asString printString.
+			^ nil ].
+		class := each at: 'class' ifAbsent: [ nil ].
 		side := each at: 'side' ifAbsent: [ 'instance' ].
 		source := each at: 'source' ifAbsent: [ nil ].
 		category := each at: 'category' ifAbsent: [ nil ].
-		((side = 'instance' or: [ side = 'class' ]) and: [ (source isKindOf: String) and: [ category isNil or: [ category isKindOf: String ] ] ]) ifFalse: [
-			self replyError: id tag: 'badRequest' text: 'a method of code.defineClass has side instance or class, a source string and a category string or null'.
+		((side = 'instance' or: [ side = 'class' ]) and: [ (source isKindOf: String) and: [ (category isNil or: [ category isKindOf: String ]) and: [ class isNil or: [ (class isKindOf: String) and: [ class notEmpty ] ] ] ] ]) ifFalse: [
+			self replyError: id tag: 'badRequest' text: 'a method of code.defineClass has side instance or class, a source string, a category string or null, and as class the name of its class or null'.
 			^ nil ].
-		{ side asSymbol. source. self categorySymbol: category } ]
+		class isNil
+			ifTrue: [ { side asSymbol. source. self categorySymbol: category } ]
+			ifFalse: [ { side asSymbol. source. self categorySymbol: category. class asSymbol } ] ]
 ]
 
 { #category : #'operations - class editing' }
 ToolSession >> describeClassChange: aCodeChangeResult [
-	"code.defineClass's answer (ADR-021 D.1; slice WS-E8.2): { name, kind, version, epoch } — the class's name, its kind (identity, value or abstract), its version among the versions of its name, the code-modification epoch after the change — with change, the kind of the change (classDefined, classVersioned, classChanged, noChange), and package, the class's package after it; for other instance variables also variables, the names of the new ones, and objects, how many objects that existed changed with the class (section 28.3); and the manager's warnings where it has any."
+	"code.defineClass's answer (ADR-021 D.1; slice WS-E8.2): { name, kind, version, epoch } — the class's name, its kind (identity, value or abstract), its version among the versions of its name, the code-modification epoch after the change — with change, the kind of the change (classDefined, classVersioned, classChanged, noChange), and package, the class's package after it; for other instance variables also variables, the names of the new ones, objects, how many objects that existed changed with the class (section 28.3), changes, what became of each variable (describeChanges:), and report, the same as the end of a sentence about the class; and the manager's warnings where it has any."
 	| result |
 	result := Dictionary new
 		at: 'name' put: aCodeChangeResult className asString;
@@ -4931,7 +4984,9 @@ ToolSession >> describeClassChange: aCodeChangeResult [
 	aCodeChangeResult objects ifNotNil: [ :count |
 		result
 			at: 'variables' put: (aCodeChangeResult variables collect: [ :each | each asString ]) asArray;
-			at: 'objects' put: count ].
+			at: 'objects' put: count;
+			at: 'changes' put: (self describeChanges: aCodeChangeResult changes);
+			at: 'report' put: aCodeChangeResult report ].
 	aCodeChangeResult warnings isEmpty ifFalse: [ result at: 'warnings' put: aCodeChangeResult warnings asArray ].
 	^ result
 ]
@@ -6360,12 +6415,30 @@ ToolSession >> targetsOfOperation: op args: args [
 		^ name isNil ifTrue: [ #() ] ifFalse: [ { { #class. (self classNameOfAddress: name) } } ] ].
 	op = 'code.defineClass' ifTrue: [
 		name := [ (ClassDefinitionReader read: (self stringArgument: 'definition' of: args)) name ] on: Error do: [ :error | error return: nil ].
-		^ name isNil ifTrue: [ #() ] ifFalse: [ { { #class. name asString } } ] ].
+		^ name isNil ifTrue: [ #() ] ifFalse: [ { { #class. name asString } }, ((self classesBelow: name asString writtenBy: args) collect: [ :each | { #class. each } ]) ] ].
 	op = 'code.removeClass' ifTrue: [
 		name := self stringArgument: 'name' of: args.
 		^ name isNil ifTrue: [ #() ] ifFalse: [ { { #class. name } } ] ].
 	name := self stringArgument: 'name' of: args.
 	^ name isNil ifTrue: [ #() ] ifFalse: [ { { #package. name } } ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> classesBelow: aClassName writtenBy: args [
+	"The names of the classes below the one that code.defineClass changes whose files it writes too: those whose methods it brings, and those whose methods use a variable that gets another name."
+	| names methods renamed class |
+	names := Set new.
+	methods := args at: 'methods' ifAbsent: [ nil ].
+	methods isArray ifTrue: [
+		methods do: [ :each |
+			((each isKindOf: Dictionary) and: [ (each at: 'class' ifAbsent: [ nil ]) isKindOf: String ]) ifTrue: [ names add: (each at: 'class') ] ] ].
+	renamed := args at: 'renamed' ifAbsent: [ nil ].
+	class := self boundClassNamed: aClassName.
+	((renamed isKindOf: Dictionary) and: [ class ~~ nil ]) ifTrue: [
+		| found |
+		found := Behavior methodsUsingInstanceVariables: (renamed keys collect: [ :each | each asSymbol ]) asArray of: class.
+		1 to: found size by: 3 do: [ :index | names add: (Behavior nameOf: (Behavior instanceSideOf: (found at: index))) asString ] ].
+	^ (names reject: [ :each | each = aClassName ]) asArray sorted
 ]
 
 { #category : #'operations - disk' }

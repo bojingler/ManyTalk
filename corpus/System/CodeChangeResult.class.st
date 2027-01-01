@@ -16,9 +16,9 @@ number among the versions of its name: 1 for a class the image was built with or
 defined, n + 1 for the new version of a class of version n; PackageManager versionOf:) — D.1's
 { name, kind, version, epoch } of code.defineClass — and package (the class's package after the
 change; for a removal the package it was in, which the unbound name no longer finds, for the
-sources writer's classRemoved:package: hook of WS-E8.4), nil otherwise. For a header change that added instance
-variables (§28.3, D274) variables is their names and objects how many objects that existed have them
-now, those of the classes below included; both are nil for every other change. The warnings of a
+sources writer's classRemoved:package: hook of WS-E8.4), nil otherwise. For a header change that changed the class's
+instance variables (§28.3, D274) changes are its VariableChanges, with how many objects of each class
+there were, and report is their sentence; both are nil for every other change. The warnings of a
 class change say what else a reader has to know (a method that means the new variable now). isRefusal answers false: a
 CodeChangeRefusal is the other reply. Since slice WS-MC1a (ADR-035 J.9) sequence is the change's number in the change journal, which the manager's turn assigns, one per change it applies, and with which the requester keys the files entry it records (withSequence: answers the result with it). I am a value of Symbols, Integers and a read-only Array of
 Strings, so I cross out of the manager's turn as the request's reply (the read-only Array keeps me
@@ -27,7 +27,7 @@ Class {
 	#name : #CodeChangeResult,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #kind, #className, #side, #selector, #category, #epoch, #warnings, #classKind, #version, #package, #sequence, #variables, #objects ],
+	#fields : [ #kind, #className, #side, #selector, #category, #epoch, #warnings, #classKind, #version, #package, #sequence, #changes ],
 	#category : 'System'
 }
 
@@ -47,19 +47,19 @@ CodeChangeResult class >> kind: aKind className: aName side: aSide selector: aSe
 CodeChangeResult class >> kind: aKind className: aName classKind: aClassKind version: anInteger package: aPackageName epoch: anEpoch [
 	"The result of a change of a whole class (ADR-021 C.3-C.6; slice WS-C8.2): the published kind,
 	the class's name, its kind (#identity, #value or #abstract), version and package, the epoch."
-	^ self kind: aKind className: aName classKind: aClassKind version: anInteger package: aPackageName epoch: anEpoch warnings: #() variables: nil objects: nil
+	^ self kind: aKind className: aName classKind: aClassKind version: anInteger package: aPackageName epoch: anEpoch warnings: #() changes: nil
 ]
 
 { #category : #'instance creation' }
-CodeChangeResult class >> kind: aKind className: aName classKind: aClassKind version: anInteger package: aPackageName epoch: anEpoch warnings: aCollection variables: someNamesOrNil objects: anIntegerOrNil [
-	"The same with what the requester is warned of, and the new instance variables with the number of objects that have them now."
+CodeChangeResult class >> kind: aKind className: aName classKind: aClassKind version: anInteger package: aPackageName epoch: anEpoch warnings: aCollection changes: aVariableChangesOrNil [
+	"The same with what the requester is warned of, and what became of the instance variables."
 	^ self basicNew
 		setKind: aKind className: aName side: nil selector: nil category: nil epoch: anEpoch
 			warnings: aCollection asArray asReadOnlyCopy
 			classKind: aClassKind
 			version: anInteger
 			package: aPackageName;
-		setVariables: (someNamesOrNil isNil ifTrue: [ nil ] ifFalse: [ (someNamesOrNil asArray collect: [ :each | each asSymbol ]) asReadOnlyCopy ]) objects: anIntegerOrNil;
+		setChanges: aVariableChangesOrNil;
 		complete
 ]
 
@@ -92,7 +92,7 @@ CodeChangeResult >> withSequence: anInteger [
 			classKind: classKind
 			version: version
 			package: package;
-		setVariables: variables objects: objects;
+		setChanges: changes;
 		setSequence: anInteger;
 		complete
 ]
@@ -103,22 +103,34 @@ CodeChangeResult >> setSequence: anInteger [
 ]
 
 { #category : #initialization }
-CodeChangeResult >> setVariables: someNamesOrNil objects: anIntegerOrNil [
-	variables := someNamesOrNil.
-	objects := anIntegerOrNil
+CodeChangeResult >> setChanges: aVariableChangesOrNil [
+	changes := aVariableChangesOrNil
+]
+
+{ #category : #accessing }
+CodeChangeResult >> changes [
+	"The VariableChanges of a header change that changed the instance variables, or nil."
+	^ changes
 ]
 
 { #category : #accessing }
 CodeChangeResult >> variables [
-	"The names of the instance variables a header change added, a read-only Array of Symbols, or nil."
-	^ variables
+	"The names of the instance variables a header change added, a read-only Array of Symbols, or nil
+	where they have not changed."
+	^ changes isNil ifTrue: [ nil ] ifFalse: [ changes added ]
 ]
 
 { #category : #accessing }
 CodeChangeResult >> objects [
 	"How many objects that existed have the class's other instance variables now, or nil where these
-	have not changed. variables is empty then where none was added."
-	^ objects
+	have not changed."
+	^ changes isNil ifTrue: [ nil ] ifFalse: [ changes count ]
+]
+
+{ #category : #accessing }
+CodeChangeResult >> report [
+	"What became of the instance variables, as the end of a sentence about the class, or nil."
+	^ changes isNil ifTrue: [ nil ] ifFalse: [ changes report ]
 ]
 
 { #category : #accessing }
@@ -208,7 +220,6 @@ CodeChangeResult >> printOn: aStream [
 	side == #class ifTrue: [ aStream nextPutAll: ' class' ].
 	selector isNil ifFalse: [ aStream nextPutAll: ' >> '; print: selector ].
 	aStream nextPutAll: ' epoch '; print: epoch.
-	objects isNil ifFalse: [
-		aStream nextPutAll: ', '; print: objects; nextPutAll: ((variables isNil or: [ variables isEmpty ]) ifTrue: [ ' objects changed with the class' ] ifFalse: [ ' objects have the new variables' ]) ].
+	changes isNil ifFalse: [ aStream nextPutAll: ', '; nextPutAll: changes report ].
 	aStream nextPut: $)
 ]

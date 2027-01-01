@@ -189,7 +189,7 @@ The Tonel text of a class or of a package, as its files hold it.
 
 ### `classify_class`
 
-The dry run of a class header edit: whether it changes nothing (noChange), is ordinary, changes the instance variables of the class and of the objects that exist (layoutChanging, with objects, about how many, and the methods that have to come along), changes the descriptor (a new version) or is refused, with the deciding properties and, as reason, what to write instead. Changes nothing. A layoutChanging one counts the objects in a short stop of the image.
+The dry run of a class header edit: whether it changes nothing (noChange), is ordinary, changes the instance variables of the class and of the objects that exist (layoutChanging, with objects, about how many), changes the descriptor (a new version) or is refused, with the deciding properties and, as reason, what to write instead. For other instance variables changes says what becomes of each: removed, with how many objects have a value in it, which goes too; users, the methods that use one of them and have to come along corrected; renamed and methods, which get the new name by themselves; open, where nobody has said yet whether a new one is an old one under another name. Ask the user before values go. Changes nothing. Where instance variables change it counts the objects in a short stop of the image.
 
 - `definition` (string; required): The Tonel class header.
 - `class` (string; optional): Optional: the class the header edits.
@@ -230,14 +230,14 @@ Remove every method of a protocol and rewrite the files. bases names each method
 
 ### `define_class`
 
-Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. Other instance variables reach every object that exists at once: a new one holds nil, one that is gone takes its contents along, and what the others hold stays, in whatever order. A variable that goes while another comes may be the same under another name: renamed says so. The methods that use a variable which goes, or is called something else, come along changed. All of it or nothing, in one stop as long as a collection of the whole memory; objects in the answer says how many. base is the class's base describe_class answered, or the string "absent" for a new class (never left out); a method of methods that exists carries the base method_source answered, a new one none. Answers the class's new base.
+Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. Other instance variables reach every object that exists at once: a new one holds nil, one that is gone takes its values along (classify_class says how many objects have one: ask the user first), and the values of the others stay, in whatever order. A variable that goes while another comes may be the same under another name: renamed says so, its values stay, and its new name comes into the methods that use it by itself. The methods that use a variable which goes come along corrected, those of classes below too. All of it or nothing, in one stop as long as a collection of the whole memory; report in the answer says what has happened, to how many objects. base is the class's base describe_class answered, or the string "absent" for a new class (never left out); a method of methods that exists carries the base method_source answered, a new one none. Answers the class's new base.
 
 - `workspace` (string; required): The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.
 - `package` (string; required): The package.
 - `definition` (string; required): The Tonel class header.
 - `base` (string; required): The base describe_class answered, or the string "absent" for a new class.
 - `comment` (string; optional): Optional: the class comment.
-- `methods` (array of object; optional): Optional: the methods of a new class, a new version or other instance variables (any other header change takes none: save_method), each { side, source, category, base }, base for a method that exists.
+- `methods` (array of object; optional): Optional: the methods of a new class, a new version or other instance variables (any other header change takes none: save_method), each { class, side, source, category, base }: class for a method of a class below the changed one, base for a method that exists.
 - `newVersion` (boolean; optional): Optional: true for a new version of an existing class, whose objects keep the old one.
 - `renamed` (object; optional): Optional: the instance variables that only get another name, { "old": "new" }, whose contents stay; {} says that none does. Needed where one goes and another comes.
 

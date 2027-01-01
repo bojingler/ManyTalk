@@ -1259,17 +1259,19 @@ fn every_field_of_every_kind_of_change_is_read_by_the_next_start() {
     let mut mcp = Mcp::start(&project);
     let workspace = open_for(&mut mcp, Some(SESSION));
     let w = format!(r#""workspace":"{workspace}""#);
-    let of_method = |mcp: &mut Mcp, selector: &str| {
+    let of_method_in = |mcp: &mut Mcp, class: &str, selector: &str| {
         let read = mcp.call(
             "method_source",
-            &format!(r#"{{{w},"class":"Tag","side":"instance","selector":"{selector}"}}"#),
+            &format!(r#"{{{w},"class":"{class}","side":"instance","selector":"{selector}"}}"#),
         );
         base_in(&read).unwrap_or_else(|| panic!("{read}"))
     };
-    let of_class = |mcp: &mut Mcp| {
-        let read = mcp.call("describe_class", &format!(r#"{{{w},"class":"Tag"}}"#));
+    let of_method = |mcp: &mut Mcp, selector: &str| of_method_in(mcp, "Tag", selector);
+    let of = |mcp: &mut Mcp, class: &str| {
+        let read = mcp.call("describe_class", &format!(r#"{{{w},"class":"{class}"}}"#));
         base_in(&read).unwrap_or_else(|| panic!("{read}"))
     };
+    let of_class = |mcp: &mut Mcp| of(mcp, "Tag");
     let define = |mcp: &mut Mcp, header: &str, base: &str, rest: &str| {
         fine(mcp.call(
             "define_class",
@@ -1305,12 +1307,27 @@ fn every_field_of_every_kind_of_change_is_read_by_the_next_start() {
         &base,
         r#","comment":"a tag of a thing""#,
     );
-    // Another name, which the method that uses it follows; then one that goes while another comes.
+    let below =
+        quoted("Class {\n\t#name : #Badge,\n\t#superclass : #Tag,\n\t#category : 'Extra'\n}");
+    let first = [method("area ^ size * 2", ""), method("half ^ size / 2", "")].join(",");
+    define(
+        &mut mcp,
+        &below,
+        "absent",
+        &format!(r#","methods":[{first}]"#),
+    );
+    // Another name, which the methods that use it follow: one comes along, one of the class below too, and
+    // one gets the name by itself. Then a variable that goes while another comes.
     let base = of_class(&mut mcp);
     let old = format!(r#","base":"{}""#, of_method(&mut mcp, "size"));
+    let of_badge = format!(
+        r#","class":"Badge","base":"{}""#,
+        of_method_in(&mut mcp, "Badge", "area")
+    );
     let follows = format!(
-        r#","renamed":{{"size":"width"}},"methods":[{}]"#,
-        method("size ^ width", &old)
+        r#","renamed":{{"size":"width"}},"methods":[{},{}]"#,
+        method("size ^ width", &old),
+        method("area ^ width * 3", &of_badge)
     );
     define(
         &mut mcp,
@@ -1318,6 +1335,10 @@ fn every_field_of_every_kind_of_change_is_read_by_the_next_start() {
         &base,
         &follows,
     );
+    let badge = read(&project.join("src/Extra/Badge.class.st"));
+    for method in ["area [\n\t^ width * 3", "half [\n\t^ width / 2"] {
+        assert!(badge.contains(method), "{badge}");
+    }
     let base = of_class(&mut mcp);
     define(
         &mut mcp,
@@ -1325,6 +1346,11 @@ fn every_field_of_every_kind_of_change_is_read_by_the_next_start() {
         &base,
         r#","renamed":{}"#,
     );
+    let base = of(&mut mcp, "Badge");
+    fine(mcp.call(
+        "remove_class",
+        &format!(r#"{{{w},"class":"Badge","base":"{base}"}}"#),
+    ));
     let base = of_class(&mut mcp);
     define(
         &mut mcp,
@@ -1425,24 +1451,15 @@ fn every_field_of_every_kind_of_change_is_read_by_the_next_start() {
         journal.contains(r#""renamed":{}"#) && journal.contains(r#""renamed":{"size":"width"}"#)
     );
     assert!(journal.contains(r#""kind":"installed""#), "{journal}");
-    // A method of a class below the changed one names its class. The tools don't send one yet, so this
-    // line is made of another one here; once they do, the change belongs above.
-    let along = journal
-        .lines()
+    let along = changes
+        .iter()
         .find(|line| line.contains(r#""renamed":{"size":"width"}"#))
-        .expect("the change with a method");
-    let last = journal.lines().last().and_then(|line| number(line, "seq"));
-    let (seq, last) = (number(along, "seq").unwrap(), last.unwrap());
-    let along = along
-        .replacen(
-            &format!(r#""seq":{seq},"#),
-            &format!(r#""seq":{},"#, last + 1),
-            1,
-        )
-        .replacen(r#""methods":[{"#, r#""methods":[{"class":"Square","#, 1);
-    assert!(along.contains(r#""class":"Square""#), "{along}");
-    let path = project.join("build/journal/journal.jsonl");
-    std::fs::write(&path, format!("{journal}{along}\n")).unwrap();
+        .expect("the change with a method of a class below");
+    assert_eq!(
+        along.matches(r#""class":"Badge""#).count(),
+        1,
+        "the method that came along names its class, and no other: {along}"
+    );
 
     let mut mcp = Mcp::start(&project);
     let info = mcp.call("image_info", "{}");

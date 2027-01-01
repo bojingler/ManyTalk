@@ -50,7 +50,7 @@ VariableRenamerTest >> testSeveralNamesAtOnce [
 VariableRenamerTest >> testWhatIsImpossible [
 	| pairs |
 	pairs := { { #ceiling. #limit } }.
-	self assert: '! has an argument or a temporary that is called limit' equals: (self rename: 'atMost: limit ^ ceiling min: limit' with: pairs).
-	self assert: '! has an argument or a temporary that is called limit' equals: (self rename: 'deep ^ [ :limit | [ ceiling ] value ] value: 1' with: pairs).
-	self assert: '! uses something else that is called limit' equals: (self rename: 'other ^ ceiling + limit' with: pairs)
+	self assert: '! has an argument or a temporary that is called `limit`' equals: (self rename: 'atMost: limit ^ ceiling min: limit' with: pairs).
+	self assert: '! has an argument or a temporary that is called `limit`' equals: (self rename: 'deep ^ [ :limit | [ ceiling ] value ] value: 1' with: pairs).
+	self assert: '! uses something else that is called `limit`' equals: (self rename: 'other ^ ceiling + limit' with: pairs)
 ]

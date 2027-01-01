@@ -28,14 +28,18 @@ Class {
 { #category : #private }
 CodeChange class >> methodTriples: aCollection [
 	"aCollection, the methods that come with a change of a class (ClassSave, ClassUpdate), as a
-	read-only Array of { side. source. category } Arrays; InvalidArgument for anything else."
+	read-only Array of { side. source. category } Arrays, with a class's name as a fourth element for a method
+	of a class below the changed one (ClassUpdate); InvalidArgument for anything else."
 	aCollection do: [ :each |
-		(each size = 3
+		((each size = 3 or: [ each size = 4 and: [ (each at: 4) isNil or: [ (each at: 4) isString ] ] ])
 			and: [ (#(#instance #class) includes: (each at: 1))
 			and: [ (each at: 2) isString
 			and: [ (each at: 3) isNil or: [ (each at: 3) isString ] ] ] ])
-			ifFalse: [ ^ InvalidArgument signal: 'a method of a class definition is { side. source. category }: the side #instance or #class, the source a String, the category a Symbol or nil' ] ].
-	^ (aCollection asArray collect: [ :each | each asArray asReadOnlyCopy ]) asReadOnlyCopy
+			ifFalse: [ ^ InvalidArgument signal: 'a method of a class definition is { side. source. category } or { side. source. category. className }: the side #instance or #class, the source a String, the category a Symbol or nil, the class a Symbol' ] ].
+	^ (aCollection asArray collect: [ :each |
+		((each size = 3 or: [ (each at: 4) isNil ])
+			ifTrue: [ { each at: 1. each at: 2. each at: 3 } ]
+			ifFalse: [ { each at: 1. each at: 2. each at: 3. (each at: 4) asSymbol } ]) asReadOnlyCopy ]) asReadOnlyCopy
 ]
 
 { #category : #accessing }

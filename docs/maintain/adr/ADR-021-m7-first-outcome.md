@@ -9873,7 +9873,7 @@ removals, other names, and classes below with variables of their own.
   is. Silence is refused. `ClassUpdate renamed` has the pairs, `define_class` and `classify_class` take `renamed`, and the
   classifier's sentence says so. Without a word, what the objects hold would be lost, or stay under a name that it was not meant for.
   For the runtime a renamed variable needs no new method. For the tools it does: the source of a method that names it would
-  no longer compile, so it has to come along. A method without a source here stays as it is.
+  no longer compile, so it has to come along, or gets the name by itself (the amendment after this one). A method without a source here stays as it is.
   What a change says of a name is never passed over either. A variable doesn't take the name of another one that the class still has, unless the
   change says what that one is called then: else its contents would be lost without a word. A pair of the same name twice, and pairs
   beside a header with the variables that the class has already, are refused by the tools as by the runtime.
@@ -9907,9 +9907,42 @@ removals, other names, and classes below with variables of their own.
 
 Left out: one change of several headers by the tools. The primitive takes several classes; a `CodeChange`, its journal line, its
 expectations and its conflicts are each of one class. So a variable moves to the class above in two changes by the tools, and what it holds is lost
-unless the program keeps it; with `primReshape:` it takes one, and the contents stay. Also left out: the browser asks nobody for a renaming. Its
-class pane shows the sentence.
+unless the program keeps it; with `primReshape:` it takes one, and the contents stay.
 
 Tests: `ConformanceLayoutChangeTest` (F-34.3-594, F-34.3-595), `LayoutChangeTest`, `ClassDefinitionTest >>
 testVariablesGoAndMoveAndGetOtherNames`, `mt-interp/tests/renumbering.rs`, and the layout stress in both of its modes
 ([development.md](../development.md)).
+
+## Amendment (C.4, D.1: the tools say what happens, and ask before values go, 2027-01-01)
+
+The event of the amendment before this one takes a variable from a class with everything that the objects have in it. Whoever
+changes a header has to know that before, and to hear afterwards what has happened (§28.3; D274's third, fourth and fifth
+answer; slice WS-LY6).
+
+- **One value says it.** `VariableChanges` has what comes, goes, gets another name or another place, how many objects of each class there
+  are, how many have something other than `nil` in a variable that goes, and which methods it concerns. The classifier's dry run answers it,
+  and so does the change that was made. Its sentences stand there alone, so the browser, MCP and a script use the same words.
+- **The dry run counts the values.** `#check` answers for each variable that goes how many objects hold something. Where any does, it
+  collects garbage first, for a person is asked about objects that are alive. The event itself counts nothing more than before.
+- **Who asks.** The browser asks a person, before the save: whether values may go, and whether a new variable is an old one. Where no object
+  has a value it doesn't ask about values. The tools for Claude and a `ClassUpdate` are not asked: a variable that is left out of the
+  header is meant to go. The tool's description tells Claude to ask the user. But silence about a name is refused, and the refusal has
+  the words to send, for both.
+- **Silence is `#refused`, no longer `#descriptorChanging`.** A new version is no answer to the question, and was offered as one. Who asks for a
+  new version in so many words still gets it, without having to say anything of names: the objects keep the old class.
+- **A new name comes into the sources by itself.** `VariableRenamer` replaces the name where the method means the variable, the
+  method is compiled in the same event, and the answer names it. Where the new name is an argument's or a temporary's at such a
+  place, or is used for something else, the change is refused and says so; the method then comes corrected with the same save. It
+  isn't done by text, for the same word in a comment, a string or under another scope isn't the variable.
+- **Methods of a class below come along.** A `ClassUpdate`'s method has the name of its class as a fourth element where it isn't the changed
+  one. A class that isn't below is refused, and over the protocol a key that nobody reads: both were passed over in silence, and the method
+  landed in the changed class. The change journal writes the key `class` for such a method alone.
+- **Files.** The change writes the files of every class whose sources it has changed, and asks before whether they have been
+  changed on disk, as for the class itself.
+
+Left out: a header that was changed on disk and is taken in says nothing of names, so a renaming that was made in a file is refused with the same
+sentence; made in the browser or by a tool, it reaches the file. A name in a string, as in `instVarNamed: 'ceiling'`, or in a comment stays.
+
+Tests: `VariableChangesTest`, `VariableRenamerTest`, `LayoutChangeTest >> testACheckCountsWhatWouldBeLost`, `ClassDefinitionTest >>
+testVariablesGoAndMoveAndGetOtherNames` and `testANewNameThatAMethodCannotTakeByItself`, `McpEndpointTest >>
+testANewVariableReachesTheObjectsWithItsMethods`, the journal's `every_field_of_every_kind_of_change_is_read_by_the_next_start`.

@@ -528,6 +528,10 @@ The back end mirrors `mt_compiler` and `mt_bytecode::verifier`:
 - **`BytecodeVerifier`** applies the Rust verifier's rules with its messages.
 - **`BoundaryRules`** gives slice A13's warnings.
 
+**Names in a source.** `VariableRenamer` gives the instance variables that a method uses their new names, by the spans of
+the nodes that mean them: an argument or a temporary of the old name is not the variable, and every other byte stays. Where
+the new name means something else in the method, it answers why (ADR-021's amendment "The tools say what happens").
+
 **Assembly.** The façade `MethodCompiler` answers a `MethodModel` with no effect
 (`modelFor:in:policy:`), or assembles it into a `CompiledMethod` installed nowhere through the
 privileged primitive `compiledMethodAssemble`. That primitive re-verifies the model with

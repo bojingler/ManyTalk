@@ -125,17 +125,21 @@ definition, refused with C.8's text.
 - **`ClassUpdate`** applies an ordinary header change in place through `Class >> primUpdate:`
   (`#classChanged`) and refuses any other with its classification, but for other instance variables.
 - **Other instance variables** (§28.3; D274; ADR-021's amendments "New variables by the tools" and
-  "Variables go, move and get other names") are `#layoutChanging` where nothing else beside them is more than
-  ordinary. `ClassUpdate renamed` says which only get another name; where one goes and another comes it has to. The
-  methods that use a variable which goes, or is called something else, come along, or the change is refused with their names. `PackageManager >> reshape:by:to:from:` compiles what the change brings, and one event
+  "Variables go, move and get other names", "The tools say what happens") are `#layoutChanging` where nothing else beside them is more than
+  ordinary. `ClassUpdate renamed` says which only get another name; where one goes and another comes it has to, and the header is
+  `#refused` until then. The methods that use a variable which goes come along, those of classes below too, or the change is refused
+  with their names. Those whose variable only gets another name get it into their sources by themselves
+  (`VariableRenamer`; `renamedMethods:by:in:to:`). What becomes of each variable is a `VariableChanges`, which the classification and
+  the result carry; the sentences about it are written there alone, for the browser and for MCP.
+  `PackageManager >> reshape:by:to:from:` compiles what the change brings, and one event
   ([part 8](bootstrap-and-corpus.md#a-changed-class-layout)) makes all of it: the class and the
   objects that exist, the ordinary changes of the header, the `ClassUpdate`'s methods, and the methods
   that meant a class variable or a global by the new name. A new class variable whose name such a
   method uses goes the same way, with no layout in the event. The layout epoch is read before the
   class's variables are, so a layout that changed meanwhile makes the turn begin again.
-  `layoutChangeOf:to:` says what stands in the way otherwise, as a sentence with what to write
+  `layoutChangeOf:to:renamed:` says what stands in the way otherwise, as a sentence with what to write
   instead (`Classification >> reason`); the dry run asks the primitive besides (`#check`), which also
-  counts the objects. One `#classChanged` record names the `properties`; each method has a record
+  counts the objects, and those that have a value in a variable that goes. One `#classChanged` record names the `properties`; each method has a record
   of its own, which advances nothing.
 - **The objects of a remote class** keep their variables, and the browser offers no new version of it.
   The sentence comes from the class side of the nearest class up the line, whose `layoutAdvice`
@@ -166,7 +170,8 @@ The tools reach the manager's class changes through `ToolSession`, one `apply:` 
 | `code.definePackage`, `code.removePackage` | the package changes |
 
 - **`code.classify`** is the dry run Save makes first. **`code.defineClass`** sends a
-  `ClassUpdate` for a header of a bound name.
+  `ClassUpdate` for a header of a bound name, and has the files of the classes below rewritten whose methods
+  came along or got a new name (`writeSourcesBelow:methods:into:`).
 - **Refusals.** The session reads the header first only to know which change it is, and maps every
   refusal onto D.1's error tags, a refused header change with its classification.
 - **`code.classes`** lists a retired class beside the one bound to its name, with its version and

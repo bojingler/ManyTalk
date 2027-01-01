@@ -329,13 +329,16 @@ McpJournal >> changeOf: aCodeChange [
 
 { #category : #rendering }
 McpJournal >> methodsOf: aClassChange [
-	"The methods that came with a class's definition or change, each { side, source, category }."
+	"The methods that came with a class's definition or change, each { side, source, category }, and one of a class below the changed one with its class: the key is left out elsewhere, where the host's reader takes none."
 	^ (aClassChange methods collect: [ :triple |
-		Dictionary new
+		| item |
+		item := Dictionary new
 			at: 'side' put: (triple at: 1) asString;
 			at: 'source' put: (triple at: 2);
 			at: 'category' put: ((triple at: 3) ifNotNil: [ :each | each asString ]);
-			yourself ]) asArray
+			yourself.
+		(triple size > 3 and: [ aClassChange kind == #classUpdate and: [ (triple at: 4) ~~ aClassChange className ] ]) ifTrue: [ item at: 'class' put: (triple at: 4) asString ].
+		item ]) asArray
 ]
 
 { #category : #rendering }
