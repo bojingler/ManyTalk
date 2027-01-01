@@ -486,6 +486,12 @@ McpWorkspace >> hasInput [
 ]
 
 { #category : #watching }
+McpWorkspace >> requestsAreTaken [
+	"Whether my session has taken every request I handed it. It carries them out one after another, so the last it took may not be carried out yet."
+	^ requests isEmpty
+]
+
+{ #category : #watching }
 McpWorkspace >> requestsHaveRoom [
 	"Whether the request queue takes another request (a cancel handed to the session)."
 	^ requests isFull not

@@ -2328,6 +2328,16 @@ McpEndpointTest >> passTheLimitOf: aHandle [
 ]
 
 { #category : #'support - cleanups' }
+McpEndpointTest >> serveUntilTheTurnIsCancelledIn: aHandle [
+	"Serve until the session of the workspace aHandle has cancelled the turn of the call there, whose limit has passed. isCancelHanded says only that the endpoint has handed the cancel over, and a turn that ends before the session reads it is answered with its value. The session carries out what it is handed one after another: once it has taken the cancel of no process, handed behind, the one before is carried out."
+	| workspace |
+	workspace := endpoint workspaceAt: aHandle.
+	self serveUntil: [ workspace current isCancelHanded ].
+	self serveUntil: [ workspace cancelEvaluationIn: 0 ].
+	self serveUntil: [ workspace requestsAreTaken ]
+]
+
+{ #category : #'support - cleanups' }
 McpEndpointTest >> assertStillRunning: anError pid: aPid evaluator: aName [
 	"anError's stillRunning names the one process aPid of the evaluator aName, and so does its text."
 	| still |
@@ -2586,7 +2596,7 @@ McpEndpointTest >> testACleanupThatEndsWithinTheGraceIsAnsweredAsBefore [
 	LastingCleanupFixture hold: #waiting.
 	[ self beginHeldEvaluationIn: handle id: 963.
 	self passTheLimitOf: handle.
-	self serveUntil: [ (endpoint workspaceAt: handle) current isCancelHanded ].
+	self serveUntilTheTurnIsCancelledIn: handle.
 	20 timesRepeat: [ endpoint serveSlice. SystemClock sleepMillis: 1 ].
 	self assert: (transport responseTo: 963) isNil.
 	LastingCleanupFixture release.
@@ -2673,7 +2683,7 @@ McpEndpointTest >> testACallPastItsLimitReportsUntilItIsAnswered [
 	[ id := self begin: 'evaluate' with: #('source' 'LastingCleanupFixture cleanUpAfter42') in: handle.
 	self serveUntil: [ LastingCleanupFixture hasBegun ].
 	self passTheLimitOf: handle.
-	self serveUntil: [ (endpoint workspaceAt: handle) current isCancelHanded ].
+	self serveUntilTheTurnIsCancelledIn: handle.
 	before := self progressCount.
 	self serveUntil: [ self progressCount > before ] ]
 		ensure: [ LastingCleanupFixture release ].
@@ -6304,7 +6314,7 @@ McpEndpointTest >> testWhatRunsAfterAnAnswerHasTheAnswersLimit [
 	self serveUntil: [ LastingCleanupFixture hasBegun ].
 	self serveUntil: [ self progressCount > 0 ].
 	self passTheLimitOf: handle.
-	self serveUntil: [ (endpoint workspaceAt: handle) current isCancelHanded ] ]
+	self serveUntilTheTurnIsCancelledIn: handle ]
 		ensure: [ LastingCleanupFixture release ].
 	progress := (self awaitResponse: id) at: 'result'.
 	self assert: 'timeout' equals: (self tagOf: progress).

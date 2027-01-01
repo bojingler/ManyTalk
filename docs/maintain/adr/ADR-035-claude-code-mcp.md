@@ -799,6 +799,7 @@ evaluator, so that it is cancelled as an evaluation is.
 - *A limit of its own*: `evaluate`'s `timeoutSeconds` (60 by default) cancels the evaluation through
   the session's own request when it passes, as `run_tests`' per-test limit (E.3) ends a test; the
   reply is a tool error naming the limit. An agent's runaway loop ends without a client's help.
+  An evaluation that ends before its session reads the cancel is answered with its value.
 - *Bounded by the client*: Claude Code ends a call idle for 30 minutes on stdio and 5 on HTTP
   (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`). Whether progress notifications keep a call from idling, and
   whether Claude Code sends a `progressToken` at all, is unconfirmed (WS-MC1b and WS-MC3 read it).
