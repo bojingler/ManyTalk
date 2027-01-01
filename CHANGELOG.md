@@ -377,6 +377,12 @@ them now: rename yours.
 
 ### Added
 
+- **Who receives a unit gets its region** (§4.17.5; ADR-011's amendment). Until now the claimant of a result could use the objects, but
+  neither dissolve the unit nor allocate in its region nor hand it on. Now `receiver region` answers the region of what has been claimed,
+  `results regionAt: i` that of a position in the answer of `parallelCollectTransfer:`, and `OwnedRegion containing: anObject` that of
+  any object in a region of yours. `region unit` is the unit that seals it, or `nil`: `receiver region unit unseal`. Everybody
+  but the owner gets `OwnershipError`, a previous owner too. All four answer while something in the region is lent, and in a
+  transaction ([an example](docs/understand/ownership.md)).
 - **A `SharedCache` with a limit:** `SharedCache new: 64 keeping: 1000` keeps about 1000 results, and a new one drops the oldest of its part. What
   goes is what was filled first, not what was used least. `limit` answers 1000, and `nil` for a cache of `new:`, which keeps everything as
   before. [When to take it](docs/use/library/shared-collections.md#sharedcache-what-can-be-computed-again).

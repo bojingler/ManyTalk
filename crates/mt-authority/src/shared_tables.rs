@@ -532,6 +532,30 @@ impl SharedTables {
         self.write().set_region_control(region, control);
     }
 
+    /// [`AuthorityTables::set_region_unit`].
+    pub fn set_region_unit(&self, region: RegionId, unit: UnitId, descriptor: Oop) {
+        self.write().set_region_unit(region, unit, descriptor);
+    }
+
+    /// [`AuthorityTables::region_unit`].
+    pub fn region_unit(&self, region: RegionId) -> Oop {
+        self.read().region_unit(region)
+    }
+
+    /// [`AuthorityTables::owned_region_containing`].
+    pub fn owned_region_containing(
+        &self,
+        principal: impl Into<Principal>,
+        tag: Tag,
+    ) -> Option<RegionId> {
+        self.read().owned_region_containing(principal, tag)
+    }
+
+    /// [`AuthorityTables::has_control_of`].
+    pub fn has_control_of(&self, principal: impl Into<Principal>, region: RegionId) -> bool {
+        self.read().has_control_of(principal, region)
+    }
+
     /// [`AuthorityTables::region_control`].
     pub fn region_control(&self, region: RegionId) -> Oop {
         self.read().region_control(region)

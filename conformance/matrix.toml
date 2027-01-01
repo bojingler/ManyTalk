@@ -5763,10 +5763,9 @@ group = "Actors"
 text = "`OwnedRegion containing:` answering the control capability of a claimed result’s region to the claimant, and signaling `OwnershipError` to the previous owner, to a borrower, and to a structured child of the owner"
 source = "spec/foundation_specification.md:15337"
 class = "B"
-stage = 10
-awaits = "region control of a new owner"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceRegionControlTest>>testTheClaimantAloneGetsTheRegionOfAResult"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-572"
@@ -5774,10 +5773,9 @@ group = "Actors"
 text = "`OwnedRegion containing:` answering the control capability to the owner, without `AccessSuspended`, while a structured child holds an exclusive borrow of the queried object and while one holds an exclusive borrow of the whole region, and an allocation through the capability under the whole-region borrow signaling `AccessSuspended`"
 source = "spec/foundation_specification.md:15338"
 class = "B"
-stage = 10
-awaits = "region control of a new owner"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceRegionControlTest>>testTheOwnerAsksWhileTheRegionIsLent"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-573"
@@ -5785,10 +5783,9 @@ group = "Actors"
 text = "a transfer result whose root is a value that exposes no reference into its unit: `OwnedRegion containing:` signaling `OwnershipError` for the claimed root, the receiver answering the control capability of the unit’s region to the claimant, and the claimant dissolving the unit and allocating into the region"
 source = "spec/foundation_specification.md:15339"
 class = "B"
-stage = 10
-awaits = "region control of a new owner"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceRegionControlTest>>testAResultThatIsAValue"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-574"
@@ -5796,10 +5793,9 @@ group = "Actors"
 text = "`region` on a transfer receiver signaling `TransferStateError` while the endpoint is `Pending` or `Ready` and after abandonment, `OwnershipError` to an execution outside the receiving domain, and `OwnershipError` to the claimant after it has transferred the unit onward, with repeated use after the claim claiming nothing"
 source = "spec/foundation_specification.md:15340"
 class = "B"
-stage = 10
-awaits = "region control of a new owner"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceRegionControlTest>>testTheReceiverInEveryState"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-575"
@@ -5807,10 +5803,9 @@ group = "Actors"
 text = "`parallelCollectTransfer:` with callbacks whose roots are values: `regionAt:` answering the control capability of the region of each position in result order, a later store into the collection not changing the answer, and a copy of the collection carrying no association"
 source = "spec/foundation_specification.md:15341"
 class = "B"
-stage = 10
-awaits = "region control of a new owner"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceRegionControlTest>>testTheRegionsOfACollectionOfResults"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-576"
@@ -5818,10 +5813,9 @@ group = "Actors"
 text = "a region control capability answering the descriptor of the unit that seals its region to its owner and `nil` after the unit is dissolved, and the claimant of a result transferring the unit again with the descriptor so obtained"
 source = "spec/foundation_specification.md:15342"
 class = "B"
-stage = 10
-awaits = "region control of a new owner"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceRegionControlTest>>testTheUnitOfARegion"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-577"

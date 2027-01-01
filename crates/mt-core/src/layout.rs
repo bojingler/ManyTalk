@@ -166,6 +166,9 @@ use crate::Format;
 /// class is the class table's for the immediates of that tag too. The loader compares the format, so
 /// that an image of format 4, in which every Float is an object, is refused with the remedy. No slot,
 /// header bit, format kind or well-known class changed; the bytecode version stays 2.
+///
+/// The same version, which no release has had yet, gives a [`transfer_receiver`] two slots more,
+/// [`transfer_receiver::DOMAIN`] and [`transfer_receiver::REGION`] (Foundation §4.17.5, §4.19.2).
 pub const RUNTIME_LAYOUT_VERSION: u16 = 17;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
@@ -1797,8 +1800,15 @@ pub mod transfer_receiver {
     /// K; layout version 14), or `nil` without a producer or for an unsupervised one. Written once,
     /// when the producer is accepted: after the endpoint has settled nothing else tells.
     pub const SUPERVISOR: usize = 5;
+    /// SmallInteger: the receiving domain (§4.18.1), a process by its pid, or an actor by
+    /// its packed id `p` as `-1 - p` (`mt_authority::Domain::manager_payload`). The process of [`RECIPIENT`]
+    /// may be a turn that has ended when the actor asks for the region.
+    pub const DOMAIN: usize = 6;
+    /// The `RegionDescriptor` of the claimed unit's region (§4.19.2), or `nil` before the
+    /// claim. It names the region and holds nothing of it.
+    pub const REGION: usize = 7;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 6;
+    pub const SLOT_COUNT: usize = 8;
 }
 
 /// An `ActorReference` (ADR-017 A.1; §13, §15.8): the shareable identity of one actor. Every
@@ -2221,6 +2231,8 @@ mod tests {
                 transfer_receiver::RESULT,
                 transfer_receiver::ORIGIN,
                 transfer_receiver::SUPERVISOR,
+                transfer_receiver::DOMAIN,
+                transfer_receiver::REGION,
             ],
             transfer_receiver::SLOT_COUNT,
         );

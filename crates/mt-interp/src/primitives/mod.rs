@@ -1381,6 +1381,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         ownership::region_unregister,
     ),
     entry(
+        "ownedRegionContaining",
+        E::ManagedReadWrite,
+        ownership::owned_region_containing,
+    ),
+    entry("regionUnit", E::ManagedReadWrite, ownership::region_unit),
+    entry(
         "regionRegisteredFootprints",
         E::ManagedReadWrite,
         ownership::region_registered_footprints,
@@ -3022,7 +3028,8 @@ mod tests {
         const CARRIER_ROWS: usize = 7;
         // `transferStopStats`, the stops that transfers have taken (ADR-011's amendment "who else holds an object of a
         // unit").
-        const TRANSFER_ROWS: usize = 1;
+        // `ownedRegionContaining` and `regionUnit`, the region of an object of mine and its unit (§4.17.5).
+        const TRANSFER_ROWS: usize = 3;
         assert_eq!(
             PRIMITIVES.len(),
             MAIN_ROWS

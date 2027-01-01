@@ -261,6 +261,92 @@ impl Interpreter {
     }
 }
 
+impl Interpreter {
+    /// An `OwnedRegion` for `region` in the storage of `process`, which owns it: a handle with the region's
+    /// descriptor and control, as `OwnedRegion create` answers one. The control is the region's only one, in
+    /// storage of the runtime, and asks the tables who owns the region at every use. So nothing has to be
+    /// prepared when a unit changes its owner (§4.17.5). A GC point.
+    pub fn region_handle(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        region: RegionId,
+    ) -> Result<Oop, VmError> {
+        let class = self.require_class(well_known_classes::OWNED_REGION)?;
+        let owned = self.alloc_runtime_instance(heap, process, class, 0)?;
+        if heap.len(owned) <= owned_region_object::PLACEHOLDER_CONTROL {
+            return Err(VmError::Layout("OwnedRegion slots"));
+        }
+        let control = self.authority.region_control(region);
+        let descriptor = rt_slot(heap, control, rc::PLACEHOLDER_DESCRIPTOR)?;
+        rt_set_slot(
+            heap,
+            owned,
+            owned_region_object::PLACEHOLDER_DESCRIPTOR,
+            descriptor,
+        )?;
+        rt_set_slot(
+            heap,
+            owned,
+            owned_region_object::PLACEHOLDER_CONTROL,
+            control,
+        )?;
+        Ok(owned)
+    }
+
+    /// The `RegionDescriptor` of `region`, `nil` if it has retired.
+    pub fn descriptor_of_region(&self, heap: &Heap, region: RegionId) -> Result<Oop, VmError> {
+        match self.authority.region_control(region) {
+            Oop::NULL => Ok(self.nil),
+            control => rt_slot(heap, control, rc::PLACEHOLDER_DESCRIPTOR),
+        }
+    }
+}
+
+/// `OwnedRegion class >> containing:` (`ownedRegionContaining`; §4.17.5): a handle on the explicitly created
+/// region of which the argument is a member, for the process or the actor that owns it. Reads only the
+/// object's tag and the tables, so that no grant suspends it. Fails for everybody else, and for what
+/// lies in no such region; the body signals `OwnershipError`.
+pub fn owned_region_containing(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let object = call.arg(process, 0);
+    if !object.is_reference() {
+        return Ok(PrimResult::Fail);
+    }
+    let found = (interp.authority).owned_region_containing(&process.authority, heap.tag(object));
+    let Some(region) = found else {
+        return Ok(PrimResult::Fail);
+    };
+    (interp.region_handle(heap, process, region)).map(PrimResult::Return)
+}
+
+/// `RegionControl >> unit` (`regionUnit`; §4.17.5): the descriptor of the unit that seals the region, or `nil`.
+/// For the owner; the body signals `OwnershipError` for everybody else.
+pub fn region_unit(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let control = call.receiver(process);
+    let Some(region) = control_region(interp, heap, control)? else {
+        return Ok(PrimResult::Fail);
+    };
+    if !interp.authority.has_control_of(&process.authority, region) {
+        return Ok(PrimResult::Fail);
+    }
+    let unit = interp.authority.region_unit(region);
+    Ok(PrimResult::Return(if unit.is_null() {
+        interp.nil
+    } else {
+        unit
+    }))
+}
+
 /// `RegionControl >> descriptor`.
 pub fn region_control_descriptor(
     interp: &mut Interpreter,

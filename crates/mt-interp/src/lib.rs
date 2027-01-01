@@ -179,6 +179,7 @@ pub mod exec;
 pub mod executor;
 pub mod families;
 mod fetch;
+mod handed_off;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub mod held;
@@ -243,6 +244,7 @@ use mt_process::{Process, ProcessKind, Termination, WaitReason};
 use mt_sched::{Mode, Scheduler};
 use mt_values::{KnownClasses, Values};
 
+use handed_off::HandedOff;
 use non_resumable::IdentitySet;
 use storage_descriptors::StorageDescriptors;
 
@@ -639,6 +641,8 @@ pub struct World {
     /// storage's manager: what the end of a manager has to find, since no list of its registrations is
     /// sure to be left (`retirement`).
     storage_descriptors: StorageDescriptors,
+    /// The regions of the units that each result of `parallelCollectTransfer:` was handed over with (§11.9.3).
+    handed_off: HandedOff,
     /// The shared storages, held weakly, for whose whole the tables keep a footprint
     /// (`AuthorityTables::keep_whole_storage`): of those with one manager and one identity hash one alone.
     whole_storages: IdentitySet,
@@ -785,6 +789,7 @@ impl World {
             non_resumable: IdentitySet::new(),
             boundary_non_resumable: IdentitySet::new(),
             storage_descriptors: StorageDescriptors::new(),
+            handed_off: HandedOff::new(),
             whole_storages: IdentitySet::new(),
             fault_scope: Mutex::new(None),
             retirement: retirement::RetirementState::default(),
@@ -1144,6 +1149,7 @@ impl World {
         self.non_resumable.trace(visitor);
         self.boundary_non_resumable.trace(visitor);
         self.storage_descriptors.trace(visitor);
+        self.handed_off.trace(visitor);
         self.whole_storages.trace(visitor);
         let mut methods = Oop::from_raw(self.jit_methods.load(Ordering::Acquire));
         if !methods.is_null() {

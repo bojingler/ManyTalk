@@ -24,6 +24,38 @@ ConformanceUnitKeeper >> receive: anEnvelope besides: anObject [
 ]
 
 { #category : #receiving }
+ConformanceUnitKeeper >> claimAResult [
+	"A turn claims a result, and its receiver stays with me. Answers what the root holds."
+	member := TransferReceiver new.
+	[ TransferResult build: [ Array with: #root with: 1 ] ] futureTransferTo: member.
+	root := member claim.
+	^ root asLiteralArray
+]
+
+{ #category : #changing }
+ConformanceUnitKeeper >> dissolveWhatTheReceiverHas [
+	"Another turn than the one that claimed it."
+	| region kind |
+	region := member region.
+	kind := region unit class name asSymbol.
+	region unit unseal.
+	^ { kind. region unit. (region allocateDuring: [ Array new: 2 ]) size } asLiteralArray
+]
+
+{ #category : #changing }
+ConformanceUnitKeeper >> regionAfterHandingItOn: anActor [
+	"What the receiver answers once I have handed the claimed unit on."
+	anActor send: #receive: with: (TransferResult root: root unit: (TransferUnit define: member region)).
+	^ [ member region. #none ] on: Error do: [ :e | e return: e class name asSymbol ]
+]
+
+{ #category : #changing }
+ConformanceUnitKeeper >> namesOfTheRegionsOfMyRoot [
+	"What regionAt: signals for the first two positions of the collection that is my root."
+	^ (#(1 2) collect: [ :i | [ root regionAt: i. #none ] on: Error do: [ :e | e return: e class name asSymbol ] ]) asLiteralArray
+]
+
+{ #category : #receiving }
 ConformanceUnitKeeper >> hold: anObject [
 	"Hold anObject in place of the member."
 	member := anObject

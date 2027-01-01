@@ -75,6 +75,10 @@ widgets
 "=> #(#(#mine) #(2))"
 ```
 
+Each object comes with its region. `widgets regionAt: 1` answers it, to you alone, and `(widgets regionAt: 1) unit unseal` opens it, so
+that you can allocate more in it or [hand it on](../../understand/ownership.md). Ask the Array that the operation has answered: a copy of it
+knows no regions.
+
 ## Inside a transaction
 
 `parallelCollect:`, `parallelDo:` and the reductions work inside `Transaction atomic:` too. Each child is a small transaction

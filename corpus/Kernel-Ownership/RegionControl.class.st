@@ -33,6 +33,14 @@ RegionControl >> descriptor [
 ]
 
 { #category : #accessing }
+RegionControl >> unit [
+	"The TransferUnit that seals the region, or nil (§4.17.5). For the owner; OwnershipError for everybody else,
+	a previous owner included. Answers while the region is lent too."
+	<primitive: #regionUnit>
+	^ OwnershipError signal: 'only the owner of a region may ask for its unit'
+]
+
+{ #category : #accessing }
 RegionControl >> registeredFootprints [
 	"The valid registered footprints of the controlled region (ranges and subregions), as a
 	fresh Array in registration order (§4.13.1): an owner-only observation of the registration

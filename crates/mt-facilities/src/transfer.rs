@@ -109,6 +109,8 @@ pub fn unit_define(
     rt_set_slot(heap, unit_object, tu::UNIT, small(unit.0 as i64))?;
     // A read-only identity descriptor: it grants nothing and passes every boundary.
     heap.set_tag(unit_object, Tag::VALUE);
+    // Whoever owns the region finds it through the region's control (§4.17.5).
+    interp.authority.set_region_unit(region, unit, unit_object);
     ret(unit_object)
 }
 

@@ -138,8 +138,7 @@ StagedConformance class >> initialize [
 			#'direct shared allocation by children'
 			#'waiting-access selection'
 			#'transfer arguments'
-			#'actor creation by transfer'
-			#'region control of a new owner');
+			#'actor creation by transfer');
 		complete
 ]
 

@@ -88,6 +88,8 @@ pub(crate) const LEASES_SNAPSHOT: PrimFn = primitives::leases_snapshot;
 pub(crate) const SCOPES_SNAPSHOT: PrimFn = structured::prim_scopes_snapshot;
 /// `OwnedRegion >> grants` (K).
 pub(crate) const REGION_GRANTS: PrimFn = primitives::region_grants;
+/// `Array >> regionAt:` (§11.9.3).
+pub(crate) const ARRAY_REGION_AT: PrimFn = structured::prim_array_region_at;
 /// `Array >> asReadOnlyCopy` (F.7).
 pub(crate) const ARRAY_AS_READ_ONLY_COPY: PrimFn = structured::prim_array_as_read_only_copy;
 /// `SafeCallable >> privateLeaseGranted` (B.7, I; WS-F3.6): a sequential lending's invocation

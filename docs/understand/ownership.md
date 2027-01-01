@@ -73,6 +73,24 @@ keeper send: #add: with: (TransferResult root: list unit: unit).
 
 To be the same object is a question about the reference, and everybody may ask it. What is inside is a question to the owner.
 
+The new owner gets the region too, with everything that goes with it. Whoever claims what a helper process has built can add to it, and
+hand it on again:
+
+```smalltalk
+| receiver list region |
+receiver := TransferReceiver new.
+[ TransferResult build: [ OrderedCollection with: 'ink' ] ] futureTransferTo: receiver.
+list := receiver claim.
+region := receiver region.
+region unit unseal.
+region allocateDuring: [ list add: 'pen' copy ].
+{ list size. region unit }
+"=> #(2 nil)"
+```
+
+The unit arrives sealed, as it was sent, and `region unit unseal` opens it. `OwnedRegion containing: list` answers the same region, for
+the owner alone.
+
 **Having no owner.** The number 3 can't be changed, so nobody has to protect it. The same is true of every
 [value](../use/language/values.md): strings, symbols, array literals, your own value classes. A value that holds only values goes
 to every process without a word. That is the reason why a string can't be changed in ManyTalk, and why it is worth making a small

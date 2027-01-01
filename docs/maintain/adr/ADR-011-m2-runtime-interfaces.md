@@ -5802,3 +5802,38 @@ actor to another, with nodes that this process, the actor or nobody holds, and w
 F-34.3-279 to -281, -330 and -862 have a test each (`ConformanceUnitHeldOutsideTest`). A second review found the released segments,
 the actor's reference, the weak references of others that still yielded what was cleared, and that one object left behind made every
 later transfer ask everybody; a third one the attempts that had read what was cleared. Each has its test.
+
+## Amendment (the control of a region follows its owner, 2027-01-01)
+
+§4.17.5: whoever receives a unit owns its region and can use the region's control; the previous owner's has ended. Until now the new
+owner had no way to it. They could neither dissolve the unit nor allocate in the region nor hand it on.
+
+**The control is the same object for every owner.** `RegionControl` lies in storage of the runtime, names the region by its
+number, and every operation asks the tables who owns that. So nothing changes in it when a unit goes, nothing has to
+be prepared before the acceptance, and nothing can fail there (§4.11.3). What the previous owner has kept signals `OwnershipError` at every use,
+as it did before.
+
+**The handle is each owner's own.** An `OwnedRegion` is an ordinary object in the storage of who made it, with the region's descriptor and
+control in its slots. The new owner can't read the old one, and gets another at each question (`Interpreter::region_handle`). Two
+handles of one region are not the same object; their descriptors are. *Not chosen: one handle for all in runtime storage.*
+It would pass every boundary, which today's doesn't.
+
+| Question | Primitive | How it finds the region |
+|---|---|---|
+| `OwnedRegion containing: x` | `ownedRegionContaining` | by the tag of `x`; the region has a control, which a home region has not |
+| `receiver region` | `transferRegion` | by the `RegionDescriptor` that the claim writes into the receiver (`transfer_receiver::REGION`) |
+| `results regionAt: i` | `arrayRegionAt` | by the collection's identity (`World::handed_off`) |
+| `region unit` | `regionUnit` | by the region's record, which has the `TransferUnit` object since its definition (`AuthorityTables::region_unit`) |
+
+All four read tags, numbers and the tables, never the contents of an object. So no grant suspends them, and there is nothing to roll
+back in a transaction (`E::ManagedReadWrite`).
+
+**The receiver answers its domain, not its process.** A turn of an actor can claim, and another turn can ask. So the receiver has its domain
+(`transfer_receiver::DOMAIN`) beside the pid. An actor that owns the unit by now and holds the receiver is another execution (the table in
+§4.19.2), and gets `OwnershipError`.
+
+**The answer of `parallelCollectTransfer:` stays an `Array`.** §11.9.3 wants the association of a position with its region protected:
+no store changes it, and a copy has none. It stands beside the collection in a table that holds the collection weakly, as the
+descriptors of shared storages are held (ADR-018 G.3's amendment), and has the regions' numbers alone. It is written before the
+acceptance, where a lack of memory is still a failure of the operation. *Not chosen: a subclass of `Array` with a hidden slot.*
+Its instances would have another class, be unequal to an `Array` with the same elements, and take the association along when copied.

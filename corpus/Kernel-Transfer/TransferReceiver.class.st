@@ -21,7 +21,7 @@ or the claimer's own pending cancellation. abandon (§4.20.2–4.20.3) sends a r
 unit to managed discard — authority revoked forever, counted in RuntimeDiagnostics ledgerCounts
 — and requests the cancellation of a pending producer, whose later result goes straight to
 discard; it is idempotent, a no-op on a failed or cancelled endpoint and TransferStateError on a
-claimed one. A producer that I create with an offer channel (futureTransferTo:under: CapturePlan supervised)
+claimed one. region answers the region of the claimed unit. A producer that I create with an offer channel (futureTransferTo:under: CapturePlan supervised)
 waits where a failure of it is unhandled and restarts are on offer (§19.12.12): claim signals
 RestartOffered there, whose handler answers or declines, and awaitOutcomeOrOffer answers the
 LiveOffer or an EndpointOutcome as data and claims nothing. abandon ends its offer with the
@@ -118,6 +118,21 @@ TransferReceiver >> privateClaim [
 	| var offer |
 	[ (offer := self privateAwaitOffer: false) isNil ] whileFalse: [ offer privateDeliver ].
 	^ self privateClaim
+]
+
+{ #category : #claiming }
+TransferReceiver >> region [
+	"The region of the unit that has been claimed, for its receiving domain as long as it owns the unit
+	(§4.19.2). It doesn't depend on the result, which may be a value that shows nothing of its unit. Claims
+	nothing, and can be sent again:
+
+		list := receiver claim.
+		receiver region unit unseal
+
+	TransferStateError before the claim, and where there is nothing to claim any more. OwnershipError once
+	the unit has been handed on, and for everybody else."
+	<primitive: #transferRegion>
+	^ OwnershipError signal: 'only who has claimed the unit and owns it still gets its region'
 ]
 
 { #category : #claiming }

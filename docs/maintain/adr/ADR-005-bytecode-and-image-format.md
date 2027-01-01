@@ -1124,3 +1124,7 @@ sources, so it is refused, by the format and by the layout, with the remedy.
 
 The file's structure, the bytecode and every slot of the runtime's objects stay. The class index for SmallFloats, which the metadata
 always had room for, is now that of `Float`.
+
+**In the same version, which no release has had yet: two slots more in a `transfer_receiver`** (ADR-011's amendment on the control of a region;
+§4.17.5, §4.19.2), appended: `DOMAIN` (6), the receiving domain, a process by its pid or an actor by its packed id `p` as `-1 - p`, and
+`REGION` (7), the `RegionDescriptor` of the claimed unit's region; 8 slots.

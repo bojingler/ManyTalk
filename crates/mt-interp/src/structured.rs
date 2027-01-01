@@ -112,7 +112,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use mt_authority::boundary::{
     LentStorage, Violation, validate_result, validate_shared_result, validate_structured,
 };
-use mt_authority::{Principal, RegionId, UnitId};
+use mt_authority::{Domain, Principal, RegionId, UnitId};
 use mt_core::layout::{
     cancellation_description, child_authority, failure_description, scoped_result,
     structured_failure, task_scope, well_known_classes as w,
@@ -136,6 +136,7 @@ use mt_sched::Reach;
 use crate::answer_plans::{self, ChildEntry};
 use crate::capture::{self, CaptureSite, TemplateError};
 use crate::defaults::ChildDefault;
+use crate::handed_off;
 use crate::invocations::ResultsIn;
 use crate::placeholders::global_names;
 use crate::plans;
@@ -2297,14 +2298,7 @@ impl Interpreter {
                 None
             };
             let Some(collection) = collection else {
-                ledger.fail_operation(
-                    scope,
-                    FailureEntry {
-                        minimal: MinimalFailure::new(Reason::ResultAssemblyExhaustion, process.pid)
-                            .with_flag(flags::DETAIL_OMITTED),
-                        description: Oop::NULL,
-                    },
-                );
+                self.fail_assembly(process, scope);
                 return Ok(Handoff::Failed);
             };
             let mark = self.scratch.len();
@@ -2319,6 +2313,19 @@ impl Interpreter {
             let endpoints = ledger
                 .with_scope(scope, |r| r.endpoints.clone())
                 .unwrap_or_default();
+            // §11.9.3: what `regionAt:` answers from, before the acceptance. Without one it names regions that
+            // are not the invoker's.
+            let collection = self.scratch[mark];
+            let noted = self.note_regions(heap, process, collection, recipient, &endpoints);
+            match noted {
+                Ok(collection) => self.scratch[mark] = collection,
+                Err(VmError::Allocation(_) | VmError::AllocFault(_)) => {
+                    self.scratch.truncate(mark);
+                    self.fail_assembly(process, scope);
+                    return Ok(Handoff::Failed);
+                }
+                Err(e) => return Err(e),
+            }
             let accepted = {
                 let mut stop = self.stop_world(heap, process);
                 let heap: &mut Heap = &mut stop;
@@ -2361,14 +2368,7 @@ impl Interpreter {
             let collection = self.scratch[mark];
             self.scratch.truncate(mark);
             if !accepted {
-                ledger.fail_operation(
-                    scope,
-                    FailureEntry {
-                        minimal: MinimalFailure::new(Reason::ResultAssemblyExhaustion, process.pid)
-                            .with_flag(flags::DETAIL_OMITTED),
-                        description: Oop::NULL,
-                    },
-                );
+                self.fail_assembly(process, scope);
                 return Ok(Handoff::Failed);
             }
             // The units' regions belong to the invoker now: its caches and the parked ones'
@@ -2388,6 +2388,46 @@ impl Interpreter {
             return Ok(Handoff::Held(step));
         }
         Ok(Handoff::Done)
+    }
+
+    /// Notes for `collection`, the result of a handoff to `recipient`, the region of each position
+    /// (`World::handed_off`), and answers its current oop: a GC point.
+    fn note_regions(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        collection: Oop,
+        recipient: Domain,
+        endpoints: &[mt_core::EndpointIdx],
+    ) -> Result<Oop, VmError> {
+        let region = |&ep| {
+            (self.ledger.with_endpoint(ep, |r| r.region).flatten()).map_or(RegionId(0), RegionId)
+        };
+        let regions = Arc::new(handed_off::Regions {
+            recipient,
+            regions: endpoints.iter().map(region).collect(),
+        });
+        self.record_weakly(
+            heap,
+            process,
+            collection,
+            |interp, collection| {
+                (interp.world.handed_off).insert(&interp.shared_heap, collection, &regions)
+            },
+            |interp, table| (interp.world.handed_off).replace(&interp.shared_heap, table),
+        )
+    }
+
+    /// Records that the result of `scope` could not be put together (`#resultAssemblyExhaustion`).
+    fn fail_assembly(&self, process: &Process, scope: ScopeIdx) {
+        self.ledger.fail_operation(
+            scope,
+            FailureEntry {
+                minimal: MinimalFailure::new(Reason::ResultAssemblyExhaustion, process.pid)
+                    .with_flag(flags::DETAIL_OMITTED),
+                description: Oop::NULL,
+            },
+        );
     }
 
     /// The disposition of a transfer collection that delivers no result (§11.9.4, F.5): every
@@ -3178,6 +3218,12 @@ fn admit_operation(
         return match (kind, initial_arg) {
             (_, Some(initial)) => ret(call.arg(process, initial)),
             (ScopeKind::Do, _) => ret(receiver),
+            (ScopeKind::CollectTransfer, _) => {
+                // The result of a handoff as well, of no units (`regionAt:`).
+                let recipient = Principal::of(&process.authority).domain();
+                let none = interp.new_array(heap, process, 0)?;
+                ret(interp.note_regions(heap, process, none, recipient, &[])?)
+            }
             _ => ret(interp.new_array(heap, process, 0)?),
         };
     }
@@ -4701,6 +4747,38 @@ pub fn prim_scoped_result_outcome(
     _: &PrimCall,
 ) -> Out {
     unavailable()
+}
+
+/// `Array >> regionAt:` (`arrayRegionAt`; §11.9.3, §4.17.5): a handle on the region of the unit that was handed
+/// over at a position of the receiver, for the domain that has received it and owns it still. Reads
+/// nothing of the receiver, so that no grant over it suspends the answer. `nil` for an index that the
+/// result doesn't have. Fails for an Array that is no result of a handoff (a copy, for example) and for
+/// every other execution; the body signals `OwnershipError`.
+pub fn prim_array_region_at(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if !receiver.is_reference() {
+        return Ok(PrimResult::Fail);
+    }
+    let noted = (interp.world.handed_off).of(&interp.shared_heap, receiver);
+    let Some(noted) =
+        noted.filter(|noted| noted.recipient == Principal::of(&process.authority).domain())
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    let index = (call.arg(process, 0).small_integer_value())
+        .and_then(|index| usize::try_from(index.checked_sub(1)?).ok());
+    let Some(&region) = index.and_then(|index| noted.regions.get(index)) else {
+        return Ok(PrimResult::Return(interp.nil));
+    };
+    if !interp.authority.has_control_of(&process.authority, region) {
+        return Ok(PrimResult::Fail);
+    }
+    (interp.region_handle(heap, process, region)).map(PrimResult::Return)
 }
 
 /// `Array >> asReadOnlyCopy` (`arrayAsReadOnlyCopy`, ADR-018 F.7; WS-C5): a fresh read-only

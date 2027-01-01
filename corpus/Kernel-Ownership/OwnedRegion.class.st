@@ -10,7 +10,12 @@ and what is never mine: blocks, their variables and exceptions.
 registerSubregionContaining:, registerRangeOf:from:length: and registerDisjointRanges: are
 the structural registrations of §4.13, delegated to my control capability, which checks that the
 caller holds the authority; registeredFootprints lists the registrations currently established
-(owner only). isSealed reports whether a transfer unit has sealed me (§4.17)."
+(owner only). isSealed reports whether a transfer unit has sealed me (§4.17).
+
+My control follows my ownership (§4.17.5). When I am handed over, every operation through me signals
+OwnershipError, and the new owner gets an instance of its own: OwnedRegion containing: anObject for an
+object that lies in me, or from what the transfer came by (TransferReceiver >> region, Array >> regionAt:).
+unit answers the unit that seals me, so the new owner can dissolve it or hand it on."
 Class {
 	#name : #OwnedRegion,
 	#superclass : #IdentityObject,
@@ -28,6 +33,18 @@ OwnedRegion class >> create [
 ]
 
 { #category : #'instance creation' }
+OwnedRegion class >> containing: anObject [
+	"The region that anObject lies in, whatever registered subregion holds it, for the process or the
+	actor that owns the region (§4.17.5). That region has been created with create, here or by an earlier
+	owner. OwnershipError for everybody else, children and borrowers included, and for an object in no such
+	region: a value, or an ordinary object that no region was selected for. It reads nothing of anObject,
+	so it answers while anObject is lent. Another instance each time; those of one region have the same
+	descriptor."
+	<primitive: #ownedRegionContaining>
+	^ OwnershipError signal: 'the object lies in no region that was created with OwnedRegion create and belongs to the sender'
+]
+
+{ #category : #'instance creation' }
 OwnedRegion class >> new [
 	^ self shouldNotImplement
 ]
@@ -41,6 +58,13 @@ OwnedRegion >> descriptor [
 OwnedRegion >> control [
 	"The owner-bound RegionControl. Possessing it grants nothing to a non-owner (§4.11.2)."
 	^ control
+]
+
+{ #category : #accessing }
+OwnedRegion >> unit [
+	"The TransferUnit that seals me, or nil, for my owner (§4.17.5). Whoever has received me dissolves the unit
+	with it, or hands it on."
+	^ control unit
 ]
 
 { #category : #allocating }

@@ -263,6 +263,18 @@ What counts as positive identity:
   control's own descriptor (`Interpreter::owned_region_parts`; WS-RG);
 - a failure description, only as the encoder completed it.
 
+**A region's control follows its owner** (§4.17.5; ADR-011's amendment). There is one `RegionControl` for a region, in runtime storage, and the
+tables say at each use who owns the region. So a transfer changes nothing in it, and what a previous owner has kept is refused. The
+new owner gets an `OwnedRegion` of its own by `Interpreter::region_handle`, in four ways:
+
+- `OwnedRegion containing:` by the object's tag (`AuthorityTables::owned_region_containing`);
+- `TransferReceiver >> region` by the descriptor that the claim has written into the receiver, for its domain;
+- `Array >> regionAt:` by the identity of the answer of `parallelCollectTransfer:`, which a weak table has with the
+  numbers of its regions (`mt-interp`'s `handed_off.rs`): no store changes them, and a copy has none;
+- `RegionControl >> unit` answers the `TransferUnit` object that the region's record keeps while it is sealed.
+
+None of them reads an object, so nothing that is lent suspends them.
+
 ## Allocation under a selected region
 
 `allocateDuring:` selects a region's control for the process (`AllocationDomain`; §4.12.2;

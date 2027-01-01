@@ -3730,8 +3730,6 @@ not by a test of each: a row that turns out to be met gets its test and stage 1.
   request take a transfer-result descriptor in its place, which §7.5 and §15.11.1 don't allow (F-34.3-912)
 - **actor creation by transfer** (§15.12): 14 rows — an actor starts with a unit that its creator hands
   over
-- **region control of a new owner** (§4.17.5): 6 rows — the owner of a transferred unit obtains the
-  control of its region
 
 ### Stricter than §28.3's table
 

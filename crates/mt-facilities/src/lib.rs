@@ -309,6 +309,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("transferClaim", E::Suspension, endpoints::claim),
     entry("endpointAwaitOffer", E::Suspension, endpoints::await_offer),
     entry("transferAbandon", E::Authority, endpoints::abandon),
+    // An observation of authority, transactional (§4.19.2, §4.17.5), as the two queries on a region are.
+    entry("transferRegion", E::ManagedReadWrite, endpoints::region),
     // ADR-019: transfer publication (H.2, H.3).
     entry_tx(
         "transferResultCreate",
@@ -521,6 +523,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         structured::REGION_GRANTS,
     ),
     entry(
+        "arrayRegionAt",
+        E::ManagedReadWrite,
+        structured::ARRAY_REGION_AT,
+    ),
+    entry(
         "arrayAsReadOnlyCopy",
         E::ManagedReadWrite,
         structured::ARRAY_AS_READ_ONLY_COPY,
@@ -600,8 +607,9 @@ mod tests {
         // part 2, E.11.10): `lowSpaceAwait`, `lowSpaceWatch`, `lowSpaceUnwatch`,
         // `lowSpaceChanges`, `scopeCancel`, a scope's cancellation by its owner (§10.5), the
         // four rows of restart offers (§19.12.9), the four of a shared storage's ranges
-        // (§4.14.1), the two of a scope's next settled child (§10.3), and `actorSenderBinding`.
-        assert_eq!(PRIMITIVES.len(), 90);
+        // (§4.14.1), the two of a scope's next settled child (§10.3), `actorSenderBinding`, and
+        // `transferRegion` and `arrayRegionAt`, the region of a received unit (§4.17.5).
+        assert_eq!(PRIMITIVES.len(), 92);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());
@@ -655,10 +663,11 @@ mod tests {
         // row of WS-F3, which answers for any receiver and is exercised by the kernel tests. The
         // 39 rows of M3, slice A14's `actorDefaultMailboxCapacity` and M5.0's waiting forms come
         // first, M5.0's shared-region rows after. The four rows of a shared storage's ranges
-        // (§4.14.1) lie among them, and the two of the next settled child (§10.3).
+        // (§4.14.1) lie among them, the two of the next settled child (§10.3), and `arrayRegionAt`
+        // (§11.9.3).
         let position = |name: &str| PRIMITIVES.iter().position(|e| e.name == name).unwrap();
         let structured = &PRIMITIVES[position("scopeRun")..=position("callbackLeaseGranted")];
-        assert_eq!(structured.len(), 28);
+        assert_eq!(structured.len(), 29);
         let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
         let mut interp = Interpreter::new(&heap);
         let mut process = mt_process::Process::new(

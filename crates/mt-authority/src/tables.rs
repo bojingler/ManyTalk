@@ -803,6 +803,9 @@ fn push_mask_runs(runs: &mut Vec<(u32, u32)>, word: u32, mut mask: u64) {
 struct RegionEntry {
     region: Region,
     control: Oop,
+    /// The `TransferUnit` descriptor of the unit that seals the region ([`AuthorityTables::region_unit`]),
+    /// or `Oop::NULL`.
+    unit: Oop,
     default_leases: AtomicU32,
     local_default_leases: AtomicU32,
     manager: Option<Principal>,
@@ -1101,6 +1104,7 @@ impl AuthorityTables {
                     held_outside: false,
                 },
                 control: Oop::NULL,
+                unit: Oop::NULL,
                 default_leases: AtomicU32::new(0),
                 local_default_leases: AtomicU32::new(0),
                 manager: None,
@@ -2718,6 +2722,44 @@ impl AuthorityTables {
             .map_or(Oop::NULL, |entry| entry.control)
     }
 
+    /// Records the descriptor of the unit that seals `region` (a GC root of the tables). It holds nothing of
+    /// the region's. Nothing for a region that is not sealed by `unit` any more.
+    pub fn set_region_unit(&mut self, region: RegionId, unit: UnitId, descriptor: Oop) {
+        if let Some(entry) = self.regions.get_mut(&region.0)
+            && entry.region.sealed == Some(unit)
+        {
+            entry.unit = descriptor;
+        }
+    }
+
+    /// The descriptor of the unit that seals `region` (§4.17.5), or `Oop::NULL`. The same object whoever
+    /// owns the region by now.
+    pub fn region_unit(&self, region: RegionId) -> Oop {
+        self.regions
+            .get(&region.0)
+            .map_or(Oop::NULL, |entry| entry.unit)
+    }
+
+    /// The region that `principal` has created with `OwnedRegion create`, or received, and that an object
+    /// tagged `tag` is a member of, whatever subdivision holds it (§4.17.5). Asks nothing about
+    /// grants: what is lent keeps its owner. `None` for a home region, which has no control, for shared
+    /// storage and for a region of anybody else's.
+    pub fn owned_region_containing(
+        &self,
+        principal: impl Into<Principal>,
+        tag: Tag,
+    ) -> Option<RegionId> {
+        self.region_of_tag(tag)
+            .filter(|&region| self.has_control_of(principal, region))
+    }
+
+    /// Whether `region` is an explicitly created region that `principal` owns.
+    pub fn has_control_of(&self, principal: impl Into<Principal>, region: RegionId) -> bool {
+        let principal = principal.into();
+        (self.regions.get(&region.0))
+            .is_some_and(|entry| !entry.control.is_null() && principal.holds(entry.region.domain))
+    }
+
     /// The slow path of the barrier (ADR-002 `authority::check`, ADR-018 B.4): `Ok` when
     /// [`verdict`](Self::verdict) admits `ctx`'s `op` on objects tagged `tag` — ownership (a
     /// process's own region, or turn authority over its actor's, ADR-017 A.3) not suspended by a
@@ -3284,6 +3326,9 @@ impl AuthorityTables {
             return Err(ErrorCategory::TransferStateError);
         }
         r.sealed = None;
+        if let Some(entry) = self.regions.get_mut(&region.0) {
+            entry.unit = Oop::NULL;
+        }
         Ok(())
     }
 
@@ -3530,6 +3575,9 @@ impl Roots for AuthorityTables {
     fn trace(&mut self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         for entry in self.regions.values_mut() {
             visitor(&mut entry.control);
+            if !entry.unit.is_null() {
+                visitor(&mut entry.unit);
+            }
         }
         // Range targets and shared storages of live grants (ADR-018 B.2).
         self.grants.trace(visitor);

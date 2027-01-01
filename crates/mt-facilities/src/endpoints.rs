@@ -37,8 +37,8 @@
 //! delivers the producer's safe failure like `Future >> value` (F.3) or delivers cancellation
 //! (§4.19.3).
 //!
-//! **Outside attempts only** (ADR-019 C.11; WS-T1.4's audit): every row of this module is
-//! `Forbidden` inside a transaction (H.2, H.3: transfer publication, claiming, abandonment and
+//! **Outside attempts only** (ADR-019 C.11; WS-T1.4's audit): every row of this module but [`region`],
+//! which stores nothing in a receiver, is `Forbidden` inside a transaction (H.2, H.3: transfer publication, claiming, abandonment and
 //! lifecycle observations), refused by the effect gate before its function runs, so the trusted
 //! stores into a handle's `STATE`, `RESULT` and `ENDPOINT` never run inside an attempt; the debug
 //! check of `rt_set_slot` holds them to that.
@@ -161,6 +161,10 @@ pub fn receiver_create(
     rt_set_slot(heap, handle, tr::RESULT, nil)?;
     rt_set_slot(heap, handle, tr::ORIGIN, nil)?;
     rt_set_slot(heap, handle, tr::SUPERVISOR, nil)?;
+    let domain = (Principal::of(&process.authority).domain().manager_payload())
+        .ok_or(VmError::Layout("the receiving domain does not pack"))?;
+    rt_set_slot(heap, handle, tr::DOMAIN, small(domain))?;
+    rt_set_slot(heap, handle, tr::REGION, nil)?;
     // Acceptance: the record exists from here and the handle points at it.
     let idx = ledger.accept_endpoint(
         &mut reservation,
@@ -423,10 +427,52 @@ fn claim_ready(
         r.root = Oop::NULL;
     });
     // The endpoint holds the root until its claim, and no longer (§4.12.4).
+    let descriptor = interp.descriptor_of_region(heap, region)?;
+    rt_set_slot(heap, receiver, tr::REGION, descriptor)?;
     let claimed = or_nil(interp, symbols.claimed);
     publish_receiver_slot(heap, receiver, tr::STATE, claimed);
     free_if_producer_settled(interp, heap, receiver, idx);
     ret(root)
+}
+
+/// `TransferReceiver >> region` (`transferRegion`; §4.19.2, §4.17.5): a handle on the region of the claimed
+/// unit, for the receiving domain as long as it owns the unit, whatever the result is or exposes. It claims
+/// nothing and is not one-shot. `TransferStateError` for the receiving domain while nothing has been
+/// claimed. Fails for every other execution, before anything is inspected, and once the unit has gone on;
+/// the body signals `OwnershipError`. An observation, the one row of this module that a transaction permits.
+pub fn region(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if !is_receiver(interp, heap, receiver) {
+        return fail();
+    }
+    let domain = (rt_int(heap, receiver, tr::DOMAIN).ok()).and_then(Domain::from_manager_payload);
+    if domain != Some(Principal::of(&process.authority).domain()) {
+        return fail();
+    }
+    let state = rt_slot(heap, receiver, tr::STATE)?;
+    fence(Ordering::Acquire);
+    if state != or_nil(interp, interp.outcome_symbols().claimed) {
+        return signal_well_known(
+            interp,
+            heap,
+            process,
+            call,
+            w::TRANSFER_STATE_ERROR,
+            "the receiver has the region of a unit once it has been claimed",
+        );
+    }
+    let descriptor = rt_slot(heap, receiver, tr::REGION)?;
+    let region = (interp.region_of_descriptor(heap, descriptor))
+        .filter(|&region| interp.authority.has_control_of(&process.authority, region));
+    let Some(region) = region else {
+        return fail();
+    };
+    ret(interp.region_handle(heap, process, region)?)
 }
 
 /// `TransferReceiver >> abandon` (`transferAbandon`; §4.20.2–4.20.3, ADR-011 C.4). Recipient
