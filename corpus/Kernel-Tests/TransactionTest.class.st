@@ -230,7 +230,7 @@ TransactionTest >> testRefusalsSayWhereTheOperationBelongs [
 	| future texts text |
 	future := [ 3 ] future.
 	texts := Transaction atomic: [
-		{ [ [ 3 ] future ]. [ Smalltalk at: #TransactionTestNoGlobal put: 1 ]. [ Random new ]. [ SharedDictionary new: 4 ]. [ future value ]. [ future state ] } collect: [ :each |
+		{ [ [ 3 ] future ]. [ Smalltalk at: #TransactionTestNoGlobal put: 1 ]. [ Random new ]. [ SharedDictionary new: 4 ]. [ future perform: #value ]. [ future state ] } collect: [ :each |
 			[ each value. 'done' ] on: TransactionEffectError do: [ :e | e return: e messageText ] ] ].
 	self assert: (texts at: 1) equals: '#future inside a transaction: it could not be undone, so nothing was done; do it after the transaction, with its answer'.
 	self assert: ((texts at: 2) beginsWith: '#at:put: inside a transaction: it could not be undone').

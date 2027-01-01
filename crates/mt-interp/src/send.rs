@@ -2029,7 +2029,9 @@ impl Interpreter {
                 _ => {}
             }
             let name = self.code_name(heap, frame.code);
-            if !private(&name) && !matches!(name.as_str(), "[]" | "?") {
+            // `perform:` only hands on the message that the program means.
+            let passes_on = name.starts_with("perform:");
+            if !private(&name) && !passes_on && !matches!(name.as_str(), "[]" | "?") {
                 selector = name;
             }
         }

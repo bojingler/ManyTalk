@@ -64,6 +64,8 @@ BorrowRequest class >> checkMode: aMode footprint: aFootprint delegation: aDeleg
 		ifFalse: [ ^ InvalidArgument signal: 'who borrows may lend on #none, #readOnly or #partition, not ' , aDelegation printString ].
 	(#(#single #each #sequential) includes: anAssignment)
 		ifFalse: [ ^ InvalidArgument signal: 'a borrow is assigned #single, #each or #sequential, not ' , anAssignment printString ].
+	(aFootprint isArray and: [ anAssignment ~~ #each ])
+		ifTrue: [ ^ InvalidFootprint signal: 'a borrow lends one registered footprint, and no Array of them: one for each child is lent with exclusiveEach:' ].
 	(aFootprint isArray ifTrue: [ aFootprint ] ifFalse: [ { aFootprint } ]) do: [ :each |
 		((each isKindOf: FootprintDescriptor) or: [ each isSymbol ]) ifFalse: [
 			^ InvalidFootprint signal: 'a borrow lends a registered footprint (a FootprintDescriptor), and no instance of ' , (Behavior nameOf: each class) ] ]

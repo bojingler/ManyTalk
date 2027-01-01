@@ -338,6 +338,9 @@ CapturePlanTest >> testARequestRefusesWhatNoOperationCouldUse [
 	footprint := OwnedRegion create control wholeRegionFootprint.
 	self should: [ BorrowRequest exclusive: nil ] raise: InvalidFootprint.
 	self should: [ BorrowRequest exclusiveEach: { footprint. 3 } ] raise: InvalidFootprint.
+	self should: [ BorrowRequest exclusive: #() ] raise: InvalidFootprint.
+	self should: [ BorrowRequest sequential: { footprint } ] raise: InvalidFootprint.
+	self assert: 0 equals: (BorrowRequest exclusiveEach: #()) footprint size.
 	self should: [ BorrowRequest exclusive: footprint delegation: #foo ] raise: InvalidArgument.
 	self should: [ BorrowRequest mode: #shared footprint: footprint delegation: #none assignment: #single ] raise: InvalidArgument.
 	self should: [ BorrowRequest mode: #readOnly footprint: footprint delegation: #none assignment: #all ] raise: InvalidArgument.
