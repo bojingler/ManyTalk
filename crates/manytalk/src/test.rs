@@ -128,9 +128,9 @@
 //! grows with the image — a walk of every class or method, the corpus's sources — ended at the
 //! fixed step budget or time limit once the image was large enough. The step budget, the parallel
 //! executor's default time limit and the grace are multiplied by the image's scale, its methods
-//! over 16 000 or its classes over 1 000, whichever is larger, at least 1 (`Limits`); an explicit
+//! over 20 000 or its classes over 1 300, whichever is larger, at least 1 (`Limits`); an explicit
 //! `--timeout` is not scaled. Today's image lies below both, so its limits are the unscaled ones. A
-//! scale above 1 is stated in the summary line (`limits ×30.7 for 30667 classes and 310000
+//! scale above 1 is stated in the summary line (`limits ×23.6 for 30667 classes and 310000
 //! methods`, the audit's application size) and the results (`run.limits_scale`), and every test
 //! that passed only within the scaled limits — its slowest seed past the unscaled time limit, or
 //! its budget past the unscaled step budget — is listed after the summary with its time and steps
@@ -496,12 +496,12 @@ const REPORTED_TURN_ACTORS: usize = 5;
 
 /// The image size the per-test limits are made for (slice WS-K77; the size-sensitivity audit's
 /// F10): an image of at most this many methods and classes runs its tests under the unscaled
-/// limits, a larger one under limits in proportion ([`Limits`]). Today's image (0.10: about 12 100
-/// methods, 810 classes) lies below both, so its limits are the unscaled ones. 12 000 methods until
-/// 0.9, for an image of about 10 000.
-const REFERENCE_METHODS: usize = 16_000;
+/// limits, a larger one under limits in proportion ([`Limits`]). Today's image (0.12: about 15 400
+/// methods, 990 classes) lies below both, so its limits are the unscaled ones. 12 000 methods until
+/// 0.9, for an image of about 10 000; 16 000 and 1 000 classes until 0.11, for 12 100 and 810.
+const REFERENCE_METHODS: usize = 20_000;
 /// See [`REFERENCE_METHODS`].
-const REFERENCE_CLASSES: usize = 1_000;
+const REFERENCE_CLASSES: usize = 1_300;
 
 /// A run's per-test limits (slice WS-K77; the size-sensitivity audit's F10): the step budget
 /// ([`STEP_BUDGET`]), the parallel executor's time limit ([`PARALLEL_TIMEOUT`]) and the grace
@@ -3042,13 +3042,13 @@ mod tests {
     #[test]
     fn the_limits_grow_in_proportion_to_the_image_from_the_reference_size_on() {
         // Slice WS-K77 (the size audit's F10): today's image keeps the unscaled limits; past
-        // 16 000 methods or 1 000 classes they grow by the larger ratio, rounded up to a tenth;
+        // 20 000 methods or 1 300 classes they grow by the larger ratio, rounded up to a tenth;
         // an explicit `--timeout` is never scaled; the reference executor has no time limit.
         let parallel = RuntimeOptions {
             executor: crate::session::ExecutorMode::Parallel { workers: 2 },
             ..RuntimeOptions::default()
         };
-        let today = Limits::new(&parallel, 805, 12_071);
+        let today = Limits::new(&parallel, 991, 15_409);
         assert!(!today.scaled());
         assert_eq!(
             (today.timeout, today.budget, today.grace),
@@ -3057,18 +3057,18 @@ mod tests {
         assert_eq!(today.scaled_note(), "");
         let app = Limits::new(&parallel, 30_667, 310_000);
         assert_eq!(
-            app.scale, 30.7,
-            "classes 30.667 > methods 19.375, up to a tenth"
+            app.scale, 23.6,
+            "classes 23.59 > methods 15.5, up to a tenth"
         );
-        assert_eq!(app.timeout, Some(Duration::from_secs_f64(307.0)));
+        assert_eq!(app.timeout, Some(Duration::from_secs_f64(236.0)));
         assert_eq!(app.unscaled_timeout, Some(PARALLEL_TIMEOUT));
-        assert_eq!(app.budget, 6_140_000_000);
-        assert_eq!(app.grace, Duration::from_secs_f64(307.0));
+        assert_eq!(app.budget, 4_720_000_000);
+        assert_eq!(app.grace, Duration::from_secs_f64(236.0));
         assert_eq!(
             app.scaled_note(),
-            " (6140000000 steps, the limits scaled ×30.7)"
+            " (4720000000 steps, the limits scaled ×23.6)"
         );
-        assert_eq!(Limits::new(&parallel, 1_656, 109_884).scale, 6.9);
+        assert_eq!(Limits::new(&parallel, 1_656, 109_884).scale, 5.5);
         let explicit = RuntimeOptions {
             timeout: Some(Duration::from_secs(3)),
             ..parallel.clone()
@@ -3079,12 +3079,12 @@ mod tests {
             (
                 Some(Duration::from_secs(3)),
                 Duration::from_secs(3),
-                6_140_000_000
+                4_720_000_000
             )
         );
         let reference = Limits::new(&RuntimeOptions::default(), 30_667, 310_000);
         assert_eq!(reference.timeout, None);
-        assert_eq!(reference.grace, Duration::from_secs_f64(307.0));
+        assert_eq!(reference.grace, Duration::from_secs_f64(236.0));
         // A soak's budget over the scaled limit, an explicit one's as it is.
         let soak = |options: &RuntimeOptions| RuntimeOptions {
             seeds: Some((1, 10)),
@@ -3092,7 +3092,7 @@ mod tests {
         };
         assert_eq!(
             app.test_budget(&soak(&parallel)),
-            Some(Duration::from_secs_f64(307.0 * 20.0))
+            Some(Duration::from_secs_f64(236.0 * 20.0))
         );
         assert_eq!(
             pinned.test_budget(&soak(&explicit)),
@@ -3123,12 +3123,12 @@ mod tests {
         busy.most_steps = 900_000_000;
         let quick = result("P.C>>testQuick", Status::Passed, "");
         let mut failing = result("P.C>>testFails", Status::Error, "[seed 1] timeout");
-        failing.slowest = Duration::from_secs(307);
+        failing.slowest = Duration::from_secs(236);
         let all = [slow, busy, quick, failing];
         assert_eq!(
             slow_report(&app, &all),
             vec![
-                "slow at size: 2 test(s) passed only within the limits scaled ×30.7 for the \
+                "slow at size: 2 test(s) passed only within the limits scaled ×23.6 for the \
                  image's 30667 classes and 310000 methods, past the unscaled 10 s or 200000000 \
                  steps — a report, not a failure:"
                     .to_string(),
@@ -3138,7 +3138,7 @@ mod tests {
         );
         assert!(slow_report(&unscaled(), &all).is_empty());
         let doc = results_json("k", "t", 1, &parallel, &app, &all, None);
-        assert!(doc.contains("\"limits_scale\": 30.7,\n"), "{doc}");
+        assert!(doc.contains("\"limits_scale\": 23.6,\n"), "{doc}");
         assert!(
             doc.contains("\"duration_ms\": 0, \"slow_at_size\": true, \"steps\": 1234}"),
             "{doc}"

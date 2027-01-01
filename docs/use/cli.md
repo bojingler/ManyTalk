@@ -1270,7 +1270,7 @@ under the reference executor (ADR-011 A.1) or, with `--parallel` or `--workers N
 one (A.2: `run.mode` `parallel`, a seed is a repetition, 10 s per test unless `--timeout`), once
 per seed. The step budget (200 million steps, counted over the test's process and every process
 begun after it), the parallel executor's 10 s and the grace below grow in proportion to the image —
-its methods over 16 000 or its classes over 1 000, whichever is larger, at least 1; an explicit
+its methods over 20 000 or its classes over 1 300, whichever is larger, at least 1; an explicit
 `--timeout` is not scaled —, so today's image keeps them unscaled (slice WS-K77; the
 size-sensitivity audit's F10). **The selection is the MCP tool `run_tests`'** (ADR-035 E.3; slice
 WS-K64): every subclass of `TestCase` that answers `false` to `isAbstract`, and of each the
@@ -1339,7 +1339,7 @@ it runs once more in a fresh session, its line naming the first run (`ok [a knoc
 active turn of 'A' (process 42) left by P.C>>testX, rerun in a fresh session; first run ERROR: …]`)
 and the summary listing it (`knock-ons: …`); an assertion's failure, or an
 error naming no such process, is the test's own and never run again. Under a scale above 1 the
-summary line states it (`limits ×30.7 for 30667 classes and 310000 methods` at the audit's
+summary line states it (`limits ×23.6 for 30667 classes and 310000 methods` at the audit's
 application size) and lists the tests that passed only within the scaled limits with their time and
 steps (`slow at size: …`), a report, not a failure. The runner closes no actor: a collection
 reclaims a finished test's idle actors that nothing reaches, as outside the runner, the runner
