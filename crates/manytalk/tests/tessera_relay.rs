@@ -1958,7 +1958,9 @@ fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
             checkpoints <= 2 + cut_meanwhile,
             "{checkpoints} checkpoints went in {took:?}"
         );
-        let _ = std::fs::remove_dir_all(dir);
+        // Its processes first: a node that still writes would leave a part of the directory there.
+        drop(group);
+        case_ends(&deployed, dir);
     });
 }
 
