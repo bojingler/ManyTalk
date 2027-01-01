@@ -57,8 +57,9 @@ Symbol >> value: anObject value: anArgument [
 
 { #category : #printing }
 Symbol >> printOn: aStream [
+	"A # and my characters, in quotes unless all are A to Z, digits, : and _."
 	aStream nextPut: $#.
-	(self isEmpty or: [ self anySatisfy: [ :each | (each isLetter or: [ each isDigit or: [ each = $: or: [ each = $_ ] ] ]) not ] ])
+	(self isEmpty or: [ self anySatisfy: [ :each | ((each codePoint < 128 and: [ each isAlphaNumeric ]) or: [ each = $: or: [ each = $_ ] ]) not ] ])
 		ifTrue: [ self asString printOn: aStream ]
 		ifFalse: [ aStream nextPutAll: self asString ]
 ]

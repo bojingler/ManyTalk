@@ -1,4 +1,4 @@
-"String helpers the HTTP classes need, written against the smallest String protocol (size, at:, copyFrom:to:, concatenation, asLowercase) so they do not depend on any particular kernel extension. All methods are class-side."
+"String helpers the HTTP classes need, written against the smallest String protocol (size, at:, copyFrom:to:, concatenation) so they do not depend on any particular kernel extension. All methods are class-side."
 Class {
 	#name : #WebText,
 	#superclass : #ValueObject,
@@ -86,8 +86,14 @@ WebText class >> includesToken: aToken in: aHeaderValue [
 	"Whether the comma-separated header value lists aToken, comparing case-insensitively (as Connection: keep-alive, Upgrade needs)."
 	aHeaderValue isNil ifTrue: [ ^ false ].
 	(self split: aHeaderValue on: (Character value: 44)) do: [:piece |
-		(self trim: piece) asLowercase = aToken asLowercase ifTrue: [ ^ true ]].
+		(self lowercase: (self trim: piece)) = (self lowercase: aToken) ifTrue: [ ^ true ]].
 	^ false
+]
+
+{ #category : #converting }
+WebText class >> lowercase: aString [
+	"aString with A to Z as a to z and every other character as it is: HTTP compares the names of its headers, schemes and hosts so (RFC 9110 section 5.1, RFC 3986 section 6.2.2.1). asLowercase knows other letters, and makes a k of the Kelvin sign."
+	^ aString collect: [ :each | (each between: $A and: $Z) ifTrue: [ each asLowercase ] ifFalse: [ each ] ]
 ]
 
 { #category : #converting }

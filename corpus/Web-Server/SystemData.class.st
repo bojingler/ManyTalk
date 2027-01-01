@@ -41,7 +41,7 @@ SystemData class >> isValidName: aString [
 	"Whether aString may be a name of a data path: 1 to 128 ASCII letters, digits, '.', '_' and '-', and neither '.' nor '..'."
 	(aString isEmpty or: [ aString size > self maxNameSize ]) ifTrue: [ ^ false ].
 	(aString = '.' or: [ aString = '..' ]) ifTrue: [ ^ false ].
-	^ aString allSatisfy: [ :each | each isLetter or: [ each isDigit or: [ '._-' includes: each ] ] ]
+	^ aString allSatisfy: [ :each | (each codePoint < 128 and: [ each isAlphaNumeric ]) or: [ '._-' includes: each ] ]
 ]
 
 { #category : #paths }

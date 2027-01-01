@@ -9,7 +9,7 @@ use mt_heap::AllocRequest;
 
 use crate::local_grants::resolve_again;
 use crate::placeholders::string_builder_object as sb;
-use crate::runtime::rt_set_owned_byte;
+use crate::runtime::{rt_bytes, rt_set_owned_byte};
 use mt_core::Oop;
 use mt_core::layout::well_known_classes;
 use mt_heap::Heap;
@@ -427,6 +427,102 @@ pub fn character_code_point(
         Some(c) => PrimResult::Return(small(i64::from(c))),
         None => PrimResult::Fail,
     })
+}
+
+/// `Character >> isLetter`, `isUppercase` and `isLowercase` (`characterProperty`): Unicode's
+/// derived properties Alphabetic, Uppercase and Lowercase, as Rust's standard library has them —
+/// the first is the compiler's letter (`mt_syntax::lexer`). A surrogate has none. Which version of
+/// Unicode, [`unicode_version`] tells.
+pub fn character_property(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let property: fn(char) -> bool = match rt_bytes(heap, call.selector(interp))? {
+        b"isLetter" => char::is_alphabetic,
+        b"isUppercase" => char::is_uppercase,
+        b"isLowercase" => char::is_lowercase,
+        _ => return Ok(PrimResult::Fail),
+    };
+    Ok(match call.receiver(process).character_value() {
+        Some(c) => PrimResult::Return(interp.boolean(char::from_u32(c).is_some_and(property))),
+        None => PrimResult::Fail,
+    })
+}
+
+/// `Character >> asUppercase` and `asLowercase` (`characterCase`): the one character that Unicode's
+/// mapping without a language has for the receiver, or the receiver where the mapping has several
+/// (`ß`, `İ`) or none: a Character answers a Character.
+pub fn character_case(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    fn single(mut mapping: impl Iterator<Item = char>) -> Option<char> {
+        mapping.next().filter(|_| mapping.next().is_none())
+    }
+    let receiver = call.receiver(process);
+    let Some(c) = receiver.character_value() else {
+        return Ok(PrimResult::Fail);
+    };
+    let c = char::from_u32(c);
+    let mapped = match rt_bytes(heap, call.selector(interp))? {
+        b"asUppercase" => c.and_then(|c| single(c.to_uppercase())),
+        b"asLowercase" => c.and_then(|c| single(c.to_lowercase())),
+        _ => return Ok(PrimResult::Fail),
+    };
+    Ok(PrimResult::Return(
+        mapped
+            .and_then(|c| Oop::character(u32::from(c)))
+            .unwrap_or(receiver),
+    ))
+}
+
+/// `String >> asUppercase` and `asLowercase`, a Symbol's too (`stringCase`): a String in Unicode's
+/// full mapping without a language, which may be longer (`ß` is `SS`) and has the sigma that ends a
+/// word.
+pub fn string_case(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let upper = match rt_bytes(heap, call.selector(interp))? {
+        b"asUppercase" => true,
+        b"asLowercase" => false,
+        _ => return Ok(PrimResult::Fail),
+    };
+    let bytes = match app_bytes(interp, heap, process, call.receiver(process)) {
+        Ok(b) => b,
+        Err(AccessFault::NoSuchSlot) => return Ok(PrimResult::Fail),
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let mapped = if upper {
+        text.to_uppercase()
+    } else {
+        text.to_lowercase()
+    };
+    Ok(PrimResult::Return(
+        interp.new_string(heap, process, &mapped)?,
+    ))
+}
+
+/// `RuntimeDiagnostics class >> unicodeVersion` (`unicodeVersion`): the version of Unicode whose
+/// properties and case mappings the rows above have, that of the toolchain that built this program.
+pub fn unicode_version(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let (major, minor, update) = char::UNICODE_VERSION;
+    let version = format!("{major}.{minor}.{update}");
+    Ok(PrimResult::Return(
+        interp.new_string(heap, process, &version)?,
+    ))
 }
 
 /// The character at the 0-based character `index` of the byte object `receiver`, whose bytes the

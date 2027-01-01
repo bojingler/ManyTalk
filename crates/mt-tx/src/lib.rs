@@ -487,11 +487,13 @@ mod tests {
         // own state (transactional).
         // `classReshape` (§28.3), a class's layout changed under its instances, is forbidden as every
         // change of code; `layoutEpoch`, the epoch of the last one, is a diagnostic.
+        // `characterProperty`, `characterCase` and `stringCase` (§1.11), letters and case by Unicode, are
+        // pure (transactional); `unicodeVersion`, by which one, is a diagnostic.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 397);
+        assert_eq!(entries.len(), 401);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -499,9 +501,9 @@ mod tests {
         assert_eq!(
             classes,
             BTreeMap::from([
-                ("diagnostic", 52),
+                ("diagnostic", 53),
                 ("forbidden", 135),
-                ("transactional", 210),
+                ("transactional", 213),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -598,8 +600,8 @@ mod tests {
             .collect();
         assert_eq!(
             admitted.len(),
-            80,
-            "the kernel table's third column (WS-L1.1; WS-K76 three; TESSERA's H9 two, H6 one, H11 two, H8 one; WS-LY5 two)"
+            83,
+            "the kernel table's third column (WS-L1.1; WS-K76 three; TESSERA's H9 two, H6 one, H11 two, H8 one; WS-LY5 two; letters and case three)"
         );
         assert!(
             PRIMITIVES.iter().all(|e| e.fun_speculative.is_none()),

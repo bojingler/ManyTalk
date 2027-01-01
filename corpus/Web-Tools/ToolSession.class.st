@@ -3005,40 +3005,46 @@ ToolSession >> findClass: args id: id [
 { #category : #'operations - finding' }
 ToolSession >> collectClassesMatching: aPattern into: found [
 	"Add to found a { rank. name. class } for every class bound to its name whose name matches aPattern, a non-empty String (matchRankOf:pattern:parts:). Since slice WS-K46 the classes are those of the global table, a name's value that is a class of that name (as PackageManager >> classesInPackage: reads them), where they were linkedClasses less the retired versions: the same classes, without a visit to a retired version; since slice WS-K76 (the size audit's F7) from Smalltalk boundClasses, one pass over the table, where a walk of Smalltalk keys looked each name up. The names are read in place, character by character: a query allocates for the pattern and the classes found, not for every name it reads."
-	| lower parts |
-	lower := aPattern asLowercase.
+	| caseless parts |
+	caseless := self caseless: aPattern.
 	parts := self humpsOf: aPattern.
 	Smalltalk boundClasses do: [ :class |
 		| rank |
-		rank := self matchRankOf: (Behavior nameOf: class) pattern: lower parts: parts.
+		rank := self matchRankOf: (Behavior nameOf: class) pattern: caseless parts: parts.
 		rank > 0 ifTrue: [ found add: (Array with: rank with: (Behavior nameOf: class) asString with: class) ] ]
 ]
 
 { #category : #'operations - finding' }
-ToolSession >> matchRankOf: aName pattern: aLowercasePattern parts: someParts [
-	"How the class name aName matches Find class's pattern (code.findClass), case-insensitively: 1 exactly, 2 as a prefix, 3 by its capitals from the name's first hump, 4 by its capitals further on, 5 as a substring, 0 not at all. aLowercasePattern is the pattern lowercased, someParts its humps (humpsOf:): the capitals match when each part begins at one of the name's humps — its first character, or an uppercase letter —, in order, each after the part before, the humps between them skipped (hump:in:): OC, OrdCol and Coll find OrderedCollection, oc does not (it has no capital past its first character, and no hump of the name begins with it)."
+ToolSession >> matchRankOf: aName pattern: aCaselessPattern parts: someParts [
+	"How the class name aName matches Find class's pattern (code.findClass), case-insensitively: 1 exactly, 2 as a prefix, 3 by its capitals from the name's first hump, 4 by its capitals further on, 5 as a substring, 0 not at all. aCaselessPattern is the pattern as caseless: answers it, someParts its humps (humpsOf:): the capitals match when each part begins at one of the name's humps — its first character, or an uppercase letter —, in order, each after the part before, the humps between them skipped (hump:in:): OC, OrdCol and Coll find OrderedCollection, oc does not (it has no capital past its first character, and no hump of the name begins with it)."
 	| first |
-	(self name: aName holds: aLowercasePattern at: 1) ifTrue: [
-		^ aName size = aLowercasePattern size ifTrue: [ 1 ] ifFalse: [ 2 ] ].
+	(self name: aName holds: aCaselessPattern at: 1) ifTrue: [
+		^ aName size = aCaselessPattern size ifTrue: [ 1 ] ifFalse: [ 2 ] ].
 	first := self hump: someParts in: aName.
 	first = 1 ifTrue: [ ^ 3 ].
 	first > 1 ifTrue: [ ^ 4 ].
-	(self name: aName includes: aLowercasePattern) ifTrue: [ ^ 5 ].
+	(self name: aName includes: aCaselessPattern) ifTrue: [ ^ 5 ].
 	^ 0
 ]
 
 { #category : #'operations - finding' }
 ToolSession >> humpsOf: aString [
-	"The humps of Find class's pattern, lowercased: the parts that begin at its first character and at each uppercase letter after it — OC's o and c, OrdCol's ord and col."
+	"The humps of Find class's pattern, each as caseless: answers it: the parts that begin at its first character and at each uppercase letter after it — of OC the O and the C, of OrdCol the Ord and the Col."
 	| humps var start |
 	humps := OrderedCollection new.
 	start := 1.
 	2 to: aString size do: [ :index |
 		(aString at: index) isUppercase ifTrue: [
-			humps add: (aString copyFrom: start to: index - 1) asLowercase.
+			humps add: (self caseless: (aString copyFrom: start to: index - 1)).
 			start := index ] ].
-	aString isEmpty ifFalse: [ humps add: (aString copyFrom: start to: aString size) asLowercase ].
+	aString isEmpty ifFalse: [ humps add: (self caseless: (aString copyFrom: start to: aString size)) ].
 	^ humps asArray
+]
+
+{ #category : #'operations - finding' }
+ToolSession >> caseless: aString [
+	"aString in one case, character by character as name:holds:at: compares it and String >> match: does, so of the same length, and one for both small sigmas."
+	^ aString collect: [ :each | each asLowercase asUppercase ]
 ]
 
 { #category : #'operations - finding' }
@@ -3057,19 +3063,19 @@ ToolSession >> hump: someParts in: aName [
 ]
 
 { #category : #'operations - finding' }
-ToolSession >> name: aName holds: aLowercaseString at: start [
-	"Whether the characters of aName from start on begin with those of aLowercaseString, case-insensitively."
-	start + aLowercaseString size - 1 > aName size ifTrue: [ ^ false ].
-	1 to: aLowercaseString size do: [ :offset |
-		(aName at: start + offset - 1) asLowercase = (aLowercaseString at: offset) ifFalse: [ ^ false ] ].
+ToolSession >> name: aName holds: aCaselessString at: start [
+	"Whether the characters of aName from start on begin with those of aCaselessString (caseless:)."
+	start + aCaselessString size - 1 > aName size ifTrue: [ ^ false ].
+	1 to: aCaselessString size do: [ :offset |
+		(aName at: start + offset - 1) asLowercase asUppercase = (aCaselessString at: offset) ifFalse: [ ^ false ] ].
 	^ true
 ]
 
 { #category : #'operations - finding' }
-ToolSession >> name: aName includes: aLowercaseString [
-	"Whether aName holds the characters of aLowercaseString somewhere, case-insensitively."
-	1 to: aName size - aLowercaseString size + 1 do: [ :start |
-		(self name: aName holds: aLowercaseString at: start) ifTrue: [ ^ true ] ].
+ToolSession >> name: aName includes: aCaselessString [
+	"Whether aName holds the characters of aCaselessString (caseless:) somewhere."
+	1 to: aName size - aCaselessString size + 1 do: [ :start |
+		(self name: aName holds: aCaselessString at: start) ifTrue: [ ^ true ] ].
 	^ false
 ]
 
@@ -6056,10 +6062,10 @@ ToolSession >> viewNamed: aViewName [
 
 { #category : #'operations - views' }
 ToolSession >> isViewName: anObject [
-	"Whether anObject names a view: a String of 1 to viewNameLimit letters, digits, - and _."
+	"Whether anObject names a view: a String of 1 to viewNameLimit of A to Z in either case, digits, - and _."
 	(anObject isKindOf: String) ifFalse: [ ^ false ].
 	(anObject size between: 1 and: self class viewNameLimit) ifFalse: [ ^ false ].
-	^ anObject allSatisfy: [ :each | each isLetter or: [ each isDigit or: [ each = $- or: [ each = $_ ] ] ] ]
+	^ anObject allSatisfy: [ :each | (each codePoint < 128 and: [ each isAlphaNumeric ]) or: [ each = $- or: [ each = $_ ] ] ]
 ]
 
 { #category : #'operations - views' }

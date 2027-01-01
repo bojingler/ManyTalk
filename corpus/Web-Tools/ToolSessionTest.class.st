@@ -4701,6 +4701,18 @@ ToolSessionTest >> foundIn: aResult [
 	^ ((aResult at: 'classes') collect: [ :row | (row at: 'name') , ' ' , (row at: 'package') , ' ' , (row at: 'match') ]) asArray
 ]
 
+{ #category : #'tests - menus' }
+ToolSessionTest >> testAClassIsFoundInAnyCaseOfAnyLetter [
+	"The pattern and the names are compared character by character in one case: a text made small at once ends a Greek word with another sigma, and may have another length."
+	| session |
+	session := ToolSession basicNew.
+	{ 'ΟΔΟΣ'. 'οδος'. 'Οδοσ' } do: [ :pattern |
+		self assert: (session matchRankOf: #'ΟΔΟΣ' pattern: (session caseless: pattern) parts: (session humpsOf: 'x')) equals: 1 ].
+	self assert: (session matchRankOf: #'ÉtéChaud' pattern: (session caseless: 'ÉC') parts: (session humpsOf: 'ÉC')) equals: 3.
+	self assert: (session isViewName: 'view-1_a').
+	self deny: (session isViewName: 'été')
+]
+
 { #category : #'support - menus' }
 ToolSessionTest >> assertMatchesInOrder: aResult [
 	"The classes of a code.findClass result come in the order of their match: exact, prefix, capitals, substring."

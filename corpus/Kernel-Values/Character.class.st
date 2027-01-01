@@ -1,8 +1,13 @@
 "I am a Unicode code point, an immediate value of the privileged #character domain (spec §1.8):
 two characters are equal exactly when their code points are equal, and they are ordered by code
 point. A surrogate, 16rD800 to 16rDFFF, is a code point as well (§1.11), but a text, which is kept in UTF-8, has
-U+FFFD in its place. Characters are created with Character value: or by the literal syntax $a; the
-classification and case methods cover the ASCII range only."
+U+FFFD in its place. Characters are created with Character value: or by the literal syntax $a.
+
+What is a letter, and which one is its capital, Unicode says, for every code point and without a
+language: $i asUppercase is $I in a Turkish text too. I answer a character for a character, so one whose
+other case has several, as $ß has, answers itself; a String has them (String >> asUppercase). The digits are
+0 to 9 and the vowels a, e, i, o and u. RuntimeDiagnostics unicodeVersion tells which Unicode. Where a
+protocol means A to Z alone, ask for the code point too: each codePoint < 128 and: [ each isLetter ]."
 Class {
 	#name : #Character,
 	#superclass : #Magnitude,
@@ -84,22 +89,26 @@ Character >> isCharacter [
 
 { #category : #testing }
 Character >> isLetter [
-	^ (self between: $a and: $z) or: [ self between: $A and: $Z ]
+	"Whether I am a letter, by Unicode's property Alphabetic: what may begin a name in a method."
+	<primitive: #characterProperty>
+	^ self primitiveFailed
 ]
 
 { #category : #testing }
 Character >> isDigit [
+	"Whether I am one of 0 to 9; no digit of another script is."
 	^ self between: $0 and: $9
 ]
 
 { #category : #testing }
 Character >> isAlphaNumeric [
-	"A letter or a digit, by ANSI's ASCII tables until M10's Unicode properties (D168)."
+	"Whether I am a letter (isLetter) or one of 0 to 9."
 	^ self isLetter or: [ self isDigit ]
 ]
 
 { #category : #testing }
 Character >> isVowel [
+	"Whether I am one of a, e, i, o and u, or their capitals: no accented letter is, as in Pharo."
 	^ 'aeiouAEIOU' includes: self
 ]
 
@@ -112,22 +121,30 @@ Character >> isSeparator [
 
 { #category : #testing }
 Character >> isUppercase [
-	^ self between: $A and: $Z
+	"Whether I am a capital, by Unicode's property Uppercase."
+	<primitive: #characterProperty>
+	^ self primitiveFailed
 ]
 
 { #category : #testing }
 Character >> isLowercase [
-	^ self between: $a and: $z
+	"Whether I am a small letter, by Unicode's property Lowercase. A letter may be neither: $中."
+	<primitive: #characterProperty>
+	^ self primitiveFailed
 ]
 
 { #category : #converting }
 Character >> asUppercase [
-	^ self isLowercase ifTrue: [ Character value: self codePoint - 32 ] ifFalse: [ self ]
+	"My capital, or I myself where there is none or where it has several characters, as that of $ß."
+	<primitive: #characterCase>
+	^ self primitiveFailed
 ]
 
 { #category : #converting }
 Character >> asLowercase [
-	^ self isUppercase ifTrue: [ Character value: self codePoint + 32 ] ifFalse: [ self ]
+	"My small letter, or I myself where there is none or where it has several characters."
+	<primitive: #characterCase>
+	^ self primitiveFailed
 ]
 
 { #category : #converting }

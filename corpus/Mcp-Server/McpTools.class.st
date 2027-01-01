@@ -387,5 +387,5 @@ McpTools class >> isValidName: aString [
 	"Whether aString is a tool name as MCP has it: 1 to 128 of A-Z a-z 0-9 _ - . (the tests check every row)."
 	(aString isKindOf: String) ifFalse: [ ^ false ].
 	(aString size between: 1 and: 128) ifFalse: [ ^ false ].
-	^ aString allSatisfy: [ :each | each isLetter or: [ each isDigit or: [ '_-.' includes: each ] ] ]
+	^ aString allSatisfy: [ :each | (each codePoint < 128 and: [ each isAlphaNumeric ]) or: [ '_-.' includes: each ] ]
 ]

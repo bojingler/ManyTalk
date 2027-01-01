@@ -238,7 +238,9 @@ and `identityHash`, operations of the runtime since §1.7.4 of the Foundation 0.
 of words; 140 with fourteen rows of TESSERA's, ADR-T01's table F and B.4, read by the same rule: the bytes,
 the digest, the stand-in's three, the clean block's three, a clock and the check of a signature; 144 with
 `instVarNamed` and `instVarNamedPut`, which are `instVarAt` and `instVarAtPut` after a lookup in region 0, and
-`namedSlots` and `namedSlotsReplace`, the same for all variables in one step); and
+`namedSlots` and `namedSlotsReplace`, the same for all variables in one step; 147 with `characterProperty` and
+`characterCase`, immediates in and out, and `stringCase`, which copies bytes into a fresh String as
+`stringEncodeUtf8` does); and
 **the native frames read per kind**: a handler's search and return, an unwind's continuation, a
 fault's completion, `allocateDuring:`'s return, a parked send reissued (whose primitive `send_at`
 routes by its own row), the fault scope's answer and a parked access re-executed move their own

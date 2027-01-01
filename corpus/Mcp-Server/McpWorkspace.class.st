@@ -37,11 +37,11 @@ McpWorkspace class >> newHandle [
 
 { #category : #'instance creation' }
 McpWorkspace class >> safeName: aStringOrNil number: anInteger [
-	"The name a workspace keeps: the caller's, its characters outside letters, digits, space, '-', '_' and '.' replaced by '_', cut at nameLimit — or the number when none is given (ADR-035 C.4: the name the caller gave or a number). It becomes part of a process name, so it carries nothing else."
+	"The name a workspace keeps: the caller's, its characters outside A to Z in either case, digits, space, '-', '_' and '.' replaced by '_', cut at nameLimit — or the number when none is given (ADR-035 C.4: the name the caller gave or a number). It becomes part of a process name, so it carries nothing else."
 	| text |
 	(aStringOrNil isNil or: [ aStringOrNil trimmed isEmpty ]) ifTrue: [ ^ anInteger printString ].
 	text := aStringOrNil trimmed collect: [ :each |
-		(each isLetter or: [ each isDigit or: [ ' -_.' includes: each ] ]) ifTrue: [ each ] ifFalse: [ $_ ] ].
+		((each codePoint < 128 and: [ each isAlphaNumeric ]) or: [ ' -_.' includes: each ]) ifTrue: [ each ] ifFalse: [ $_ ] ].
 	^ text size > self nameLimit ifTrue: [ text copyFrom: 1 to: self nameLimit ] ifFalse: [ text ]
 ]
 

@@ -34,7 +34,7 @@ HttpRequest >> addHeaderLine: aString [
 	| colon name value |
 	colon := WebText indexOf: $: in: aString startingAt: 1.
 	colon <= 1 ifTrue: [ ^ self error: 'malformed header line' ].
-	name := (WebText trim: (aString copyFrom: 1 to: colon - 1)) asLowercase.
+	name := WebText lowercase: (WebText trim: (aString copyFrom: 1 to: colon - 1)).
 	value := WebText trim: (aString copyFrom: colon + 1 to: aString size).
 	(headers includesKey: name)
 		ifTrue: [ headers at: name put: (headers at: name), ', ', value ]
@@ -69,7 +69,7 @@ HttpRequest >> body: aByteArray [
 { #category : #accessing }
 HttpRequest >> headerAt: aName [
 	"The value of the header, in any case, or nil."
-	^ headers at: aName asLowercase ifAbsent: [ nil ]
+	^ headers at: (WebText lowercase: aName) ifAbsent: [ nil ]
 ]
 
 { #category : #accessing }
@@ -126,7 +126,7 @@ HttpRequest >> isWebSocketUpgrade [
 	method = 'GET' ifFalse: [ ^ false ].
 	upgrade := self headerAt: 'upgrade'.
 	upgrade isNil ifTrue: [ ^ false ].
-	upgrade asLowercase = 'websocket' ifFalse: [ ^ false ].
+	(WebText lowercase: upgrade) = 'websocket' ifFalse: [ ^ false ].
 	(WebText includesToken: 'upgrade' in: (self headerAt: 'connection')) ifFalse: [ ^ false ].
 	self webSocketKey isNil ifTrue: [ ^ false ].
 	^ (self headerAt: 'sec-websocket-version') = '13'

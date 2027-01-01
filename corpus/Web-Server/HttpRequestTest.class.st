@@ -54,6 +54,22 @@ HttpRequestTest >> testRecognisesTheWebSocketUpgrade [
 ]
 
 { #category : #tests }
+HttpRequestTest >> testNamesIgnoreTheCaseOfAToZAlone [
+	"HTTP's names and schemes are ASCII: no other letter is one of theirs, though asLowercase makes a k of the sign for Kelvin."
+	| kelvin request response |
+	kelvin := 'K'.
+	self assert: 'k' equals: kelvin asLowercase.
+	request := HttpRequest parseHead: ('GET /ws HTTP/1.1', self crlf, 'LINK: one', self crlf, 'LIN', kelvin, ': two', self crlf, 'Upgrade: WebSoc', kelvin, 'et', self crlf, 'Connection: Upgrade', self crlf, 'Sec-WebSocket-Key: abc', self crlf, 'Sec-WebSocket-Version: 13') utf8Encoded.
+	self assert: (request headerAt: 'Link') equals: 'one'.
+	self assert: (request headerAt: 'lin', kelvin) equals: 'two'.
+	self deny: request isWebSocketUpgrade.
+	response := HttpResponse status: 200 reason: 'OK'.
+	response headerAt: 'Link' put: 'one'; headerAt: 'Lin', kelvin put: 'two'; headerAt: 'LINK' put: 'three'.
+	self assert: (response headerAt: 'link') equals: 'three'.
+	self deny: (WebText includesToken: 'link' in: 'lin', kelvin)
+]
+
+{ #category : #tests }
 HttpRequestTest >> testQueryParameters [
 	| var request |
 	request := HttpRequest parseHead: 'GET /ws?token=abc%20d&x=1&flag HTTP/1.1' utf8Encoded.

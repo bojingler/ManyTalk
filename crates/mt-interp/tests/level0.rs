@@ -1634,6 +1634,7 @@ fn the_contract_states_every_rows_third_column() {
     // tessera-hood-sha384's `sha384Digest` (F row H6) are shared, and of slice
     // tessera-hood-bytes' (F row H11) `byteArrayCopyFrom` is shared and `byteBufferReplaceFrom`
     // built; slice tessera-hood-trust's `trustVerify` (F row H8) is shared; slice WS-LY5's
-    // `instVarNamed` and `instVarNamedPut` are built.
-    assert_eq!(shared.len() + built.len(), 80);
+    // `instVarNamed` and `instVarNamedPut` are built; `characterProperty`, `characterCase` and
+    // `stringCase` (§1.11) are shared.
+    assert_eq!(shared.len() + built.len(), 83);
 }

@@ -218,7 +218,7 @@ HttpRequestHandler >> routeRequest: aRequest [
 	path = '/favicon.ico' ifTrue: [ ^ HttpResponse status: 204 reason: 'No Content' ].
 	(self isPagePath: path) ifTrue: [
 		(token matches: (aRequest queryAt: 'token')) ifFalse: [ ^ HttpResponse forbidden ].
-		(aRequest headerAt: 'host') asLowercase = self pageHost ifFalse: [ ^ HttpResponse redirectTo: 'http://', self pageHost, '/?token=', (aRequest queryAt: 'token') ] ].
+		(WebText lowercase: (aRequest headerAt: 'host')) = self pageHost ifFalse: [ ^ HttpResponse redirectTo: 'http://', self pageHost, '/?token=', (aRequest queryAt: 'token') ] ].
 	^ self assetResponse: path
 ]
 
@@ -278,7 +278,7 @@ HttpRequestHandler >> bearerOf: aRequest [
 	value := aRequest headerAt: 'authorization'.
 	value isNil ifTrue: [ ^ nil ].
 	value size > 7 ifFalse: [ ^ nil ].
-	(value copyFrom: 1 to: 7) asLowercase = 'bearer ' ifFalse: [ ^ nil ].
+	(WebText lowercase: (value copyFrom: 1 to: 7)) = 'bearer ' ifFalse: [ ^ nil ].
 	^ WebText trim: (value copyFrom: 8 to: value size)
 ]
 
@@ -287,7 +287,7 @@ HttpRequestHandler >> isOwnHost: aHostOrNil [
 	"Whether a Host header names this server: 127.0.0.1:<port> or localhost:<port>, the name in any case (ADR-035 D.3, the second line against DNS rebinding). False without a header or a known port."
 	| host |
 	(port isNil or: [ aHostOrNil isNil ]) ifTrue: [ ^ false ].
-	host := aHostOrNil asLowercase.
+	host := WebText lowercase: aHostOrNil.
 	^ host = ('127.0.0.1:', port printString) or: [ host = ('localhost:', port printString) ]
 ]
 
@@ -297,7 +297,7 @@ HttpRequestHandler >> isOwnOriginOrNone: anOriginOrNil [
 	| origin |
 	anOriginOrNil isNil ifTrue: [ ^ true ].
 	port isNil ifTrue: [ ^ false ].
-	origin := anOriginOrNil asLowercase.
+	origin := WebText lowercase: anOriginOrNil.
 	^ origin = ('http://127.0.0.1:', port printString) or: [ origin = ('http://localhost:', port printString) ]
 ]
 

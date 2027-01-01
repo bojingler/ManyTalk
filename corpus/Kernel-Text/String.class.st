@@ -18,7 +18,12 @@ padLeftTo:, includesSubstring:caseSensitive:, startsWith:, match: (* and #, igno
 join:, format: ({1} and {name}), writeStream; on the class side lf, crlf, with:with: to
 with:with:with:with:, new:withAll: and streamContents:. Text is written on a StringBuilder: a
 String is a value, so writeStream, streamContents: and WriteStream on: a String answer or use a
-builder (D174 (6)). ASCII case and separators until M10 (D168)."
+builder (D174 (6)).
+
+Upper and lower case are Unicode's for every letter, without a language, and so may change my size:
+'Straße' asUppercase is 'STRASSE'. sameAs: and includesSubstring:caseSensitive: compare texts written small
+and then in capitals, match: character by character. No method normalises: an é of one character and one of
+an e with a combining accent are two texts. Separators are ASCII's."
 Class {
 	#name : #String,
 	#superclass : #ValueSequence,
@@ -185,7 +190,9 @@ String >> >= aString [
 
 { #category : #comparing }
 String >> sameAs: aString [
-	^ self asLowercase = aString asLowercase
+	"Whether aString is the same text but for upper and lower case: both written small and then in
+	capitals, which is one text for all of 'Straße', 'STRASSE' and 'strasse', and for both small sigmas."
+	^ self asLowercase asUppercase = aString asLowercase asUppercase
 ]
 
 { #category : #comparing }
@@ -210,7 +217,8 @@ String >> min: aString [
 { #category : #comparing }
 String >> match: aString [
 	"Whether aString matches me as a pattern (Pharo's and VisualWorks'): * in me matches any run
-	of characters, # any one character, every other character itself, ignoring ASCII case."
+	of characters, # any one character, every other character itself, ignoring
+	upper and lower case. A character stands for one: $ß matches no SS."
 	| var p var s var starP var starS |
 	p := 1.
 	s := 1.
@@ -224,7 +232,7 @@ String >> match: aString [
 				p := p + 1 ]
 			ifFalse: [
 				(p <= self size and: [
-					(self at: p) = $# or: [ (self at: p) asLowercase = (aString at: s) asLowercase ] ])
+					(self at: p) = $# or: [ (self at: p) asLowercase asUppercase = (aString at: s) asLowercase asUppercase ] ])
 					ifTrue: [
 						p := p + 1.
 						s := s + 1 ]
@@ -249,9 +257,10 @@ String >> includesSubstring: aString [
 
 { #category : #testing }
 String >> includesSubstring: aString caseSensitive: aBoolean [
-	"Whether aString's characters occur in me, ignoring ASCII case unless aBoolean (Pharo's)."
+	"Whether aString's characters occur in me, ignoring upper and lower case, as sameAs: does, unless
+	aBoolean (Pharo's)."
 	aBoolean ifTrue: [ ^ self includesSubstring: aString ].
-	^ self asLowercase includesSubstring: aString asLowercase
+	^ self asLowercase asUppercase includesSubstring: aString asLowercase asUppercase
 ]
 
 { #category : #testing }
@@ -322,12 +331,18 @@ String >> utf8Encoded [
 
 { #category : #converting }
 String >> asUppercase [
-	^ self collect: [ :each | each asUppercase ]
+	"My text in capitals, a String: Unicode's mapping of every letter, without a language. It may be
+	longer: 'ß' gives 'SS'."
+	<primitive: #stringCase>
+	^ self primitiveFailed
 ]
 
 { #category : #converting }
 String >> asLowercase [
-	^ self collect: [ :each | each asLowercase ]
+	"My text in small letters, a String: Unicode's mapping of every letter, without a language. A capital
+	sigma at the end of a word gives the small one that stands there."
+	<primitive: #stringCase>
+	^ self primitiveFailed
 ]
 
 { #category : #converting }
@@ -430,13 +445,14 @@ String >> trimBoth [
 
 { #category : #converting }
 String >> trimSeparators [
-	"VisualWorks' name for trimmed (ASCII separators until M10, D168)."
+	"VisualWorks' name for trimmed (ASCII separators)."
 	^ self trimmed
 ]
 
 { #category : #converting }
 String >> capitalized [
-	"A String of my characters with the first in upper case (Pharo's; ASCII case until M10)."
+	"A String of my characters with the first in upper case (Pharo's), where its capital is one character:
+	'ßa' stays as it is."
 	self isEmpty ifTrue: [ ^ self asString ].
 	^ (String with: self first asUppercase) , self allButFirst
 ]

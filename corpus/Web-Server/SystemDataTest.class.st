@@ -127,7 +127,7 @@ SystemDataTest >> testATruncateCutsATornTail [
 SystemDataTest >> testARefusedPathSignalsBeforeTheHostIsAsked [
 	"A path that is absolute, goes up, has an empty name, '.' or '..', more than four names, a name longer than 128 bytes or another character, or is no String, signals SystemDataError for every operation; so do an offset, a count or a size that is no SmallInteger of at least 0, a count over 16 MiB, and bytes that are neither a ByteArray nor a String. Nothing is made."
 	| refused |
-	refused := { '../x'. '/abs'. 'a//b'. 'a/'. '.'. '..'. 'a/./b'. 'a/../b'. 'a/b/c/d/e'. 'with space'. 'a\b'. 'C:x'. (self nameOf: 129). nil. 42. #[97] }.
+	refused := { '../x'. '/abs'. 'a//b'. 'a/'. '.'. '..'. 'a/./b'. 'a/../b'. 'a/b/c/d/e'. 'with space'. 'január'. 'K'. 'a\b'. 'C:x'. (self nameOf: 129). nil. 42. #[97] }.
 	refused do: [ :path |
 		self should: [ SystemData sizeOf: path ] raise: SystemDataError.
 		self should: [ SystemData read: path from: 0 count: 1 ] raise: SystemDataError.

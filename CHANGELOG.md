@@ -252,14 +252,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
     If you mean this one set and no other, compare with `==`, and keep it in an `IdentitySet` or an `IdentityDictionary`. For an object that is found
     by what it is, whatever it holds, take a class of your own with the set in a variable. A class below `Set`, `Bag` or `Stack` that
-    has its own `=` and `hash` goes on with them.
+    has its own `=` and `hash` goes on with them. If a home of TESSERA already has two such sets as keys, both stay, and one of
+    them is found.
+
+24. **Letters are the letters of every script, no longer A to Z alone.** *Without an error.* This concerns `isLetter`, `isUppercase`,
+    `isLowercase`, `isAlphaNumeric`, `asUppercase`, `asLowercase`, `capitalized`, `sameAs:`, `match:` and
+    `includesSubstring:caseSensitive:`:
+
+    ```smalltalk
+    { 'café' asUppercase. 'café' allSatisfy: [ :each | each isLetter ]. 'straße' asUppercase size }
+    ```
+
+    In 0.11.0 this answered `#('CAFé' false 6)`, and now it answers `#('CAFÉ' true 7)`.
+
+    - Where only A to Z are allowed, for a file's name or in a protocol, ask `each codePoint < 128 and: [ each isLetter ]`. `SystemData`
+      refuses other letters as before, and the web server compares the names of headers and hosts by A to Z.
+    - If a program has stored keys that `asLowercase` made, in a file or in a home of TESSERA, those with other letters are no longer
+      found: make them anew. Keys of A to Z stay as they are.
+    - A text may have another `size` afterwards: `'ß'` becomes `'SS'`. `'Straße' sameAs: 'STRASSE'` is true now.
 
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
 The program of 0.11.0 still accepts an image that this version has built, but there `isNested` always signals
-`CannotReturn`, since that program lacks its primitive. Run an image with the version that has built it, or with a later
-one that has the same image format and runtime layout.
+`CannotReturn`, since that program lacks its primitive, and `isLetter`, `asUppercase` and their like fail. Run an image
+with the version that has built it, or with a later one that has the same image format and runtime layout.
 
 ### Performance
 
@@ -428,6 +445,13 @@ one that has the same image format and runtime layout.
   it. Two of different size are compared without a look at an element. An `IdentitySet` compares the objects themselves.
   `WeakIdentitySet` and the shared collections equal only themselves, as before. A home of TESSERA finds a `Set` that is a key by what it
   holds too, at each replica. See "What to change in a program of 0.11".
+- **Letters and upper and lower case go by Unicode, for every script** (the administrator's decision D278). `'été' asUppercase` is
+  `'ÉTÉ'`, and `$é isLetter` is true. The rule is Unicode's without a language, as Rust's standard library has it: `'ß'` becomes `'SS'`, `i` and `I`
+  belong together everywhere, and a Greek word ends with its own sigma. `sameAs:` and `includesSubstring:caseSensitive:` take for the same what is
+  the same in small letters and then in capitals. A text of A to Z takes one primitive where it took a block for each character.
+  Digits, vowels and separators are as before, and so are `asSymbol`, selectors and the printed form of a symbol.
+  `RuntimeDiagnostics unicodeVersion` names the version of Unicode, 18.0.0 in a build with Rust 1.100: it is the toolchain's. See "What to
+  change in a program of 0.11".
 - **An extension of `DeepCopies` finds a place by the variable's name.** This concerns only whoever extends the walk of `deepCopy`
   (`defersCopyOf:`, `afterWalk`). A `#slot` record of `deferred` has as its fourth element the name of the instance variable, a
   Symbol, or the number of the indexed slot, counted from 1; it was one number over both. `store:inSlot:of:` of `DeepCopies` takes it

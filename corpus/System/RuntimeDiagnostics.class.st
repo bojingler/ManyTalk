@@ -580,6 +580,15 @@ RuntimeDiagnostics class >> leases [
 	self primitiveFailed
 ]
 
+{ #category : #values }
+RuntimeDiagnostics class >> unicodeVersion [
+	"The version of Unicode by which Character and String tell letters and upper and lower case, such as
+	'18.0.0': that of the toolchain that built this program. Two programs of one ManyTalk version may differ
+	in a letter that only the newer Unicode has."
+	<primitive: #unicodeVersion>
+	^ self primitiveFailed
+]
+
 { #category : #structured }
 RuntimeDiagnostics class >> leasesIssued [
 	"How many leases, borrows and allocation leases, of what it owns the active process has lent and not

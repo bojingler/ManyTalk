@@ -314,7 +314,8 @@ alone, and after it the debugger.
   - persisted non-quiescent images;
   - a Linux VM as a platform that releases are made for; the runtime and its tests run there today, and the checks at GitHub (D269)
     need no more than that;
-  - Unicode text: character properties, case mapping and normalisation (D168);
+  - what is left of Unicode text (D168): normalisation, an order for a language, digits and separators beyond ASCII; letters and
+    case are there (D278);
   - no longer the debugger, with edit and restart: it comes before M10, after the version with repairs alone (§31; D269). The
     error-report viewer stands in for it until then (D37, D243).
 

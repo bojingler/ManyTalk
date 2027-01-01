@@ -141,7 +141,7 @@ HttpResponse >> body: aByteArray [
 HttpResponse >> headerAt: aName put: aValue [
 	"Sets the header, replacing an existing one of the same name in any case."
 	1 to: headerNames size do: [:index |
-		(headerNames at: index) asLowercase = aName asLowercase ifTrue: [
+		(WebText lowercase: (headerNames at: index)) = (WebText lowercase: aName) ifTrue: [
 			headerValues at: index put: aValue.
 			^ self ]].
 	headerNames add: aName.
@@ -151,7 +151,7 @@ HttpResponse >> headerAt: aName put: aValue [
 { #category : #accessing }
 HttpResponse >> headerAt: aName [
 	1 to: headerNames size do: [:index |
-		(headerNames at: index) asLowercase = aName asLowercase ifTrue: [ ^ headerValues at: index ]].
+		(WebText lowercase: (headerNames at: index)) = (WebText lowercase: aName) ifTrue: [ ^ headerValues at: index ]].
 	^ nil
 ]
 

@@ -31,7 +31,7 @@ TesseraMemoryDisk >> checkPath: aPath [
 	| names |
 	(aPath isString and: [ aPath notEmpty ]) ifFalse: [ ^ Error signal: 'cannot use ' , aPath printString , ': no data path' ].
 	names := self namesOf: aPath.
-	(names size <= 4 and: [ names allSatisfy: [ :each | each notEmpty and: [ each size <= 128 and: [ each ~= '.' and: [ each ~= '..' and: [ each allSatisfy: [ :c | c isLetter or: [ c isDigit or: [ '._-' includes: c ] ] ] ] ] ] ] ] ]) ifFalse: [ ^ Error signal: 'cannot use ' , aPath printString , ': no data path' ].
+	(names size <= 4 and: [ names allSatisfy: [ :each | each notEmpty and: [ each size <= 128 and: [ each ~= '.' and: [ each ~= '..' and: [ each allSatisfy: [ :c | (c codePoint < 128 and: [ c isAlphaNumeric ]) or: [ '._-' includes: c ] ] ] ] ] ] ] ]) ifFalse: [ ^ Error signal: 'cannot use ' , aPath printString , ': no data path' ].
 	^ aPath
 ]
 

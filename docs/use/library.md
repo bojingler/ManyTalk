@@ -55,7 +55,7 @@ ManyTalk is young, and its library is small. Somebody who comes from another Sma
 | a client for HTTP, databases, processes of the system | [a connection](library/files-and-network.md#connections) of bytes |
 | windows and graphics | [the browser tools](web-tools.md) are made of HTML |
 | regular expressions | [`match:`](library/text-and-streams.md#strings), and streams |
-| upper and lower case beyond A to Z, an order for a language | |
+| an order of words for a language, such as `ä` beside `a` | |
 | `Semaphore`, `Mutex`, `fork`, `Delay` | the second table above |
 
 The [compatibility plan](compatibility-plan.md) goes through the differences one by one.

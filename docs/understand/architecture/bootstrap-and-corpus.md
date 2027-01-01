@@ -96,6 +96,20 @@ runtime's own names).
   `every_class_the_runtime_names_is_in_the_table` finds it in the sources.
   `nobody_asks_the_globals_for_a_class_of_the_kernel` counts the places that ask for a global.
 
+## Letters and case
+
+What is a letter, and which one is its capital, the runtime asks Rust's standard library (`primitives::text`), so there is
+no table of Unicode of its own and no dependency for one.
+
+- **`characterProperty`** answers `isLetter`, `isUppercase` and `isLowercase`, and **`characterCase`** the two conversions of a Character: one
+  character for one, itself where the mapping has several. **`stringCase`** maps a whole text and may change its length.
+- **The compiler's letter is the same one:** the lexer and `isLetter` both ask `char::is_alphabetic`. The image's own `Scanner` approximates it
+  beyond Latin-1 (ADR-021).
+- **The version of Unicode is that of the toolchain** that built the program (`RuntimeDiagnostics unicodeVersion`). So two builds of one release may
+  differ in a letter that is new. No image format holds it, and a replica of a TESSERA home applies what the leader computed.
+- **Names in protocols stay ASCII:** `WebText lowercase:` for HTTP, and `codePoint < 128` beside `isLetter` in the names of data files, tools, views
+  and workspaces.
+
 ## Array literals and Arrays
 
 `#( … )` is a `LiteralArray` (Kernel-Collections), a value below `ValueSequence`; `Array` stays the
@@ -250,7 +264,7 @@ to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so o
   runs, no freeze. The audit read the rows in the census's ranking (WS-GC3: the administrator's
   recorded MCP sequence and the image suite) and gave 77 rows `Safe` (78 with WS-Y3's
   `collectLocalGarbage`, 125 with WS-Y3b's reads of the suite's hottest freezes, 126 with WS-RG's
-  `allocationDomainAdmits`, 140 with fourteen of TESSERA's (ADR-T01, table F and B.4), 144 with the four accesses by name of WS-LY5; `Handover` for
+  `allocationDomainAdmits`, 140 with fourteen of TESSERA's (ADR-T01, table F and B.4), 144 with the four accesses by name of WS-LY5, 147 with the three of letters and case; `Handover` for
   `childCreate`, `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate` and
   `regionCreate`)
   and 2 `EscapeArgs` (`actorSend`, `sharedAtPut`), each with the reason its code gives in

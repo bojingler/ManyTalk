@@ -966,6 +966,15 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("characterCodePoint", E::Pure, text::character_code_point)
         .speculative(text::character_code_point)
         .safe(),
+    entry("characterProperty", E::Pure, text::character_property)
+        .speculative(text::character_property)
+        .safe(),
+    entry("characterCase", E::Pure, text::character_case)
+        .speculative(text::character_case)
+        .safe(),
+    entry("stringCase", E::Pure, text::string_case)
+        .speculative(text::string_case)
+        .safe(),
     entry("stringAt", E::ImmutableRead, text::string_at)
         .speculative(text::string_at)
         .safe(),
@@ -1672,6 +1681,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     entry("ledgerCounts", E::Diagnostics, concurrency::ledger_counts),
     entry("leasesIssued", E::Diagnostics, ownership::leases_issued),
+    entry("unicodeVersion", E::Diagnostics, text::unicode_version),
     entry(
         "collectGarbage",
         E::Diagnostics,
@@ -2641,8 +2651,8 @@ mod tests {
         // 70 since WS-L1.1; slice WS-K76's three reads of the globals and the class list; without
         // `identityEqual` and `identityHash`, which the runtime answers itself (§1.7.4);
         // `numberAsFloat`; of TESSERA's (ADR-T01 F) H9's two, H6's one, H11's two and H8's one; and
-        // the two accesses to a variable by its name (§28.1).
-        assert_eq!(with_column, 80, "the third column of the kernel table");
+        // the two accesses to a variable by its name (§28.1); and the three of letters and case (§1.11).
+        assert_eq!(with_column, 83, "the third column of the kernel table");
         let object_id = PRIMITIVES
             .iter()
             .find(|e| e.name == "objectId")
@@ -2965,7 +2975,10 @@ mod tests {
             + 2
             // A variable read and written by its name, all in one step, and who uses one (§28.1,
             // §28.3; WS-LY5).
-            + 5;
+            + 5
+            // Letters and case beyond A to Z: `characterProperty`, `characterCase`, `stringCase`, and
+            // `unicodeVersion` (§1.11).
+            + 4;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const RESIDENT_ROWS: usize = 1;

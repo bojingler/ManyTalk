@@ -69,7 +69,7 @@ StringProtocolTest >> testSearching [
 
 { #category : #tests }
 StringProtocolTest >> testMatch [
-	"The receiver is the pattern: * any run of characters, # one character, ASCII case ignored."
+	"The receiver is the pattern: * any run of characters, # one character, case ignored."
 	self assert: ('a*c' match: 'abbbc').
 	self assert: ('a*c' match: 'ac').
 	self assert: ('*' match: '').

@@ -279,6 +279,7 @@ BlockForAnotherProcessTest tries every operation that takes a block for another 
 0 to 4 arguments (ADR-011's amendment on the arguments of a child's block).
 LayoutChangeTest asks what one change of a class's instance variables may carry, and that it is made whole
 or not at all (§28.3); ConformanceLayoutChangeTest in Conformance-Schemas asks what the instances see.
+LetterTest asks for letters and for upper and lower case beyond A to Z.
 CollectionEqualityTest compares Sets, Bags and Stacks by what they hold, HashNotingFixture counting who
 was asked.
 Kernel packages never require SUnit; this

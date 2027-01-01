@@ -31,7 +31,7 @@ A `String` is a sequence of characters, so it understands what [every list](coll
 | `indexOfSubstring: 'en'` | a place, or 0 |
 | `copyReplaceAll: 'old' with: 'new'` | every one replaced |
 | `copyUpTo: $=`, `copyAfter: $=` | the part before, or behind, the first `=` |
-| `asUppercase`, `asLowercase`, `capitalized` | with another case, [for the letters A to Z](#letters-beyond-a-to-z) |
+| `asUppercase`, `asLowercase`, `capitalized` | with another case, [for the letters of every script](#letters-beyond-a-to-z) |
 | `padLeftTo: 5` | with spaces before it, up to this length |
 | `'a*c' match: 'abbc'` | whether the text fits the pattern: `*` stands for anything, `#` for one character, and capitals don't count |
 | `asInteger`, `asNumber` | [a number, or `nil`](numbers.md#reading) |
@@ -64,7 +64,7 @@ A number is no text, and nothing makes one of it unasked. `printString` does:
 
 ## Comparing
 
-`=` compares character for character, and `'pen' = #pen` is false. `sameAs:` takes capitals and small letters for the same. `<`, `<=` and so on, and
+`=` compares character for character, and `'pen' = #pen` is false. `sameAs:` takes [capitals and small letters](#letters-beyond-a-to-z) for the same. `<`, `<=` and so on, and
 `sorted`, go by the code points of the characters. So capitals come before small letters, and letters with accents behind `z`:
 
 ```smalltalk
@@ -76,16 +76,31 @@ To leave capitals out of the order, compare `asLowercase`. There is no order for
 
 ## Letters beyond A to Z
 
-A string holds any character of Unicode, and `size` counts them, not their bytes. But **the messages about letters know only A to Z.** Other letters
-stay as they are, and `isLetter` says no to them. In Pharo it is otherwise.
+A string holds any character of Unicode, and `size` counts them, not their bytes. `isLetter`, `isUppercase` and `isLowercase` know the letters of every
+script, and `asUppercase` and `asLowercase` change them:
 
 ```smalltalk
-{ 'été' size. 'été' asUppercase. $é isLetter. 'été' sameAs: 'ÉTÉ' }
-"=> #(3 'éTé' false false)"
+{ 'été' size. 'été' asUppercase. 'Жук' asLowercase. $é isLetter. $中 isLetter. 'été' sameAs: 'ÉTÉ' }
+"=> #(3 'ÉTÉ' 'жук' true true true)"
 ```
 
-A letter with an accent can be one character or two, the letter and the accent behind it. The two texts look the same and aren't equal. Nothing
-turns one into the other.
+**There is one rule for everybody, that of Unicode without a language:**
+
+| | Answers | |
+|---|---|---|
+| `'Straße' asUppercase` | `'STRASSE'` | a text may become longer |
+| `$ß asUppercase` | `$ß` | a character answers one character, and itself if its capital has two |
+| `'title' asUppercase` | `'TITLE'` | `i` and `I` belong together, in a Turkish text too |
+| `'ΟΔΟΣ' asLowercase` | `'οδος'` | a sigma at the end of a word is the one that stands there |
+| `'Straße' sameAs: 'STRASSE'` | `true` | both are the same in small letters and then in capitals |
+| `'ß' match: 'SS'` | `false` | `match:` goes character by character |
+
+- `isDigit` is true for 0 to 9 alone, and `isVowel` for a, e, i, o, u and their capitals. `isAlphaNumeric` means a letter or one of these digits.
+- A letter with an accent can be one character or two, the letter and the accent behind it. The two texts look the same and aren't equal, for
+  `sameAs:` neither. Nothing turns one into the other.
+- **Where only A to Z are allowed,** as in a name for a file or a protocol, ask for that too: `each codePoint < 128 and: [ each isLetter ]`. And don't
+  compare the words of a protocol with `sameAs:` or `asLowercase`. The sign for Kelvin, a letter of its own, becomes an ordinary `k`.
+- Unicode gets new letters from time to time. `RuntimeDiagnostics unicodeVersion` says which version your ManyTalk knows.
 
 ## Text and bytes
 
@@ -236,7 +251,8 @@ Json parse: '{ "count": }'
 | In Pharo | Here |
 |---|---|
 | `'pen' = #pen` is true | false |
-| `asUppercase` and `isLetter` know every letter | [A to Z](#letters-beyond-a-to-z) |
+| `'ß' asUppercase` is `'ẞ'`, and `'ΟΔΟΣ' asLowercase` ends with `σ` | [`'SS'`, and `ς`](#letters-beyond-a-to-z) |
+| `$٣ isDigit` is true, and for the digits of other scripts | false |
 | `'pen' copy at: 1 put: $x` | a string can't be changed: `copyReplaceAll:with:`, or a `StringBuilder` |
 | `'a,b' splitOn: ','` | `tokensBasedOn: $,` |
 | `findString:`, `indexOfSubCollection:` | `indexOfSubstring:` |
