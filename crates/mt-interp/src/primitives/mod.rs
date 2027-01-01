@@ -729,6 +729,23 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     .in_attempt(objects::basic_at_put::<InAttempt>)
     .speculative(objects::basic_at_put::<Speculative>)
     .safe(),
+    // Slice WS-SP1 (D276): `at:` and `at:put:` of the indexed collections, for those two.
+    entry(
+        "elementAt",
+        E::ManagedReadWrite,
+        objects::element_at::<Plain>,
+    )
+    .in_attempt(objects::element_at::<InAttempt>)
+    .speculative(objects::element_at::<Speculative>)
+    .safe(),
+    entry(
+        "elementAtPut",
+        E::ManagedReadWrite,
+        objects::element_at_put::<Plain>,
+    )
+    .in_attempt(objects::element_at_put::<InAttempt>)
+    .speculative(objects::element_at_put::<Speculative>)
+    .safe(),
     entry("basicSize", E::ImmutableRead, objects::basic_size)
         .speculative(objects::basic_size)
         .safe(),
@@ -2013,7 +2030,7 @@ pub struct PrimitiveRegistry {
 /// `Plain`'s on twin's functions of the rows whose stores take their mode's form (ADR-037 F.3;
 /// ADR-030 J.4 (a); the administrator's decision D195 (3), main's ruling on the review RV-Y2's
 /// finding 1; slice WS-Y2): the primitives that store references on hot loops —
-/// `basicAt:put:` (every `at:put:`), `instVarAt:put:`, the string builder's `nextPut:` and
+/// `basicAt:put:` and the collections' `at:put:`, `instVarAt:put:`, the string builder's `nextPut:` and
 /// `nextPutAll:` — and the mode-generic ones beside them (`contextTempAt:put:`, `signal`'s
 /// `signalContext`). Their `fun` (`::<Plain>`) stores in the off form, `mt_heap::Unengaged`,
 /// testing nothing; the on twin calls the function here (`::<PlainLowLatency>`), whose stores
@@ -2039,6 +2056,7 @@ pub static LOW_LATENCY_FUNS: &[(&str, PrimFn)] = &[
         objects::replace_named_slots::<PlainLowLatency>,
     ),
     ("basicAtPut", objects::basic_at_put::<PlainLowLatency>),
+    ("elementAtPut", objects::element_at_put::<PlainLowLatency>),
     (
         "stringBuilderNextPut",
         text::string_builder_next_put::<PlainLowLatency>,
@@ -2660,8 +2678,9 @@ mod tests {
         // 70 since WS-L1.1; slice WS-K76's three reads of the globals and the class list; without
         // `identityEqual` and `identityHash`, which the runtime answers itself (§1.7.4);
         // `numberAsFloat`; of TESSERA's (ADR-T01 F) H9's two, H6's one, H11's two and H8's one; and
-        // the two accesses to a variable by its name (§28.1); and the three of letters and case (§1.11).
-        assert_eq!(with_column, 83, "the third column of the kernel table");
+        // the two accesses to a variable by its name (§28.1); the three of letters and case (§1.11);
+        // and the collections' two accesses to an element (WS-SP1).
+        assert_eq!(with_column, 85, "the third column of the kernel table");
         let object_id = PRIMITIVES
             .iter()
             .find(|e| e.name == "objectId")
@@ -2987,7 +3006,9 @@ mod tests {
             + 5
             // Letters and case beyond A to Z: `characterProperty`, `characterCase`, `stringCase`, and
             // `unicodeVersion` (§1.11).
-            + 4;
+            + 4
+            // The collections' `at:` and `at:put:` (WS-SP1).
+            + 2;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const RESIDENT_ROWS: usize = 1;
@@ -3135,6 +3156,8 @@ mod tests {
                 "instVarAtPut",
                 "basicAt",
                 "basicAtPut",
+                "elementAt",
+                "elementAtPut",
                 "valueComplete",
                 "byteBufferReplaceFrom",
                 "stringBuilderNextPut",

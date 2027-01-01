@@ -15,11 +15,15 @@ Class {
 
 { #category : #accessing }
 ByteBuffer >> at: index [
+	"The byte at index; see Array >> at:."
+	<primitive: #elementAt>
 	^ self basicAt: index
 ]
 
 { #category : #accessing }
 ByteBuffer >> at: index put: aByte [
+	"See Array >> at:put:."
+	<primitive: #elementAtPut>
 	^ self basicAt: index put: aByte
 ]
 

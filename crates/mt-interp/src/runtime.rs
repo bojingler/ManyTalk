@@ -423,6 +423,11 @@ pub struct KnownSelectors {
     pub new_sized: Oop,
     /// `at:put:`
     pub at_put: Oop,
+    /// `basicAt:` and `basicAt:put:`, for which the collections' `at:` and `at:put:` look
+    /// (`Interpreter::elements_are_plain`).
+    pub basic_at: Oop,
+    /// See [`basic_at`](Self::basic_at).
+    pub basic_at_put: Oop,
     /// `remoteForward:arguments:to:`, sent to a stand-in's class for every selector the
     /// stand-ins' protocol does not define (ADR-T01 D.2; the decision T10; `send_at`).
     pub remote_forward: Oop,
@@ -478,6 +483,8 @@ impl KnownSelectors {
             value_with_arguments: find("valueWithArguments:"),
             new_sized: find("new:"),
             at_put: find("at:put:"),
+            basic_at: find("basicAt:"),
+            basic_at_put: find("basicAt:put:"),
             remote_forward: find("remoteForward:arguments:to:"),
             identical: special_selector(mt_bytecode::SpecialSelector::Identical, "=="),
             not_identical: special_selector(mt_bytecode::SpecialSelector::NotIdentical, "~~"),
@@ -501,6 +508,8 @@ impl KnownSelectors {
             &mut self.value_with_arguments,
             &mut self.new_sized,
             &mut self.at_put,
+            &mut self.basic_at,
+            &mut self.basic_at_put,
             &mut self.remote_forward,
             &mut self.identical,
             &mut self.not_identical,

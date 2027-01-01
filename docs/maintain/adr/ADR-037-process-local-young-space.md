@@ -241,7 +241,7 @@ the digest, the stand-in's three, the clean block's three, a clock and the check
 `namedSlots` and `namedSlotsReplace`, the same for all variables in one step; 147 with `characterProperty` and
 `characterCase`, immediates in and out, and `stringCase`, which copies bytes into a fresh String as
 `stringEncodeUtf8` does; 148 with `actorSenderBinding`, which reads the running turn's message as `actorMessageSelector` does; what the message
-tells of its sender escapes with the message, C.4); and
+tells of its sender escapes with the message, C.4; 150 with `elementAt` and `elementAtPut`, `basicAt`'s and `basicAtPut`'s accesses); and
 **the native frames read per kind**: a handler's search and return, an unwind's continuation, a
 fault's completion, `allocateDuring:`'s return, a parked send reissued (whose primitive `send_at`
 routes by its own row), the fault scope's answer and a parked access re-executed move their own
@@ -550,7 +550,7 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   `perform:` and its kin, once per such send, and `Interpreter::step`, the hosts' one-step API.
 - **The hot primitives: ADR-030 J.4 (a), a table per store form** (main's ruling on the review
   RV-Y2's finding 1: they must not test the switch with it off, D195 (3)). The rows whose
-  functions are mode-generic and store references on hot loops — `basicAt:put:` (every
+  functions are mode-generic and store references on hot loops — `basicAt:put:` (then every
   `at:put:`), `instVarAt:put:`, the string builder's `nextPut:` and `nextPutAll:` — and those
   beside them (`contextTempAt:put:`, `signal`'s `signalContext`) store in their mode's form
   (`write_slot_as`, `write_slot_resolving_as`, `rt_set_owned_slot` with `M::Store`): their

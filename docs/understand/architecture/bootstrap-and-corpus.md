@@ -293,8 +293,8 @@ to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so o
   (`PrimitiveRegistry`) holds a second table of the same length after the rows, for `Plain`'s twin
   under `--low-latency`: each row the first table's, but where `LOW_LATENCY_FUNS` gives the
   function `::<PlainLowLatency>` — the rows whose functions store on hot loops in their mode's form
-  (`basicAt:put:`, `instVarAt:put:`, the string builder's `nextPut:` and `nextPutAll:`,
-  `contextTempAt:put:`, `signal`), whose `::<Plain>` form tests nothing. `send_at::<M>` reads
+  (`basicAt:put:`, the collections' `at:put:`, `instVarAt:put:`, the string builder's `nextPut:` and
+  `nextPutAll:`, `contextTempAt:put:`, `signal`), whose `::<Plain>` form tests nothing. `send_at::<M>` reads
   `entry_low_latency` where `Mode::LOW_LATENCY` holds, a constant, and `entry` otherwise; length,
   lookup, names and effects are the rows'. A row whose function comes to store in its mode's form
   is listed there, or the on twin runs its off form (the unit test holds the table to the list).

@@ -4899,3 +4899,42 @@ the table's weak array, which also holds the methods' old bytecodes, is emptied.
 
 An access by name has no template. It leaves to the interpreter as an instruction that the JIT doesn't compile (`EXIT_STEP_INSTR`), and the
 code after it goes on compiled.
+
+## Amendment of A.5 (slice WS-SP1: an element of a collection without a second send, 2027-01-01)
+
+`Array >> at:` was a method whose body sends `basicAt:`, so an element took two sends, one of them with a frame, and the way out to
+the primitive. The administrator's decision D276 takes up five steps for speed on one core; this is the first, and it changes no
+machine code. `at:` of `Array`, `LiteralArray`, `ByteArray` and `ByteBuffer`, and `at:put:` of `Array` and `ByteBuffer`, declare a
+primitive themselves, `elementAt` and `elementAtPut`. Their bodies stay.
+
+**The primitive answers or fails, and does nothing else.** It makes the access of `basicAt:` in the process's mode. Where that access
+is refused, has to wait or has no such slot, `basicAt`'s primitive signals or parks. This one fails, so the body sends `basicAt:`,
+which meets the same refusal. No refusal has an effect, which is why an access may be made again at all (ADR-002). So every error has
+the stack that it had, `basicAt:` over `at:`, a process waits at the same place, and what resumes or retries goes on there.
+
+**A class may define `basicAt:` for itself,** and the body of an inherited `at:` has to send it. The primitive asks whether `basicAt:` and
+`basicAt:put:` are `Object`'s for the receiver's class, and fails otherwise. Each worker remembers the answer for four classes and one
+code epoch, which every installation of a method moves.
+
+| | Steps | Ways out of compiled code | Instructions, compiled | Instructions, interpreted |
+|---|---|---|---|---|
+| `Permute` | 0.72 | 1.00 | 0.94 | 0.72 |
+| `Queens` | 0.77 | 1.00 | 0.93 | 0.75 |
+| `Sieve` | 0.77 | 1.00 | 0.94 | 0.74 |
+| `Richards` | 0.98 | 1.00 | 0.95 | 1.00 |
+| `NBody` | 0.97 | 1.00 | 1.00 | 0.98 |
+| `Json` | 0.95 | 1.00 | 1.00 | 0.95 |
+| `Storage` | 0.92 | 1.00 | 0.98 | 0.92 |
+| `DeltaBlue` | 0.92 | 1.00 | 0.96 | 0.92 |
+| `CD` | 0.99 | 1.00 | 1.00 | 0.99 |
+| `Havlak` | 0.89 | 1.00 | 0.98 | 0.89 |
+| `Bounce` | 0.94 | 1.00 | 0.98 | 0.93 |
+| `List` | 1.00 | 1.00 | 1.00 | 1.00 |
+| `Mandelbrot` | 0.99 | 1.00 | 1.00 | 0.99 |
+| `Towers` | 0.85 | 1.00 | 0.98 | 0.86 |
+
+Counts, no times: one iteration of each of the fourteen programs of `examples/are-we-fast-yet`, now by before, one worker. An access costs
+four steps less. The ways out stay, one for each element: the next step is about those.
+
+Tests: `ElementAccessTest`. While this was built, 60,000 random accesses were compared with the version before, in six settings, with the
+errors' stacks.

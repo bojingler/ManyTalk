@@ -14,11 +14,16 @@ Class {
 
 { #category : #accessing }
 Array >> at: index [
+	"The element at index, which the primitive answers wherever basicAt: would at once. Everything
+	else an access can come to, basicAt: says."
+	<primitive: #elementAt>
 	^ self basicAt: index
 ]
 
 { #category : #accessing }
 Array >> at: index put: anObject [
+	"The primitive stores wherever basicAt:put: would at once (see at:)."
+	<primitive: #elementAtPut>
 	^ self basicAt: index put: anObject
 ]
 

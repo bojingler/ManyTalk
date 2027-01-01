@@ -32,7 +32,7 @@ Conventions:
   native frame lives across a logical suspension point (`docs/maintain/development.md`). At most 16 sends that
   primitives make run within one another; the run loop makes the next one (ADR-011's amendment on a send
   that a primitive makes).
-- Access to object slots (`instVarAt`, `basicAt`, their `Put` variants, `shallowCopy`,
+- Access to object slots (`instVarAt`, `basicAt`, `elementAt`, their `Put` variants, `shallowCopy`,
   `contextTempAt`) goes through the access barrier (ADR-002): a completed value or read-only object
   rejects writes with `ImmutableError`, a runtime-protected object (tag 0) rejects access with
   `OwnershipError`, another owner's region with `OwnershipError`. Authority that is present but
@@ -169,7 +169,7 @@ Conventions:
   WS-Y3).
 - Inside a transaction's attempt (slice WS-T1.1; ADR-019 C.1, C.2, C.5) a primitive runs in the
   attempt's mode: a row whose behaviour depends on the mode has a second function, which the
-  attempt's send calls instead of the first — `instVarAtPut`, `instVarNamedPut`, `namedSlotsReplace`, `basicAtPut`, `contextTempAtPut`,
+  attempt's send calls instead of the first — `instVarAtPut`, `instVarNamedPut`, `namedSlotsReplace`, `basicAtPut`, `elementAtPut`, `contextTempAtPut`,
   the builder's `stringBuilderNextPut` and `stringBuilderNextPutAll` and
   `byteBufferReplaceFrom` (each 64-bit unit of its range once, all before its first store) store
   through the attempt's undo log (an owned object older than the attempt is logged before the
@@ -179,7 +179,7 @@ Conventions:
   its method's loop), `sharedAt` and `sharedAtPut` go through TL2 (WS-T1.2),
   and since WS-T1.3 `processName`, `processPriority` and `processIsTerminated` refuse another
   process's receiver (H.1), and `afterCommit` registers its block (H.4). Since WS-T1.4 (C.11)
-  `instVarAt` and `basicAt` read in the attempt's mode, `exceptionSignal` stores the signal
+  `instVarAt`, `basicAt` and `elementAt` read in the attempt's mode, `exceptionSignal` stores the signal
   context through it (undo-logged for an exception older than the attempt, buffered for the
   commit for a region-0 one since WS-T2.2), `globalAt` reads a `var` binding through it (under the
   binding's own orec since WS-T2.2, ADR-019 D.1) — and since slice WS-K76 `globalBoundClasses`
@@ -225,6 +225,8 @@ selector (`primAddSelector:withMethod:` and kin, System's) does.
 | `namedSlotsReplace` | `Object >> basicReplaceNamedSlots: someObjects by: others from: first to: last after: aClassOrNil` (slice WS-LY5) | A walk over an object's variables with sends in between, which read them with `namedSlots` into the `Array` `someObjects`, stores what it has made for the elements `first` to `last`, `others`' at the same places: each where the old one lies, by identity, through the barrier, all in one step and looked up before the first store. An element that none of the variables holds is looked for in those of `aClassOrNil` and above, and passed over if it isn't there either. Answers `true`; or `false` and stores nothing where a new one is itself an old one behind `last`, whose turn would find it a second time. The refusals of `instVarAtPut`. | no two Arrays of one size; `first` and `last` no places in them in this order; `aClassOrNil` as above | managed write |
 | `basicAt` | `Object >> basicAt: index` | The `index`-th indexed slot (pointer, byte or word format) through the barrier, in the attempt's mode inside a transaction (ADR-019 C.5, C.11); bytes answer Integers. | index out of 1..basicSize, receiver not indexable | managed read |
 | `basicAtPut` | `Object >> basicAt: index put: anObject` | Stores an indexed slot through the barrier; `ImmutableError` for read-only receivers (values, read-only Arrays). Since slice WS-W2.1 a slot of a weak object (`#type : #weak`, `WeakArray`) refuses every value but `nil` — an immediate, `true`, `false`, a String, a Symbol, construction storage, any completed value — with `InvalidArgument` before any change, decided by the referent's header branch and never by `isValue` (the administrator's decision D47, ADR-023 A.3; row `R-28.4-03`), the text `WeakArray >> at:put:`'s: `<class> refuses a value (an instance of <class>): a value has no lifetime to end (ADR-023 A.3, D47)`. An indexed slot lies after the named ones, so it never writes an ephemeron's key, its first named slot (A.6; slice WS-W2.2). Since slice WS-K40 a closure (`BlockClosure`) refuses the store with `OwnershipError` before any change, as runtime-protected storage does: its slots are written by the runtime alone, so that it stays bound to the block, context and receiver it was made over (§6.8.1, §28.2; `Interpreter::is_closure`). | index out of range, byte slot given a non-byte, pointer format given nothing admissible | managed write |
+| `elementAt` | `Array >> at: index`, `LiteralArray >> at: index`, `ByteArray >> at: index`, `ByteBuffer >> at: index` (slice WS-SP1; D276) | What `self basicAt: index`, the body, answers, wherever that send would find it at once: one send less for an element. The access is `basicAt`'s, through the barrier and in the attempt's mode. Every other case **fails**, a refusal and a wait included, and so the body sends `basicAt:`, which signals or waits with `at:` on the stack, as it always did. A receiver whose class defines `basicAt:` or `basicAt:put:` anew is such a case, looked up once for each code epoch (`Interpreter::elements_are_plain`). | whenever `basicAt:` would do more than answer | managed read |
+| `elementAtPut` | `Array >> at: index put: anObject`, `ByteBuffer >> at: index put: aByte` (slice WS-SP1; D276) | `basicAtPut`'s store and answer, as `elementAt` is `basicAt`'s read. Nothing is stored where it fails. | whenever `basicAt:put:` would do more than store | managed write |
 | `basicSize` | `Object >> basicSize` | Number of indexed slots; 0 without indexed part. | never | immutable read |
 | `basicResize` | `Object >> basicResize: anInteger` | Changes the number of indexed slots of an owned, writable indexed identity object in place (a structural mutation, §4.13.4): slots up to the new size keep their contents, new slots are nil- or zero-filled, slots beyond it cease to exist; identity, identity hash, class and region membership are unchanged. The receiver carries its logical size (H0's RESIZED, its length in the dropped tail; the administrator's decision D205, slice WS-PF6), the dropped slots `nil` or zero; a growth back within the physical size is performed in place. Since the slice's review (RV-PF6) `OwnershipError` also for a region-0 object (the boot process's, every process's shared location: no owned storage) and for a closure, whose slots the runtime alone writes (slice WS-K40), before any effect. The receiver's layout version advances: a registered range the operation cannot preserve (one reaching beyond the new size) is invalidated atomically, every other registration of the receiver is preserved or invalidated atomically (§4.13.4), and `isValid` reports the outcome. Signals `ImmutableError` for read-only receivers (literal arrays, values, construction storage), `OwnershipError` for protected receivers and non-owners, `BorrowConflict` while a live grant covers the receiver — to its owner and to a lease holder, which has no structural authority; anyone else gets `OwnershipError` (ADR-018 C.8) —, and while an empty range is lent that the operation would invalidate, `RegionSealed` for a sealed region, `ResourceExhausted` when growth needs storage that is unavailable; `OwnershipError` for an object of a shared region of ordinary objects, which is never owned storage and whose slots every execution may be accessing (§4.14.5; ADR-019 J.3, WS-A9.4); forbidden in a transaction (a layout modification is a synchronisation boundary, §28.3). | not indexable, negative or non-Integer size, or a growth the implementation cannot perform in place (the body signals an Error) | managed write |
 | `shallowCopy` | `Object >> shallowCopy` | A new instance of the receiver's class in the current allocation domain with the same slot contents, placed and refused like an instance of its class (`basicNew`), so an exception's copy lies in the working domain whatever is selected; the copy is writable even if the receiver is read-only; a value answers itself, and so, by their class too, do nil, true and false (D190 (2), slice WS-K93). The receiver is read whole (`resolve_object`): a receiver with a lent range the caller may not read is refused (ADR-018 B.4 step 4). Under a selected allocation lease the copy is fresh storage of the destination, and each copied reference is validated for the destination's domain before it is stored: a child-private one signals `BoundaryViolation` (ADR-018 C.3), and the copy it ends charges no quota (C.6). A region-0 or shared region's receiver is read slot by slot through the mode, one shared access each — consistent inside a transaction alone, so `copy` makes such a receiver's copy inside `Transaction atomic:` (`objectIsShared`; slice WS-K72, D178), and `deepCopy` reads a graph that reaches one inside one (D180). | protected receivers (`OwnershipError`) | managed write |
@@ -908,9 +910,9 @@ other), and the send re-executes inline. Every row's third column is one of thre
   access mode, whose accesses go through the guarded barrier (tag-1 objects and the attempt's own
   chunks admitted, every other target a guard), or a function of
   `mt_interp::primitives::speculative` that checks its receiver first (`Tag::RUNTIME` and its kind:
-  a class or metaclass, a compiled method or block). The 39 rows (38 before TESSERA's, whose
+  a class or metaclass, a compiled method or block). The 41 rows (39 before slice WS-SP1's two, 38 before TESSERA's, whose
   slice tessera-hood-bytes adds `byteBufferReplaceFrom`, storing into the attempt's own buffers
-  alone): `basicAt`, `basicAtPut`,
+  alone): `basicAt`, `basicAtPut`, `elementAt`, `elementAtPut`,
   `basicNew`, `basicNewSize`, `behaviorCategory`, `behaviorComment`, `behaviorInstVarNames`,
   `behaviorInstanceShape`, `behaviorIsAbstract`, `behaviorMethodAt`, `behaviorName`,
   `behaviorPackage`, `behaviorSubclasses`, `behaviorSuperclass`, `byteBufferReplaceFrom`,
@@ -1004,12 +1006,12 @@ and code — stay global.
 | safe | `objectClass`, `objectClassOf` | the class table's class object, of the receiver or of the argument: reads only |
 | safe | `objectIsShared` | one header load and the shared tags' filter (`mt_authority::shares`): reads only |
 | safe | `performWithArguments` | reads the Array through the barrier onto its own process's stack and sends (`Interpreter::send`): a frame of its own process |
-| safe | `instVarAt`, `basicAt` | a read through the barrier (`read_slot_resolving`, `read_slot`); bytes and words answered as SmallIntegers |
+| safe | `instVarAt`, `basicAt`, `elementAt` | a read through the barrier (`read_slot_resolving`, `read_slot`); bytes and words answered as SmallIntegers |
 | safe | `instVarNamed` | the name looked up in the class objects, which are region 0, then the read of `instVarAt` |
 | safe | `instVarNamedPut` | the name looked up as `instVarNamed` does, then the store of `instVarAtPut` |
 | safe | `namedSlots` | `instVarAt`'s read for each variable; the Array allocated in the process's allocation domain and filled through `rt_set_slot` |
 | safe | `namedSlotsReplace` | two Arrays and the variables read through the barrier, then `instVarAtPut`'s store for each that is found; nothing kept |
-| safe | `instVarAtPut`, `basicAtPut` | a reference stored through the barrier's `write_slot` (`write_slot_resolving`), which reaches `set_slot`, the store site; bytes and words carry no reference; nothing kept |
+| safe | `instVarAtPut`, `basicAtPut`, `elementAtPut` | a reference stored through the barrier's `write_slot` (`write_slot_resolving`), which reaches `set_slot`, the store site; bytes and words carry no reference; nothing kept |
 | safe | `basicSize` | the header's length: reads only |
 | safe | `shallowCopy` | the copy allocated in the process's allocation domain (`copy_target`) and filled slot by slot through `fill_slot` (`rt_set_slot`), a shared receiver read through the mode; bytes and words copied; nothing kept |
 | safe | `basicNew`, `basicNewSize` | an instance from `alloc_instance` under `instance_target`, its slots `nil`: no store (ADR-030 D.1's sites) |

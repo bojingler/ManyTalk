@@ -7,7 +7,7 @@ use mt_core::layout::{
     IMAGE_SHARED_TAG, class_object, footprint_descriptor_object as fd, global_binding,
     method_dictionary, special_objects, well_known_classes,
 };
-use mt_core::{Branch, Format, Oop, Tag};
+use mt_core::{Branch, ClassIndex, Format, Oop, Tag};
 use mt_heap::method_dictionary::{
     Inserted, MIN_CAPACITY, MethodDictionary, capacity_for, has_room, shrunk_capacity,
 };
@@ -17,7 +17,7 @@ use mt_process::{FaultCompletion, Marker, NativeKind, Process};
 use super::{PrimCall, PrimResult, fault, int_arg, read_arguments};
 use crate::placeholders::global_names;
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, symbol_is};
-use crate::send::malformed_dictionary;
+use crate::send::{Resolved, malformed_dictionary};
 use crate::transactions::{InAttempt, Mode};
 use crate::{Interpreter, VmError};
 
@@ -627,106 +627,101 @@ pub(super) fn indexed_size(interp: &Interpreter, heap: &Heap, oop: Oop) -> usize
     }
 }
 
-/// `Object >> basicAt:` through the barrier (bytes and words answer Integers), in mode `M`
-/// (ADR-019 C.5, C.11; see [`inst_var_at`]).
-pub fn basic_at<M: Mode>(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Out {
-    let receiver = call.receiver(process);
-    let Some(index) = int_arg(call, process, 0) else {
-        return Ok(PrimResult::Fail);
-    };
-    if !receiver.is_reference()
-        || index < 1
-        || index as usize > indexed_size(interp, heap, receiver)
-    {
-        return Ok(PrimResult::Fail);
-    }
-    let i = index as usize - 1;
-    let result = match heap.format(receiver) {
-        Format::Bytes => mt_authority::read_byte(
-            &mut M::access(&mut process.attempt),
-            &interp.authority,
-            &mut process.authority,
-            heap,
-            receiver,
-            i,
-        )
-        .map(|b| small(i64::from(b))),
-        Format::Words => mt_authority::read_word(
-            &mut M::access(&mut process.attempt),
-            &interp.authority,
-            &mut process.authority,
-            heap,
-            receiver,
-            i,
-        )
-        .map(|w| Oop::small_integer(w as i64).unwrap_or(Oop::NULL)),
-        _ => mt_authority::read_slot(
-            &mut M::access(&mut process.attempt),
-            &interp.authority,
-            &mut process.authority,
-            heap,
-            receiver,
-            instance_size(heap, receiver) + i,
-        ),
-    };
-    match result {
-        Ok(v) if v.is_null() => Ok(PrimResult::Fail),
-        Ok(v) => ret(v),
-        Err(mt_authority::Denied::Retry) => basic_at::<M>(interp, heap, process, call),
-        Err(mt_authority::Denied::Fault(AccessFault::NoSuchSlot)) => Ok(PrimResult::Fail),
-        Err(mt_authority::Denied::Fault(f)) => Ok(fault(interp, heap, process, call, f)),
-        Err(mt_authority::Denied::Wait(lease)) => Ok(fault(
-            interp,
-            heap,
-            process,
-            call,
-            AccessFault::Coordinate(lease),
-        )),
-        Err(mt_authority::Denied::Turn) => {
-            Ok(fault(interp, heap, process, call, AccessFault::Turn))
-        }
-        Err(mt_authority::Denied::HeldBack(mark)) => Ok(fault(
-            interp,
-            heap,
-            process,
-            call,
-            AccessFault::HeldBack(mark),
-        )),
+/// Why an access to an indexed slot did not happen. Nothing was changed.
+enum Unmade {
+    /// The primitive fails, and its method's body says why: no such slot, or nothing that it takes.
+    Fails,
+    /// The barrier refuses it, or the process has to wait for something first.
+    Fault(AccessFault),
+    /// A weak slot refuses the value, with this text (D47).
+    Value(String),
+}
+
+impl Unmade {
+    /// The barrier's answer `denied`; `None` where the access is to be made again at once.
+    fn of(denied: mt_authority::Denied) -> Option<Unmade> {
+        use mt_authority::Denied;
+        Some(match denied {
+            Denied::Retry => return None,
+            Denied::Fault(AccessFault::NoSuchSlot) => Unmade::Fails,
+            Denied::Fault(fault) => Unmade::Fault(fault),
+            Denied::Wait(lease) => Unmade::Fault(AccessFault::Coordinate(lease)),
+            Denied::Turn => Unmade::Fault(AccessFault::Turn),
+            Denied::HeldBack(mark) => Unmade::Fault(AccessFault::HeldBack(mark)),
+        })
     }
 }
 
-/// `Object >> basicAt:put:` through the barrier, in mode `M` (ADR-019 C.5; see
-/// [`inst_var_at_put`]): a byte or word write is logged by its 64-bit unit. Since slice WS-W2.1
-/// a slot of a weak object refuses a value with `InvalidArgument` before any change, decided by
-/// the referent's branch (D47; [`weak_store_refusal`]) — one test of the format the store reads
-/// anyway, so an ordinary store pays nothing for it.
-pub fn basic_at_put<M: Mode>(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
+/// What the indexed slot of `call`'s receiver holds that its first argument names, through the
+/// barrier in mode `M` (ADR-019 C.5, C.11; see [`inst_var_at`]): bytes and words as Integers.
+#[inline]
+fn read_element<M: Mode>(
+    interp: &Interpreter,
+    heap: &Heap,
     process: &mut Process,
     call: &PrimCall,
-) -> Out {
+) -> Result<Oop, Unmade> {
     let receiver = call.receiver(process);
-    let value = call.arg(process, 1);
-    let Some(index) = int_arg(call, process, 0) else {
-        return Ok(PrimResult::Fail);
-    };
+    let index = int_arg(call, process, 0).ok_or(Unmade::Fails)?;
     if !receiver.is_reference()
         || index < 1
         || index as usize > indexed_size(interp, heap, receiver)
     {
-        return Ok(PrimResult::Fail);
+        return Err(Unmade::Fails);
+    }
+    let i = index as usize - 1;
+    let format = heap.format(receiver);
+    loop {
+        let access = &mut M::access(&mut process.attempt);
+        let (tables, authority) = (&interp.authority, &mut process.authority);
+        let read = match format {
+            Format::Bytes => mt_authority::read_byte(access, tables, authority, heap, receiver, i)
+                .map(|b| small(i64::from(b))),
+            Format::Words => mt_authority::read_word(access, tables, authority, heap, receiver, i)
+                .map(|w| Oop::small_integer(w as i64).unwrap_or(Oop::NULL)),
+            _ => {
+                let slot = instance_size(heap, receiver) + i;
+                mt_authority::read_slot(access, tables, authority, heap, receiver, slot)
+            }
+        };
+        match read {
+            Ok(value) if value.is_null() => return Err(Unmade::Fails),
+            Ok(value) => return Ok(value),
+            Err(denied) => {
+                if let Some(unmade) = Unmade::of(denied) {
+                    return Err(unmade);
+                }
+            }
+        }
+    }
+}
+
+/// Stores `call`'s second argument into the indexed slot of its receiver that the first names,
+/// through the barrier in mode `M` (ADR-019 C.5; see [`inst_var_at_put`]): a byte or word write is
+/// logged by its 64-bit unit. Since slice WS-W2.1 a slot of a weak object refuses a value before any
+/// change, decided by the referent's branch (D47; [`weak_store_refusal`]) — one test of the format
+/// the store reads anyway, so an ordinary store pays nothing for it.
+#[inline]
+fn store_element<M: Mode>(
+    interp: &Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<Oop, Unmade> {
+    let receiver = call.receiver(process);
+    let value = call.arg(process, 1);
+    let index = int_arg(call, process, 0).ok_or(Unmade::Fails)?;
+    if !receiver.is_reference()
+        || index < 1
+        || index as usize > indexed_size(interp, heap, receiver)
+    {
+        return Err(Unmade::Fails);
     }
     // Slice WS-K40 (§6.8.1, §28.2): a closure's slots are the runtime's alone
     // (`Interpreter::is_closure`) — a closure's copy given another context of its own process as
     // its outer one wrote that context's argument slots.
     if interp.is_closure(heap, receiver) {
-        return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
+        return Err(Unmade::Fault(AccessFault::Ownership));
     }
     let i = index as usize - 1;
     let format = heap.format(receiver);
@@ -737,72 +732,184 @@ pub fn basic_at_put<M: Mode>(
     if format == Format::Weak
         && let Some(refusal) = weak_store_refusal(interp, heap, receiver, value, "")
     {
-        return interp.signal_from_primitive(
+        return Err(Unmade::Value(refusal));
+    }
+    let number = value.small_integer_value();
+    loop {
+        let access = &mut M::access(&mut process.attempt);
+        let (tables, authority) = (&interp.authority, &mut process.authority);
+        let stored = match format {
+            Format::Bytes => {
+                let byte = number.and_then(|b| u8::try_from(b).ok());
+                let byte = byte.ok_or(Unmade::Fails)?;
+                mt_authority::write_byte(access, tables, authority, heap, receiver, i, byte)
+            }
+            Format::Words => {
+                let word = number.and_then(|w| u64::try_from(w).ok());
+                let word = word.ok_or(Unmade::Fails)?;
+                mt_authority::write_word(access, tables, authority, heap, receiver, i, word)
+            }
+            // ADR-037 F.3 (slice WS-Y2): the store in the mode's form, its off form testing nothing.
+            _ => {
+                let slot = instance_size(heap, receiver) + i;
+                mt_authority::write_slot_as::<_, M::Store>(
+                    access, tables, authority, heap, receiver, slot, value,
+                )
+            }
+        };
+        match stored {
+            Ok(()) => return Ok(value),
+            Err(denied) => {
+                if let Some(unmade) = Unmade::of(denied) {
+                    return Err(unmade);
+                }
+            }
+        }
+    }
+}
+
+/// `Object >> basicAt:` ([`read_element`]).
+pub fn basic_at<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    match read_element::<M>(interp, heap, process, call) {
+        Ok(value) => ret(value),
+        Err(unmade) => signal_unmade(interp, heap, process, call, unmade),
+    }
+}
+
+/// `Object >> basicAt:put:` ([`store_element`]).
+pub fn basic_at_put<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    match store_element::<M>(interp, heap, process, call) {
+        Ok(value) => ret(value),
+        Err(unmade) => signal_unmade(interp, heap, process, call, unmade),
+    }
+}
+
+fn signal_unmade(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    unmade: Unmade,
+) -> Out {
+    match unmade {
+        Unmade::Fails => Ok(PrimResult::Fail),
+        Unmade::Fault(f) => Ok(fault(interp, heap, process, call, f)),
+        Unmade::Value(refusal) => interp.signal_from_primitive(
             heap,
             process,
             call,
             global_names::INVALID_ARGUMENT,
             &refusal,
-        );
-    }
-    let result = match format {
-        Format::Bytes => match value.small_integer_value() {
-            Some(b @ 0..=255) => mt_authority::write_byte(
-                &mut M::access(&mut process.attempt),
-                &interp.authority,
-                &mut process.authority,
-                heap,
-                receiver,
-                i,
-                b as u8,
-            ),
-            _ => return Ok(PrimResult::Fail),
-        },
-        Format::Words => match value.small_integer_value() {
-            Some(w) if w >= 0 => mt_authority::write_word(
-                &mut M::access(&mut process.attempt),
-                &interp.authority,
-                &mut process.authority,
-                heap,
-                receiver,
-                i,
-                w as u64,
-            ),
-            _ => return Ok(PrimResult::Fail),
-        },
-        // ADR-037 F.3 (slice WS-Y2): the store in the mode's form, its off form testing nothing.
-        _ => mt_authority::write_slot_as::<_, M::Store>(
-            &mut M::access(&mut process.attempt),
-            &interp.authority,
-            &mut process.authority,
-            heap,
-            receiver,
-            instance_size(heap, receiver) + i,
-            value,
         ),
-    };
-    match result {
-        Ok(()) => ret(value),
-        Err(mt_authority::Denied::Retry) => basic_at_put::<M>(interp, heap, process, call),
-        Err(mt_authority::Denied::Fault(AccessFault::NoSuchSlot)) => Ok(PrimResult::Fail),
-        Err(mt_authority::Denied::Fault(f)) => Ok(fault(interp, heap, process, call, f)),
-        Err(mt_authority::Denied::Wait(lease)) => Ok(fault(
-            interp,
-            heap,
-            process,
-            call,
-            AccessFault::Coordinate(lease),
-        )),
-        Err(mt_authority::Denied::Turn) => {
-            Ok(fault(interp, heap, process, call, AccessFault::Turn))
+    }
+}
+
+/// `at:` of an indexed collection, whose body is `^ self basicAt: index` (slice WS-SP1; D276): the
+/// element, where that send would find it at once. In every other case the primitive fails, and the
+/// body sends `basicAt:`, which refuses, waits or signals as it always did and from the same place:
+/// a refusal comes before any effect, so the access may be tried again. An object whose class has a
+/// `basicAt:` of its own is such a case ([`Interpreter::elements_are_plain`]).
+pub fn element_at<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if interp.elements_are_plain(heap, call.receiver(process))
+        && let Ok(value) = read_element::<M>(interp, heap, process, call)
+    {
+        return ret(value);
+    }
+    Ok(PrimResult::Fail)
+}
+
+/// `at:put:` of an indexed collection, whose body is `^ self basicAt: index put: anObject`, as
+/// [`element_at`] is `at:`.
+pub fn element_at_put<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if interp.elements_are_plain(heap, call.receiver(process))
+        && let Ok(value) = store_element::<M>(interp, heap, process, call)
+    {
+        return ret(value);
+    }
+    Ok(PrimResult::Fail)
+}
+
+/// Classes whose instances take `basicAt:` and `basicAt:put:` for the primitives of these names, as
+/// the code epoch `epoch` has them: some of those last asked for, by the low bits of the class index,
+/// each index plus one. Every installation of a method moves the epoch.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PlainElements {
+    epoch: u64,
+    classes: [u32; 4],
+}
+
+impl PlainElements {
+    #[inline]
+    fn has(&self, class: ClassIndex, epoch: u64) -> bool {
+        let class = class.get();
+        self.epoch == epoch && self.classes[class as usize % self.classes.len()] == class + 1
+    }
+
+    fn add(&mut self, class: ClassIndex, epoch: u64) {
+        if self.epoch != epoch {
+            *self = PlainElements::default();
+            self.epoch = epoch;
         }
-        Err(mt_authority::Denied::HeldBack(mark)) => Ok(fault(
-            interp,
-            heap,
-            process,
-            call,
-            AccessFault::HeldBack(mark),
-        )),
+        let class = class.get();
+        self.classes[class as usize % self.classes.len()] = class + 1;
+    }
+}
+
+impl Interpreter {
+    /// Whether a send of `basicAt:` or `basicAt:put:` to `receiver` runs `Object`'s primitive. A class
+    /// may define either anew, and `at:` has to send it then.
+    #[inline]
+    fn elements_are_plain(&mut self, heap: &Heap, receiver: Oop) -> bool {
+        if !receiver.is_reference() {
+            return false;
+        }
+        let (class, epoch) = (heap.class_index(receiver), self.code_epoch());
+        self.plain_elements.has(class, epoch) || self.find_plain_elements(heap, class, epoch)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn find_plain_elements(&mut self, heap: &Heap, class: ClassIndex, epoch: u64) -> bool {
+        let selectors = [
+            (self.selectors.basic_at, "basicAt"),
+            (self.selectors.basic_at_put, "basicAtPut"),
+        ];
+        let Ok(object) = self.class_object(heap, class) else {
+            return false;
+        };
+        for (selector, primitive) in selectors {
+            // An image without the Symbol has no such method.
+            if selector.is_null() {
+                return false;
+            }
+            match self.lookup_cached(heap, object, selector) {
+                Ok(Some((_, Resolved::Primitive(id))))
+                    if self.registry.entry(id).name == primitive => {}
+                _ => return false,
+            }
+        }
+        self.plain_elements.add(class, epoch);
+        true
     }
 }
 
@@ -3541,8 +3648,26 @@ pub fn primitive_effect(
 
 #[cfg(test)]
 mod tests {
-    use super::{MODIFY_OF, READ_OF};
+    use mt_core::ClassIndex;
+
+    use super::{MODIFY_OF, PlainElements, READ_OF};
     use crate::primitives::{EscapeClass, PRIMITIVES, PrimitiveEntry};
+
+    /// A class whose `basicAt:` is `Object`'s is known for its epoch alone, and for its own sake.
+    #[test]
+    fn a_class_with_plain_elements_is_asked_again_under_another_epoch() {
+        let class = |k: u32| ClassIndex::new(k).unwrap();
+        let mut plain = PlainElements::default();
+        assert!(!plain.has(class(0), 0));
+        for k in 0..4 {
+            plain.add(class(k), 7);
+        }
+        assert!((0..4).all(|k| plain.has(class(k), 7) && !plain.has(class(k), 8)));
+        plain.add(class(5), 7);
+        assert!(plain.has(class(5), 7) && !plain.has(class(1), 7) && plain.has(class(2), 7));
+        plain.add(class(5), 8);
+        assert!(plain.has(class(5), 8) && !plain.has(class(2), 8) && !plain.has(class(2), 7));
+    }
 
     #[test]
     fn every_reader_behavior_read_of_runs_is_a_safe_row() {

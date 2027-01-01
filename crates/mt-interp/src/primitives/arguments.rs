@@ -141,6 +141,8 @@ pub static ARGUMENTS: &[(&str, u8)] = &[
     ("dynamicBindingUnbind", 0),
     ("dynamicBindingValue", 0),
     ("effectsRestricted", 0),
+    ("elementAt", 1),
+    ("elementAtPut", 2),
     ("endpointAwaitOffer", 1),
     ("entropyBytes", 1),
     ("escapeSchemaFor", 1),

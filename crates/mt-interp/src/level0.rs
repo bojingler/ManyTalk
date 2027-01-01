@@ -878,10 +878,11 @@ const LEVEL0_BLOCK_ROWS: [&str; 5] = [
 /// in the continuation (ADR-022 E.3: reads are not barriers; allocation is not one either). Every
 /// other row of the category may write managed storage and is a barrier (E.1 row 10), resolving
 /// first. Slice WS-K76 added the bound classes' and the linked classes' reads.
-const LEVEL0_READING_ROWS: [&str; 16] = [
+const LEVEL0_READING_ROWS: [&str; 17] = [
     "instVarAt",
     "instVarNamed",
     "basicAt",
+    "elementAt",
     "basicNew",
     "basicNewSize",
     "shallowCopy",

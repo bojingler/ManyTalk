@@ -46,6 +46,8 @@ LiteralArray >> size [
 
 { #category : #accessing }
 LiteralArray >> at: index [
+	"See Array >> at:."
+	<primitive: #elementAt>
 	^ self basicAt: index
 ]
 

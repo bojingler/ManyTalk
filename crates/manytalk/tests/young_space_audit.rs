@@ -111,9 +111,10 @@ fn the_contract_states_every_rows_escape_class() {
     // runtime answers itself (§1.7.4); the safe `exceptionIsResumable` (§18.3) and `numberAsFloat`;
     // fourteen safe rows of TESSERA's (ADR-T01, table F and B.4); the two accesses to a variable
     // by its name and the two to all of them in one step (§28.1, §28.3; slice WS-LY5); the three
-    // of letters and case (§1.11); and `actorSenderBinding` (ADR-017), 148 in all.
+    // of letters and case (§1.11); `actorSenderBinding` (ADR-017); and the collections' two accesses
+    // to an element (slice WS-SP1), 150 in all.
     // A change of the audit changes the counts here, in ADR-037 B.2 and in the table together.
-    assert_eq!((safe.len(), escape_args.len(), handover.len()), (148, 2, 6));
+    assert_eq!((safe.len(), escape_args.len(), handover.len()), (150, 2, 6));
     let names: BTreeSet<&str> = rows().into_iter().map(|row| row.name).collect();
     for name in safe.iter().chain(&escape_args).chain(&handover) {
         assert!(names.contains(name.as_str()), "{name} is a row");
@@ -199,6 +200,8 @@ const SAFE_PROBES: &[(&str, &str)] = &[
         "basicAtPut",
         "(Array new: 2) basicAt: 1 put: (Array new: 3)",
     ),
+    ("elementAt", "(Array with: (Array new: 1)) at: 1"),
+    ("elementAtPut", "(Array new: 2) at: 1 put: (Array new: 3)"),
     ("basicSize", "(Array new: i \\\\ 5) basicSize"),
     (
         "shallowCopy",

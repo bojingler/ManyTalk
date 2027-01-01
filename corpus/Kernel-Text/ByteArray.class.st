@@ -55,6 +55,8 @@ ByteArray class >> withAll: aCollection [
 
 { #category : #accessing }
 ByteArray >> at: index [
+	"The byte at index; see Array >> at:."
+	<primitive: #elementAt>
 	^ self basicAt: index
 ]
 

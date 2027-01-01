@@ -1210,6 +1210,8 @@ pub struct Interpreter {
     pub(crate) false_object: Oop,
     pub(crate) special: Oop,
     pub(crate) selectors: KnownSelectors,
+    /// Classes that have no `basicAt:` or `basicAt:put:` of their own (slice WS-SP1).
+    pub(crate) plain_elements: primitives::objects::PlainElements,
     pub(crate) well_known: Vec<Option<ClassIndex>>,
     /// Temporaries holder: oops a runtime operation must keep alive across an allocation.
     pub(crate) scratch: Vec<Oop>,
@@ -1445,6 +1447,7 @@ impl Interpreter {
             false_object: slot(special_objects::FALSE),
             special,
             selectors: KnownSelectors::default(),
+            plain_elements: Default::default(),
             well_known: Vec::new(),
             scratch: Vec::new(),
             pinned: Vec::new(),

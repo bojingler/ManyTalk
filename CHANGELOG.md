@@ -339,6 +339,7 @@ with the version that has built it, or with a later one that has the same image 
 
 ### Performance
 
+- **An element of an Array takes one send instead of two** (D276): `Permute`, `Queens` and `Sieve` run 0.93 to 0.94 of the instructions compiled, 0.72 to 0.75 interpreted.
 - **Arithmetic with Floats takes about half the time.** Every Float that a program computes is hashed when it is made, and that hash
   went through two big integers. It now comes from the Float's 64 bits, with the same result: saved images and dictionaries stay
   as they are. In first comparisons of the well-known benchmarks, `NBody` and `Mandelbrot` took 0.52 of the time and `CD` 0.74. These are
