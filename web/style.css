@@ -898,6 +898,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
 .mt-browser-classpane[hidden],
 .mt-browser-packagepane[hidden],
 .mt-browser-classification[hidden],
+.mt-browser-question[hidden],
+.mt-browser-question-problem[hidden],
 .mt-browser-notes[hidden],
 .mt-browser-editnote[hidden] {
   display: none;
@@ -1019,6 +1021,95 @@ mt-workspace .mt-button[aria-disabled="true"] {
 .mt-browser-classification[data-kind="refused"] {
   background: color-mix(in srgb, var(--mt-error) 10%, transparent);
   color: var(--mt-error);
+}
+
+/* The question before a class is saved (ADR-021 D.1, D274): values that would go, methods to correct, a new name. */
+.mt-browser-question {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--mt-border);
+  border-left: 3px solid var(--mt-warn);
+  background: color-mix(in srgb, var(--mt-warn) 8%, transparent);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* While it is open, the pane is the header that it is about and the question. */
+.mt-browser-classpane[data-asking] .mt-browser-header {
+  flex: 0 1 9.5em;
+  min-height: 5em;
+}
+
+.mt-browser-classpane[data-asking] .mt-browser-question {
+  flex: 1 1 0%;
+  min-height: 9em;
+}
+
+.mt-browser-classpane[data-asking] .mt-browser-divider,
+.mt-browser-classpane[data-asking] .mt-browser-comment,
+.mt-browser-classpane[data-asking] .mt-browser-classbar,
+.mt-browser-classpane[data-asking] .mt-browser-classification,
+.mt-browser-classpane[data-asking] .mt-browser-notes {
+  display: none;
+}
+
+.mt-browser-question p {
+  margin: 0 0 8px;
+}
+
+.mt-browser-question code {
+  font: 12px var(--mt-mono);
+}
+
+.mt-browser-question label {
+  display: block;
+  margin: 0 0 8px;
+}
+
+.mt-browser-question-source {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+  background: var(--mt-pane);
+  color: var(--mt-fg);
+  font: 12px/1.5 var(--mt-mono);
+  tab-size: 4;
+  resize: none;
+}
+
+.mt-browser-question-problem {
+  color: var(--mt-error);
+}
+
+.mt-browser-question-names {
+  margin: 0 0 8px;
+  border-collapse: collapse;
+}
+
+.mt-browser-question-names th,
+.mt-browser-question-names td {
+  padding: 3px 12px 3px 0;
+  text-align: left;
+  font-weight: 400;
+}
+
+.mt-browser-question-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px 2px;
+}
+
+.mt-browser-question-buttons {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px 10px;
 }
 
 .mt-browser-notes {

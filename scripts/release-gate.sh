@@ -148,10 +148,10 @@
 #      --takeover, WS-E9.2's --cancel (D37, question 6) and --workers (D43), WS-E10.1's
 #      --menus (the browser's pane menus), WS-E10.2's --system (the System reporter), WS-MV5's
 #      --disk (a file changed on disk, Load from disk…; a scratch sources directory), --wait (an
-#      evaluation that waits at its error, D243), --restart (a page that outlives its server) and
+#      evaluation that waits at its error, D243), --restart (a page that outlives its server),
 #      --agent (an agent beside the page, a read-only second server), --localhost (a page opened at
-#      localhost is at 127.0.0.1) — each
-#      against a
+#      localhost is at 127.0.0.1), and --removing and --renaming
+#      (the questions before the variables of a class change, D274) — each against a
 #      throw-away manytalk serve --port 0 of its own (the release binary over DIR's image), with
 #      MT_DEVTOOLS_PORT passed through, the URL read from the serving line and never printed,
 #      every log line's token=… redacted, the verdict of each leg read from its summary, a leg
@@ -439,13 +439,14 @@ jit_off_fi_soak_filters=(
 # System reporter's leg (its GC buttons and its tunables, --system); and since slice WS-MV5 a file
 # changed on disk and Load from disk… (--disk, ADR-035 K.8); and an evaluation that waits at its error
 # (--wait, D243); and a page that outlives its server (--restart), and an agent beside the page with a
-# read-only second server (--agent), which start servers of their own; and a page that is opened at
-# localhost (--localhost).
+# read-only second server (--agent), which start servers of their own; a page that is opened at
+# localhost (--localhost); and the questions before values of a variable go and about a variable's
+# new name (--removing, --renaming; D274).
 browser_flags=(
     '' --two-tabs --actor-cycle --regions --attempts --edit --inspect
     --reload --busy --cancel-evaluation --takeover
     --cancel --workers --menus --system --disk --wait
-    --restart --agent --localhost
+    --restart --agent --localhost --removing --renaming
 )
 # Every step's log has its session tokens redacted once the step has ended (step 4 prints none).
 redact_pl='s/token=[^\s&"\x27<>\\]+/token=\xe2\x80\xa6/g'

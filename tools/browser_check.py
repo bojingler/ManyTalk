@@ -296,8 +296,8 @@ descriptor versions — the old instance retired with the field x, the new one n
 nominal domains — and the Inspector's lead names the retired version. Then a class with 1,205
 objects, one of them open in the Inspector, gets a new instance variable (variable_leg; §28.3,
 D274): Save says "Saved …: 1,205 objects have the new variable" (<name>-variable.png), the Inspector
-shows the field without being asked, and the class keeps its version; a variable written before the
-others is not saved, and the class pane says what to write instead and offers Create new version
+shows the field without being asked, and the class keeps its version; a class-side
+instance variable is not saved, and the class pane says so and offers Create new version
 (<name>-variable-refused.png). Then a class whose only objects are lent to a child, sealed by a
 task and waiting to be claimed (variable_held_steps): three objects in the dry run and in Save's
 line, and who holds them goes on with them. (10) Export as Tonel of the
@@ -306,6 +306,19 @@ class (confirmed): unbound, both versions listed retired; Remove package…: gon
 `edit.ok` summarises the checks and `edit.complete` is true: D.9's leg is whole. What the leg made is
 removed again whatever happened, but an instance and the retired classes stay: a throw-away server.
 Under `manytalk serve --sources-dir` the status lines also name the files written.
+
+Removing (--removing; slice WS-LY6; §28.3, D274): one tab, a class with three objects and a class below it,
+both with methods that use the variable `limit`. Save without it asks: how many objects have a value, and the
+methods to correct (<name>.png). Cancel and Escape change nothing, and neither does Remove as long as a method
+doesn't compile, whose error the question shows; corrected, both methods are saved with the class. A variable
+that holds nil everywhere goes without a question, another order says what it is, and an edit of the header
+closes an open question.
+
+Renaming (--renaming; the same slice): `limit` in the place of `ceiling`: Save asks whether it is the new name.
+Cancel changes nothing; Yes keeps the values, and the methods of both classes have the new name
+(<name>.png); No asks about the values, with Cancel and Remove. Two that go and three that come are one
+question with a choice for each (<name>-several.png). A method that can't take the name by itself is shown
+to be corrected.
 
 Menus (--menus; slice WS-E10.1, ADR-021 D): one tab, a package BrowserMenus<n> of the run's own
 with three classes — BrowserMenuShape<n> and BrowserMenuAlone<n> under IdentityObject, and
@@ -2903,8 +2916,9 @@ def edit_refresh_plan(selection, event, own=False, dirty=False):
 def classification_view(classification, comment_changed=False):
     """What the class pane shows for a code.classify answer and what Save does with it
     (mt-browser.js's classificationView; ADR-021 C.4, C.5): apply for an ordinary change — the
-    comment, edited apart from the header, counting as one — and for new instance variables, offer for a descriptor-changing one a
-    new version may apply, neither otherwise; the label the pane shows."""
+    comment, edited apart from the header, counting as one — and for other instance variables, offer for a descriptor-changing one a
+    new version may apply, neither otherwise, nor where the page asks first whether a new variable is an old one (open); the
+    label the pane shows."""
     classification = classification or {}
     kind = str(classification.get("kind") or "")
     properties = [str(each) for each in classification.get("properties") or []]
@@ -2912,9 +2926,12 @@ def classification_view(classification, comment_changed=False):
     possible = classification.get("newVersionPossible") is True
     text = str(classification.get("text") or "")
     reason = classification.get("reason") if isinstance(classification.get("reason"), str) else None
+    changes = classification.get("changes") or {}
+    if changes.get("open") is True:
+        return {"kind": "open", "apply": False, "offer": False, "properties": properties, "label": ""}
     if kind == "layoutChanging":
         return {"kind": kind, "apply": True, "offer": False, "properties": properties,
-                "label": "A new variable holds nil in every object that existed, until something is stored there."}
+                "label": "A new variable holds nil in every object that existed, until something is stored there." if changes.get("added") else ""}
     if kind in ("noChange", "ordinary"):
         changed = properties + ["comment"] if comment_changed and "comment" not in properties else properties
         if not changed:
@@ -2942,6 +2959,42 @@ def classification_view(classification, comment_changed=False):
                 "label": f"Refused ({', '.join(properties)}): {text}"}
     return {"kind": kind, "apply": False, "offer": False, "properties": properties,
             "label": f"Not classified ({kind or 'no kind'}): {text}"}
+
+def count_text(count, what="object"):
+    """1 object, 12,408 objects (mt-browser.js's countText)."""
+    return f"{count:,} {what}{'' if count == 1 else 's'}"
+
+def names_text(names):
+    """`a`, `b` and `c` (mt-browser.js's namesText)."""
+    quoted = [f"`{name}`" for name in names]
+    return " and ".join([", ".join(quoted[:-1]), quoted[-1]]) if len(quoted) > 1 else "".join(quoted)
+
+def loss_text(removed):
+    """What goes with the variables removed, as the question before a save says it, or None where no
+    object has a value in them (mt-browser.js's lossText; D274)."""
+    held = [each for each in removed if each.get("objects") != 0]
+    if not held:
+        return None
+    parts = [f"{count_text(each['objects'])} {'has' if each['objects'] == 1 else 'have'} a value in `{each['name']}`"
+             if isinstance(each.get("objects"), int) else f"objects may have a value in `{each['name']}`" for each in held]
+    text = " and ".join([", ".join(parts[:-1]), parts[-1]]) if len(parts) > 1 else parts[0]
+    value = "value is" if len(held) == 1 and held[0].get("objects") == 1 else "values are"
+    return f"{text[:1].upper()}{text[1:]}. Remove {'it' if len(held) == 1 else 'them'}, and the {value} gone."
+
+def users_text(users):
+    """Which methods have to come along corrected (mt-browser.js's usersText; D274)."""
+    name = lambda each: f"{each['class']}{' class' if each['side'] == 'class' else ''} >> {each['selector']}"
+    gone = [each for each in users if not each.get("why")]
+    stuck = [each for each in users if each.get("why")]
+    parts = []
+    if gone:
+        count = len({name(each) for each in gone})
+        parts.append(f"{count_text(count, 'method')} {'uses' if count == 1 else 'use'} {names_text(list(dict.fromkeys(each['variable'] for each in gone)))}.")
+    if stuck:
+        parts.append(f"{count_text(len(stuck), 'method')} can't take the new name without you.")
+    parts.append("Correct it here, and it is saved together with the class." if len({name(each) for each in users}) == 1
+                 else "Correct them here, and they are saved together with the class.")
+    return " ".join(parts)
 
 def new_class_template(package):
     """The header New class… opens for the selected package (mt-browser.js's newClassTemplate)."""
@@ -2974,7 +3027,14 @@ SYNTHETIC_CLASSIFICATIONS = [
     ("ordinary", {"kind": "ordinary", "properties": ["category"], "newVersionPossible": True, "subclasses": [],
                   "text": "an ordinary change of SyntheticPoint (category): applied in place"}, False),
     ("layout", {"kind": "layoutChanging", "properties": ["instanceVariables"], "newVersionPossible": True, "subclasses": [],
-                "text": "new variables of SyntheticPoint: applied in place", "reason": None, "objects": 12408}, False),
+                "text": "applied in place: `colour` comes and holds nil", "reason": None, "objects": 12408,
+                "changes": {"open": False, "added": ["colour"], "removed": []}}, False),
+    ("layoutMoved", {"kind": "layoutChanging", "properties": ["instanceVariables"], "newVersionPossible": True, "subclasses": [],
+                     "text": "applied in place: the order of the variables changes", "reason": None, "objects": 3,
+                     "changes": {"open": False, "added": [], "removed": []}}, False),
+    ("open", {"kind": "refused", "properties": ["instanceVariables"], "newVersionPossible": False, "subclasses": [],
+              "text": "SyntheticPoint loses `x` and gets `z`, and nobody has said ...", "reason": None, "objects": 3,
+              "changes": {"open": True, "added": ["z"], "removed": [{"name": "x", "objects": 3}]}}, False),
     ("behind", {"kind": "descriptorChanging", "properties": ["instanceVariables"], "newVersionPossible": False, "subclasses": ["SyntheticChild"],
                 "reason": "write colour after radius, for the objects that exist get a new variable behind those that they have", "objects": None,
                 "text": "the existing class can't take this change: write colour after radius, for the objects that exist get a new variable behind "
@@ -3162,8 +3222,10 @@ def synthetic_classification_rendering(cdp):
     checks = {}
     for (name, classification, comment), shown in zip(SYNTHETIC_CLASSIFICATIONS, rendered):
         expected = classification_view(classification, comment)
-        checks[name] = (shown["view"] == expected and shown["text"] == expected["label"] and shown["kind"] == expected["kind"]
-                        and shown["shown"] and shown["offer"] == expected["offer"])
+        # Without a sentence there is no line: the question before the save, or the one after it, says it.
+        said = expected["label"] != ""
+        checks[name] = (shown["view"] == expected and shown["text"] == expected["label"] and shown["kind"] == (expected["kind"] if said else None)
+                        and shown["shown"] == said and shown["offer"] == expected["offer"])
     return {"rendered": rendered, "checks": checks, "ok": all(checks.values())}
 
 # --edit's panes (slice WS-K9): the class pane's divider and the method editor alone above its bar --
@@ -4339,7 +4401,7 @@ def variable_held_steps(cdp, package, suffix):
         click_element(cdp, pane_button("classpane", "Save"))
         browser_idle(cdp, heard_status(f"Saved {klass}: "), 20.0)
         status = class_state(cdp)["status"]
-        said = own_status(status, heard_gaps(cdp), f"Saved {klass}: 3 objects have the new variable")
+        said = own_status(status, heard_gaps(cdp), f"Saved {klass}: 3 objects have the new variable currency")
         show_workspace(cdp)
         wait_until(cdp, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 30.0)
         answer = json.loads(cdp.evaluate("(() => { const s = document.querySelector('mt-workspace .mt-workspace-status'); "
@@ -4356,9 +4418,9 @@ def variable_held_steps(cdp, package, suffix):
 def variable_leg(cdp, package, suffix, saved_shot, refused_shot):
     """--edit's new instance variable (§28.3, D274): a class with objects, one of them open in the
     Inspector, gets a variable in the class pane. Save says how many objects have it, the Inspector
-    shows it without being asked, and the class keeps its version. Then a header that writes one
-    before the others: not saved, with the sentence that says what to write instead, and with Create
-    new version. The class goes afterwards."""
+    shows it without being asked, and the class keeps its version. Then a header with a class-side
+    variable, which no class that exists can get: not saved, and with Create new version, which the pane
+    offers only in such a case. The class goes afterwards."""
     klass = f"BrowserAccount{suffix}"
     out = {"class_name": klass}
     header = lambda names: variable_header(klass, package, names)
@@ -4386,7 +4448,7 @@ def variable_leg(cdp, package, suffix, saved_shot, refused_shot):
         state = class_state(cdp)
         screenshot(cdp, saved_shot)
         heard = heard_gaps(cdp)
-        said = f"Saved {klass}: {VARIABLE_OBJECTS + 1:,} objects have the new variable"
+        said = f"Saved {klass}: {VARIABLE_OBJECTS + 1:,} objects have the new variable currency"
         wait_until(cdp, "(document.querySelector('mt-inspector').fields ?? []).some((each) => each.name === 'currency')", 15.0)
         after = [row["name"] for row in inspect_view(cdp).get("fieldRows") or []]
         entry = next((item for item in state["classes"] if item["name"] == klass), {})
@@ -4396,7 +4458,7 @@ def variable_leg(cdp, package, suffix, saved_shot, refused_shot):
                         "ok": own_status(state["status"], heard, said) and "wrote" not in state["status"] and state["classificationKind"] == "layoutChanging"
                               and not state["newVersionShown"] and "version 1" in state["heading"] and entry.get("retired") == "false"
                               and before == ["owner"] and after == ["owner", "currency"]}
-        set_class_pane(cdp, state["header"].replace("'owner', 'currency'", "'limit', 'owner', 'currency'"))
+        set_class_pane(cdp, state["header"].replace("'owner', 'currency' ]", "'owner', 'currency' ],\n\t#classInstVars : [ 'count' ]"))
         click_element(cdp, pane_button("classpane", "Save"))
         browser_idle(cdp, "document.querySelector('mt-browser .mt-browser-classification').dataset.kind === 'descriptorChanging'", 20.0)
         state = class_state(cdp)
@@ -4404,16 +4466,265 @@ def variable_leg(cdp, package, suffix, saved_shot, refused_shot):
         out["refused"] = {"status": state["status"], "classification": state["classification"], "offer": state["newVersionShown"],
                           "screenshot": refused_shot,
                           "ok": state["status"].startswith("Not saved: ") and state["newVersionShown"]
-                                and "write limit after currency" in (state["classification"] or "")
+                                and "(classInstanceVariables)" in (state["classification"] or "")
                                 and "Create new version makes a new class" in (state["classification"] or "")}
         click_element(cdp, pane_button("classpane", "Revert"))
-        browser_idle(cdp, f"!{SHOWN_HEADER}.includes('limit')", 10.0)
+        browser_idle(cdp, f"!{SHOWN_HEADER}.includes('classInstVars')", 10.0)
         out["held"] = variable_held_steps(cdp, package, suffix)
         out["ok"] = defined.get("error") is None and out["saved"]["ok"] and out["refused"]["ok"] and out["held"]["ok"]
     finally:
         request_through_client(cdp, "code.removeClass", {"name": klass})
         cdp.evaluate("document.querySelector('mt-browser').refresh(); 'asked'")
     return out
+
+QUESTION = "document.querySelector('mt-browser .mt-browser-question')"
+
+def question_state(cdp):
+    """The question in the class pane as the page shows it: its paragraphs, its buttons, the methods with their
+    sources, the choices; None while there is none."""
+    return json.loads(cdp.evaluate("""
+      (() => { const box = %s;
+               if (box.hidden) { return 'null'; }
+               const text = (nodes) => [...nodes].filter((node) => !node.hidden).map((node) => node.textContent);
+               return JSON.stringify({
+                 text: text(box.querySelectorAll('p:not(.mt-browser-question-problem)')), codes: text(box.querySelectorAll('p code')),
+                 problem: text(box.querySelectorAll('.mt-browser-question-problem'))[0] ?? null, buttons: text(box.querySelectorAll('button')),
+                 methods: [...box.querySelectorAll('label')].map((label) => ({ name: label.firstElementChild.textContent,
+                   label: [...label.childNodes].slice(0, -1).map((node) => node.textContent).join(''), source: label.querySelector('textarea').value })),
+                 rows: [...box.querySelectorAll('tr')].map((row) => ({ name: row.cells[0].textContent, value: row.querySelector('select').value,
+                   options: [...row.querySelectorAll('option')].map((option) => option.textContent), note: row.cells[2].textContent })),
+                 focus: box.contains(document.activeElement) ? document.activeElement.textContent || document.activeElement.tagName : null }); })()
+    """ % QUESTION))
+
+def answer_question(cdp, label):
+    """Clicks the question's button."""
+    click_element(cdp, f"[...{QUESTION}.querySelectorAll('button')].find((button) => button.textContent === {json.dumps(label)})")
+
+def correct_method(cdp, name, source):
+    """Writes a method's source into the question, as typing would."""
+    cdp.evaluate("""
+      (() => { const label = [...%s.querySelectorAll('label')].find((each) => each.firstElementChild.textContent === %s);
+               label.querySelector('textarea').value = %s; return 'set'; })()
+    """ % (QUESTION, json.dumps(name), json.dumps(source)))
+
+def class_with_objects(cdp, suffix, names, methods, below):
+    """A package with a class of the instance variables names and the methods, one below it with the
+    methods below, and three objects, the last of the class below, which the session keeps under a handle:
+    each variable holds its name's size, but for the second object's, which hold nil. Shown in the class
+    pane. Answers { package, klass, lower, objects, header }."""
+    package, klass, lower = f"BrowserVariables{suffix}", f"BrowserAccount{suffix}", f"BrowserSavings{suffix}"
+    request_through_client(cdp, "code.definePackage", {"name": package, "requires": ["Kernel-Objects"], "comment": ""})
+    item = lambda source: {"side": "instance", "source": source, "category": "accessing"}
+    header = variable_header(klass, package, names)
+    lower_header = variable_header(lower, package, ["rate"]).replace("#IdentityObject", f"#{klass}")
+    for definition, sources in ((header, methods), (lower_header, below)):
+        defined = request_through_client(cdp, "code.defineClass", {"package": package, "definition": definition, "methods": [item(each) for each in sources]})
+        if "error" in defined:
+            raise RuntimeError(f"{definition}: {defined}")
+    made = request_through_client(cdp, "eval.evaluate", {"source": f"| all | all := {{ {klass} new. {klass} new. {lower} new }}. "
+                                  f"#(1 3) do: [ :i | #({' '.join(names)}) do: [ :name | (all at: i) instVarNamed: name put: name size ] ]. all"})
+    objects = (made.get("result") or {}).get("object")
+    if objects is None:
+        raise RuntimeError(f"no handle for the objects: {made}")
+    show_browser(cdp)
+    refresh_browser(cdp)
+    select_in_browser(cdp, "packages", package)
+    select_in_browser(cdp, "classes", klass)
+    wait_until(cdp, f"{SHOWN_HEADER}.includes('#name : #{klass}')", 10.0)
+    hear_gaps(cdp)
+    return {"package": package, "klass": klass, "lower": lower, "objects": objects, "header": class_state(cdp)["header"]}
+
+def evaluate_through_client(cdp, source, handles=()):
+    """What eval.evaluate answers as a print string, asked through the page's client; with handles the
+    source is a block that takes their objects."""
+    answer = request_through_client(cdp, "eval.evaluate", {"source": source, "arguments": list(handles)} if handles else {"source": source})
+    return answer["result"]["printString"] if "result" in answer else answer
+
+def variables_of(cdp, made, names):
+    """What the three objects hold in the variables names: '5 nil, nil nil, 5 nil'."""
+    texts = "(#(%s) collect: [ :name | (each instVarNamed: name) printString ]) inject: '' into: [ :text :one | text , ' ' , one ]" % " ".join(names)
+    return evaluate_through_client(cdp, "[ :all | all inject: '' into: [ :text :each | text , ',' , (%s) ] ]" % texts, [made["objects"]]).strip("', ").replace(", ", ", ")
+
+def save_and_ask(cdp, made, names):
+    """Writes a header with the instance variables names and saves it; the question that comes, or None
+    where the class is saved without one."""
+    import_names = ", ".join(f"'{name}'" for name in names)
+    set_class_pane(cdp, re.sub(r"#instVars : \[[^\]]*\]", f"#instVars : [ {import_names} ]", made["header"]))
+    hear_gaps(cdp)
+    click_element(cdp, pane_button("classpane", "Save"))
+    browser_idle(cdp, f"!{QUESTION}.hidden || {heard_status('Saved ')} || document.querySelector('mt-browser .mt-browser-status').dataset.kind === 'error'", 20.0)
+    return question_state(cdp)
+
+def saved_with(cdp, made, report):
+    """Waits for Save's status line; whether it is `report` about the class."""
+    browser_idle(cdp, heard_status(f"Saved {made['klass']}: "), 20.0)
+    state = class_state(cdp)
+    made["header"] = state["header"]
+    return {"status": state["status"], "offer": state["newVersionShown"],
+            "ok": own_status(state["status"], heard_gaps(cdp), f"Saved {made['klass']}: {report}") and not state["newVersionShown"] and question_state(cdp) is None}
+
+def nothing_changed(cdp, made, names, closed="Not saved: the header is as you wrote it."):
+    """Whether the question is closed, the class has the variables names still, and the header stays as written."""
+    wait_until(cdp, f"{QUESTION}.hidden", 5.0)
+    state = class_state(cdp)
+    found = evaluate_through_client(cdp, f"({made['klass']} instanceVariableNames collect: [ :each | each asString ]) asArray = #({' '.join(repr(name) for name in names)}) asArray")
+    return {"status": state["status"], "variables": found, "ok": found == "true" and state["status"] == closed and state["classDirty"] and question_state(cdp) is None}
+
+def remove_what_was_made(cdp, made):
+    request_through_client(cdp, "inspect.release", {"ref": made["objects"]})
+    for name in (made["lower"], made["klass"]):
+        request_through_client(cdp, "code.removeClass", {"name": name})
+    request_through_client(cdp, "code.removePackage", {"name": made["package"]})
+
+def removing_leg(page_url, shot_path):
+    """--removing (§28.3, D274; slice WS-LY6): see the module documentation."""
+    summary = {"removing": {}}
+    out = summary["removing"]
+    cdp = open_tab(page_url)
+    summary["connection_state"] = wait_connected(cdp)
+    suffix = str(int(time.time()))
+    made = class_with_objects(cdp, suffix, ["owner", "limit", "note"], ["owner ^ owner", "fee\n\t^ limit * 2"], ["interest\n\t^ limit * rate"])
+    klass, lower = made["klass"], made["lower"]
+    try:
+        evaluate_through_client(cdp, "[ :all | all do: [ :each | each instVarNamed: 'note' put: nil ]. 1 ]", [made["objects"]])
+        # 1. the question, with Cancel and Escape
+        names = ["owner", "note"]
+        asked = save_and_ask(cdp, made, names)
+        screenshot(cdp, shot_path)
+        text = "2 objects have a value in limit. Remove it, and the values are gone."
+        both = [f"{klass} >> fee", f"{lower} >> interest"]
+        out["asked"] = {"question": asked, "screenshot": shot_path,
+                        "ok": asked is not None and asked["text"] == [text, "2 methods use limit. Correct them here, and they are saved together with the class."]
+                              and "limit" in asked["codes"] and asked["buttons"] == ["Remove", "Cancel"] and asked["focus"] == "Cancel"
+                              and sorted(each["name"] for each in asked["methods"]) == both
+                              and sorted(each["source"] for each in asked["methods"]) == ["fee\n\t^ limit * 2", "interest\n\t^ limit * rate"]}
+        answer_question(cdp, "Cancel")
+        out["cancel"] = nothing_changed(cdp, made, ["owner", "limit", "note"])
+        save_and_ask(cdp, made, names)
+        press_key(cdp, "Escape", "Escape", 27, modifiers=0)
+        out["escape"] = nothing_changed(cdp, made, ["owner", "limit", "note"])
+        save_and_ask(cdp, made, names)
+        cdp.evaluate("document.querySelector('mt-browser .mt-browser-header').dispatchEvent(new Event('input', { bubbles: true })); 'typed'")
+        out["edited"] = nothing_changed(cdp, made, ["owner", "limit", "note"], "The header has changed: Save asks again.")
+        # 2. Remove: refused while a method uses the variable, then saved with both
+        save_and_ask(cdp, made, names)
+        correct_method(cdp, both[0], "fee\n\t^ 2")
+        answer_question(cdp, "Remove")
+        wait_until(cdp, f"!{QUESTION}.querySelector('.mt-browser-question-problem')?.hidden && !{QUESTION}.inert", 20.0)
+        refused = question_state(cdp)
+        out["refused"] = {"question": refused,
+                          "ok": refused is not None and lower in (refused["problem"] or "") and "limit" in refused["problem"]
+                                and [each["source"] for each in refused["methods"] if each["name"] == both[0]] == ["fee\n\t^ 2"]
+                                and variables_of(cdp, made, ["limit"]) == "5, nil, 5"}
+        correct_method(cdp, both[1], "interest\n\t^ rate")
+        hear_gaps(cdp)
+        answer_question(cdp, "Remove")
+        out["removed"] = saved_with(cdp, made, f"3 objects no longer have limit (2 of {klass}, 1 of {lower})")
+        sources = [method_source_of(cdp, name, selector).get("source") for name, selector in ((klass, "fee"), (lower, "interest"))]
+        out["removed"].update({"sources": sources, "objects": variables_of(cdp, made, ["owner"])})
+        out["removed"]["ok"] = out["removed"]["ok"] and sources == ["fee\n\t^ 2", "interest\n\t^ rate"] and out["removed"]["objects"] == "5, nil, 5"
+        # 3. where no object has a value: no question, only the sentence; and another order
+        asked = save_and_ask(cdp, made, ["owner"])
+        out["unasked"] = dict(saved_with(cdp, made, f"3 objects no longer have note (2 of {klass}, 1 of {lower})"), question=asked)
+        out["unasked"]["ok"] = out["unasked"]["ok"] and asked is None
+        save_and_ask(cdp, made, ["owner", "amount"])
+        out["added"] = saved_with(cdp, made, f"3 objects have the new variable amount (2 of {klass}, 1 of {lower})")
+        asked = save_and_ask(cdp, made, ["amount", "owner"])
+        out["moved"] = dict(saved_with(cdp, made, "the order of the variables has changed, every value stays; 3 objects have it"), question=asked)
+        out["moved"]["ok"] = out["moved"]["ok"] and asked is None and variables_of(cdp, made, ["owner"]) == "5, nil, 5"
+        steps = ("asked", "cancel", "escape", "edited", "refused", "removed", "unasked", "added", "moved")
+        out["ok"] = all(out[step]["ok"] for step in steps)
+    finally:
+        remove_what_was_made(cdp, made)
+        summary["browser_problems"] = problems_of(cdp)
+    return summary
+
+def renaming_leg(page_url, shot_path):
+    """--renaming (§28.3, D274; slice WS-LY6): see the module documentation."""
+    summary = {"renaming": {}}
+    out = summary["renaming"]
+    stem, ext = os.path.splitext(shot_path)
+    several_shot = f"{stem}-several{ext or '.png'}"
+    cdp = open_tab(page_url)
+    summary["connection_state"] = wait_connected(cdp)
+    suffix = str(int(time.time()))
+    made = class_with_objects(cdp, suffix, ["owner", "ceiling"], ["fee\n\t^ ceiling * 2"], ["interest\n\t^ ceiling * rate"])
+    klass, lower = made["klass"], made["lower"]
+    try:
+        # 1. Cancel and Yes
+        asked = save_and_ask(cdp, made, ["owner", "limit"])
+        screenshot(cdp, shot_path)
+        buttons = ["Yes, its values stay", "No, remove ceiling and add limit", "Cancel"]
+        out["asked"] = {"question": asked, "screenshot": shot_path,
+                        "ok": asked is not None and asked["text"][0] == "Is limit the new name of ceiling?" and asked["buttons"] == buttons
+                              and asked["text"][1] == f"2 methods use ceiling and get the new name in the same save: {klass} >> fee, {lower} >> interest."}
+        answer_question(cdp, "Cancel")
+        out["cancel"] = nothing_changed(cdp, made, ["owner", "ceiling"])
+        save_and_ask(cdp, made, ["owner", "limit"])
+        answer_question(cdp, buttons[0])
+        out["yes"] = saved_with(cdp, made, f"ceiling is called limit now in 3 objects (2 of {klass}, 1 of {lower}), and its values stay. ")
+        sources = [method_source_of(cdp, name, selector).get("source") for name, selector in ((klass, "fee"), (lower, "interest"))]
+        out["yes"].update({"sources": sources, "objects": variables_of(cdp, made, ["owner", "limit"])})
+        out["yes"]["ok"] = (out["yes"]["ok"] and sources == ["fee\n\t^ limit * 2", "interest\n\t^ limit * rate"]
+                            and out["yes"]["status"].endswith("use the new name now") and out["yes"]["objects"] == "5 7, nil nil, 5 7")
+        # 2. No, and then the question about the values
+        for selector, name in (("fee", klass), ("interest", lower)):
+            request_through_client(cdp, "code.removeMethod", {"class": name, "side": "instance", "selector": selector})
+        save_and_ask(cdp, made, ["owner", "currency"])
+        answer_question(cdp, "No, remove limit and add currency")
+        wait_until(cdp, f"(({QUESTION}.querySelector('button') ?? {{}}).textContent) === 'Remove'", 20.0)
+        asked = question_state(cdp)
+        answer_question(cdp, "Cancel")
+        out["no_cancel"] = dict(nothing_changed(cdp, made, ["owner", "limit"]), question=asked)
+        out["no_cancel"]["ok"] = out["no_cancel"]["ok"] and asked["text"] == ["2 objects have a value in limit. Remove it, and the values are gone."]
+        save_and_ask(cdp, made, ["owner", "currency"])
+        answer_question(cdp, "No, remove limit and add currency")
+        wait_until(cdp, f"(({QUESTION}.querySelector('button') ?? {{}}).textContent) === 'Remove'", 20.0)
+        answer_question(cdp, "Remove")
+        out["no"] = saved_with(cdp, made, f"3 objects changed (2 of {klass}, 1 of {lower}): currency is new; limit is gone")
+        out["no"]["objects"] = variables_of(cdp, made, ["owner", "currency"])
+        out["no"]["ok"] = out["no"]["ok"] and out["no"]["objects"] == "5 nil, nil nil, 5 nil"
+        # 3. several at once
+        evaluate_through_client(cdp, "[ :all | (all at: 1) instVarNamed: 'currency' put: #euro. 1 ]", [made["objects"]])
+        asked = save_and_ask(cdp, made, ["holder", "unit", "note"])
+        screenshot(cdp, several_shot)
+        rows = (asked or {}).get("rows") or []
+        out["several"] = {"question": asked, "screenshot": several_shot,
+                          "ok": [(row["name"], row["value"], row["note"]) for row in rows] == [("owner", "holder", "its values stay"), ("currency", "unit", "its values stay")]
+                                and rows[0]["options"] == ["is called holder now", "is called unit now", "is called note now", "is removed"]
+                                and asked["buttons"] == ["Save", "Cancel"] and "note is new and holds nil." in asked["text"]}
+        answer_question(cdp, "Cancel")
+        out["several_cancel"] = nothing_changed(cdp, made, ["owner", "currency"])
+        save_and_ask(cdp, made, ["holder", "unit", "note"])
+        cdp.evaluate("""(() => { const [owner, currency] = %s.querySelectorAll('select');
+                                 currency.value = 'holder'; currency.dispatchEvent(new Event('change', { bubbles: true })); return owner.value; })()""" % QUESTION)
+        chosen = question_state(cdp)
+        answer_question(cdp, "Save")
+        out["several_saved"] = saved_with(cdp, made, "3 objects changed")
+        out["several_saved"].update({"chosen": chosen["rows"], "objects": variables_of(cdp, made, ["holder", "unit", "note"])})
+        out["several_saved"]["ok"] = (out["several_saved"]["ok"] and [(row["name"], row["value"]) for row in chosen["rows"]] == [("owner", ""), ("currency", "holder")]
+                                      and "2 objects have a value in owner" in chosen["rows"][0]["note"]
+                                      and out["several_saved"]["objects"] == "#euro nil nil, nil nil nil, nil nil nil")
+        # 4. a method that can't take the name by itself
+        save_through_client(cdp, klass, "holds: owner\n\t^ holder = owner", "testing")
+        save_and_ask(cdp, made, ["owner", "unit", "note"])
+        answer_question(cdp, "Yes, its values stay")
+        wait_until(cdp, f"!!{QUESTION}.querySelector('textarea')", 20.0)
+        asked = question_state(cdp)
+        correct_method(cdp, f"{klass} >> holds:", "holds: anObject\n\t^ owner = anObject")
+        answer_question(cdp, "Save")
+        out["corrected"] = dict(saved_with(cdp, made, f"holder is called owner now in 3 objects (2 of {klass}, 1 of {lower}), and its values stay"), question=asked)
+        out["corrected"]["ok"] = (out["corrected"]["ok"] and asked["buttons"] == ["Save", "Cancel"]
+                                  and asked["text"] == ["1 method can't take the new name without you. Correct it here, and it is saved together with the class."]
+                                  and "has an argument or a temporary that is called owner" in asked["methods"][0]["label"]
+                                  and method_source_of(cdp, klass, "holds:").get("source") == "holds: anObject\n\t^ owner = anObject"
+                                  and variables_of(cdp, made, ["owner"]) == "#euro, nil, nil")
+        steps = ("asked", "cancel", "yes", "no_cancel", "no", "several", "several_cancel", "several_saved", "corrected")
+        out["ok"] = all(out[step]["ok"] for step in steps)
+    finally:
+        remove_what_was_made(cdp, made)
+        summary["browser_problems"] = problems_of(cdp)
+    return summary
 
 def edit(page_url, shot_path):
     """--edit (ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2): the editing half from the browser —
@@ -7639,7 +7950,7 @@ def disk_variable_steps(cdp, root, suffix):
     with open(os.path.join(root, package, f"{klass}.class.st"), encoding="utf-8") as handle:
         text = handle.read()
     return {"status": status, "file": text,
-            "ok": own_status(status, heard_gaps(cdp), f"Saved {klass}: it has the new variable; no object of it exists yet") and f"wrote {rel}" in status
+            "ok": own_status(status, heard_gaps(cdp), f"Saved {klass}: currency is new; no object of it exists yet") and f"wrote {rel}" in status
                   and "'currency'" in text}
 
 def disk_leg(page_url, shot_path):
@@ -8114,7 +8425,8 @@ def read_only_banner(writer):
 def main():
     flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
              "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers", "--menus",
-             "--system", "--disk", "--wait", "--restart", "--agent", "--localhost"}
+             "--system", "--disk", "--wait", "--restart", "--agent", "--localhost",
+             "--removing", "--renaming"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
@@ -8154,6 +8466,10 @@ def main():
         mode = agent_leg
     elif "--localhost" in sys.argv[1:]:
         mode = localhost_leg
+    elif "--removing" in sys.argv[1:]:
+        mode = removing_leg
+    elif "--renaming" in sys.argv[1:]:
+        mode = renaming_leg
     else:
         mode = single_tab
     page_url, shot_path = args[0], args[1]

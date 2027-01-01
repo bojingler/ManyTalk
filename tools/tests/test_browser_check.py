@@ -347,10 +347,39 @@ class ClassificationViewTest(unittest.TestCase):
                          ["category", "comment"])
         self.assertEqual(bc.classification_view(classification("ordinary", ["comment"]), True)["properties"], ["comment"])
 
-    def test_new_instance_variables_apply_in_place(self):
-        view = bc.classification_view(classification("layoutChanging", ["instanceVariables"]))
+    def test_other_instance_variables_apply_in_place(self):
+        answer = classification("layoutChanging", ["instanceVariables"])
+        view = bc.classification_view({**answer, "changes": {"open": False, "added": ["limit"], "removed": []}})
         self.assertEqual((view["apply"], view["offer"]), (True, False))
         self.assertIn("holds nil in every object that existed", view["label"])
+        view = bc.classification_view({**answer, "changes": {"open": False, "added": [], "removed": [{"name": "limit", "objects": 0}]}})
+        self.assertEqual((view["apply"], view["offer"], view["label"]), (True, False, ""))
+
+    def test_an_open_question_is_neither_a_refusal_nor_an_offer(self):
+        """Create new version is no answer to whether a new variable is an old one (D274)."""
+        view = bc.classification_view({**classification("refused", ["instanceVariables"], False),
+                                       "changes": {"open": True, "added": ["limit"], "removed": [{"name": "ceiling", "objects": 3}]}})
+        self.assertEqual((view["kind"], view["apply"], view["offer"], view["label"]), ("open", False, False, ""))
+
+    def test_the_question_says_how_many_objects_lose_what(self):
+        removed = lambda **counts: [{"name": name, "objects": count} for name, count in counts.items()]
+        for counts, text in (
+            ({"limit": 412}, "412 objects have a value in `limit`. Remove it, and the values are gone."),
+            ({"limit": 1}, "1 object has a value in `limit`. Remove it, and the value is gone."),
+            ({"limit": 12408, "note": 0}, "12,408 objects have a value in `limit`. Remove it, and the values are gone."),
+            ({"limit": 2, "note": 1}, "2 objects have a value in `limit` and 1 object has a value in `note`. Remove them, and the values are gone."),
+            ({"limit": None}, "Objects may have a value in `limit`. Remove it, and the values are gone."),
+            ({"limit": 0}, None), ({}, None)):
+            self.assertEqual(bc.loss_text(removed(**counts)), text)
+
+    def test_the_question_says_which_methods_have_to_come_along(self):
+        user = lambda klass, selector, variable, why=None, side="instance": {"class": klass, "side": side, "selector": selector, "variable": variable, "why": why}
+        self.assertEqual(bc.users_text([user("A", "fee", "limit")]),
+                         "1 method uses `limit`. Correct it here, and it is saved together with the class.")
+        self.assertEqual(bc.users_text([user("A", "fee", "limit"), user("A", "fee", "note"), user("B", "fee", "limit", side="class")]),
+                         "2 methods use `limit` and `note`. Correct them here, and they are saved together with the class.")
+        self.assertEqual(bc.users_text([user("A", "fee", "limit"), user("A", "atMost:", "ceiling", "has an argument that is called `limit`")]),
+                         "1 method uses `limit`. 1 method can't take the new name without you. Correct them here, and they are saved together with the class.")
 
     def test_a_reason_says_what_to_write_instead(self):
         view = bc.classification_view(classification("descriptorChanging", ["instanceVariables"], reason="write b after a"))
@@ -392,7 +421,7 @@ class ClassificationViewTest(unittest.TestCase):
 
     def test_the_synthetic_classifications_cover_every_kind(self):
         kinds = {bc.classification_view(answer, comment)["kind"] for _, answer, comment in bc.SYNTHETIC_CLASSIFICATIONS}
-        self.assertEqual(kinds, {"noChange", "ordinary", "layoutChanging", "descriptorChanging", "refused"})
+        self.assertEqual(kinds, {"noChange", "ordinary", "layoutChanging", "open", "descriptorChanging", "refused"})
         offers = [bc.classification_view(answer, comment)["offer"] for _, answer, comment in bc.SYNTHETIC_CLASSIFICATIONS]
         self.assertEqual(offers.count(True), 1)
 
@@ -402,7 +431,10 @@ class ClassificationViewTest(unittest.TestCase):
                          "A new variable holds nil in every object that existed, until something is stored there.",
                          "Create new version makes a new class of this name with this header; the old one is retired, and its objects keep it.",
                          "a new version of a class with subclasses is refused — ", " would stay under the retired class",
-                         ", and there is no new version: ", "Refused (", "Not classified (", "'no kind'"):
+                         ", and there is no new version: ", "Refused (", "Not classified (", "'no kind'",
+                         " a value in ", "objects may have a value in ", ". Remove ", ", and the ", "'value is' : 'values are'",
+                         " can't take the new name without you.", "Correct it here, and it is saved together with the class.",
+                         "Correct them here, and they are saved together with the class."):
             self.assertIn(fragment, BROWSER_JS)
 
 
@@ -794,7 +826,7 @@ class GripTest(unittest.TestCase):
         self.assertEqual(rules_with("resize: vertical"), [".mt-browser-package-comment"])
         self.assertEqual(sorted(rules_with("resize: none")),
                          sorted([".mt-workspace-text", ".mt-browser-editor", ".mt-browser-export-text",
-                                 ".mt-browser-header, .mt-browser-comment"]))
+                                 ".mt-browser-question-source", ".mt-browser-header, .mt-browser-comment"]))
 
 
 class SyntheticFamilyTest(unittest.TestCase):

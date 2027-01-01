@@ -182,7 +182,9 @@ The tools reach the manager's class changes through `ToolSession`, one `apply:` 
 - **`code.packages`** lists the registry's packages, a run-time one without a class included,
   counted from the same index (`packageCensus`).
 - **`<mt-browser>`** edits a class's header and comment in its source pane and classifies before it
-  saves. After new instance variables it says how many objects have them. It offers Create new version
+  saves. Where a change of the instance variables leaves something open, it asks first, in the question box under the header
+  (`#askNames`, `#askRemoval`): whether a new variable is an old one under another name, whether values may go, and for the methods that have to
+  come along corrected, with their sources to edit. Afterwards it shows the image's `report`. It offers Create new version
   for a descriptor-changing header and says why there is none otherwise (the subclasses named), lists
   retired classes marked and shows them read-only, and shows the generated
   `initializeDeclaredBindings` derived. `<mt-inspector>` asks for the object it shows again when the

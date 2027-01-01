@@ -300,6 +300,8 @@ python3 tools/browser_check.py --takeover 'http://127.0.0.1:8788/?token=…' bui
 python3 tools/browser_check.py --cancel 'http://127.0.0.1:8788/?token=…' build/cancel.png
 python3 tools/browser_check.py --system 'http://127.0.0.1:8788/?token=…' build/system.png
 python3 tools/browser_check.py --wait 'http://127.0.0.1:8788/?token=…' build/wait.png
+python3 tools/browser_check.py --removing 'http://127.0.0.1:8788/?token=…' build/removing.png
+python3 tools/browser_check.py --renaming 'http://127.0.0.1:8788/?token=…' build/renaming.png
 kill %1
 # the Workers column's leg wants the parallel executor (D43), the default; --parallel names it here:
 target/release/manytalk serve --parallel --port 8789 > build/serve-parallel.log 2>&1 < /dev/null &
@@ -607,6 +609,24 @@ move has room:
 
 `edit.ok` summarises and `edit.complete` is true (D.9's leg whole); a console problem fails it. An
 instance and the retired classes stay: a throw-away server.
+
+### The removing check
+
+The removing check (`--removing`; D274) uses one tab and a class with three objects, one of them of a class below it. Both classes have a
+method that uses the variable `limit`, and two objects have a value in it. Save without `limit` asks: the sentence, both methods with their
+sources, Remove and Cancel, the focus on Cancel (`removing.asked`, the picture). Cancel, Escape and an edit of the header close it, and
+the class and the header stay as they are (`cancel`, `escape`, `edited`). Remove with one method corrected is refused, the question
+says what doesn't compile, and what was written stays (`refused`); with both it saves, and the status line says how many objects of each class
+have lost the variable (`removed`). A variable that holds `nil` everywhere goes without a question (`unasked`), a new one says so
+(`added`), and another order says that every value stays (`moved`).
+
+### The renaming check
+
+The renaming check (`--renaming`; D274) writes `limit` in the place of `ceiling` in such a class. Save asks whether it is the new name, and names
+the methods that get it (`renaming.asked`, the picture). Cancel changes nothing (`cancel`). Yes keeps the values, and both sources have the new name (`yes`).
+No leads to the question about the values, with Cancel (`no_cancel`) and Remove (`no`). Two variables that go and three that come are one question
+with a choice for each (`several`, `<name>-several.png`, and `several_cancel`); a name that is chosen twice leaves the other variable to be
+removed, which its row says (`several_saved`). A method with an argument of the new name is shown with the reason, and saved corrected (`corrected`).
 
 ### The menus check
 
