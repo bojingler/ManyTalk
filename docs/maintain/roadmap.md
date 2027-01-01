@@ -136,6 +136,7 @@ What is released from `main` from now on is **0.12**. The 0.11 series is repaire
 - a failed assertion in a child counted as a failure of the test, a real error beside it as an error (D245);
 - `run` and `serve` on all cores and with compiled code without an option, `--reference` the way back (D269; ADR-011's
   amendment);
+- a project that says in its `project.st` what `manytalk run` evaluates, `#run : 'Account demo'` (D273);
 - the first minutes: `manytalk new` (D270), a page that says where to begin, and messages that name no internal document (D269);
 - checks that run at GitHub, where everybody sees them, on Linux, macOS and Windows (D269);
 - the programs of fourteen well-known benchmarks (D269);
@@ -183,7 +184,6 @@ alone, and after it the debugger.
 - **extensions such as TESSERA**, in this order (D257): a project that names other projects it builds on, where today
   it knows the kernel alone; a skill of the plugin `manytalk` by which Claude proposes TESSERA where it fits, and
   sets it up once the user has said yes; a dialog of the browser tools that adds an extension;
-- **a project that says what runs** when it is started, in its `project.st` (D273);
 - **headers of classes that `manytalk build` accepts and the running image refuses** (found with the language's reference): `ValueObject`
   as superclass without `#kind`, whose objects don't understand `=`; `#kind : #value` below `IdentityObject`; a variable named
   `self`; `#bytes` with `#instVars`; subclasses of `String`. Unknown keys are ignored without a word. Both should apply one rule.

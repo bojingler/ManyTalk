@@ -13,9 +13,11 @@ What a page may hold:
   workspace shows for it: the result's printString, or the text of the error. A line that ends in
   ``…`` shows the beginning, and one that ends in ``, for example`` a time that differs from run to
   run. A ``smalltalk`` block without such a line is a failure, unless it is one
-  of the following three;
+  of the following forms;
 - **a class**: a ``smalltalk`` block that begins with ``Class {``, and **a project**, one that begins
   with ``Project {``: the text a reader puts into the browser's class pane or into ``project.st``;
+- **a line of project.st**: a block ```` ```smalltalk project.st ````, the line that the reader writes there
+  in place of the one with the same key;
 - **a method**: a block ```` ```smalltalk method Account ```` (``method Account class`` for the class
   side), the text a reader puts into the method pane: its first line is the name and the arguments.
   A class and its methods are there for every example after them, on the later pages too; a method
@@ -216,7 +218,16 @@ def read_pages(root: Path) -> Pages:
                 pages.shown.append(Shown(Example(rel, line, "console", body, []), project))
                 if made := NEW_RE.search(body):
                     name = made.group(1)[0].upper() + made.group(1)[1:]
-                    project = replace(project, declaration=f"Project {{ #name : '{name}', #sources : 'src' }}")
+                    project = replace(project, declaration=(
+                        f"Project {{\n\t#name : '{name}',\n\t#sources : 'src',\n\t#run : '3 + 4'\n}}"))
+            elif info == "smalltalk project.st":
+                # One line of the file in place of the one with the same key.
+                key = body.split(":")[0].strip()
+                line_of = re.compile(r"^\t" + re.escape(key) + r" : .*?(,?)$", re.MULTILINE)
+                declaration, changed = line_of.subn(lambda old: f"\t{body.strip()}{old.group(1)}", project.declaration)
+                if changed != 1:
+                    pages.problems.append(f"{where}: project.st has no line {key} to change")
+                project = replace(project, declaration=declaration)
             elif language == "smalltalk" and FILE_RE.match(rest.strip()):
                 file, expected = split_expected(body)
                 if expected:

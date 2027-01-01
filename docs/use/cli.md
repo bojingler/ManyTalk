@@ -49,7 +49,7 @@ manytalk --help | -h | --version | -V
 | `build` | Compiles the corpus into an image: lower, run the boot phase (`Smalltalk bootstrap`), save; with further roots or `--project`, an application's image ([below](#application-projects)) | `<corpus-dir> [<root>…] -o <image>`, `--project <dir>` | [ADR-009](../maintain/adr/ADR-009-bootstrap-phases-and-native-corpus.md), [ADR-035 B](../maintain/adr/ADR-035-claude-code-mcp.md) |
 | `inspect` | Describes an image (header, segments, classes, primitives, …) or, given a directory, the corpus's packages and their policies | `<image>` or `<corpus-dir>` | ADR-012 §6, ADR-014 §6, ADR-021 G.2 |
 | `verify` | Recompiles the corpus and compares it with the image's header; with `--fixpoint` the bootstrap fixpoint | `<corpus-dir> [<root>…] <image>`, `--project <dir>` | [ADR-021 B.4, B.5](../maintain/adr/ADR-021-m7-first-outcome.md), ADR-035 B.3 |
-| `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result; a program runs until it ends or is stopped ([below](#run)) | `--eval <expression>`, `[--image] <image>`, `--project <dir>` (with `--build-dir <dir>`), `--no-step-limit`, `--connect <port>`, `--connect <address>:<port>`, `--listen <address>:<port>`, `--data-dir <dir>`, `--keys-dir <dir>`, `--secrets-dir <dir>` | [ADR-011 A](../maintain/adr/ADR-011-m2-runtime-interfaces.md), [ADR-T01 F rows H5, H8, H12](../maintain/adr/ADR-T01-tessera-remote-objects.md) |
+| `run` | Evaluates an expression, or without one what the project's `#run` says ([below](#what-a-project-runs)), in a fresh process and prints the result; a program runs until it ends or is stopped ([below](#run)) | `--eval <expression>`, `[--image] <image>`, `--project <dir>` (with `--build-dir <dir>`), `--no-step-limit`, `--connect <port>`, `--connect <address>:<port>`, `--listen <address>:<port>`, `--data-dir <dir>`, `--keys-dir <dir>`, `--secrets-dir <dir>` | [ADR-011 A](../maintain/adr/ADR-011-m2-runtime-interfaces.md), [ADR-T01 F rows H5, H8, H12](../maintain/adr/ADR-T01-tessera-remote-objects.md) |
 | `test` | Runs the image's SUnit tests, one process per test and seed, the run granted a scratch data directory and scratch key directories of its own ([below](#test)); with `--jobs N` in N sessions side by side ([below](#sessions-side-by-side---jobs)) | `--filter`, `--seeds`, `--coverage -o`, `--jobs`, `--timings` | ADR-011 A.1, ADR-022 J row 8, ADR-T01 F rows H5, H8 |
 | `serve` | Serves the browser tools on 127.0.0.1 and prints their URL; with `--mcp` also the image's MCP endpoint at `/mcp` over Streamable HTTP, with a token of its own ([below](#the-mcp-endpoint-at-mcp)) | `--port`, `--open`, `--sources-dir`, `--token-file`, `--mcp` (with `--mcp-token-file`, `--mcp-tools`, `--watch`, `--approval`) | [ADR-008](../maintain/adr/ADR-008-web-protocol-and-security.md), ADR-021 D.6, G.4, [ADR-035 C.5, D.3](../maintain/adr/ADR-035-claude-code-mcp.md) |
 | `mcp` | Serves the image's MCP endpoint over standard input and standard output, for Claude Code or another MCP client; with a project, its image built afresh and its sources root the endpoint's write grant ([below](#mcp)); `mcp header` prints the `Authorization` header of a `serve --mcp` for a client's headers helper | `--project <dir>` or `--image <image>`, `--web-port`, `--token-file`, `--open`, `--browser`, `--trace-file`, `--mcp-tools`, `--watch`, `--approval`, `--list-tools`; `header --token-file <file>` or `header --port <n>` | [ADR-035 C.3, D.3](../maintain/adr/ADR-035-claude-code-mcp.md), D127 |
@@ -145,7 +145,8 @@ decision D119; slice WS-AP1) is a directory with a `project.st` at its root, in 
 "Points and their kin."
 Project {
 	#name : 'Shapes',
-	#sources : 'src'
+	#sources : 'src',
+	#run : 'ShapeCatalog kinds'
 }
 ```
 
@@ -154,21 +155,24 @@ Project {
 `#sources` (default `src`) is the **sources root**, a relative path below the directory that stays
 inside it once its symbolic links are resolved, under which every package is a directory with its
 `package.st` and its class and extension files, exactly as in `corpus/`; the packages' `#requires`
-name the kernel's packages as the kernel's name each other. A comment, and keys the reader does not
-know, are kept. `examples/shapes` is one: two packages, one extending the kernel's `Integer`.
+name the kernel's packages as the kernel's name each other. `#run` (none by default) is a string with
+the expression that the project runs ([below](#what-a-project-runs)). `#comment`, or a comment before the header, says what the
+project is. Any other key is passed over, and the commands that build or check the project warn of it: `bank/project.st: the key
+#rum is unknown and passed over: did you mean #run? …`. `examples/shapes` is one: two packages, one extending the kernel's `Integer`.
 `examples/are-we-fast-yet` is a larger one, with nine.
 
-<a id="a-new-project"></a>**`manytalk new <path>`** makes such a directory, ready to be opened and tested, and prints the two
+<a id="a-new-project"></a>**`manytalk new <path>`** makes such a directory, ready to be opened, run and tested, and prints the three
 commands for that, with the program's name as you typed it:
 
 ```console
 $ ./manytalk new bank
 Made bank: the project Bank, with the packages Bank and Bank-Tests.
 To write in it:  ./manytalk serve --project bank --open
+To run it:       ./manytalk run --project bank
 To test it:      ./manytalk test --project bank
 ```
 
-It holds `project.st`, `src/Bank/package.st` (requiring `Kernel-Objects`), `src/Bank-Tests/package.st` (requiring
+It holds `project.st`, whose `#run` is `3 + 4` until you write your own, `src/Bank/package.st` (requiring `Kernel-Objects`), `src/Bank-Tests/package.st` (requiring
 `Bank` and `SUnit`) and a `.gitignore` for `build/`; no class. The project and its first package have the name of
 the path's last part, with its first letter in upper case. So that part has the letters A to Z, digits, `-` and `_`
 alone, 100 characters at the most, and begins with a letter or a digit; it is no Windows device name and no name of a
@@ -176,6 +180,20 @@ kernel's package: neither `system` nor `sunit`, and nothing that begins with `ke
 the directory it lies in must exist. It takes no option. A path that is there already is refused, unless it is an
 empty directory. Then, and when a step fails, nothing is left that the command made, no file is overwritten, and the
 exit status is 1; a missing path or a second one is a usage error, 2.
+
+<a id="what-a-project-runs"></a>**What a project runs.** With `#run : 'Account demo'` in `project.st`,
+`manytalk run --project bank` evaluates `Account demo`, exactly as `--eval 'Account demo'` would: the output, the answer, the exit
+status, the signals, `--reference` and its step limit are the same. `--eval` wins over `#run`. A quote in the
+expression is written twice, as in every string: `#run : 'Shop open: ''till 1'''`. Without `#run` and without `--eval`
+the command builds nothing, shows the `project.st` with the line in it, and exits 2.
+
+`build` compiles the expression into the image as its entry point, so the image runs it without the project:
+`manytalk run bank/build/Bank.mtimage`. An expression that doesn't compile, or names a class that neither the project nor the
+kernel has, is said with its place, `bank/project.st:5:10: #run: undeclared variable Acount`. For `build` and for
+`run` without `--eval` it is an error, for `lint` a finding. `serve`, `mcp`, `test` and `run --eval` warn and go on, for the
+browser may be where you put it right. Whether the objects understand the messages shows when it runs.
+
+ManyTalk 0.11 passes over `#run` without a word: it builds, tests and serves such a project, and its `run` needs `--eval`.
 
 `build`, `verify`, `run`, `test`, `serve` and `lint` take `--project <dir>`, and with it
 `--kernel <dir>`: the **kernel's corpus** the image is built over, by default the corpus `run`
@@ -214,7 +232,8 @@ and a root or a corpus directory given beside it (`build`, `lint`).
 - **The corpus hash** of a project image is the one definition over the packages of both roots in
   their load order, the kernel's first; over the kernel's root alone it is the kernel image's hash,
   unchanged. `verify --project` therefore proves the kernel's sources and the application's: an
-  edit of either, or another release's kernel, is a mismatch.
+  edit of either, or another release's kernel, is a mismatch. The hash has nothing of `project.st`, so
+  `verify` compares `#run` with the image's entry point itself.
 - **Afresh.** `run`, `test` and `serve --project` build the project's image before they load it —
   the image is a build artefact of the sources (D2) — with the build's messages on standard error,
   so that standard output keeps what the command prints. `run --build-dir <dir>` builds it into
@@ -1010,7 +1029,7 @@ error ([section 2](#2-the-runtime-options)).
 ### `inspect`
 
 `manytalk inspect <image>` prints the header (format, bytecode and layout versions, salt, corpus
-hash, flags), the segments, the counts of classes, methods, symbols, globals, objects and
+hash, flags), its entry point, the segments, the counts of classes, methods, symbols, globals, objects and
 descriptors, the value-domain state, the well-known classes the image has, how many of the
 primitives its methods declare this binary implements, and how many of its methods restricted Level
 0's static candidacy summary lets speculate (`speculable methods: N of M`);
@@ -1032,7 +1051,8 @@ reads format 4; rebuild it with …` —; before 1.0 no older format is read
 (ADR-039 G). Kernel sources of another runtime layout are refused too
 ([above](#where-the-image-comes-from)). `manytalk verify <corpus-dir> <root>… <image>` and `manytalk
 verify --project <dir> [<image>]` compare an application's image with the hash over both roots
-([application projects](#application-projects)), the project's image by default.
+([application projects](#application-projects)), the project's image by default, and the entry point with the project's `#run`
+(`mismatch: the entry point: …`; of an image without sources only whether it has one).
 
 | Option | What it does |
 |---|---|
@@ -1061,7 +1081,8 @@ could not run, or for an image built with `--no-sources` ("no sources", before a
 `manytalk run --eval <expression> [--image <image>] [runtime options]` loads the image
 ([section 1](#where-the-image-comes-from)), compiles the expression as a doit on `nil`, runs it in a
 fresh process and prints the result's `printString` from inside that process. `manytalk run
-[--image <image>] [<image>]` runs the image's entry point instead. The program runs on all cores but one,
+[--image <image>] [<image>]` runs the image's entry point instead, which is `#run` of the project that it was built from,
+and so does `manytalk run --project <dir>` ([what a project runs](#what-a-project-runs)). The program runs on all cores but one,
 with compiled code; `--reference` runs it on one, in an order that repeats
 ([what a program sees of it](#executors-seeds-and-the-clock)).
 
@@ -1088,7 +1109,7 @@ without it, and what they would have written after it is lost. Wait for a proces
 `value`, `join` or a task scope. An unhandled exception prints its report on standard error and exits 1; so does
 a deadlock (every process parked), with `deadlock: parked at #x waiting for #y` and the seed, or
 `(parallel)`. Without `--eval`, an image with no entry point prints so and
-exits 2. On a pre-boot image `run` warns that global services are uninitialised.
+exits 2, and so does a project without `#run`, before it is built. On a pre-boot image `run` warns that global services are uninitialised.
 
 #### How long a program runs
 
@@ -2028,7 +2049,7 @@ and what it measures). The default build compiles none of them.
 |---|---|
 | 0 | Success; `help`; `serve` or `mcp` stopped cleanly |
 | 1 | The command ran and failed: compile errors, a mismatch, a fixpoint difference, an unreadable or missing image, an unhandled exception, a deadlock, the step budget, a failing or erroring test, lint findings, heap exhaustion; `mcp`'s project lock held by another `manytalk mcp`, or a stop the image did not finish in time; `mcp` or `serve --project --mcp` after three restarts of their image within ten minutes (slice WS-RJ2) |
-| 2 | A usage error — since slice WS-K25 also an option that would change nothing: a runtime option given to a command that opens no session, `--seeds` or `--timeout` given to a command other than `test`, `-o` without `--coverage` ([section 2](#2-the-runtime-options)); an image with no entry point (`run` without `--eval`); a command not implemented yet (`pack`); `--coverage` without `-o`; a heap size the image or the system refuses |
+| 2 | A usage error — since slice WS-K25 also an option that would change nothing: a runtime option given to a command that opens no session, `--seeds` or `--timeout` given to a command other than `test`, `-o` without `--coverage` ([section 2](#2-the-runtime-options)); an image with no entry point, or a project without `#run` (`run` without `--eval`); a command not implemented yet (`pack`); `--coverage` without `-o`; a heap size the image or the system refuses |
 | 141 | The reader of standard output or standard error went away before the command finished printing (`manytalk inspect <image> \| head`; slice WS-K7): what a shell reports for a process `SIGPIPE` stopped, nothing printed, on Windows too. Never `mcp`'s: its standard output's reader going away is a stop, exit 0, and its standard error ends nothing ([`mcp`](#mcp)) |
 
 A **usage error** found by the parser prints `manytalk: <message>`, an empty line and the general

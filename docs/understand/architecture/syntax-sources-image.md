@@ -394,6 +394,11 @@ project's image is built into `<dir>/<name>.mtimage` (`ResolvedProject::image_in
 H12, TESSERA's decision T28) instead of the project's `build/`, so that processes started
 together on one project each build and load their own.
 
+What a project runs, `#run` of its `project.st`, is compiled into the finished image as its entry point, the slot `ENTRY_POINT`
+of the image's root (`crate::build::build_application`), and `manytalk run` starts that method as it starts the one of
+`--eval`. The reader keeps where the expression stands (`mt_syntax::tonel::RunExpression`), and the plan checks it before there is
+an image (`BootPlan::check_doit`), so that its errors have a line of `project.st` (ADR-035 B.2).
+
 ## The one writer
 
 Every compound code modification the tools make is one request to the `PackageManager` actor

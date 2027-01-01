@@ -2553,6 +2553,12 @@ impl Session {
 
     /// Compiles `source` as a doit on `nil` into the image.
     pub fn compile(&mut self, source: &str) -> Result<Oop, LiveError> {
+        self.compile_entry(source, true)
+    }
+
+    /// [`compile`](Self::compile) for an image that is to be saved, which keeps the source when
+    /// `keep_source` is set.
+    pub fn compile_entry(&mut self, source: &str, keep_source: bool) -> Result<Oop, LiveError> {
         let nil = self.interp.nil();
         compile_doit_into_image(
             &mut self.heap,
@@ -2562,7 +2568,7 @@ impl Session {
             nil,
             None,
             &self.effects,
-            true,
+            keep_source,
         )
     }
 

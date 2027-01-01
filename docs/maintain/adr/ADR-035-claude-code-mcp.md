@@ -228,6 +228,38 @@ goes. The form is familiar: Iceberg's `.project` names its source directory the 
 kernel is the corpus the binary finds as `run` finds it (ADR-021 G.1's order: `corpus/` in the
 working directory, else next to the executable), or the one `--kernel <dir>` names.
 
+*Amended for 0.12 (the administrator's decision D273, 2027-01-01): what a project runs.* `#run : 'Account demo'`, optional, is
+one expression as `--eval` takes one, a string. `manytalk run --project <dir>` evaluates it, and `--eval` wins over it.
+
+- **The image carries it in the slot that was there.** `special_objects::ENTRY_POINT` of the image's root was declared as "the
+  compiled `DoIt` run after loading, or `nil`" from the first image on, `run <image>` looked into it, and no build
+  ever filled it. `build --project` now compiles the expression there (`build_application`'s `entry`), after the load step
+  and in the finished image. So `run --project`, `run <image>` and `run --eval` are one path from the compiled method on, and
+  output, exit status, signals and limits cannot differ. The image format, the layout and the bytecode stay.
+- **When a wrong one is said.** The plan checks it before there is an image (`BootPlan::check_doit`), with its line and
+  column in `project.st` (`RunExpression::position`). For `build`, and for `run` without `--eval`, it is an error, for `lint` a
+  finding. For `serve`, `mcp`, `test` and `run --eval` it is a warning, and the image has no entry point: an error there would keep
+  `serve` from starting after a class was removed in the browser, which may be the very place where somebody puts it right. A
+  message that the class does not understand shows only when it runs. A value that is no expression, `3` or an empty string, is
+  the same kind of fault and goes the same way (`ProjectHeader::run` keeps it with its place). Every place in these messages is
+  one in `project.st`.
+- **A quote that is not doubled** ends the string in the middle of the line, and then the header cannot be read. The message
+  says so and shows the line as it is meant, where doubling the quotes makes an expression of it.
+- **`verify --project` compares it** with the source of the image's entry point, since the corpus hash covers the packages
+  alone. Adding `project.st` to the hash was weighed: it would have changed every project image's hash for a comment.
+- **Without `#run` and `--eval`** nothing is built; the command shows the whole `project.st` with the line in it, for the
+  line alone lacks the comma before it, and exits 2, as `run <image>` does for an image without an entry point.
+- **Unknown keys** were passed over without a word, `#rum` too. They are still passed over, so that an older ManyTalk reads a
+  later project, and every command that builds or lints the project warns of them.
+- **The name.** B.7 (c) had thought of a `#start` that `run`, `serve` and `mcp` send at every start, in place of `initialize`. That
+  is another thing, and was not taken; `#run` is called after the one command that evaluates it.
+- **Left out.** The browser and the MCP endpoint do not know the expression: the image cannot read `project.st`, which lies
+  outside its write grant, nor its own root. The start would have to hand it over as it hands over the packages' names
+  (`WebTools spawnListenerOn:…applicationPackages:`, `McpHttp serveOn:…`). With that, a button and a tool could evaluate it in
+  the workspace's way, and the reply to the removal of a class that it names could say so. A program gets no
+  arguments either: a command line after `--`, a place in the host's settings and a primitive that answers them, refused in
+  a transaction as the clock is, would be needed.
+
 *Note (slice WS-CC3, 2026-11-25):* a binary Cargo built in a checkout,
 `<checkout>/target/<profile>/manytalk`, had no corpus to find and needed `--kernel` — which kept
 the Claude Code plugin's own server, which passes none, from serving a checkout's binary. After

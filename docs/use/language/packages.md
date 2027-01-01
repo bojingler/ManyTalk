@@ -21,14 +21,22 @@ header, in double quotes, belongs to what the file is about.
 
 ## What a project says
 
-`project.st` holds a header alone. `#name` is the project's name, and `#sources` the folder with the packages, `src` if it is missing:
+`project.st` holds a header alone:
 
 ```smalltalk
 Project {
 	#name : 'Shop',
-	#sources : 'src'
+	#sources : 'src',
+	#run : 'Order demo'
 }
 ```
+
+| Key | What it says | If it is missing |
+|---|---|---|
+| `#name` | the project's name, and that of its image, `build/Shop.mtimage` | an error |
+| `#sources` | the folder with the packages | `src` |
+| `#run` | the expression that `manytalk run --project shop` evaluates: [what a project runs](../cli.md#what-a-project-runs) | `run` needs `--eval` |
+| `#comment` | the project's comment, if it doesn't stand before the header | none |
 
 `manytalk new shop` [makes such a folder](../cli.md#a-new-project).
 

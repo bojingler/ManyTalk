@@ -191,6 +191,14 @@ one that has the same image format and runtime layout.
 
 ### Added
 
+- **A project says what it runs** (D273; ADR-035's amendment). With `#run : 'Account demo'` in its `project.st`, `manytalk run
+  --project ../bank` needs no `--eval`. The image that `build` makes of it runs it too, `manytalk run
+  bank/build/Bank.mtimage`, in the image format as it was. An expression that cannot run is said with its line and column by
+  `build`, `lint` and `run`, and the other commands warn. `verify --project` compares it, and `inspect` shows it. Without the
+  line, and without `--eval`, `run` shows the file with the line in it. `manytalk new` writes `#run : '3 + 4'`. 0.11
+  passes over the line without a word, and its `run` needs `--eval`. [What a project runs](docs/use/cli.md#what-a-project-runs).
+- **A key of `project.st` that no project has gets a warning,** with the key that was probably meant. So does one of your own,
+  `#version` or `#license` for instance, at every command that builds or lints the project: put it into the comment instead.
 - **`manytalk lint --loop-variables`** lists the `var` temporaries that all rounds of a loop shared before this version. See "What
   to change in a program of 0.11", item 11.
 - **`manytalk new <path>` makes the folder of a new project** (ADR-035 B.2). `manytalk new bank` makes `bank` with

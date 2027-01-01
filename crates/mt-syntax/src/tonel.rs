@@ -1404,6 +1404,35 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    /// With `self.pos` at the `{` of a dictionary, goes to the value of its key `key`, and answers whether it
+    /// has one: for the place of a value, which the dictionary does not keep.
+    fn goes_to_value(&mut self, key: &str) -> bool {
+        self.pos += 1;
+        loop {
+            self.skip_whitespace();
+            let Ok(found) = self.ston_value() else {
+                return false;
+            };
+            self.skip_whitespace();
+            if self.byte(self.pos) != Some(b':') {
+                return false;
+            }
+            self.pos += 1;
+            self.skip_whitespace();
+            if found.as_name() == Some(key) {
+                return true;
+            }
+            if self.ston_value().is_err() {
+                return false;
+            }
+            self.skip_whitespace();
+            if self.byte(self.pos) != Some(b',') {
+                return false;
+            }
+            self.pos += 1;
+        }
+    }
+
     // ----- method bodies -----
 
     /// With `self.pos` at the `[` opening a method body, returns the position of the
@@ -1820,6 +1849,32 @@ impl<'a> Header<'a> {
             }
         }
         Ok(())
+    }
+
+    /// `#run` of a `project.st`: a string with an expression in it, or what is wrong with the value, at its
+    /// place. The rest of the header holds all the same.
+    fn run_expression(&self) -> Option<Result<RunExpression>> {
+        let value = self.get("run").filter(|value| **value != StonValue::Nil)?;
+        let mut scanner = Scanner::new(self.path, self.text);
+        scanner.pos = self.pos;
+        scanner.goes_to_value("run");
+        let start = scanner.pos;
+        let wrong = |what: String| Some(scanner.error_at(start, what));
+        match value {
+            StonValue::String(source) if source.trim().is_empty() => wrong(
+                "#run is empty: give the expression to evaluate, as in #run : 'Account demo', or leave the line out"
+                    .to_string(),
+            ),
+            StonValue::String(source) => Some(Ok(RunExpression {
+                source: source.clone(),
+                text: self.text.to_string(),
+                start: start + 1,
+            })),
+            _ => wrong(format!(
+                "#run must be a string with the expression to evaluate, as in #run : 'Account demo', found {}",
+                value.describe()
+            )),
+        }
     }
 
     fn unknown(&self, known: &[&str]) -> Vec<(String, StonValue)> {
@@ -2604,7 +2659,7 @@ pub const PROJECT_FILE: &str = "project.st";
 pub const DEFAULT_PROJECT_SOURCES: &str = "src";
 
 /// The keys of a `project.st` header this reader interprets.
-const PROJECT_KEYS: [&str; 3] = ["name", "sources", "comment"];
+pub const PROJECT_KEYS: [&str; 4] = ["name", "sources", "run", "comment"];
 
 /// The header of an application project's `project.st` (ADR-035 B.2; slice WS-AP1), in the STON
 /// form `package.st` has:
@@ -2613,7 +2668,8 @@ const PROJECT_KEYS: [&str; 3] = ["name", "sources", "comment"];
 /// "Points and their kin."
 /// Project {
 ///     #name : 'Shapes',
-///     #sources : 'src'
+///     #sources : 'src',
+///     #run : 'Shapes demo'
 /// }
 /// ```
 ///
@@ -2622,18 +2678,77 @@ const PROJECT_KEYS: [&str; 3] = ["name", "sources", "comment"];
 /// file name on every platform. `#sources` (default [`DEFAULT_PROJECT_SOURCES`]) is the sources
 /// root, a relative path below the project's directory — no `..`, no root, no drive, and, once
 /// [`read_project`] resolves its symbolic links, still inside the directory —, under which each
-/// package is a directory as in `corpus/`. `#comment`, or the leading comment, describes the project. Unknown
-/// keys are kept in [`ProjectHeader::extra`], as `package.st`'s are.
+/// package is a directory as in `corpus/`. `#run`, a string, is the expression that `manytalk run
+/// --project` evaluates when it is given none ([`RunExpression`]; the administrator's decision D273).
+/// `#comment`, or the leading comment, describes the project. Unknown keys are kept in
+/// [`ProjectHeader::extra`], as `package.st`'s are, and the commands warn of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectHeader {
     /// `#name`
     pub name: String,
     /// `#sources`: the sources root, relative to the project's directory.
     pub sources: String,
+    /// `#run`: what the project runs, or what is wrong with the value. That stops no reader: the project can
+    /// be built, tested and edited without it.
+    pub run: Option<Result<RunExpression>>,
     /// The leading comment or `#comment`.
     pub comment: Option<String>,
     /// Keys this reader does not interpret, in source order.
     pub extra: Vec<(String, StonValue)>,
+}
+
+/// The expression of a `project.st`'s `#run`, and where each part of it stands in the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunExpression {
+    /// The expression, as `manytalk run --eval` takes one.
+    pub source: String,
+    /// The file's text, and the place in it where the expression begins, after the quote.
+    text: String,
+    start: usize,
+}
+
+impl RunExpression {
+    /// The line and the column in `project.st`, both from 1, of the byte `at` of
+    /// [`source`](Self::source). A quote of the expression stands twice in the file.
+    pub fn position(&self, at: usize) -> (usize, usize) {
+        let before = self.source.bytes().take(at);
+        let quotes = before.filter(|&byte| byte == b'\'').count();
+        let at = self.start + at + quotes;
+        Span::new(at, at).line_column(&self.text)
+    }
+
+    /// The line and the column in `project.st` of a line and a column of [`source`](Self::source).
+    pub fn place(&self, line: usize, column: usize) -> (usize, usize) {
+        let mut cursor = LineCursor::new(&self.source);
+        let at = (self.source.char_indices())
+            .map(|(at, _)| at)
+            .find(|&at| cursor.line_column(at) == (line, column));
+        self.position(at.unwrap_or(self.source.len()))
+    }
+
+    /// `message`, of the reader or the compiler, with each `line L, column C` of the expression in it told
+    /// as the place in `project.st`.
+    pub fn with_places(&self, message: &str) -> String {
+        let mut out = String::new();
+        let mut rest = message;
+        while let Some(found) = rest.find("line ") {
+            let (before, after) = rest.split_at(found + "line ".len());
+            out.push_str(before);
+            rest = after;
+            let digits = |text: &str| text.chars().take_while(char::is_ascii_digit).count();
+            let (line, tail) = after.split_at(digits(after));
+            let Some(tail) = tail.strip_prefix(", column ") else {
+                continue;
+            };
+            let (column, tail) = tail.split_at(digits(tail));
+            if let (Ok(line), Ok(column)) = (line.parse(), column.parse()) {
+                let (line, column) = self.place(line, column);
+                out.push_str(&format!("{line}, column {column}"));
+                rest = tail;
+            }
+        }
+        out + rest
+    }
 }
 
 /// An application project: its directory and its `project.st` (ADR-035 B.2).
@@ -2718,7 +2833,9 @@ pub fn parse_project(path: &Path, text: &str) -> Result<ProjectHeader> {
     }
     scanner.skip_whitespace();
     let header_pos = scanner.pos;
-    let header = scanner.ston_dictionary_spanned(None)?;
+    let header = scanner
+        .ston_dictionary()
+        .map_err(|error| wrong_quotes_of_run(path, text, header_pos).unwrap_or(error))?;
     let header = Header::new(path, text, header_pos, header)?;
     scanner.skip_whitespace_and_comments()?;
     if !scanner.at_eof() {
@@ -2747,9 +2864,63 @@ pub fn parse_project(path: &Path, text: &str) -> Result<ProjectHeader> {
     Ok(ProjectHeader {
         name,
         sources,
+        run: header.run_expression(),
         comment: header.comment(comment)?,
         extra: header.unknown(&PROJECT_KEYS),
     })
+}
+
+/// What to say where the string of `#run` ends before its line does, at a quote inside the expression that
+/// stands there once: where that is, and the line as it is meant, if its last quote ends the string.
+fn wrong_quotes_of_run(path: &Path, text: &str, header: usize) -> Option<TonelError> {
+    let mut scanner = Scanner::new(path, text);
+    scanner.pos = header;
+    if scanner.byte(header) != Some(b'{') || !scanner.goes_to_value("run") {
+        return None;
+    }
+    let start = scanner.pos;
+    if scanner.byte(start) != Some(b'\'') {
+        return None;
+    }
+    scanner.quoted_string().ok()?;
+    let quote = scanner.pos - 1;
+    scanner.skip_whitespace();
+    if matches!(scanner.byte(scanner.pos), None | Some(b',' | b'}')) {
+        return None;
+    }
+    let line = text[start + 1..].lines().next().unwrap_or_default();
+    let meant = (line.rfind('\'').filter(|&last| start + 1 + last > quote))
+        .map(|last| line[..last].replace("''", "'"))
+        .filter(|meant| crate::parse_doit(meant).is_ok())
+        .map(|meant| format!(": #run : '{}'", meant.replace('\'', "''")));
+    Some(error_at(
+        path,
+        text,
+        quote,
+        format!(
+            "the string of #run ends here: write a quote inside the expression twice{}",
+            meant.unwrap_or_default()
+        ),
+    ))
+}
+
+/// The text of a `project.st` that has no `#run`, with the line `#run : '<expression>'` at its header's
+/// end: for a message that shows what to write.
+pub fn with_run(path: &Path, text: &str, expression: &str) -> Result<String> {
+    let mut scanner = Scanner::new(path, text);
+    scanner.skip_whitespace_and_comments()?;
+    scanner.identifier("'Project'")?;
+    scanner.skip_whitespace();
+    scanner.ston_dictionary()?;
+    // Before the `}` stands the last value, for a header has a name at least.
+    let close = scanner.pos - 1;
+    let with = format!(
+        "{},\n\t#run : '{}'\n{}",
+        text[..close].trim_end(),
+        expression.replace('\'', "''"),
+        &text[close..]
+    );
+    parse_project(path, &with).map(|_| with)
 }
 
 /// Reads the application project at `dir`: its `project.st` (ADR-035 B.2). The sources root
@@ -4555,6 +4726,99 @@ Registry >> count [ ^ count ]
         );
     }
 
+    /// D273: `#run` of a `project.st`, the place of each part of it in the file, its refusals, and the
+    /// file with the line put into it.
+    #[test]
+    fn reads_what_a_project_runs() {
+        let path = Path::new("project.st");
+        let read = |run: &str| {
+            let text = format!("\"Übungen.\"\nProject {{\n\t#name : 'S',\n\t#run : {run}\n}}\n");
+            parse_project(path, &text)
+        };
+        let good = |run: &str| read(run).unwrap().run.unwrap().unwrap();
+        let plain = good("'Account demo'");
+        assert_eq!(plain.source, "Account demo");
+        assert_eq!((plain.position(0), plain.position(8)), ((4, 10), (4, 18)));
+        // A quote stands twice in the file, a letter of two bytes is one column, and the expression may have
+        // lines of its own.
+        let source = "'Transcript show: ''Über''. Zork new.\n\tYork new'";
+        let long = good(source);
+        assert_eq!(
+            long.source,
+            "Transcript show: 'Über'. Zork new.\n\tYork new"
+        );
+        let at = |name: &str| long.position(long.source.find(name).unwrap());
+        assert_eq!(
+            (at("Über"), at("Zork"), at("York")),
+            ((4, 29), (4, 37), (5, 2))
+        );
+        // The same places from the lines and columns of the expression, in a message too.
+        assert_eq!((long.place(1, 26), long.place(2, 2)), ((4, 37), (5, 2)));
+        assert_eq!(
+            long.with_places(
+                "the block opened at line 1, column 26 on a line 3, and line 2, column 2"
+            ),
+            "the block opened at line 4, column 37 on a line 3, and line 5, column 2"
+        );
+        assert_eq!(read("nil").unwrap().run, None);
+        // A wrong value has its place, and the rest of the header holds.
+        for (run, expected) in [
+            ("#demo", "#run must be a string with the expression"),
+            ("3", "#run must be a string with the expression"),
+            ("[ 'a' ]", "#run must be a string with the expression"),
+            ("'  '", "#run is empty"),
+            ("''", "#run is empty"),
+        ] {
+            let header = read(run).unwrap();
+            assert_eq!(header.name, "S");
+            let error = header.run.unwrap().unwrap_err();
+            assert!(error.message.contains(expected), "{run}: {error}");
+            assert_eq!((error.line, error.column), (4, 9), "{run}: {error}");
+        }
+        // A quote that stands there once ends the string: what is meant is shown where it can be told.
+        for (run, place, line) in [
+            (
+                "'Transcript show: 'hi''",
+                27,
+                ": #run : 'Transcript show: ''hi'''",
+            ),
+            (
+                "'Shop at: ''a'' put: 'b'',\n\t#sources : 'src'",
+                30,
+                ": #run : 'Shop at: ''a'' put: ''b'''",
+            ),
+            ("'Transcript show: 'hi'", 27, ""),
+            ("'3' 4", 11, ""),
+        ] {
+            let error = read(run).unwrap_err();
+            assert_eq!(
+                error.message,
+                format!(
+                    "the string of #run ends here: write a quote inside the expression twice{line}"
+                )
+            );
+            assert_eq!((error.line, error.column), (4, place), "{run}");
+        }
+        // Any other fault of the header stays what it is.
+        let other = parse_project(path, "Project { #name : 'S' 3, #run : 'a 'b'' }").unwrap_err();
+        assert!(other.message.contains("',' or '}'"), "{other}");
+
+        for text in [
+            "\"A }.\"\nProject {\n\t#name : 'S',\n\t#sources : 'st'\n}\n",
+            "Project { #name : 'S' }",
+        ] {
+            let with = with_run(path, text, "Transcript show: 'it''s'").unwrap();
+            let header = parse_project(path, &with).unwrap();
+            let run = header.run.unwrap().unwrap();
+            assert_eq!(run.source, "Transcript show: 'it''s'");
+            assert_eq!(header.sources, parse_project(path, text).unwrap().sources);
+            assert!(with.contains(",\n\t#run : '"), "{with}");
+        }
+        // `#run : nil` is none, and the line would be there twice.
+        let none = "Project { #name : 'S', #run : nil }";
+        assert!(with_run(path, none, "3 + 4").is_err());
+    }
+
     /// ADR-035 B.2 (slice WS-AP1): `project.st`'s header, its default sources root and its
     /// refusals.
     #[test]
@@ -4568,6 +4832,7 @@ Registry >> count [ ^ count ]
         assert_eq!(header.name, "Shapes");
         assert_eq!(header.sources, "src");
         assert_eq!(header.comment.as_deref(), Some("Points and their kin."));
+        assert_eq!(header.run, None);
         assert_eq!(header.extra.len(), 1);
         assert_eq!(header.extra[0].0, "start");
         let header =

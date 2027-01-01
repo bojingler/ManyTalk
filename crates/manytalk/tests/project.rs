@@ -95,7 +95,8 @@ fn write(dir: &Path, files: &[(&str, &str)]) {
 
 /// `manytalk new` makes a project that every command takes untouched: it builds with both packages, `lint`
 /// finds nothing, and `test` says 0 tests without an error, where a filter that keeps no test stays one.
-/// The path has a space and an umlaut in it, and the two commands it prints name the program as it was
+/// `run` evaluates the expression that the new `project.st` has.
+/// The path has a space and an umlaut in it, and the three commands it prints name the program as it was
 /// started. A second run writes nothing.
 #[test]
 fn a_new_projects_folder_is_opened_and_tested_untouched() {
@@ -109,14 +110,15 @@ fn a_new_projects_folder_is_opened_and_tested_untouched() {
     assert!(made.status.success(), "{}", text(&made.stderr));
     let out = text(&made.stdout);
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines.len(), 3, "{out}");
+    assert_eq!(lines.len(), 4, "{out}");
     assert_eq!(
         lines[0],
         format!("Made {p}: the project Bank, with the packages Bank and Bank-Tests.")
     );
     for (line, words) in [
         (lines[1], "serve --project "),
-        (lines[2], "test --project "),
+        (lines[2], "run --project "),
+        (lines[3], "test --project "),
     ] {
         assert!(line.contains("manytalk") && line.contains(words), "{line}");
         assert!(
@@ -136,6 +138,8 @@ fn a_new_projects_folder_is_opened_and_tested_untouched() {
         "{said}"
     );
     assert!(text(&tested.stderr).contains("the project has no test yet"));
+    let ran = run(&["run", "--project", p, "--kernel", k]);
+    assert_eq!((ran.status.code(), &*text(&ran.stdout)), (Some(0), "7\n"));
     let filtered = run(&["test", "--project", p, "--kernel", k, "--filter", "Bank"]);
     assert_eq!(filtered.status.code(), Some(1));
     assert!(text(&filtered.stderr).contains("no test matches"));
@@ -256,6 +260,179 @@ fn an_exception_whose_class_makes_its_text_is_reported_with_it() {
         "{said}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// D273: `#run` of `project.st` is what `run --project` evaluates, and what the image that `build` makes
+/// runs by itself, as `--eval` would: its output, its answer, its exit status. `--eval` wins over it.
+/// `inspect` shows it, and `verify` compares it, for the corpus hash doesn't cover `project.st`. A project
+/// without it is refused before anything is built, with the line to write.
+#[test]
+fn a_project_says_in_its_file_what_it_runs() {
+    let Some(kernel) = kernel() else { return };
+    let dir = scratch("runs");
+    let bank = "Class {\n\t#name : #Account,\n\t#superclass : #IdentityObject,\n\t#category : 'Bank'\n}\n\n\
+                { #category : #demo }\nAccount class >> demo [\n\tTranscript show: 'demo runs'; cr.\n\t^ 7\n]\n";
+    let file = |run: &str| format!("Project {{\n\t#name : 'Bank'{run}\n}}\n");
+    write(
+        &dir,
+        &[
+            ("src/Bank/package.st", "Package { #name : #Bank }\n"),
+            ("src/Bank/Account.class.st", bank),
+            ("project.st", &file("")),
+        ],
+    );
+    let (p, k) = (dir.to_str().unwrap(), kernel.to_str().unwrap());
+    let over = |command: &str, more: &[&str]| {
+        run(&[&[command, "--project", p, "--kernel", k], more].concat())
+    };
+    let said = |output: &Output| {
+        (
+            output.status.code(),
+            text(&output.stdout),
+            text(&output.stderr),
+        )
+    };
+    let image = dir.join("build/Bank.mtimage");
+    let bank = image.to_str().unwrap();
+
+    let (code, out, err) = said(&over("run", &[]));
+    assert_eq!((code, &*out), (Some(2), ""), "{err}");
+    let shown = "Project {\n\t#name : 'Bank',\n\t#run : 'Account demo'\n}\n";
+    assert!(err.contains("project.st doesn't say what to run"), "{err}");
+    assert!(err.contains(shown), "{err}");
+    assert!(err.contains("--eval 'Account demo'"), "{err}");
+    assert!(!image.exists(), "nothing is built for it");
+
+    // What was shown, copied.
+    write(&dir, &[("project.st", shown)]);
+    let answer = (Some(0), "demo runs\n7\n");
+    for more in [&[][..], &["--reference"]] {
+        let (code, out, err) = said(&over("run", more));
+        assert_eq!((code, &*out), answer, "{err}");
+    }
+    let (code, out, _) = said(&over("run", &["--eval", "3 + 5"]));
+    assert_eq!((code, &*out), (Some(0), "8\n"));
+    for args in [&["run", bank][..], &["run", "--image", bank]] {
+        let (code, out, err) = said(&run(args));
+        assert_eq!((code, &*out, &*err), (answer.0, answer.1, ""));
+    }
+    let (_, out, _) = said(&run(&["inspect", bank]));
+    assert!(out.contains("entry point:      Account demo\n"), "{out}");
+    let (code, out, _) = said(&over("verify", &[]));
+    assert_eq!(code, Some(0), "{out}");
+
+    // An error ends it as it ends an expression of `--eval`.
+    write(
+        &dir,
+        &[("project.st", &file(",\n\t#run : 'Account new foo'"))],
+    );
+    let (code, out, _) = said(&over("verify", &[]));
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains("mismatch: the entry point: image Account demo, ")
+            && out.contains("project.st Account new foo\n"),
+        "{out}"
+    );
+    let of_file = said(&over("run", &[]));
+    let of_option = said(&over("run", &["--eval", "Account new foo"]));
+    assert_eq!(of_file, of_option);
+    assert_eq!(of_file.0, Some(1));
+    assert!(
+        of_file
+            .2
+            .contains("Unhandled MessageNotUnderstood: Message not understood: foo"),
+        "{}",
+        of_file.2
+    );
+
+    // An image without sources has it too, and the kernel's has none.
+    let (code, _, err) = said(&over("build", &["--no-sources"]));
+    assert_eq!(code, Some(0), "{err}");
+    let (_, out, _) = said(&run(&["inspect", bank]));
+    assert!(out.contains("entry point:      one without"), "{out}");
+    assert_eq!(said(&over("verify", &[])).0, Some(0));
+    assert_eq!(said(&run(&["run", bank])).0, Some(1));
+}
+
+/// A `#run` that cannot run, here for a class that is gone, is said with its place in `project.st`: `build`
+/// and `run` without `--eval` refuse the project, `lint` has it among its findings, and the commands that
+/// may be where somebody repairs it warn and go on. So is a key that no project has.
+#[test]
+fn a_projects_expression_that_cannot_run_is_said_early() {
+    let Some(kernel) = kernel() else { return };
+    let dir = scratch("runs-not");
+    let made = dir.join("bank");
+    let (p, k) = (made.to_str().unwrap(), kernel.to_str().unwrap());
+    assert!(run(&["new", p]).status.success());
+    let project = made.join("project.st");
+    let wrong = std::fs::read_to_string(&project)
+        .unwrap()
+        .replace("3 + 4", "Acount demo")
+        .replace("#sources", "#source");
+    std::fs::write(&project, wrong).unwrap();
+    let place = "project.st:5:10: #run: undeclared variable Acount";
+    for (command, more, status, warned) in [
+        ("build", &[][..], 1, false),
+        ("run", &[], 1, false),
+        ("lint", &[], 1, false),
+        ("run", &["--eval", "3 + 4"], 0, true),
+        ("test", &[], 0, true),
+    ] {
+        let done = run(&[&[command, "--project", p, "--kernel", k], more].concat());
+        let (out, err) = (text(&done.stdout), text(&done.stderr));
+        let all = format!("{command} {more:?}:\n{out}\n{err}");
+        assert_eq!(done.status.code(), Some(status), "{all}");
+        let line = (all.lines())
+            .find(|line| line.contains(place))
+            .unwrap_or_else(|| panic!("{all}"));
+        assert_eq!(line.starts_with("warning: "), warned, "{all}");
+        assert!(
+            err.contains("the key #source is unknown and passed over: did you mean #sources?"),
+            "{all}"
+        );
+        // What was refused wrote no image.
+        if command == "build" {
+            assert!(!made.join("build/Bank.mtimage").exists());
+        }
+    }
+
+    // A value that is no expression is no more than that: the same commands go on. Every place is one in the
+    // file, in the middle of a message and in a warning of the compiler too.
+    let with = |run: &str| {
+        let text = format!("Project {{\n\t#name : 'Bank',\n\t#run : {run}\n}}\n");
+        std::fs::write(&project, text).unwrap();
+    };
+    let over = |command: &str, more: &[&str]| {
+        let done = run(&[&[command, "--project", p, "--kernel", k], more].concat());
+        (done.status.code(), text(&done.stderr))
+    };
+    for (value, said) in [
+        ("''", "project.st:3:9: #run is empty"),
+        ("3", "project.st:3:9: #run must be a string"),
+        ("#demo", "project.st:3:9: #run must be a string"),
+        (
+            "'3 foo: [ 4'",
+            "project.st:3:20: #run: ']' expected to close block opened at line 3, column 17",
+        ),
+    ] {
+        with(value);
+        for (command, more, status) in [
+            ("run", &[][..], 1),
+            ("run", &["--eval", "3 + 4"], 0),
+            ("test", &[], 0),
+        ] {
+            let (code, err) = over(command, more);
+            assert_eq!(code, Some(status), "{command} {more:?} of {value}: {err}");
+            assert!(err.contains(said), "{command} {more:?} of {value}: {err}");
+        }
+    }
+    with("'| var n | n := 0. [ n := n + 1 ] future value'");
+    let (_, err) = over("run", &[]);
+    assert!(
+        err.contains("warning: ")
+            && err.contains("project.st:3:28: #run: the block of #future captures"),
+        "{err}"
+    );
 }
 
 /// ADR-035 B.2, B.3, B.7: the example project builds from both roots into

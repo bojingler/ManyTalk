@@ -37,7 +37,9 @@
 use std::path::{Path, PathBuf};
 
 use mt_boot::{BootOptions, BootPlan, plan_roots};
-use mt_syntax::tonel::{Project, package_names, read_project};
+use mt_syntax::tonel::{
+    PROJECT_FILE, PROJECT_KEYS, Project, RunExpression, package_names, read_project, with_run,
+};
 
 use crate::session::{
     CorpusFound, DEFAULT_CORPUS, check_kernel_layout, find_corpus, own_corpus, primitive_effects,
@@ -131,6 +133,91 @@ impl ResolvedProject {
         check_kernel_layout(&self.kernel, next, None)
     }
 
+    /// The expression that `manytalk run --project` evaluates without `--eval`, `#run` of `project.st`
+    /// (the administrator's decision D273).
+    pub fn run(&self) -> Option<&RunExpression> {
+        self.project.header.run.as_ref()?.as_ref().ok()
+    }
+
+    /// Whether `project.st` has a `#run` at all, be it right or wrong.
+    pub fn has_run(&self) -> bool {
+        self.project.header.run.is_some()
+    }
+
+    /// The project's `project.st`.
+    pub fn file(&self) -> PathBuf {
+        self.project.dir.join(PROJECT_FILE)
+    }
+
+    /// What is wrong with `#run` in the image that `plan` makes, a name that it does not have for
+    /// instance, with its place in `project.st`. `build` and `run` refuse such a project and `lint`
+    /// reports it; the other commands warn and go on without it, for the browser of `serve` may be
+    /// where somebody puts it right, having renamed the class there.
+    pub fn run_problem(&self, plan: &BootPlan) -> Option<String> {
+        let run = match self.project.header.run.as_ref()? {
+            Ok(run) => run,
+            Err(wrong) => return Some(wrong.to_string()),
+        };
+        let error = plan.check_doit(&run.source).err()?;
+        let place = run.position(error.span.start);
+        Some(self.of_run(place, &run.with_places(&error.message)))
+    }
+
+    /// `message` on the expression of `#run`, at its `place` in `project.st`.
+    fn of_run(&self, (line, column): (usize, usize), message: &str) -> String {
+        format!("{}:{line}:{column}: #run: {message}", self.file().display())
+    }
+
+    /// What to say of each key of `project.st` that this ManyTalk does not know, and so passes over: a
+    /// misspelt one, or one of a later version.
+    pub fn unknown_keys(&self) -> Vec<String> {
+        let file = self.file();
+        let keys: Vec<String> = PROJECT_KEYS.iter().map(|key| format!("#{key}")).collect();
+        let (last, first) = keys.split_last().expect("a project has keys");
+        (self.project.header.extra.iter())
+            .map(|(key, _)| {
+                let near = PROJECT_KEYS.iter().find(|known| is_near(key, known));
+                let hint = near.map(|known| format!(": did you mean #{known}?"));
+                format!(
+                    "{}: the key #{key} is unknown and passed over{} (a project has {} and {last})",
+                    file.display(),
+                    hint.unwrap_or_default(),
+                    first.join(", ")
+                )
+            })
+            .collect()
+    }
+
+    /// Writes the compile warnings of `#run` that the build found to standard error, as `run` does those
+    /// of `--eval`.
+    pub fn report_entry_warnings(&self, outcome: &crate::build::BuildOutcome) {
+        let Some(run) = self.run() else { return };
+        for warning in &outcome.entry_warnings {
+            let place = run.place(warning.line, warning.column);
+            errln!("warning: {}", self.of_run(place, &warning.message));
+        }
+    }
+
+    /// What to do where nothing says what to run: the whole `project.st` with the line in it, ready to
+    /// be copied, and the option for once.
+    pub fn run_missing(&self) -> String {
+        const EXAMPLE: &str = "Account demo";
+        let file = self.file();
+        let shown = std::fs::read_to_string(&file)
+            .map_err(|error| error.to_string())
+            .and_then(|text| with_run(&file, &text, EXAMPLE).map_err(|error| error.to_string()));
+        let file = file.display();
+        match shown {
+            Ok(text) => format!(
+                "{file} doesn't say what to run. With a line for it, it reads for instance:\n\n{}\n\nOr give the expression for this time: --eval '{EXAMPLE}'",
+                text.trim_end()
+            ),
+            Err(_) => format!(
+                "{file} doesn't say what to run: give it a #run, or the expression for this time: --eval '{EXAMPLE}'"
+            ),
+        }
+    }
+
     /// Plans both roots as `build` plans them, with this binary's primitive table.
     pub fn plan(&self, options: &BootOptions) -> Result<BootPlan, String> {
         let [kernel, sources] = self.roots();
@@ -152,6 +239,25 @@ impl ResolvedProject {
             sources.display()
         )
     }
+}
+
+/// Whether the unknown key `key` may be a slip for `known`: the same but for the case of its letters, or
+/// for one letter that is missing, another one, too many, or two that have changed places.
+fn is_near(key: &str, known: &str) -> bool {
+    let (a, b) = (key.to_ascii_lowercase(), known.to_ascii_lowercase());
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    // What follows the first difference.
+    let (rest, known_rest) = (&a[same..], &b[same..]);
+    let after = |tail: &[char], n: usize| tail.get(n..).map(<[char]>::to_vec);
+    rest == known_rest
+        || after(rest, 1) == after(known_rest, 1)
+        || after(rest, 1).as_deref() == Some(known_rest)
+        || after(known_rest, 1).as_deref() == Some(rest)
+        || rest.len() >= 2
+            && known_rest.len() >= 2
+            && (rest[0], rest[1]) == (known_rest[1], known_rest[0])
+            && rest[2..] == known_rest[2..]
 }
 
 /// The kernel's corpus as the binary finds it, and where (ADR-035 B.2, ADR-021 G.1's order):
@@ -281,7 +387,26 @@ pub fn build_for_at(
     command: &str,
     image: &Path,
 ) -> Result<PathBuf, String> {
+    build_image(resolved, command, image, false)
+}
+
+/// Builds the project's image at `image` for `manytalk run` without `--eval`, which needs the entry point
+/// of `#run`: a project whose `#run` is wrong is refused.
+pub fn build_to_run(resolved: &ResolvedProject, image: &Path) -> Result<PathBuf, String> {
+    build_image(resolved, "run", image, true)
+}
+
+/// [`build_for_at`], or with `runs` [`build_to_run`].
+fn build_image(
+    resolved: &ResolvedProject,
+    command: &str,
+    image: &Path,
+    runs: bool,
+) -> Result<PathBuf, String> {
     resolved.check_kernel()?;
+    for unknown in resolved.unknown_keys() {
+        errln!("warning: {unknown}");
+    }
     let options = BootOptions {
         primitive_effects: primitive_effects(),
         ..BootOptions::default()
@@ -301,13 +426,28 @@ pub fn build_for_at(
             if plan.errors.len() == 1 { "" } else { "s" }
         ));
     }
+    let problem = resolved.run_problem(&plan);
+    if let Some(problem) = &problem {
+        if runs {
+            return Err(problem.clone());
+        }
+        errln!("warning: {problem}");
+    }
+    let entry = resolved.run().filter(|_| problem.is_none());
     let image = image.to_path_buf();
     if let Some(parent) = image.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
-    let outcome =
-        crate::build::build_application(&plan, &options, true, &resolved.application, &image)?;
+    let outcome = crate::build::build_application(
+        &plan,
+        &options,
+        true,
+        &resolved.application,
+        entry.map(|run| run.source.as_str()),
+        &image,
+    )?;
+    resolved.report_entry_warnings(&outcome);
     if !outcome.boot_transcript.is_empty() {
         errln!("boot transcript:\n{}", outcome.boot_transcript.trim_end());
     }
@@ -538,6 +678,33 @@ mod tests {
             found.describe()
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A key that nobody knows is named, with the one that was meant where there is one. The projects of
+    /// this repository have none.
+    #[test]
+    fn an_unknown_key_of_a_project_is_said() {
+        for (key, known) in [
+            ("rum", "run"),
+            ("Run", "run"),
+            ("runs", "run"),
+            ("source", "sources"),
+            ("soruces", "sources"),
+            ("nme", "name"),
+            ("coment", "comment"),
+        ] {
+            let near = PROJECT_KEYS.iter().find(|k| is_near(key, k));
+            assert_eq!(near, Some(&known), "{key}");
+        }
+        for key in ["start", "version", "ru", "packages", "r"] {
+            let near = PROJECT_KEYS.iter().find(|k| is_near(key, k));
+            assert_eq!(near, (key == "ru").then_some(&"run"), "{key}");
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for dir in ["tessera", "examples/shapes", "examples/are-we-fast-yet"] {
+            let project = read_project(&root.join(dir)).unwrap();
+            assert!(project.header.extra.is_empty(), "{dir}");
+        }
     }
 
     #[test]

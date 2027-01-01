@@ -1057,6 +1057,8 @@ pub fn persisted_actors(view: &ImageView<'_>, roots: &[Oop]) -> Vec<ActorSummary
 /// What `manytalk inspect` prints.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageReport {
+    /// What the image runs without an expression.
+    pub entry_point: EntryPoint,
     /// The file header.
     pub header: ImageHeader,
     /// Size of the file.
@@ -1120,6 +1122,49 @@ pub struct ImageReport {
     pub census_methods: usize,
 }
 
+/// The entry point of an image: what `manytalk run <image>` runs without an expression, `#run` of the
+/// project that it was built from (the slot `ENTRY_POINT` of the image's root).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EntryPoint {
+    /// The image runs nothing by itself.
+    Missing,
+    /// The expression it was compiled from.
+    Expression(String),
+    /// It has one, and was built without sources.
+    WithoutSource,
+}
+
+impl fmt::Display for EntryPoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EntryPoint::Missing => f.write_str("none"),
+            EntryPoint::Expression(source) => f.write_str(source),
+            EntryPoint::WithoutSource => f.write_str("one without its source"),
+        }
+    }
+}
+
+impl ImageView<'_> {
+    /// The image's [`EntryPoint`].
+    pub fn entry_point(&self) -> EntryPoint {
+        let method = self.special(special_objects::ENTRY_POINT);
+        if !method.is_reference() || method == self.nil() {
+            return EntryPoint::Missing;
+        }
+        self.slot(method, mt_bytecode::layout::method::SOURCE)
+            .and_then(|source| self.bytes(source))
+            .map_or(EntryPoint::WithoutSource, |source| {
+                EntryPoint::Expression(String::from_utf8_lossy(source).into_owned())
+            })
+    }
+}
+
+/// The [`EntryPoint`] of the image `bytes`.
+pub fn entry_point_of(bytes: &[u8]) -> Result<EntryPoint, InspectError> {
+    let LoadedImage { heap, .. } = Heap::load(bytes, INSPECT_BASE)?;
+    Ok(ImageView::new(&heap)?.entry_point())
+}
+
 impl fmt::Display for ImageReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let h = &self.header;
@@ -1138,6 +1183,14 @@ impl fmt::Display for ImageReport {
             f,
             "boot:             {}",
             if h.booted() { "done" } else { "not run" }
+        )?;
+        let entry = self.entry_point.to_string();
+        let mut lines = entry.trim().lines();
+        writeln!(
+            f,
+            "entry point:      {}{}",
+            lines.next().unwrap_or_default(),
+            if lines.next().is_some() { " …" } else { "" }
         )?;
         writeln!(f, "file size:        {} bytes", self.file_bytes)?;
         for s in &h.segments {
@@ -1323,6 +1376,7 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
         packages: view.packages(),
         speculable_methods,
         census_methods,
+        entry_point: view.entry_point(),
         header,
     })
 }

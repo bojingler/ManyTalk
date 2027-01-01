@@ -1,12 +1,13 @@
 //! `manytalk new <path>`: the folder of a new application project (ADR-035 B.2), so that nobody
 //! has to write a project's first files by hand.
 //!
-//! The folder holds what a project needs to be opened, edited and tested at once: `project.st`, the
+//! The folder holds what a project needs to be opened, edited, run and tested at once: `project.st`, the
 //! sources root `src/` with a package of the project's name and a package for its tests, which requires
 //! the first one and `SUnit`, and a `.gitignore` for `build/`. The project's name is the last part of the
 //! path with its first letter in upper case (`bank` gives `Bank`). It names the first package too, so it
 //! follows the rule of a package's directory (`mt_net::sources::is_package_name`) and that of
-//! `project.st`, and it is no name that the kernel's packages have.
+//! `project.st`, and it is no name that the kernel's packages have. `#run` of the new `project.st` is an
+//! expression that works without any class ([`RUNS`]), for the folder has none.
 //!
 //! The command writes into a folder that it makes, or into an empty one, never over a file
 //! (`create_new`), and removes what it made when a step fails. Everything it checks, it checks before it
@@ -21,11 +22,12 @@ use std::process::ExitCode;
 pub const NEW_USAGE: &str = "\
 Usage: manytalk new <path>
 
-Makes the folder <path> for a program of your own, an application project, and says how to open and
-test it. The project has the name of the folder, with its first letter in upper case. For
+Makes the folder <path> for a program of your own, an application project, and says how to open,
+run and test it. The project has the name of the folder, with its first letter in upper case. For
 `manytalk new bank` the folder holds:
 
-  project.st                    names the project, Bank, and the folder of its sources
+  project.st                    names the project, Bank, and the folder of its sources, and has the
+                                expression that manytalk run evaluates: 3 + 4, until you write yours
   src/Bank/package.st           the package Bank, for the program's classes
   src/Bank-Tests/package.st     the package Bank-Tests, for its tests
   .gitignore                    leaves build/, which every start makes anew, out of version control
@@ -36,6 +38,10 @@ is ever overwritten.
 
 /// The project's sources root.
 const SOURCES: &str = "src";
+
+/// What the new project runs, until somebody writes what their program runs: the first expression of the
+/// first step of Learn.
+const RUNS: &str = "3 + 4";
 
 /// The most characters that a project's name has. The name is a part of others that the file system bounds
 /// at 255, and some at 143: the package of the tests, and the image with its temporary file
@@ -86,7 +92,7 @@ pub fn execute(path: &Path) -> ExitCode {
     }
 }
 
-/// What the command says at its end: what it made, and the two commands to go on with, for the shell
+/// What the command says at its end: what it made, and the three commands to go on with, for the shell
 /// that the program was started from, with the program's name as it was typed there.
 fn next_steps(path: &Path, name: &str, program: &str, windows: bool) -> String {
     let program = match program {
@@ -105,6 +111,7 @@ fn next_steps(path: &Path, name: &str, program: &str, windows: bool) -> String {
     format!(
         "Made {}: the project {name}, with the packages {name} and {name}-Tests.\n\
          To write in it:  {program} serve --project {folder} --open\n\
+         To run it:       {program} run --project {folder}\n\
          To test it:      {program} test --project {folder}\n",
         path.display()
     )
@@ -285,7 +292,7 @@ fn write_all(path: &Path, name: &str, exists: bool, made: &mut Made) -> Result<(
 /// The text of `project.st`.
 fn project_text(name: &str) -> String {
     format!(
-        "\"{name}, an application project.\"\nProject {{\n\t#name : '{name}',\n\t#sources : '{SOURCES}'\n}}\n"
+        "\"{name}, an application project. manytalk run evaluates what #run says.\"\nProject {{\n\t#name : '{name}',\n\t#sources : '{SOURCES}',\n\t#run : '{RUNS}'\n}}\n"
     )
 }
 
@@ -526,6 +533,7 @@ mod tests {
             said,
             "Made ../bank: the project Bank, with the packages Bank and Bank-Tests.\n\
              To write in it:  ./manytalk serve --project ../bank --open\n\
+             To run it:       ./manytalk run --project ../bank\n\
              To test it:      ./manytalk test --project ../bank\n"
         );
         for (word, posix, windows) in [

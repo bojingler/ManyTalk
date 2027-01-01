@@ -81,10 +81,10 @@ pub use image::{
     image_meta, meta_is_compatible,
 };
 pub use inspect::{
-    ActorSummary, ImageHeader, ImageReport, ImageView, InspectError, OpenedImage, VERSIONS_BYTES,
-    check_runnable, class_index_of, inspect_image, known_classes, open_image, open_image_bytes,
-    open_image_bytes_with, open_image_with, persisted_actors, persisted_values_state, read_header,
-    restore_values,
+    ActorSummary, EntryPoint, ImageHeader, ImageReport, ImageView, InspectError, OpenedImage,
+    VERSIONS_BYTES, check_runnable, class_index_of, entry_point_of, inspect_image, known_classes,
+    open_image, open_image_bytes, open_image_bytes_with, open_image_with, persisted_actors,
+    persisted_values_state, read_header, restore_values,
 };
 pub use live::{
     LiveBindings, LiveError, LiveHeap, LiveProjection, LiveWarning, RuntimeClassSpec,

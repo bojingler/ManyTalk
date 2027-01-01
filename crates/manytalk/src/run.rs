@@ -189,13 +189,39 @@ pub fn run(args: &RunArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let image = match crate::project::resolve(&args.project).and_then(|project| match project {
-        Some(project) => match &args.build_dir {
-            Some(dir) => crate::project::build_for_at(&project, "run", &project.image_in(dir)),
-            None => crate::project::build_for(&project, "run"),
-        },
+    let project = match crate::project::resolve(&args.project) {
+        Ok(project) => project,
+        Err(message) => {
+            errln!("manytalk run: {message}");
+            return ExitCode::from(1);
+        }
+    };
+    // D273: what a project runs says its `project.st`, unless `--eval` says it. Nothing is built for a
+    // project that says nothing.
+    if let Some(project) = &project
+        && args.eval.is_none()
+        && !project.has_run()
+    {
+        for unknown in project.unknown_keys() {
+            errln!("warning: {unknown}");
+        }
+        errln!("manytalk run: {}", project.run_missing());
+        return ExitCode::from(2);
+    }
+    let image = match &project {
+        Some(project) => {
+            let image = match &args.build_dir {
+                Some(dir) => project.image_in(dir),
+                None => project.image(),
+            };
+            match args.eval {
+                Some(_) => crate::project::build_for_at(project, "run", &image),
+                None => crate::project::build_to_run(project, &image),
+            }
+        }
         None => ensure_image(args.image.as_deref(), "run"),
-    }) {
+    };
+    let image = match image {
         Ok(image) => image,
         Err(message) => {
             errln!("manytalk run: {message}");
@@ -252,7 +278,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
                 .slot(session.heap.image_root(), special_objects::ENTRY_POINT);
             if !entry.is_reference() || entry == nil {
                 outln!(
-                    "{}: the image has no entry point; use --eval <expression>",
+                    "{}: the image has no entry point (#run of a project); use --eval <expression>",
                     image.display()
                 );
                 return ExitCode::from(2);

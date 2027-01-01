@@ -3,7 +3,7 @@
 *Learn, for whoever begins with ManyTalk. About thirty-five minutes. You need: [9. Actors](09-actors.md). Next:
 [11. Working with Claude Code](11-working-with-claude-code.md).*
 
-In this step you keep your code in files, run it and test it.
+You keep your code in files, run it and test it.
 
 ## A folder
 
@@ -12,15 +12,16 @@ Leave ManyTalk running. In a second terminal, in the same folder, type:
 ```console
 $ ./manytalk new ../bank
 Made ../bank: the project Bank, with the packages Bank and Bank-Tests.
-To write in it:  ./manytalk serve --project ../bank --open
-To test it:      ./manytalk test --project ../bank
+To write in it:  …
+To run it:       …
+To test it:      …
 ```
 
-The new folder is a [project](../use/glossary.md#project), with a package for your program and one for its tests.
+This [project](../use/glossary.md#project) has a package for your program and one for its tests.
 
 ## Your class, in files
 
-Take your `Account` along. (If it is gone, make it again: [step 2](02-your-first-class.md).) In the browser select it, press **Class ▾**, **Export as Tonel** (a class as text) and **Copy**. With a text editor, save this as plain text in `bank/src/Bank`, as `Account.class.st`.
+Take your `Account` along. (If it is gone: [step 2](02-your-first-class.md).) In the browser select it, press **Class ▾**, **Export as Tonel** (a class as text) and **Copy**. With a text editor, save this as plain text: `bank/src/Bank/Account.class.st`.
 
 Then type `stop` in the first terminal. What is only in the image is lost now. Close the old page, and start again with your
 project:
@@ -29,8 +30,8 @@ project:
 ./manytalk serve --project ../bank --open
 ```
 
-The line at the bottom now names the file that each **Save** has written. Select `Account`, *as yet unclassified* and
-`withdraw:`, and change it, so that nobody takes more than there is:
+The bottom line now names the file that each **Save** has written. Select `Account`, *as yet unclassified* and
+`withdraw:`, and let nobody take more than there is:
 
 ```smalltalk method Account
 withdraw: anAmount
@@ -53,7 +54,7 @@ In the second terminal:
 
 ```console
 $ ./manytalk run --project ../bank --eval 'Account demo'
-manytalk run: built ../bank/build/Bank.mtimage from …
+manytalk run: built …
 There are 30 left.
 Account
 ```
@@ -86,17 +87,32 @@ testNoDebts
 
 ```console
 $ ./manytalk test --project ../bank
-manytalk test: built ../bank/build/Bank.mtimage from …
+manytalk test: built …
 Bank-Tests.AccountTest>>testDeposit ... ok
 Bank-Tests.AccountTest>>testNoDebts ... ok
 2 tests: 2 passed, 0 failed, 0 errors, 0 skipped …
 ```
 
-`AccountTest run`, printed in the workspace, runs them inside the image.
+In the workspace, `AccountTest run` runs them.
+
+## Without `--eval`
+
+Change the `#run` line in `bank/project.st`:
+
+```smalltalk project.st
+#run : 'Account demo'
+```
+
+```console
+$ ./manytalk run --project ../bank
+manytalk run: built …
+There are 30 left.
+Account
+```
 
 ## Try it yourself
 
-Write a test that a withdrawal leaves the rest.
+Test that a withdrawal leaves the rest.
 
 <details><summary>One way</summary>
 
@@ -109,6 +125,6 @@ testWithdraw
 
 ## What you know now
 
-- A project is a folder with your classes as files. `run` and `test` work from them.
+- A project is a folder with your classes as files, for `run` and `test`.
 
 *Look it up: [projects](../use/cli.md#application-projects), [`run`](../use/cli.md#run), [`test`](../use/cli.md#test).*

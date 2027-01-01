@@ -13,7 +13,10 @@ use std::time::Instant;
 
 use std::time::Duration;
 
-use mt_boot::{BootOptions, inspect_image, meta_is_compatible, plan_roots, read_header};
+use mt_boot::{
+    BootOptions, BootPlan, EntryPoint, entry_point_of, inspect_image, meta_is_compatible,
+    plan_roots, read_header,
+};
 use mt_core::layout::RUNTIME_LAYOUT_VERSION;
 use mt_interp::{Level0Form, PrimitiveRegistry};
 
@@ -65,6 +68,7 @@ Commands:
                                   the same for an application project's image, over both roots
   run --eval <expression>         evaluate an expression against the kernel image
   run [--image <image>] [<image>] run an image's entry point
+  run --project <dir>             evaluate what #run of the project's project.st says
   test [--image <image>] [--filter <text>]... [--coverage -o <file>] [--seed <n> | --seeds <a>..<b>]
                                   run the image's SUnit tests, one process per test and seed
   serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sources-dir <dir>] [--open]
@@ -245,9 +249,11 @@ boot initialises the kernel's classes alone; the application's methods are insta
 classes' class-side initialize sent after it, in ordinary processes (the load step). The image's
 corpus hash covers every root.
 
-With --project <dir> the roots are the kernel's corpus — --kernel <dir>, else corpus/ in the
-working directory or next to the executable — and the sources root its project.st names (src by
-default), and the image is <dir>/build/<name>.mtimage unless -o names another.
+With --project <dir> the roots are the kernel's corpus — --kernel <dir>, else corpus/ in the working
+directory or next to the executable — and the sources root its project.st names (src by default),
+and the image is <dir>/build/<name>.mtimage unless -o names another. The expression of #run in
+project.st is compiled into the image, which manytalk run <image> then runs; one that does not
+compile is an error, with its line in project.st.
 
 Options:
   -o, --output <image>       the image file to write (required without --project)
@@ -268,9 +274,10 @@ Usage: manytalk inspect <image>
 With a corpus directory: the packages in load order with their temporaries policy (`#temporaries :
 #immutable | #classic`), classes, methods and requirements.
 
-Prints the header (format, bytecode and layout versions, salt, corpus hash, flags), the segments,
-the counts of classes, methods, symbols, globals, objects and descriptors, the value-domain state,
-which well-known classes the image has, how many of the primitives its methods declare this binary
+Prints the header (format, bytecode and layout versions, salt, corpus hash, flags), the entry point
+(what manytalk run <image> runs: #run of the project it was built from, or none), the segments, the
+counts of classes, methods, symbols, globals, objects and descriptors, the value-domain state, which
+well-known classes the image has, how many of the primitives its methods declare this binary
 implements, and how many of its methods restricted Level 0's static candidacy summary lets speculate
 by their bytecode (`speculable methods: N of M`).
 ";
@@ -286,7 +293,8 @@ version with the image header. Exit status 1 on any mismatch. With several roots
 corpus and an application's sources roots, in any order — or with --project (the kernel's corpus and
 the project's sources root; the image <dir>/build/<name>.mtimage unless one is named), the hash is
 over every root's packages in their load order, the kernel's first, so the check proves the kernel's
-sources and the application's.
+sources and the application's. With --project also #run of project.st is compared with the image's
+entry point.
 
 With --fixpoint the bootstrap fixpoint follows: the image is loaded and the in-image compiler
 (Kernel-Compiler) recompiles every method whose source the image carries — of every class of the
@@ -345,8 +353,10 @@ else kernel.mtimage next to the executable (the release archive's layout; built 
 build/kernel.mtimage from corpus/ in the working directory or next to the executable when none
 exists), compiles <expression> as a doit on nil into the image, runs it in a fresh process and
 prints the result's printString. Without --eval the image's entry point runs (exit status 2 when it
-has none). An unhandled exception prints its report to standard error and exits with status 1; so
-does a deadlock (every process parked), with its `deadlock: parked at #x waiting for #y` report.
+has none), and with --project what #run of its project.st says: #run : 'Account demo' (exit status 2
+when it says nothing, with the line to write, and nothing is built). An unhandled exception prints
+its report to standard error and exits with status 1; so does a deadlock (every process parked),
+with its `deadlock: parked at #x waiting for #y` report.
 
 The program runs on all cores but one, compiled on macOS on arm64 and on Windows on x86-64. Its
 processes run at the same time, so their order, and that of what they print, may be another one in
@@ -2149,6 +2159,9 @@ fn build(args: &BuildArgs) -> ExitCode {
     for warning in &plan.warnings {
         errln!("warning: {warning}");
     }
+    for unknown in roots.project.iter().flat_map(ResolvedProject::unknown_keys) {
+        errln!("warning: {unknown}");
+    }
     if !plan.is_ok() {
         for error in &plan.errors {
             errln!("{error}");
@@ -2158,6 +2171,12 @@ fn build(args: &BuildArgs) -> ExitCode {
             plan.errors.len(),
             if plan.errors.len() == 1 { "" } else { "s" }
         );
+        return ExitCode::from(1);
+    }
+    let problem = roots.project.as_ref().and_then(|p| p.run_problem(&plan));
+    if let Some(problem) = problem {
+        errln!("{problem}");
+        errln!("manytalk build: 1 error; no image written");
         return ExitCode::from(1);
     }
     if roots.project.is_some()
@@ -2175,9 +2194,15 @@ fn build(args: &BuildArgs) -> ExitCode {
         &options,
         !args.no_boot,
         &roots.application,
+        (roots.project.as_ref())
+            .and_then(ResolvedProject::run)
+            .map(|run| run.source.as_str()),
         &output,
     ) {
         Ok(outcome) => {
+            if let Some(project) = &roots.project {
+                project.report_entry_warnings(&outcome);
+            }
             let report = &outcome.report;
             outln!(
                 "{}: {} bytes ({} heap words, {} objects allocated), {}",
@@ -2360,6 +2385,10 @@ fn verify(
         outln!("mismatch: runtime layout version");
         ok = false;
     }
+    // D273: what the image runs is `#run` of the project, which no hash covers.
+    if ok && let Some(project) = &roots.project {
+        ok = verify_entry_point(project, &plan, &bytes);
+    }
     if !ok {
         outln!("verify failed");
         return ExitCode::from(1);
@@ -2370,6 +2399,37 @@ fn verify(
         Some(args) => crate::fixpoint::run(image, args),
         None => ExitCode::SUCCESS,
     }
+}
+
+/// Whether the image `bytes` runs what the `project.st` of `project` says, and says so where it does not.
+/// A `#run` that is wrong over `plan` stands for none, as for the build of every command but `build` and
+/// `run`, and is a warning.
+fn verify_entry_point(project: &ResolvedProject, plan: &BootPlan, bytes: &[u8]) -> bool {
+    let problem = project.run_problem(plan);
+    if let Some(problem) = &problem {
+        errln!("warning: {problem}");
+    }
+    let run = project.run().filter(|_| problem.is_none());
+    let entry = match entry_point_of(bytes) {
+        Ok(entry) => entry,
+        Err(error) => {
+            outln!("mismatch: the image's entry point cannot be read: {error}");
+            return false;
+        }
+    };
+    let same = match (&entry, run) {
+        (EntryPoint::Missing, None) | (EntryPoint::WithoutSource, Some(_)) => true,
+        (EntryPoint::Expression(source), Some(run)) => *source == run.source,
+        _ => false,
+    };
+    if !same {
+        outln!(
+            "mismatch: the entry point: image {entry}, {} {}",
+            project.file().display(),
+            run.map_or("none", |run| run.source.as_str())
+        );
+    }
+    same
 }
 
 #[cfg(test)]

@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use mt_bytecode::{CompiledMethod, EffectCategory, Literal};
 use mt_compiler::boundaries::{BoundaryContext, BoundaryTable, ReceiverKind, method_warnings};
 use mt_compiler::{
-    ClassContext, ClassVariable, CompileErrorKind, CompileOptions, DECLARED_BINDINGS_SELECTOR,
-    GlobalNames, compile_method_with,
+    ClassContext, ClassVariable, CompileError, CompileErrorKind, CompileOptions,
+    DECLARED_BINDINGS_SELECTOR, GlobalNames, compile_doit_source, compile_method_with,
 };
 use mt_syntax::tonel::{
     ClassDef, ClassKind, ClassSideForm, ClassSideList, ClassVariablesPolicy, DeclaredRule,
@@ -531,6 +531,15 @@ impl BootPlan {
     /// Whether the plan has no errors.
     pub fn is_ok(&self) -> bool {
         self.errors.is_empty()
+    }
+
+    /// Checks an expression that is to run on `nil` in this plan's image, before there is one: what
+    /// [`compile_doit_into_image`](crate::compile_doit_into_image) would refuse there. `#run` of a
+    /// project is checked so, at the build (the administrator's decision D273).
+    pub fn check_doit(&self, source: &str) -> Result<(), CompileError> {
+        let nil = ClassContext::new("UndefinedObject", &[], &[], false);
+        let globals = GlobalNames::new(self.globals.iter().cloned());
+        compile_doit_source(source, &nil, &globals).map(|_| ())
     }
 
     /// The corpus hash in lower-case hexadecimal.

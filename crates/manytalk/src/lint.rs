@@ -70,6 +70,7 @@ use mt_syntax::ast::Literal;
 use mt_syntax::tonel::{MethodDef, TonelPackage, read_roots};
 
 use crate::packages::{position, source_files};
+use crate::project::ResolvedProject;
 use crate::session::primitive_effects;
 
 /// Help of `manytalk lint`.
@@ -111,6 +112,9 @@ and, as file:line, the checks of the sources:
                                valueClassDeclare) outside the class definitions of
                                Behavior, Class, ValueClass and SystemDictionary: the change would
                                be made without its change record (file:line:column); no fix
+
+With --project also #run of project.st, as file:line:column, when it does not compile in the
+project's image, whose classes it may name.
 
 A plan is checked when its block is a literal (the receiver, or the first block argument). Exit
 status 1 when there are findings (after --fix: when findings remain).
@@ -451,12 +455,18 @@ struct Analysis {
     sources: Vec<SourceFinding>,
     /// The notes of `--loop-variables`, one line each.
     loop_variables: Vec<String>,
+    /// What is wrong with the project's `#run` ([`ResolvedProject::run_problem`]).
+    run: Option<String>,
 }
 
 impl Analysis {
-    /// Every finding: the plan findings, the boundary captures and the checks of the sources.
+    /// Every finding: the plan findings, the boundary captures, the checks of the sources and a wrong
+    /// `#run`.
     fn total(&self) -> usize {
-        self.findings().count() + self.boundary.len() + self.sources.len()
+        self.findings().count()
+            + self.boundary.len()
+            + self.sources.len()
+            + usize::from(self.run.is_some())
     }
 
     /// How many findings of a check of the sources.
@@ -497,6 +507,7 @@ impl Analysis {
 struct Scope {
     roots: Vec<PathBuf>,
     reported: Option<BTreeSet<String>>,
+    project: Option<ResolvedProject>,
 }
 
 impl Scope {
@@ -506,10 +517,12 @@ impl Scope {
             Ok(Some(project)) => Ok(Scope {
                 roots: project.roots().to_vec(),
                 reported: Some(project.application.iter().cloned().collect()),
+                project: Some(project),
             }),
             Ok(None) => Ok(Scope {
                 roots: vec![args.corpus.clone()],
                 reported: None,
+                project: None,
             }),
             Err(message) => {
                 errln!("manytalk lint: {message}");
@@ -633,6 +646,7 @@ fn analyse(scope: &Scope) -> Result<Analysis, ExitCode> {
             .collect(),
         sources: source_findings(&reported, scope.citation()),
         loop_variables,
+        run: (scope.project.as_ref()).and_then(|project| project.run_problem(&plan)),
     })
 }
 
@@ -756,10 +770,16 @@ pub fn run(args: &LintArgs) -> ExitCode {
         Ok(scope) => scope,
         Err(code) => return code,
     };
+    for unknown in scope.project.iter().flat_map(ResolvedProject::unknown_keys) {
+        errln!("warning: {unknown}");
+    }
     let analysis = match analyse(&scope) {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
+    if let Some(line) = &analysis.run {
+        outln!("{line}");
+    }
     for (file, offset, finding) in analysis.findings() {
         for line in report(file, offset, finding) {
             outln!("{line}");
@@ -785,7 +805,7 @@ pub fn run(args: &LintArgs) -> ExitCode {
         let packages = analysis.count_sources(SourceCheck::MissingPackageComment);
         let primitives = analysis.count_sources(SourceCheck::CodeModificationPrimitive);
         format!(
-            "{} methods checked: {redundant} redundant snapshot plan{}, {unknown} plan{} with unknown names, {selectors} keyword-per-facet plan selector{}, {captures} boundary capture{}, {classes} missing class comment{}, {packages} missing package comment{}, {primitives} code-modification primitive declaration{}",
+            "{} methods checked: {redundant} redundant snapshot plan{}, {unknown} plan{} with unknown names, {selectors} keyword-per-facet plan selector{}, {captures} boundary capture{}, {classes} missing class comment{}, {packages} missing package comment{}, {primitives} code-modification primitive declaration{}{}",
             analysis.methods,
             if redundant == 1 { "" } else { "s" },
             if unknown == 1 { "" } else { "s" },
@@ -794,6 +814,11 @@ pub fn run(args: &LintArgs) -> ExitCode {
             if classes == 1 { "" } else { "s" },
             if packages == 1 { "" } else { "s" },
             if primitives == 1 { "" } else { "s" },
+            if analysis.run.is_some() {
+                ", 1 #run that cannot run"
+            } else {
+                ""
+            },
         )
     };
     outln!("{}", summary(&analysis));
@@ -839,6 +864,9 @@ pub fn run(args: &LintArgs) -> ExitCode {
     let remaining = after.total();
     if remaining > 0 {
         outln!("{remaining} finding(s) remain for a rewrite by hand:");
+        if let Some(line) = &after.run {
+            outln!("  {line}");
+        }
         for (file, offset, finding) in after.findings() {
             for line in report(file, offset, finding) {
                 outln!("  {line}");
@@ -982,10 +1010,12 @@ mod tests {
         let project = Scope {
             roots: Vec::new(),
             reported: Some(BTreeSet::from(["Bare".to_string()])),
+            project: None,
         };
         let corpus = Scope {
             roots: Vec::new(),
             reported: None,
+            project: None,
         };
         assert_eq!(
             (project.citation(), corpus.citation()),

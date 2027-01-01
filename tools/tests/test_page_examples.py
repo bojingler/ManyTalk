@@ -220,6 +220,21 @@ class PageExamplesTests(ToolCase):
                          ["Learn", "My-shop"])
         self.assertIn("build my-shop ", self.seen())
 
+    def test_a_line_of_the_projects_file_takes_the_place_of_the_old_one(self):
+        new = "```console\n$ ./manytalk new ../bank\nMade ../bank\n```\n"
+        line = "```smalltalk project.st\n#run : 'Account demo'\n```\n"
+        run = "```console\n$ ./manytalk run --project ../bank\nbuilt it\n```\n"
+        self.page("docs/learn/01-a.md", ACCOUNT + new + line + run)
+        pages = page_examples.read_pages(self.root)
+        self.assertEqual(pages.problems, [])
+        self.assertEqual(pages.last.declaration,
+                         "Project {\n\t#name : 'Bank',\n\t#sources : 'src',\n\t#run : 'Account demo'\n}")
+        # One in the middle keeps its comma, and a key that the file has not is a fault of the page.
+        self.page("docs/learn/01-a.md", ACCOUNT + new + line.replace("#run : 'Account demo'", "#sources : 'st'"))
+        self.assertIn("\t#sources : 'st',\n", page_examples.read_pages(self.root).last.declaration)
+        self.page("docs/learn/01-a.md", ACCOUNT + new + line.replace("#run", "#rum"))
+        self.assertIn("project.st has no line #rum to change", page_examples.read_pages(self.root).problems[0])
+
     def test_no_page_and_no_binary(self):
         self.assertIn("no page at docs/learn", self.run_tool({})[1])
         with contextlib.redirect_stderr(io.StringIO()):

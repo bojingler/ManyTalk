@@ -57,11 +57,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use mt_boot::{
-    BootOptions, BootPlan, BuildReport, HeapImageBuilder, ImageView, PlannedClass, PlannedMethod,
-    ValuesCompleter, assemble_method_into_image, bind_facilities, image_flags, image_meta,
-    known_classes, lower_plan, save_heap,
+    BootOptions, BootPlan, BuildReport, HeapImageBuilder, ImageView, LiveWarning, PlannedClass,
+    PlannedMethod, ValuesCompleter, assemble_method_into_image, bind_facilities, image_flags,
+    image_meta, known_classes, lower_plan, save_heap,
 };
 use mt_core::Oop;
+use mt_core::layout::special_objects;
 use mt_heap::Roots;
 use mt_values::{Values, ValuesState};
 
@@ -87,6 +88,8 @@ pub struct BuildOutcome {
     pub boot_selector: Option<&'static str>,
     /// The load step of an application's build (ADR-035 B.7), `None` in the kernel's.
     pub load: Option<LoadReport>,
+    /// The compile warnings of the entry point, which `manytalk run --eval` gives for its expression.
+    pub entry_warnings: Vec<LiveWarning>,
 }
 
 /// What the load step of an application's build did (ADR-035 B.7; slice WS-AP1).
@@ -117,7 +120,7 @@ pub fn build(
     boot: bool,
     path: &Path,
 ) -> Result<BuildOutcome, String> {
-    build_application(plan, options, boot, &[], path)
+    build_application(plan, options, boot, &[], None, path)
 }
 
 /// The classes the packages `application` define, in the packages' load order (`plan.packages`)
@@ -150,12 +153,15 @@ fn application_classes<'p>(
 /// packages `application` names being an application's (ADR-035 B.3, B.7; the module
 /// documentation): with none this is the kernel's build exactly; with some, their methods are
 /// installed and their classes initialised in the load step after the boot, never in it. Without
-/// `boot` the whole plan is lowered as it stands, a pre-boot image.
+/// `boot` the whole plan is lowered as it stands, a pre-boot image. `entry`, a project's `#run`, is
+/// compiled as the image's entry point, which `manytalk run <image>` runs (the slot `ENTRY_POINT` of
+/// the image's root, `nil` without one; the administrator's decision D273).
 pub fn build_application(
     plan: &BootPlan,
     options: &BootOptions,
     boot: bool,
     application: &[String],
+    entry: Option<&str>,
     path: &Path,
 ) -> Result<BuildOutcome, String> {
     let started = Instant::now();
@@ -239,6 +245,16 @@ pub fn build_application(
         .into_owned();
         load = Some(report);
     }
+    let mut entry_warnings = Vec::new();
+    if let Some(source) = entry {
+        entry_warnings = session.doit_warnings(source);
+        let method = session
+            .compile_entry(source, options.include_sources)
+            .map_err(|e| format!("#run of the project: {e}"))?;
+        // Read after the compilation, which allocates.
+        let root = session.heap.image_root();
+        (session.heap).set_slot(root, special_objects::ENTRY_POINT, method);
+    }
     // ADR-019 J.8 (§4.14.5; open question 12): an image keeps region 0 as its only shared region
     // until a boot-time use of §4.9.2's class-side shared allocation needs it to record more. A
     // shared region of ordinary objects the boot phase created refuses the save — its record
@@ -315,6 +331,7 @@ pub fn build_application(
         boot_transcript,
         boot_selector,
         load,
+        entry_warnings,
     })
 }
 

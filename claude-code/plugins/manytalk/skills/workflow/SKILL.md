@@ -63,7 +63,7 @@ the replies look like: [references/replies.md](references/replies.md). The langu
 ## 1. The project
 
 ```text
-project.st                  Project { #name : 'Shapes', #sources : 'src' }
+project.st                  Project { #name : 'Shapes', #sources : 'src', #run : 'Shapes demo' }
 src/Shapes/package.st       Package { #name : #Shapes, #requires : [ #'Kernel-Objects' ] }
 src/Shapes/Square.class.st  one class, its comment, definition and methods
 src/Shapes/Integer.extension.st   the application's extension methods of a kernel class
@@ -74,7 +74,14 @@ build/                      git-ignored: the image and the server's files
 - A new project: `manytalk new <path>` on the command line makes this folder with the packages
   `Shapes` and `Shapes-Tests` (for `shapes`), without a class. It refuses a folder that has something
   in it.
-- `project.st` names the project and its sources root (`src` by default). Every package is a
+- **`#run`** of `project.st` (optional) is the one expression that `manytalk run --project <dir>` evaluates
+  without `--eval`; `--eval` wins. It is a string, a quote inside it doubled: `#run : 'Shop open: ''till 1'''`.
+  `build` compiles it into the image (`manytalk run <image>`). When you remove a class that it names, no tool's
+  reply says so: change `#run` with it. `manytalk build --project` and `lint` refuse the project otherwise
+  (`project.st:5:10: #run: undeclared variable Shapes`); `serve`, `mcp` and `test` warn on standard error and
+  go on. Edit `project.st` with Claude Code's own tools: the image neither reads nor writes it.
+- `project.st` names the project and its sources root (`src` by default). Its keys are `#name`,
+  `#sources`, `#run` and `#comment`; any other is passed over with a warning. Every package is a
   directory of the sources root with its `package.st`; its `#requires` name the kernel's packages
   (`Kernel-Objects`, `Kernel-Numbers`, `SUnit`, …) as they name each other.
 - **The application's packages** are the package directories under the sources root, and a
