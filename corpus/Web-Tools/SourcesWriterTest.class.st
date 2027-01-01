@@ -1023,3 +1023,34 @@ SourcesWriterTest >> testAMethodWhoseNewCategoryHasNoFileStaysWhereItWas [
 					(ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ].
 					each key syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #() ] ] ]
 ]
+
+{ #category : #tests }
+SourcesWriterTest >> testTheLastTurnWritesWhatIsOwedOrNamesIt [
+	"What is owed is named for image_info, and the end of the process tries it once more, and says once what is left."
+	| said |
+	said := 'Web-Tools/ToolSessionEditFixture.class.st was not written'.
+	files at: self classFile put: self fixtureFile.
+	#(true false) do: [ :again |
+		[ | var answer |
+		files refuse: self classFile.
+		self install: 'toolWriterMoved
+	^ #owed' in: ToolSessionEditFixture classified: #checks.
+		self assert: #() asArray equals: writer owedTargets.
+		writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+		self assert: #('ToolSessionEditFixture >> toolWriterMoved') asArray equals: writer owedTargets.
+		answer := writer writeOwed.
+		self assert: #() asArray equals: (answer at: 1).
+		self assert: (((answer at: 2) at: 1) beginsWith: said).
+		again ifTrue: [ files accept: self classFile ].
+		answer := writer writeOwedAtTheEnd.
+		again
+			ifTrue: [ self assert: { #('Web-Tools/ToolSessionEditFixture.class.st') asArray. #() asArray } equals: { answer at: 1. answer at: 2 } ]
+			ifFalse: [
+				self assert: 'The files do not have as the image had it: ToolSessionEditFixture >> toolWriterMoved' equals: ((answer at: 2) at: 1).
+				self assert: (((answer at: 2) at: 2) beginsWith: said) ].
+		self assert: again equals: ((files textAt: self classFile) includesSubstring: '#owed').
+		self assert: { #() asArray. #() asArray } equals: { writer owedTargets. writer writeOwedAtTheEnd at: 2 } ]
+			ensure: [
+				(ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ].
+				files at: self classFile put: self fixtureFile ] ]
+]

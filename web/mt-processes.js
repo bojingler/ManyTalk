@@ -1535,8 +1535,12 @@ class MtProcesses extends HTMLElement {
     }
     this.#setStatus('Stopping the server', 'busy');
     try {
-      await client.request('server.stop');
-      this.#setStatus('The server is stopping: this page disconnects.', 'idle');
+      const missing = await client.request('server.stop');
+      if (Array.isArray(missing)) {
+        this.#setStatus(`The server is stopping. Not everything that was saved is in the files. ${missing.join(' ')}`, 'error');
+      } else {
+        this.#setStatus('The server is stopping: this page disconnects.', 'idle');
+      }
     } catch (error) {
       const tag = error && error.tag ? ` [${error.tag}]` : '';
       this.#setStatus(`${error.message || String(error)}${tag}`, 'error');

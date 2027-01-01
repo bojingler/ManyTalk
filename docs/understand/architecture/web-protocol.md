@@ -1026,7 +1026,7 @@ space](heap-and-collector.md#the-process-local-young-space) explains the words.
 | `server.cancelEvaluation { pid }` | true, once the cancel was handed to the session whose evaluation runs in the process: this one, another tab's, or an agent's workspace |
 | `server.cancelConnection { pid }` | true, once the process that serves another tab was asked to end. Its session ends with its evaluation, the socket closes with the status 1000, and the client connects to a new session |
 | `server.workspaces {}` | `{ workspaces: [{ workspace, session }] }`: the agents' workspaces of this run, open and closed, the last 256, by the handle that a change's `origin` and `workspace` name and the session's number. A client calls a workspace by its number, as the MCP endpoint does in the text of an approval |
-| `server.stop {}` | true. Then the listener stops, every connection closes, and the command exits with 0 |
+| `server.stop {}` | true, or an array of sentences for what was saved and could not be written into the files, with one more try. Then the listener stops, every connection closes, and the command exits with 0 |
 
 `server.cancelConnection` of the own process is `ownConnection`. A process that serves no tab, or runs no evaluation, is
 `notFound`. These are controls of the server over its own tasks. They read nothing of the process that they end (§28.2).

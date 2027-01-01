@@ -2970,6 +2970,57 @@ fn reply_to(stream: &mut TcpStream, id: u32) -> String {
         .unwrap_or_else(|| panic!("no reply to request {id}"))
 }
 
+/// A save that reached no file, its package's `package.st` being gone: a clean stop tries it once more, and names it
+/// if it still can't be written. It was gone with the process, and only the warning at the save had said so.
+#[test]
+fn a_clean_stop_writes_what_a_save_could_not_or_names_it() {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let corpus = corpus.canonicalize().unwrap();
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-owed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (back, page) in [(true, false), (false, false), (false, true)] {
+        let project = dir.join(format!("{back}-{page}"));
+        copy_tree(&repo_root().join("examples/shapes"), &project);
+        let _ = std::fs::remove_dir_all(project.join("build"));
+        let (p, k) = (project.to_str().unwrap(), corpus.to_str().unwrap());
+        let mut server = Server::start_args(&["--project", p, "--kernel", k], true);
+        let record = project.join("src/Shapes-Tests/package.st");
+        let text = std::fs::read(&record).unwrap();
+        std::fs::remove_file(&record).unwrap();
+        let mut socket = upgrade(server.port, &server.token);
+        send_text(
+            &mut socket,
+            r#"{"id": 1, "op": "code.save", "args": {"class": "Square", "side": "instance", "source": "late\n\t^ 1", "category": "*Shapes-Tests"}}"#,
+        );
+        let reply = reply_to(&mut socket, 1);
+        assert!(reply.contains("its folder has no package.st"), "{reply}");
+        if back {
+            std::fs::write(&record, &text).unwrap();
+        }
+        // The page's button answers it; the line on standard input has standard error.
+        let mut told = String::new();
+        if page {
+            send_text(&mut socket, r#"{"id": 2, "op": "server.stop", "args": {}}"#);
+            told = reply_to(&mut socket, 2);
+        } else {
+            let mut stdin = server.stdin.take().unwrap();
+            stdin.write_all(b"stop\n").unwrap();
+        }
+        let (status, out, err) = server.wait_for_exit();
+        assert!(status.success(), "{err}");
+        let file = project.join("src/Shapes-Tests/Square.extension.st");
+        assert_eq!(file.is_file(), back, "{out}{err}");
+        let told = if page { &told } else { &err };
+        let says = told.contains("The files do not have as the image had it: Square >> late");
+        assert_eq!(says, !back, "{out}{told}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A method that is saved in another category is written into its new file before it is taken out of the old one,
 /// and the process ends at each point of the two writes (`MANYTALK_TEST_STOP_AT_WRITE`). Without a journal, nobody
 /// puts the files right: the method is in a file at every point, and where it is in two, the next build names both

@@ -9395,7 +9395,7 @@ customElements.define(''mt-approvals'', MtApprovals);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 92263 bytes, in 12 literals of at most 8192 bytes."
+	"web/mt-processes.js, 92469 bytes, in 12 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/understand/architecture/web-protocol.md). Two kinds of facts, labelled as such in the page:
@@ -10942,8 +10942,12 @@ class MtProcesses extends HTMLElement {
     }
     this.#setStatus(''Stopping the server'', ''busy'');
     try {
-      await client.request(''server.stop'');
-      this.#setStatus(''The server is stopping: this page disconnects.'', ''idle'');
+      const missing = await client.request(''server.stop'');
+      if (Array.isArray(missing)) {
+        this.#setStatus(`The server is stopping. Not everything that was saved is in the files. ${missing.join('' '')}`, ''error'');
+      } else {
+        this.#setStatus(''The server is stopping: this page disconnects.'', ''idle'');
+      }
     } catch (error) {
       const tag = error && error.tag ? ` [${error.tag}]` : '''';
       this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
@@ -10965,7 +10969,8 @@ class MtProcesses extends HTMLElement {
 
   #setStatus(text, kind) {
     this.#status.textContent = text;
-    this.#status.dataset.kind = kind;
+'.
+		'    this.#status.dataset.kind = kind;
   }
 
   #empty(text) {
@@ -10975,8 +10980,7 @@ class MtProcesses extends HTMLElement {
     return p;
   }
 
-'.
-		'  #checkbox(label, title, onChange) {
+  #checkbox(label, title, onChange) {
     const wrapper = document.createElement(''label'');
     wrapper.className = ''mt-check'';
     wrapper.title = title;
@@ -11096,14 +11100,14 @@ class MtProcesses extends HTMLElement {
     const headRow = document.createElement(''tr'');
     for (const [key, title] of COLUMNS) {
       const th = document.createElement(''th'');
-      th.scope = ''col'';
+'.
+		'      th.scope = ''col'';
       th.className = `mt-table-head mt-table-${key}`;
       th.textContent = title;
       headRow.append(th);
     }
     const controlHead = document.createElement(''th'');
-'.
-		'    controlHead.scope = ''col'';
+    controlHead.scope = ''col'';
     controlHead.className = ''mt-table-head mt-table-control'';
     controlHead.textContent = ''Server control'';
     controlHead.title = ''server.cancelEvaluation: cancel a session\''s evaluation alone; server.cancelConnection: cancel another session\''s task — controls of the server, not lifecycle or debug operations'';
@@ -11209,9 +11213,9 @@ class MtProcesses extends HTMLElement {
     collectionsHeading.textContent = ''Collections'';
     collectionsHeading.append('' '', this.#kindBadge(''diag.collections''));
     const collectionsNote = document.createElement(''p'');
-    collectionsNote.className = ''mt-processes-note'';
 '.
-		'    collectionsNote.textContent = ''Diagnostics: the stop-the-world collector\''s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited, and what asked for them and their pauses in buckets (the System view groups them); counts only.'';
+		'    collectionsNote.className = ''mt-processes-note'';
+    collectionsNote.textContent = ''Diagnostics: the stop-the-world collector\''s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited, and what asked for them and their pauses in buckets (the System view groups them); counts only.'';
     this.#collections = document.createElement(''dl'');
     this.#collections.className = ''mt-collections-counters'';
     collectionsSection.append(collectionsHeading, collectionsNote, this.#collections);

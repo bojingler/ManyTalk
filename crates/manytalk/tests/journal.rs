@@ -2172,3 +2172,53 @@ fn a_hand_edit_after_a_crash_keeps_the_files_of_its_change() {
         let _ = std::fs::remove_dir_all(&project);
     }
 }
+
+/// `image_info` and `checkpoint` name what the files lack since a write failed, and the clean stop writes it or names
+/// it on standard error.
+#[test]
+fn what_the_files_lack_is_named_until_it_is_written() {
+    let Some(project) = shapes("owed") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&project);
+    let record = project.join("src/Shapes-Tests/package.st");
+    let text = read(&record);
+    let workspace = mcp.workspace();
+    std::fs::remove_file(&record).unwrap();
+    let save = |mcp: &mut Mcp, selector: &str| {
+        mcp.call(
+            "save_method",
+            &format!(
+                r#"{{"workspace":"{workspace}","class":"Square","side":"instance","source":"{selector} ^ 1","category":"*Shapes-Tests","base":"absent"}}"#
+            ),
+        )
+    };
+    let saved = save(&mut mcp, "late");
+    assert!(saved.contains("its folder has no package.st"), "{saved}");
+    let info = mcp.call("image_info", "{}");
+    assert!(
+        info.contains(r#""writesOwed":["Square >> late"]"#),
+        "{info}"
+    );
+    let checkpoint = mcp.call("checkpoint", "{}");
+    assert!(
+        checkpoint.contains("Saved, and not in the files: Square >> late. The image alone has it"),
+        "{checkpoint}"
+    );
+    std::fs::write(&record, text).unwrap();
+    let checkpoint = mcp.call("checkpoint", "{}");
+    assert!(checkpoint.contains(r#""content":[]"#), "{checkpoint}");
+    let file = project.join("src/Shapes-Tests/Square.extension.st");
+    assert!(read(&file).contains("Square >> late ["));
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""writesOwed":[]"#), "{info}");
+    std::fs::remove_file(&record).unwrap();
+    let saved = save(&mut mcp, "later");
+    assert!(saved.contains("its folder has no package.st"), "{saved}");
+    let said = mcp.stop();
+    assert!(
+        said.contains("The files do not have as the image had it: Square >> later"),
+        "{said}"
+    );
+    let _ = std::fs::remove_dir_all(&project);
+}

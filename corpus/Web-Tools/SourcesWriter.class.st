@@ -27,7 +27,7 @@ SourcesWriter class >> actorName [
 { #category : #constants }
 SourcesWriter class >> writerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
-	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #writeNewNames: #hostFloor #refloor #yourself #returnedOf:)
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #writeNewNames: #owedTargets #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
 ]
 
 { #category : #'instance creation' }
@@ -338,23 +338,57 @@ SourcesWriter >> nameOf: aKey in: aClass [
 { #category : #syncing }
 SourcesWriter >> withOwed: anAnswer [
 	"anAnswer to a save, with what the files of other classes and packages still lack since an earlier write failed: written now, or said again."
-	| written warnings |
+	| report written warnings |
 	(owed isEmpty and: [ owedPackages isEmpty ]) ifTrue: [ ^ anAnswer ].
 	written := (anAnswer at: 1) asOrderedCollection.
 	warnings := (anAnswer at: 2) asOrderedCollection.
-	owedPackages asArray sorted do: [ :each |
-		(PackageManager packageNamed: each) isNil
-			ifTrue: [ owedPackages remove: each ]
-			ifFalse: [ self add: (self again: (self writePackage: each) beside: anAnswer) to: written and: warnings ] ].
-	owed keys sorted do: [ :each |
-		self add: (self again: (self writeOwedOf: each) beside: anAnswer) to: written and: warnings ].
+	report := self writeOwed.
+	self
+		add: { report at: 1. ((report at: 2) reject: [ :each | warnings includes: each ]) collect: [ :each | 'From a save before this one: ', each ] }
+		to: written
+		and: warnings.
 	^ self answerWritten: written asArray warnings: warnings asArray
 ]
 
-{ #category : #syncing }
-SourcesWriter >> again: anAnswer beside: another [
-	"anAnswer, its sentences said to be of an earlier save, but those that another has too."
-	^ { anAnswer at: 1. ((anAnswer at: 2) reject: [ :each | (another at: 2) includes: each ]) collect: [ :each | 'From a save before this one: ', each ] }
+{ #category : #requests }
+SourcesWriter >> writeOwed [
+	"Write what an earlier save could not, as far as it goes now. Answers a read-only { written. warnings }, a sentence for each file that is still missing something."
+	| written warnings |
+	written := OrderedCollection new.
+	warnings := OrderedCollection new.
+	owedPackages asArray sorted do: [ :each |
+		(PackageManager packageNamed: each) isNil
+			ifTrue: [ owedPackages remove: each ]
+			ifFalse: [ self add: (self writePackage: each) to: written and: warnings ] ].
+	owed keys sorted do: [ :each | self add: (self writeOwedOf: each) to: written and: warnings ].
+	^ self answerWritten: written asArray warnings: warnings asArray
+]
+
+{ #category : #requests }
+SourcesWriter >> writeOwedAtTheEnd [
+	"writeOwed for the last time, as the process ends: what is left then is said once, to whoever asks first, the MCP endpoint or the browser's listener."
+	| answer targets |
+	answer := self writeOwed.
+	targets := self owedTargets.
+	owed := Dictionary new.
+	owedPackages := Set new.
+	targets isEmpty ifTrue: [ ^ answer ].
+	^ self answerWritten: (answer at: 1) warnings: { 'The files do not have as the image had it: ', (targets inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]) }, (answer at: 2)
+]
+
+{ #category : #requests }
+SourcesWriter >> owedTargets [
+	"What the image has and the files lack since a write failed, a read-only Array of Strings: 'Order >> total', 'the class Order', 'the package Shop'."
+	| targets |
+	targets := (owedPackages asArray sorted collect: [ :each | 'the package ', each asString ]) asOrderedCollection.
+	owed keys sorted do: [ :each | | class keys |
+		class := Smalltalk classNamed: each.
+		keys := (owed at: each) at: 1.
+		class == nil ifFalse: [
+			keys isNil
+				ifTrue: [ targets add: 'the class ', each asString ]
+				ifFalse: [ keys do: [ :key | targets add: (self nameOf: key in: class) ] ] ] ].
+	^ targets asArray asReadOnlyCopy
 ]
 
 { #category : #syncing }
