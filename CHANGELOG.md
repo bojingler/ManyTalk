@@ -483,6 +483,9 @@ one that has the same image format and runtime layout.
   `tar` an option that only macOS's knows, and one of the TESSERA tools' tests took the machine for a Mac. A fourth step, the
   comparison of `THIRD-PARTY-NOTICES.txt`, compared nothing. At its end the check now lists what the system can't run.
 
+- **The browser keeps the warnings of a saved or removed method.** They were gone as soon as they came, in 0.11.0 and before, since
+  the page shows the method again after the save. Among them is that a file was not written, with `--project` or `--sources-dir`:
+  the page said `Saved`, and the change was in the image alone.
 - **A reloaded page shows the end of its evaluation however fast it comes.** When the evaluation ended just as the page
   loaded, its result or its error could arrive before the workspace was there, which then said "Evaluating" or nothing at all.
   And an outcome that is lost with the connection is told as lost; the reloaded page stayed at "Evaluating".

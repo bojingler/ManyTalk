@@ -4184,6 +4184,21 @@ def edit_package_followups(first, second, package, suffix):
     out["ok"] = all(part["ok"] for part in out.values())
     return out
 
+def save_warnings_steps(cdp, klass, selector, suffix):
+    """--edit's step 3b: the method saved with a block that the compiler warns of, then as it was. Each time the
+    page reads the method again after the save, which used to clear the warnings before anybody saw them."""
+    out = {}
+    warned = f"{selector}\n\t| var count |\n\tcount := 1.\n\t^ [ count ] future value"
+    for name, source in (("listed", warned), ("gone", edit_method_source(suffix))):
+        set_editor(cdp, source)
+        click_element(cdp, browser_button("Save"))
+        browser_idle(cdp, f"!document.querySelector('mt-browser').isDirty && document.querySelector('mt-browser').editing?.source === {json.dumps(source)}", 15.0)
+        state = editor_state(cdp)
+        out[name] = {"warnings": state["warnings"], "status": state["status"], "source": state["source"]}
+    out["ok"] = (len(out["listed"]["warnings"]) == 1 and "captures the var cell count" in out["listed"]["warnings"][0]
+                 and out["listed"]["source"] == warned and out["gone"]["warnings"] == [])
+    return out
+
 def edit(page_url, shot_path):
     """--edit (ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2): the editing half from the browser —
     see the module documentation."""
@@ -4297,6 +4312,8 @@ def edit(page_url, shot_path):
                                 and state["source"] == edit_method_source(suffix)
                                 and state["editing"]["epoch"] == source.get("epoch") and not state["dirty"]}
         screenshot(first, shot_path)
+        # 3b. the warnings of a save stay listed with the method that it shows again
+        result["save_warnings"] = save_warnings_steps(first, klass, selector, suffix)
         # the method editor alone above its tool bar, and every text area's grip (slice WS-K9)
         panes["editor"] = lone_editor_steps(first)
         panes["grips"] = text_area_grips(first)
@@ -4478,7 +4495,7 @@ def edit(page_url, shot_path):
                                     "ok": state["status"].startswith(f"Removed package {package}")
                                           and all(item["value"] != package for item in state["packages"]) and bool(gone)}
         result["ok"] = bool(all(result[key]["ok"] for key in (
-            "package", "edit_package", "edit_package_more", "define_class", "panes", "template", "inspect_it", "compile_error", "save", "other_tab",
+            "package", "edit_package", "edit_package_more", "define_class", "panes", "template", "inspect_it", "compile_error", "save", "save_warnings", "other_tab",
             "changed_elsewhere", "references", "writers", "remove_method", "derived", "classified", "classification_rendering",
             "new_version", "retired_view", "descriptors", "export_class", "export_package", "remove_class",
             "remove_package")))
@@ -7340,6 +7357,35 @@ def disk_package_steps(cdp, root, suffix):
     out["ok"] = all(part["ok"] for part in out.values())
     return out
 
+def disk_warning_steps(cdp, path):
+    """--disk's last step: a method of the file is saved and then removed in the page while nothing can be written
+    into its folder. The image keeps both changes, and the page goes on saying that the file was not written."""
+    if os.name == "nt":
+        return {"ok": True, "note": "not run on Windows, where a folder's mode keeps nobody from writing"}
+    out = {}
+    folder = os.path.dirname(path)
+    mode = os.stat(folder).st_mode
+    source = "original\n\t^ #inThePage"
+    os.chmod(folder, 0o555)
+    try:
+        set_editor(cdp, source)
+        click_element(cdp, browser_button("Save"))
+        browser_idle(cdp, f"!document.querySelector('mt-browser').isDirty && document.querySelector('mt-browser').editing?.source === {json.dumps(source)}", 15.0)
+        saved = editor_state(cdp)
+        cdp.evaluate("window.confirm = () => true; 'accepted'")
+        choose_menu(cdp, "selectors", "Remove method…")
+        browser_idle(cdp, "document.querySelector('mt-browser').selection.selector === null && document.querySelector('mt-browser').editing === null", 15.0)
+        removed = editor_state(cdp)
+    finally:
+        os.chmod(folder, mode)
+    for name, state in (("saved", saved), ("removed", removed)):
+        out[name] = {"status": state["status"], "warnings": state["warnings"],
+                     "ok": any(DISK_FILE + " was not written" in text for text in state["warnings"])}
+    with open(path, encoding="utf-8") as handle:
+        out["kept"] = {"ok": "inThePage" not in handle.read()}
+    out["ok"] = all(part["ok"] for part in out.values())
+    return out
+
 def disk_leg(page_url, shot_path):
     """--disk (ADR-035 K.7, K.8; slice WS-MV5): a file changed on disk, noticed by the page and taken in
     with Load from disk… — see the module documentation."""
@@ -7388,7 +7434,8 @@ def disk_leg(page_url, shot_path):
         # since slice WS-K45: a package.st changed on disk, taken in and refused
         result["package"] = disk_package_steps(cdp, root, str(int(time.time())))
         screenshot(cdp, shot_path)
-        result["ok"] = all(result[key]["ok"] for key in ("before", "noticed", "dialog", "loaded", "browsed", "package"))
+        result["warnings"] = disk_warning_steps(cdp, path)
+        result["ok"] = all(result[key]["ok"] for key in ("before", "noticed", "dialog", "loaded", "browsed", "package", "warnings"))
         result["complete"] = True
     except Exception as error:  # a step that never came true: the summary says which
         result["ok"] = False
