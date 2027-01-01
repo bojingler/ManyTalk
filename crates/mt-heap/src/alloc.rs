@@ -547,6 +547,17 @@ impl Heap {
         }
     }
 
+    /// If `oop`, of `words` words, is the last object in the chunk that the running process allocates from: the word
+    /// behind it, and the end of the chunk ([`Heap::note_in`](crate::Stretches)).
+    #[inline]
+    pub(crate) fn chunk_ending_with(&self, oop: Oop, words: usize) -> Option<(usize, usize)> {
+        let frame = self.state.current();
+        let last = frame.chunk.is_some()
+            && frame.top >= words
+            && self.shared.active_space().address(frame.top - words) == oop;
+        last.then_some((frame.top, frame.end))
+    }
+
     /// Opens a chunk of `words` words below `limit` for frame `fi`; `None` when the space is
     /// full up to `limit`.
     fn open_chunk(

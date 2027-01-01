@@ -716,7 +716,8 @@ See: ADR-018 A (slice M4.0).
 - **`mt-authority`**: the tables' map storage with retired tags and the tag budget,
   `Recipient::Owner`, `validate_result` and `validate_structured`.
 - **`mt-interp`**: the fallible allocation path `Interpreter::alloc_tag` with its `home_tag` hook
-  and lease branch, and `Interpreter::return_all`, which settlement calls.
+  and lease branch (children that can allocate in an invoker's region end the record of where its objects lie;
+  [part 3](ownership-and-authority.md#allocation-under-a-selected-region)), and `Interpreter::return_all`, which settlement calls.
 - **The primitives and the corpus**: the structured primitive rows (`mt_interp::structured`,
   `mt_facilities::structured`) and the `Kernel-Structured` package.
 

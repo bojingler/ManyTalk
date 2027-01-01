@@ -216,6 +216,7 @@ mod space;
 // ADR-033 B (the owner's decision D101; slice WS-Z0): the store site, a no-op in every shipped
 // build.
 mod store_site;
+mod stretches;
 // ADR-038 (the administrator's decision D201; slice WS-S1): the image's symbol table, hashed — the
 // probe, the insertion and the rehash every interning path shares, and the loader's validation.
 pub mod symbols;
@@ -274,6 +275,7 @@ pub use space::{
     ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, LEVEL0_CHUNK_WORDS, MEMBER_CHUNK_WORDS,
     NESTED_CHUNK_WORDS, SPACE_SHIFT, SPACE_STRIDE,
 };
+pub use stretches::{StretchWalk, Stretches};
 pub use weak::{
     AttemptOwner, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment, note_inside_attempt,
     reserved_treatment,

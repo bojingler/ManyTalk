@@ -5573,8 +5573,8 @@ takes more than the walk itself, however many collections others force. A run wi
 step. For a message the walks come before the world stop of ADR-017 B.4, which asks again who owns the unit, whether
 it is sealed and whether a part of it is lent.
 
-**The price** is paid by a sender that goes on: for each message with a unit everything it holds is looked through. A way to
-spare it where all that lies in the region may go along is to follow in the same release.
+**The price** is paid by a sender that goes on: for each message with a unit everything it holds is looked through. The next
+amendment spares it that where all that lies in the region may go along.
 
 **The proof.** The rows of §34.3 (`ConformanceTransferUnitTest`) and each place in which an owner can hold something
 (`ConformanceUnitHoldersTest`), in five modes. 400 random graphs, among them ones with weak references and ephemerons, agree
@@ -5582,3 +5582,57 @@ with the rule written down a second time over numbers, without a collection and 
 walks were each found by a test, the missing index after a collection only in a run with forced collections. An independent
 review of the first version found the contexts of ended activations, the registrations of other regions, the weak references to
 read-only and shared objects, and what an owner holds of a unit that had another owner before; each has its test.
+
+## Amendment (what lies in the region first, 2027-01-01)
+
+With the walks of the amendment before, a message with a unit costs as much as its sender holds, however small the unit is.
+§4.17.4 offers a shorter way ("Carried"): examine every allocation that is physically present in the unit, and accept if all of
+them validate. Then nobody has to know who holds which of them, nothing is left out, and no weak reference is cleared. The code
+is `mt_interp::unit_region`.
+
+**Counted first**, for eight typical ways to fill a region, and a sender with 100,000 objects of its own: seven of them leave
+something in the region that the root doesn't lead to, so a walk through the sender's storage would have been the rule. Only two
+leave something that may not go along, such as a stream over a list of the sender's.
+
+**Where the objects lie** is known from their allocation (`mt_heap::Stretches`, one for each region that `OwnedRegion create` has
+made). `Interpreter::alloc_unengaged`, through which every allocation of the program under a selection goes, notes the object.
+If it lies at most 128 words behind the one before, in the same chunk, the stretch becomes longer: a few loads and comparisons
+and a store. Otherwise a new stretch begins, two words in a list. What others have allocated in between lies in the
+stretch as well, and the look passes over it by its tag. No compiled code, no store and no collector knows of this, and neither
+does an image.
+
+**The stretches know everything or nothing.** They are given up for good
+
+- when a collection has come since the first object, since it moves them;
+- when somebody else can allocate in the region: with every fresh subdivision of a lease, and with the default leases of structured
+  children (`AuthorityTables::new_subdivision`, `add_default_leases`);
+- when an attempt allocates in the region, since its chunks may be discarded.
+
+Without them the walks decide, as before. A registration changes an object's tag, but neither its place nor its region.
+
+**The look** judges each object of the region by what it is and by each of its slots, a weak one and an ephemeron's included, and
+the values behind them. An object of the region needs no entry in a table of what has been seen, as it is met where it lies.
+The first thing that may not go ends the look, without a verdict: the walks follow and find out whether somebody holds it. So
+a refusal and its text come from the walks alone. The look goes in steps like the walks, also within a long object, and holds the
+lock of the authority tables for one step at a time. If a collection comes between two of them, the walks decide.
+
+**After an acceptance by the look** nobody has looked who holds an object of the unit, so the region is marked as if its former
+owner did (`Region::held_outside`). The next transfer of the same region can go by a look too, which doesn't ask for that mark.
+
+**Measured** on a quiet arm64 machine with 32 cores, two workers, medians of 45 values: two million allocations in a selected
+region take 205 ms, and 199 ms without the note, which is 3 % or 3 ns for each. By count a note is 68 instructions; an iteration
+of that loop has 2,758 without it. (The first form had 129 and took 4.5 %.) A message with a unit of 50 objects takes 38 µs,
+whether its sender holds nothing else or 100,000 objects, and 40 µs without the two amendments. With the walks alone, a
+message from the second sender took 3.7 ms; that is an indication, for the machine was in use.
+
+*Only for a sender that goes on.* A process that ends with its unit holds nothing, and there the walk from the root does as well.
+
+*Not chosen*: a count of the region's objects, compared with what the root reaches, since seven of eight builders leave
+something behind; a mark set by a store of a doubtful reference, since every store into the region would have to ask, in compiled
+code too, and a forgotten one would be a hole; chunks of its own for each region, since a region for each element of a parallel
+collection would take a chunk each. A list of the region's objects that the collector keeps up to date is left for the
+day when units that live through collections turn out to matter.
+
+**The proof.** In the build that verifies the heap each acceptance by the look goes through the whole heap for an object of the
+region that nobody has noted (`Interpreter::assert_nothing_missed`). The random graphs know both permitted outcomes. What makes the
+look decide, and what leaves the decision to the walks, has a test each (`mt-interp/tests/allocation_leases.rs`).

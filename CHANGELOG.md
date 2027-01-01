@@ -291,8 +291,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     stream. Assign `nil` to the variable before the send, or make the helper outside `allocateDuring:`. What you no longer
     hold is no obstacle. Nothing changes for a future, a task or a callback that ends with its unit.
 26. **A weak reference to an object that is left behind is `nil` after the transfer.** *Without an error.* Nobody held the
-    object, so a collection could have cleared the reference at any time. Now the transfer does, where the object was in the
-    region and its root doesn't lead there, or where the reference is in the region and the object was the sender's.
+    object, so a collection could have cleared the reference at any time. Now a transfer can do it too. If everything that lies
+    in the region may go along, all of it goes, and nothing is cleared. Otherwise what nobody holds is left behind. Then a
+    reference to it is `nil`, and so is one in the region to an object of the sender's that nobody holds.
 
 27. **A footprint over an object that is left behind ends with the transfer.** *Without an error.* The descriptor of a range over
     such an object answers `false` to `isValid` and `nil` to `target` then, as if its object had been collected. The `parts` of
@@ -815,8 +816,10 @@ Three are new, and concern a unit that is handed over (see "Fixed"):
 - **A variable of a loop's body, or of the block of an `ifTrue:`, holds its object until the method returns** or the variable gets
   another one, if the compiler has merged the block into the method. So a send after the loop can be refused because of it.
   Assign `nil` at the end of the block, or build the unit in a method of its own.
-- **A message with a unit takes longer the more its sender holds**, since everything the sender holds is looked through. A future
-  or a callback that ends with its unit has no such cost.
+- **A message with a unit can take longer the more its sender holds.** As a rule only the region is looked through. Everything that
+  the sender holds is looked through as well if an object lies in the region that may not go along, if a collection has come
+  since the region was filled, or if children or a transaction have allocated in it. So make helpers that refer to the sender's
+  own objects outside `allocateDuring:`. A future or a callback that ends with its unit has no such cost.
 
 One more was there before. It concerns tests:
 

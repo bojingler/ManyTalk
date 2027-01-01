@@ -1328,3 +1328,73 @@ fn temporary_footprint_scenario(stress: Option<u32>) {
     assert_eq!(s.interp.ledger.counts().leases, 0);
     assert_eq!(s.int("RuntimeDiagnostics ledgerCounts at: 15"), 0);
 }
+
+/// §4.17.4 (ADR-011's amendment "what lies in the region first"): how many units go to an actor because all that lies
+/// in their region may go, when `build` has filled the region `region` and answered the unit's root.
+fn looks_after(build: &str) -> u64 {
+    looks_in(Session::open(None), build)
+}
+
+fn looks_in(mut s: Session, build: &str) -> u64 {
+    let source = format!(
+        "| actor region root own | \
+         own := OrderedCollection with: 3. \
+         actor := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'sink')) reference. \
+         region := OwnedRegion create. \
+         root := {build}. \
+         actor send: #receive: with: (TransferResult root: root unit: (TransferUnit define: region)). \
+         own size"
+    );
+    assert_eq!(s.int(&source), 1, "{build}");
+    s.interp.unit_looks()
+}
+
+#[test]
+fn a_unit_goes_after_a_look_at_its_region() {
+    for build in [
+        "region allocateDuring: [ Array new: 3 ]",
+        // What the builder leaves behind may go along.
+        "region allocateDuring: [ | c | c := OrderedCollection new. 1 to: 200 do: [ :i | c add: i printString ]. c ]",
+        // Values are looked into, and the registration of a part moves no object.
+        "region allocateDuring: [ | a | a := Array with: #(1 $a (2 3)) with: 1 -> 'one'. region control registerSubregionContaining: { a }. a ]",
+        // In several stretches, with objects of others between them.
+        "[ | a | a := region allocateDuring: [ Array new: 50 ]. \
+           1 to: 50 do: [ :i | Array new: 300. a at: i put: (region allocateDuring: [ Array with: i ]) ]. a ] value",
+        // No object of the region at all: the root is a value.
+        "#(1 2 3)",
+    ] {
+        assert_eq!(looks_after(build), 1, "{build}");
+    }
+}
+
+#[test]
+fn where_an_object_may_be_missing_or_may_not_go_the_walks_decide() {
+    for build in [
+        // An object that nobody holds refers to the sender's storage.
+        "region allocateDuring: [ Array with: own. Array new: 3 ]",
+        // At the end of a long one, which takes the look several steps.
+        "region allocateDuring: [ (Array new: 20000) at: 19999 put: own. Array new: 3 ]",
+        // And so it does through a value.
+        "region allocateDuring: [ Array with: 1 -> (Array with: own). Array new: 3 ]",
+        // The objects have moved.
+        "[ | a | a := region allocateDuring: [ Array new: 3 ]. RuntimeDiagnostics collectGarbage. a ] value",
+        // Children allocate in the region too.
+        "region allocateDuring: [ (1 to: 3) parallelCollect: [ :i | Array with: i ] ]",
+    ] {
+        assert_eq!(looks_after(build), 0, "{build}");
+    }
+}
+
+#[test]
+fn a_look_lets_others_go_on_within_a_long_object() {
+    for (build, looks) in [
+        ("region allocateDuring: [ Array new: 100 ]", 1),
+        ("region allocateDuring: [ Array new: 100000 ]", 0),
+    ] {
+        // A run that forces collections, be it one in so many allocations that none comes, has each pause of a
+        // look end it.
+        let s = Session::open(None);
+        s.heap.set_gc_stress_every(u32::MAX);
+        assert_eq!(looks_in(s, build), looks, "{build}");
+    }
+}

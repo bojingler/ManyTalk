@@ -505,6 +505,63 @@ ConformanceUnitHoldersTest >> testRegistrationsInAnotherRegionOfTheOwner [
 ]
 
 { #category : #support }
+ConformanceUnitHoldersTest class >> strayIn: aRegion madeBy: aSymbol [
+	"A stray whose place in the region is another than that of the objects allocated there one after the other, or that no
+	longer has the region's own tag."
+	| outside |
+	outside := OrderedCollection new.
+	aSymbol == #registration ifTrue: [
+		| stray |
+		stray := self strayIn: aRegion.
+		aRegion control registerSubregionContaining: { stray }.
+		^ stray ].
+	aSymbol == #transaction ifTrue: [ ^ Transaction atomic: [ aRegion allocateDuring: [ Array with: outside ] ] ].
+	^ self strayOfAChildWithALeaseInto: aRegion
+]
+
+{ #category : #support }
+ConformanceUnitHoldersTest class >> strayOfAChildWithALeaseInto: aRegion [
+	"The child borrows an Array of another region of this process, and may refer to it in what it allocates."
+	| another lent plan |
+	another := OwnedRegion create.
+	lent := another allocateDuring: [ Array new: 1 ].
+	plan := (BorrowRequest exclusive: (another registerRangeOf: lent from: 1 length: 1))
+		, (AllocationRequest into: aRegion descriptor named: #growth).
+	^ TaskScope run: [ :scope |
+		| child |
+		child := scope fork: [ :authority | (authority allocationNamed: #growth) allocateDuring: [ Array with: lent ] ] under: plan.
+		scope join.
+		child value ]
+]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testAStrayFromAnotherPlace [
+	"Registered as a part of the region, allocated by a transaction, or by a child under a lease."
+	#(#registration #transaction #lease) do: [ :way |
+		| region root stray |
+		region := OwnedRegion create.
+		root := self rootIn: region.
+		stray := self class strayIn: region madeBy: way.
+		self assert: way -> #BoundaryViolation equals: way -> (self send: root of: region).
+		self assert: way -> 1 equals: way -> stray size ]
+]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testARootThatIsNoMember [
+	"The region itself may go, but the root of the message is an object of this process's own, or a value that leads to
+	one."
+	{ Array with: #root. 1 -> (Array with: #root) } do: [ :root |
+		| region outcome |
+		region := OwnedRegion create.
+		self rootIn: region.
+		outcome := [ self actor send: #receive: with: (TransferResult root: root unit: (TransferUnit define: region)).
+			#accepted ]
+				on: BoundaryViolation
+				do: [ :e | e return: #BoundaryViolation ].
+		self assert: #BoundaryViolation equals: outcome ]
+]
+
+{ #category : #support }
 ConformanceUnitHoldersTest class >> weakArrayWithAStrayBehindIn: aRegion [
 	"A weak array of the current process. Its referent is an Array of the process that nothing else holds, and that holds
 	a stray."
@@ -784,6 +841,15 @@ ConformanceUnitHoldersTest class >> mayGo: aPlan held: held [
 ]
 
 { #category : #'random graphs' }
+ConformanceUnitHoldersTest class >> mayCarry: aPlan [
+	"Whether no node of the unit, held or not, refers to one outside it in any way."
+	^ aPlan allSatisfy: [ :row |
+		(row at: 1) not or: [
+			((row at: 2) == #weak ifTrue: [ #(3) ] ifFalse: [ #(3 4) ])
+				allSatisfy: [ :i | (row at: i) = 0 or: [ (aPlan at: (row at: i)) at: 1 ] ] ] ]
+]
+
+{ #category : #'random graphs' }
 ConformanceUnitHoldersTest class >> does: number leadToALeftOutNodeIn: aPlan held: held [
 	"Whether a node of the unit that nobody holds can be reached from the node, by any reference, past nodes that nobody
 	holds."
@@ -828,20 +894,34 @@ ConformanceUnitHoldersTest class >> statesFrom: nodes [
 ]
 
 { #category : #'random graphs' }
-ConformanceUnitHoldersTest >> check: states of: aPlan held: held seed: seed [
-	"Each of states, as statesFrom: answers them: what designates a held node has not been cleared. In the unit everything
-	else has, and in the storage of this process what designates a node that was left out or that leads to one."
-	states do: [ :state |
-		| number row referent |
-		number := state // 2.
-		row := aPlan at: number.
-		referent := row at: 3.
-		(held at: referent)
-			ifTrue: [ self assert: state even description: 'seed ' , seed printString , ': cleared, node ' , number printString ]
-			ifFalse: [
-				((row at: 1) or: [ (self class does: referent leadToALeftOutNodeIn: aPlan held: held)
-					or: [ (row at: 2) == #ephemeron and: [ self class does: (row at: 4) leadToALeftOutNodeIn: aPlan held: held ] ] ])
-						ifTrue: [ self deny: state even description: 'seed ' , seed printString , ': kept, node ' , number printString ] ] ]
+ConformanceUnitHoldersTest >> check: answers of: aPlan held: held seed: seed [
+	"Answers are the states, as statesFrom: answers them, in the storage of this process and then in the unit. What
+	designates a held node has not been cleared. Of a node that nobody holds the transfer has the choice only if every node
+	of the unit may go, held or not: then it may take all of them along and clear nothing (§4.17.4, Carried). Otherwise
+	everything in the unit that designates such a node has been cleared, and in the storage of this process what
+	designates one that was left out or that leads to one."
+	| carries cleared |
+	carries := self class mayCarry: aPlan.
+	cleared := Set new.
+	answers do: [ :states |
+		states do: [ :state |
+			| number row referent |
+			number := state // 2.
+			row := aPlan at: number.
+			referent := row at: 3.
+			(held at: referent)
+				ifTrue: [ self assert: state even description: 'seed ' , seed printString , ': cleared, node ' , number printString ]
+				ifFalse: [
+					carries
+						ifTrue: [
+							"A collection may have come since the first answer, but what has been cleared stays so."
+							state odd
+								ifTrue: [ cleared add: referent ]
+								ifFalse: [ self deny: (cleared includes: referent) description: 'seed ' , seed printString , ': back again, node ' , referent printString ] ]
+						ifFalse: [
+							((row at: 1) or: [ (self class does: referent leadToALeftOutNodeIn: aPlan held: held)
+								or: [ (row at: 2) == #ephemeron and: [ self class does: (row at: 4) leadToALeftOutNodeIn: aPlan held: held ] ] ])
+									ifTrue: [ self deny: state even description: 'seed ' , seed printString , ': kept, node ' , number printString ] ] ] ] ]
 ]
 
 { #category : #tests }
@@ -872,7 +952,10 @@ ConformanceUnitHoldersTest >> sendTheGraphOf: seed [
 			do: [ :e | e return: #BoundaryViolation ].
 	self assert: seed -> (mayGo ifTrue: [ #accepted ] ifFalse: [ #BoundaryViolation ]) equals: seed -> outcome.
 	mayGo ifFalse: [ ^ 0 ].
-	self check: (self class statesFrom: (built at: 2)) of: plan held: held seed: seed.
-	self check: (actor request: #statesOfWeakReferences) value of: plan held: held seed: seed.
+	self
+		check: { self class statesFrom: (built at: 2). (actor request: #statesOfWeakReferences) value }
+		of: plan
+		held: held
+		seed: seed.
 	^ 1
 ]

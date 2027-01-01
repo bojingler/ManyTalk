@@ -227,6 +227,7 @@ pub mod subclasses;
 pub mod traits;
 pub mod transactions;
 mod unit_members;
+mod unit_region;
 pub mod unwind;
 
 use std::collections::HashMap;
@@ -1199,6 +1200,12 @@ pub struct Interpreter {
     exported: ExportedValues,
     /// The decisions about the units of the transfer that is being accepted ([`unit_members`]), traced likewise.
     unit_walks: Vec<unit_members::UnitWalk>,
+    /// Where the objects of the region lie that was asked for last ([`Interpreter::note_allocation`]), if that is
+    /// known, and the region's number.
+    pub(crate) stretches: std::cell::RefCell<Option<Arc<mt_heap::Stretches>>>,
+    pub(crate) stretches_of: std::cell::Cell<u64>,
+    /// How many units went because everything in their region could ([`unit_region`]).
+    unit_looks: u64,
     /// Processes a host holds outside the scheduler (tests stepping a process themselves);
     /// traced as roots so their stacks survive collections triggered by the running process.
     parked: Vec<Process>,
@@ -1422,6 +1429,9 @@ impl Interpreter {
             pinned: Vec::new(),
             exported: ExportedValues::default(),
             unit_walks: Vec::new(),
+            stretches: std::cell::RefCell::new(None),
+            stretches_of: std::cell::Cell::new(u64::MAX),
+            unit_looks: 0,
             parked: Vec::new(),
             known: None,
             cache,
@@ -2332,6 +2342,7 @@ impl Interpreter {
         );
         #[cfg(feature = "fault-injection")]
         self.injected_shortage(process, &request)?;
+        let mut in_region = None;
         if !request.runtime {
             match process.authority.alloc_stack.last().copied() {
                 // A selected lease, or the default lease selected again with its quota (A9.4).
@@ -2361,12 +2372,21 @@ impl Interpreter {
                         return self.alloc_under_lease(heap, process, request, selection);
                     }
                 }
+                Some(selection) if request.tag == selection.tag() => {
+                    in_region = Some(selection.region);
+                }
                 Some(_) => {}
             }
         }
         let worker = self.worker;
-        let mut roots: [&mut dyn Roots; 2] = [process, self];
-        Ok(heap.allocator(worker, &mut roots).alloc(request)?)
+        let allocated = {
+            let mut roots: [&mut dyn Roots; 2] = [process, self];
+            heap.allocator(worker, &mut roots).alloc(request)?
+        };
+        if let Some(region) = in_region {
+            self.note_allocation(heap, process, region, &request, allocated);
+        }
+        Ok(allocated)
     }
 
     /// The shortages that the fault hook injects into an allocation of `process` (the fault-injection

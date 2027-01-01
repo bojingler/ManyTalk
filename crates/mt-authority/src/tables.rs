@@ -67,7 +67,7 @@ use std::sync::{Arc, OnceLock};
 
 use mt_core::layout::IMAGE_SHARED_TAG;
 use mt_core::{ActorId, ErrorCategory, LeaseIdx, Oop, Tag};
-use mt_heap::{Roots, Visit};
+use mt_heap::{Roots, Stretches, Visit};
 pub use mt_ledger::LeaseKind;
 
 use crate::barrier::AccessFault;
@@ -813,6 +813,9 @@ struct RegionEntry {
     /// The footprint of the whole region, once somebody has asked for it
     /// ([`AuthorityTables::whole_region_footprint`]).
     whole: Option<FootprintId>,
+    /// Where the objects of the region lie, if the program has created it
+    /// ([`AuthorityTables::region_to_allocate_in`]).
+    stretches: Option<Arc<Stretches>>,
 }
 
 /// The authority tables: regions, subdivisions and footprints, held by id in maps (ADR-018
@@ -1080,9 +1083,38 @@ impl AuthorityTables {
                 manager: None,
                 left: Vec::new(),
                 whole: None,
+                stretches: None,
             },
         );
         region
+    }
+
+    /// Notes from now on where the objects of `region` lie, which is empty: a region that the program has
+    /// created (`OwnedRegion create`) and selects to allocate in.
+    pub(crate) fn note_stretches_of(&mut self, region: RegionId) {
+        if let Some(entry) = self.regions.get_mut(&region.0) {
+            entry.stretches = Some(Arc::default());
+        }
+    }
+
+    /// The record of `region` and where its objects lie, for an allocation in it and for the walk over all of
+    /// them (`mt_interp::unit_region`). Everything that the region's owner allocates while it selects the region
+    /// is noted there. What comes into the region in another way gives the stretches up: a fresh subdivision
+    /// of a lease, a child's default domain, an attempt.
+    pub fn region_to_allocate_in(
+        &self,
+        region: RegionId,
+    ) -> Option<(&Region, Option<&Arc<Stretches>>)> {
+        let entry = self.regions.get(&region.0)?;
+        Some((&entry.region, entry.stretches.as_ref()))
+    }
+
+    /// Somebody other than the owner may allocate in `region` from now on.
+    fn give_up_stretches_of(&self, region: RegionId) {
+        let entry = self.regions.get(&region.0);
+        if let Some(stretches) = entry.and_then(|entry| entry.stretches.as_ref()) {
+            stretches.give_up();
+        }
     }
 
     /// Run-time creation of a region without a credit (ADR-018 G.3: `OwnedRegion create`, a
@@ -1246,6 +1278,9 @@ impl AuthorityTables {
         // spends a credit; the uncounted forms (the boot, a restore, the tests) only assert the
         // space, which is never wrapped.
         let id = self.issue_tag();
+        if kind != SubdivisionKind::Registered {
+            self.give_up_stretches_of(region);
+        }
         self.install_subdivision(id, region, parent, kind)
     }
 
@@ -1321,6 +1356,7 @@ impl AuthorityTables {
             false => &entry.default_leases,
         }
         .fetch_add(n, Ordering::AcqRel);
+        self.give_up_stretches_of(region);
         true
     }
 

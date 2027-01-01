@@ -261,6 +261,18 @@ impl SharedTables {
         Ok((region, tables.root_tag(region)))
     }
 
+    /// [`try_create_region`](Self::try_create_region) for a region that the program selects to allocate in, and
+    /// whose objects can be found again ([`AuthorityTables::region_to_allocate_in`]).
+    pub fn try_create_selectable_region(
+        &self,
+        domain: Domain,
+    ) -> Result<RegionId, TagSpaceExhausted> {
+        let mut tables = self.write();
+        let region = tables.try_create_region(domain)?;
+        tables.note_stretches_of(region);
+        Ok(region)
+    }
+
     /// [`AuthorityTables::try_create_shared_region`]: a shared region of ordinary objects managed
     /// by `manager` (§4.14.5; ADR-019 J.1), refused before any effect once the budget is spent.
     /// Answers the region and its root tag, read under the same lock, and counts it among the

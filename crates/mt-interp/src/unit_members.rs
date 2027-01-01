@@ -55,7 +55,7 @@ use crate::runtime::rt_slot;
 use crate::{Interpreter, capture};
 
 /// How many slots a walk looks at, at least, before it lets others go on.
-const STEP: usize = 1 << 12;
+pub(crate) const STEP: usize = 1 << 12;
 
 /// What the owner of a unit does after the transfer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,7 +71,7 @@ type Addresses = HashSet<Oop, BuildHasherDefault<IdHasher>>;
 
 /// The objects that one walk has found, and how far it has looked into them.
 #[derive(Debug, Default)]
-struct Found {
+pub(crate) struct Found {
     /// Each object once, in the order in which the walk found it.
     order: Vec<Oop>,
     /// The same, to ask for.
@@ -82,12 +82,12 @@ struct Found {
 }
 
 impl Found {
-    fn contains(&self, oop: Oop) -> bool {
+    pub(crate) fn contains(&self, oop: Oop) -> bool {
         self.seen.contains(&oop)
     }
 
     /// Adds `oop` and answers whether it is new.
-    fn add(&mut self, oop: Oop) -> Result<bool, Violation> {
+    pub(crate) fn add(&mut self, oop: Oop) -> Result<bool, Violation> {
         if self.seen.contains(&oop) {
             return Ok(false);
         }
@@ -101,14 +101,14 @@ impl Found {
 
     /// The next object with slots that haven't been looked at, and the first of them; `budget` pays for an
     /// object as for a slot.
-    fn next(&self, budget: &mut usize) -> Option<(Oop, usize)> {
+    pub(crate) fn next(&self, budget: &mut usize) -> Option<(Oop, usize)> {
         let &oop = self.order.get(self.at)?;
         *budget = budget.saturating_sub(1);
         Some((oop, self.slot))
     }
 
     /// The walk has looked at the slots below `end` of the current object, which has `len`.
-    fn looked(&mut self, end: usize, len: usize) {
+    pub(crate) fn looked(&mut self, end: usize, len: usize) {
         if end < len {
             self.slot = end;
         } else {
@@ -118,7 +118,12 @@ impl Found {
     }
 
     /// The slots of the current object from `from` on that `budget` pays for, and whether it has more.
-    fn paid(&mut self, from: usize, len: usize, budget: &mut usize) -> std::ops::Range<usize> {
+    pub(crate) fn paid(
+        &mut self,
+        from: usize,
+        len: usize,
+        budget: &mut usize,
+    ) -> std::ops::Range<usize> {
         let end = len.min(from + *budget);
         *budget -= end - from;
         self.looked(end, len);
@@ -289,6 +294,16 @@ impl UnitWalk {
             uncertain: false,
             moved: false,
         }
+    }
+
+    /// The decision about a unit that no walk has made, since everything in its region may go along
+    /// ([`crate::unit_region`]): nothing is left out, and nobody has looked who holds an object of it.
+    fn spared(region: RegionId, recipient: Domain) -> UnitWalk {
+        let owner = UnitOwner {
+            domain: recipient,
+            default: None,
+        };
+        UnitWalk::new(region, recipient, owner, true)
     }
 
     /// Makes what is keyed by addresses again, after a collection. The next step is at least as large as that
@@ -823,6 +838,13 @@ impl Interpreter {
     ) -> Result<(), (String, bool)> {
         self.unit_walks.clear();
         (regions.iter().zip(roots..)).try_for_each(|(&region, root)| {
+            // A process that ends holds nothing, and its unit is judged by what the root reaches.
+            if after == Afterwards::GoesOn
+                && self.whole_region_may_go(heap, process, root, region, recipient)
+            {
+                self.unit_walks.push(UnitWalk::spared(region, recipient));
+                return Ok(());
+            }
             self.walk_unit(heap, process, root, region, recipient, after)
         })
     }

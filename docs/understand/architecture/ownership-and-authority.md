@@ -290,6 +290,9 @@ region already sealed may be selected.
   (`alloc_tag`) and a structured operation for its children's default domain (`children_default`),
   before one is accepted. Compiled code has no allocation of its own, and `--low-latency`'s local
   route and Level 0 leave an allocation under a selection to these primitives.
+- **Where the objects lie** is noted with each allocation into an owned region (`Interpreter::note_allocation`,
+  `mt_heap::Stretches`), for the transfer that asks for all of them
+  ([the members of a transfer unit](#the-quiescence-handshake)).
 - **What never enters a selected region, shared region or lease** (§4.14.5 "Execution-bound
   objects"): blocks with their variables, contexts, what reports a future's outcome or a failure,
   and exceptions, whoever makes or copies them. They go to the working domain (`runtime_tag`), the
@@ -387,10 +390,13 @@ Suspending authority through retained aliases (§4.15.6) uses a **quiescence han
 The same handshake serves transfer acceptance, registration, sealing and GC. Boundary validation
 (§7) runs under the acceptance lock and the handshake, so mutation cannot invalidate it.
 
-**The members of a transfer unit** (`mt_interp::unit_members`; §4.17.4, ADR-011's amendment). A unit goes to another owner
-only if every object that somebody still holds may go along, whether or not the root leads there. Where the owner ends with the
-transfer, nobody else can hold one, and the walk from the root decides. Where it goes on, a second walk looks through what it
-holds itself: its stack, its bindings, the state of its actor. What neither finds is left out, and nothing yields it any longer:
+**The members of a transfer unit** (`mt_interp::unit_members`, `mt_interp::unit_region`; §4.17.4, ADR-011's two amendments). A
+unit goes to another owner only if every object that somebody still holds may go along, whether or not the root leads there.
+Where the owner ends with the transfer, nobody else can hold one, and the walk from the root decides. Where it goes on, the
+objects that lie in the region are judged first, all of them and without asking who holds them: if each may go, the unit
+goes, and nothing is left out. Where they lie is noted at their allocation (`mt_heap::Stretches`), as long as the owner alone
+has allocated there and no collection has come. Otherwise a second walk looks through what the owner holds itself: its stack, its
+bindings, the state of its actor. What neither finds is left out, and nothing yields it any longer:
 weak references, registered footprints and the variables of activations that have ended are cleared. Both walks go in
 steps, between which they answer a stop. Where a weak reference leaves open whether its object is held, a collection decides
 before the unit is refused. A region remembers whether an earlier owner may have kept a reference (`Region::held_outside`). Then

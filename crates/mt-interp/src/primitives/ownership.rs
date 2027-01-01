@@ -114,7 +114,8 @@ pub fn region_create(
     // `ResourceExhausted` before any effect (ADR-018 G.3; the exception is allocated in the home
     // region, which a child without one creates from its admission's credit).
     let principal = Principal::of(&process.authority);
-    let Ok((region, _)) = interp.authority.try_create_region(principal.domain()) else {
+    let created = (interp.authority).try_create_selectable_region(principal.domain());
+    let Ok(region) = created else {
         return interp.signal_well_known_from_primitive(
             heap,
             process,

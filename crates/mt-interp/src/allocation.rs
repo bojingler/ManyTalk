@@ -598,7 +598,7 @@ impl Interpreter {
             return Ok((AllocTarget::own(tag), false));
         }
         let tables = self.authority.read();
-        let Some(record) = tables.region(selection.region) else {
+        let Some((record, stretches)) = tables.region_to_allocate_in(selection.region) else {
             return Err(AllocFault::RegionNotHeld);
         };
         let lent = record.lent_whole > 0;
@@ -612,7 +612,38 @@ impl Interpreter {
         if record.sealed.is_some() {
             return Err(AllocFault::RegionSealed);
         }
+        // A region's number is never given again, and its stretches are never replaced.
+        if self.stretches_of.get() != selection.region.0 {
+            self.stretches_of.set(selection.region.0);
+            *self.stretches.borrow_mut() = stretches.cloned();
+        }
         Ok((AllocTarget::own(tag), lent))
+    }
+
+    /// Notes where `oop` lies, which the program has just allocated in the selected `region` by `request`. If that is
+    /// an owned region, [`selected_domain`](Self::selected_domain) has answered the request's tag just before, and
+    /// put the region's stretches at hand. What an attempt allocates may be discarded, so there nothing is
+    /// noted from then on.
+    #[inline]
+    pub(crate) fn note_allocation(
+        &mut self,
+        heap: &Heap,
+        process: &Process,
+        region: RegionId,
+        request: &AllocRequest,
+        oop: Oop,
+    ) {
+        if self.stretches_of.get() != region.0 {
+            return;
+        }
+        let Some(stretches) = self.stretches.get_mut() else {
+            return;
+        };
+        if process.attempt.is_some() {
+            stretches.give_up();
+        } else {
+            heap.note_in(stretches, oop, request_words(request) as usize);
+        }
     }
 
     /// Whether the live grants over the whole of the selected `region` admit `process`'s
