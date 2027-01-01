@@ -19,6 +19,8 @@ pub static ARGUMENTS: &[(&str, u8)] = &[
     ("actorClose", 0),
     ("actorControlReference", 0),
     ("actorCounts", 0),
+    ("actorCreateFrom", 3),
+    ("actorCreateWith", 2),
     ("actorCurrent", 0),
     ("actorCurrentControl", 0),
     ("actorDeclareEnvironment", 1),

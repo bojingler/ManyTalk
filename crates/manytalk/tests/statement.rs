@@ -279,7 +279,7 @@ fn the_image_carries_the_statement_the_binary_prints() {
     assert_eq!(
         eval(
             &image,
-            "StagedConformance current deviations includes: #'actor creation by transfer'"
+            "StagedConformance current deviations includes: #'direct shared allocation by children'"
         ),
         "true"
     );

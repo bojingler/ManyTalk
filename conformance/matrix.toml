@@ -682,10 +682,9 @@ group = "General combinations"
 text = "actor creation by transfer with a root that is an ordinary block or a reified context being rejected before acceptance, no actor existing and the argument staying `Prepared`"
 source = "spec/foundation_specification.md:14833"
 class = "B"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Actors.ConformanceActorCreationTest>>testARootThatBelongsToAnExecution"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-269"
@@ -1358,10 +1357,9 @@ text = "an idle actor that was created by transfer, with no accepted message and
 source = "spec/foundation_specification.md:14894"
 class = "I"
 applies_to = "collection timing: actor collection"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Actors.ConformanceActorCreationTest>>testAnIdleActorThatNobodyReaches"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-845"
@@ -5680,10 +5678,9 @@ group = "Actors"
 text = "actor creation with an argument that an earlier send has accepted being rejected with `TransferStateError`: no actor existing, and the argument still `Accepted`"
 source = "spec/foundation_specification.md:15330"
 class = "B"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Actors.ConformanceActorCreationTest>>testAnArgumentThatHasBeenAccepted"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-566"
@@ -5702,7 +5699,7 @@ text = "a transfer-result descriptor as an argument of a one-way send, of a requ
 source = "spec/foundation_specification.md:15332"
 class = "B"
 stage = 1
-tests = ["Conformance-Transfer.ConformanceTransferArgumentTest>>testATransferResultIsNoTransferArgument"]
+tests = ["Conformance-Actors.ConformanceActorCreationTest>>testATransferResultInItsPlace", "Conformance-Transfer.ConformanceTransferArgumentTest>>testATransferResultIsNoTransferArgument"]
 status = "passing"
 
 [[requirement]]
@@ -5821,10 +5818,9 @@ group = "Actors"
 text = "actor creation by transfer: the unit actor-owned from creation acceptance, the creator’s retained alias signaling `OwnershipError`, the initialization handle complete at once, and the first message turn finding the root as its receiver"
 source = "spec/foundation_specification.md:15344"
 class = "B"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Actors.ConformanceActorCreationTest>>testAnActorFromAUnit"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-579"
@@ -5832,10 +5828,9 @@ group = "Actors"
 text = "actor creation with an inadmissible argument, with an ordinary block as initializer, or with a unit that holds a reference into creator-owned storage being rejected: no actor, no reference, no transfer, and the argument still `Prepared`"
 source = "spec/foundation_specification.md:15345"
 class = "B"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Actors.ConformanceActorCreationTest>>testWhatMayNotCross"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-580"
@@ -5843,10 +5838,9 @@ group = "Actors"
 text = "an initializer that fails: the initialization handle failing with a safe failure, the actor terminating without starting a message turn, queued requests settling with the actor-termination failure, later sends failing before acceptance, and a unit transferred with the creation not returning to the creator"
 source = "spec/foundation_specification.md:15346"
 class = "B"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Actors.ConformanceActorCreationTest>>testAnInitializerThatFails"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-581"
@@ -5884,10 +5878,9 @@ group = "Actors"
 text = "an actor that is created by construction and terminated at once, with an initializer that publishes a marker and then waits at a cancellation point in a wait that nothing else ends: in whichever order a run produces, the initialization handle cancelled and not failed, no message turn starting, a request accepted before the termination settling with the actor-termination failure, a unit transferred with the creation staying actor-owned, and the marker not appearing after the termination has been established (§15.12.3)"
 source = "spec/foundation_specification.md:15350"
 class = "B"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Actors.ConformanceActorCreationTest>>testTerminatedBeforeOrInAWait"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-585"
@@ -5895,10 +5888,9 @@ group = "Actors"
 text = "the same actor with an initializer that names no cancellation point and returns a valid receiver: in whichever order a run produces, the initialization handle cancelled or complete with the actor reference, and not failed, cancelled where the turn did not start or a VM scheduling safe point delivered the request, and complete where the initializer returned first; and in every case no message turn starting, a request accepted before the termination settling with the actor-termination failure, and a later send failing before acceptance"
 source = "spec/foundation_specification.md:15351"
 class = "B"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Actors.ConformanceActorCreationTest>>testTerminatedWithoutACancellationPoint"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-586"
@@ -5906,10 +5898,9 @@ group = "Actors"
 text = "an initializer that reports its start and then, inside a cleanup block, reads a shared cell repeatedly until the test has terminated the actor and written the cell, and that returns a valid receiver after the block: the loop not ended by the request, whatever safe points the implementation has, and the initialization handle then complete with the actor reference where the initializer returns before a cancellation point delivers the request, and cancelled where a safe point delivers it first; in both cases the handle not failed, the actor terminating, and no message turn starting"
 source = "spec/foundation_specification.md:15352"
 class = "B"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Actors.ConformanceActorCreationTest>>testTerminatedInACleanup"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-587"
@@ -5917,10 +5908,9 @@ group = "Actors"
 text = "the same initializer signaling, at the end of that cleanup block, an exception that nothing handles: the initialization handle failing with the safe failure and not cancelled"
 source = "spec/foundation_specification.md:15353"
 class = "B"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Actors.ConformanceActorCreationTest>>testACleanupThatFails"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-588"
@@ -5928,10 +5918,9 @@ group = "Actors"
 text = "an initializer that, inside an expression whose `ensure:` block signals an exception that nothing handles, reports its start and then waits at a cancellation point, the actor terminated after that report: the initialization handle failing and not cancelled, and the actor terminating without a message turn"
 source = "spec/foundation_specification.md:15354"
 class = "B"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Actors.ConformanceActorCreationTest>>testACleanupOfTheCancellationThatFails"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-589"
@@ -5939,10 +5928,9 @@ group = "Actors"
 text = "an actor that is created by transfer and terminated at once: the initialization handle remaining complete with the actor reference, and a later send failing before acceptance"
 source = "spec/foundation_specification.md:15355"
 class = "B"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Actors.ConformanceActorCreationTest>>testAnActorFromAUnitThatIsTerminatedAtOnce"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-590"
@@ -5951,10 +5939,9 @@ text = "resource failure immediately before actor creation acceptance: no actor,
 source = "spec/foundation_specification.md:15356"
 class = "I"
 applies_to = "resource-failure injection"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testActorCreationAdmissionFailureEstablishesNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-119"
@@ -6570,7 +6557,7 @@ source = "spec/foundation_specification.md:15453"
 class = "I"
 applies_to = "resource-failure injection"
 stage = 8
-tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testASendAtExhaustionIsAResourceFailureBeforeAcceptance", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAWaitingSendDoesNotWaitForRuntimeResources", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeARangeIsRegisteredEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeEndpointAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeRegionAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeSharedStorageAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureAfterChildAcceptanceSettlesSafely", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnAdmissionFailureAfterAPublishedEffectPreservesThePrefix", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnApplicationFailureAfterAPublishedEffectIsSignalledAfterIt", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAChildThatMemoryRefusesAnAllocationGivesBackWhatItHeld", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAFailedOperandDeliveryIsAnOperationLevelFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testCollectionAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testHandoffAssemblyFailureClaimsNothingAndDiscardsEveryUnit", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testNestedLeaseReturnCompletesUnderAnInjectedProbe", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testScopeAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAMembersEncodingExhaustionLeavesAMinimalEntry", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure", "mt-conformance::lease_rows::nested_return_allocates_nothing"]
+tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testASendAtExhaustionIsAResourceFailureBeforeAcceptance", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAWaitingSendDoesNotWaitForRuntimeResources", "Conformance-Exhaustion.ConformanceExhaustionTest>>testActorCreationAdmissionFailureEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeARangeIsRegisteredEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeEndpointAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeRegionAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeSharedStorageAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureAfterChildAcceptanceSettlesSafely", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnAdmissionFailureAfterAPublishedEffectPreservesThePrefix", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnApplicationFailureAfterAPublishedEffectIsSignalledAfterIt", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAChildThatMemoryRefusesAnAllocationGivesBackWhatItHeld", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAFailedOperandDeliveryIsAnOperationLevelFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testCollectionAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testHandoffAssemblyFailureClaimsNothingAndDiscardsEveryUnit", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testNestedLeaseReturnCompletesUnderAnInjectedProbe", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testScopeAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAMembersEncodingExhaustionLeavesAMinimalEntry", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure", "mt-conformance::lease_rows::nested_return_allocates_nothing"]
 status = "passing"
 notes = "Re-staged 4 -> 8 (ADR-018 review): every scenario of §27.6.10 includes row 3 (stage 5) and row 6 (stage 8). Rows 1 and 2 passed at stage 2; rows 4, 5 and 7 are stage 4 as X-27.6.10-04, -05 and -07. Revision of 2026-12-24: §27.6.10 has two more scenarios (X-27.6.10-09 and X-27.6.10-10) without a test, so the row is planned again until its tests include theirs."
 
@@ -9754,10 +9741,9 @@ id = "X-27.6.10-09"
 group = "exhaustion"
 text = "Immediately before actor creation acceptance → No actor, mailbox, reference, or handle is established; no input transfer takes effect, and every transfer argument stays `Prepared`"
 source = "spec/foundation_specification.md:13107"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testActorCreationAdmissionFailureEstablishesNothing"]
+status = "planned"
 
 [[requirement]]
 id = "X-27.6.10-10"
@@ -10155,10 +10141,9 @@ id = "E-33.6-42"
 group = "programming-model"
 text = "An actor that is terminated directly after its creation by construction: the initialization handle cancelled where the termination ended the initialization, whether or not the initializer began, and complete where the initializer returned first, with no message turn starting in either case (§15.12.3)"
 source = "spec/foundation_specification.md:14480"
-stage = 10
-awaits = "actor creation by transfer"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Examples-ProgrammingModel.Example42TerminatedWhileItStarts>>testAnInitializerThatReturns", "Examples-ProgrammingModel.Example42TerminatedWhileItStarts>>testAnInitializerThatWaits"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-43"

@@ -690,6 +690,8 @@ enum Extra<'a> {
     /// [`validate_result`]: storage a live grant held by this pid covers, or its own default
     /// allocation lease's storage; the reference goes to that invoker.
     Borrowed(u64),
+    /// [`validate_receiver`]: nothing more, and no exception.
+    Receiver,
     /// [`validate_structured`]: storage in a footprint of the accepted plan.
     Plan(&'a [&'a LentStorage]),
     /// [`validate_store_into`]: nothing more; the reference goes into storage of this
@@ -712,7 +714,7 @@ fn extra_admits(
     extra: Extra<'_>,
 ) -> bool {
     match extra {
-        Extra::None | Extra::Store(_) => false,
+        Extra::None | Extra::Receiver | Extra::Store(_) => false,
         Extra::Message(walk) => tables.region_of_tag(tag).is_some_and(|region| {
             let owner = tables.region(region).map(|r| r.domain);
             if walk
@@ -747,7 +749,7 @@ fn note_escape(tables: &AuthorityTables, tag: Tag, extra: Extra<'_>) {
     let target = match extra {
         // What lies in a unit that goes along stays where it is.
         Extra::Plan(_) | Extra::Message(_) => return,
-        Extra::None => None,
+        Extra::None | Extra::Receiver => None,
         Extra::Borrowed(pid) => tables.default_sub_of(mt_core::Pid(pid)),
         Extra::Store(target) => Some(target),
     };
@@ -874,6 +876,9 @@ fn classify(
         && owner == d
         && matches!(d, Domain::Process(_) | Domain::Actor(_))
     {
+        if matches!(extra, Extra::Receiver) {
+            kinds.unit_member(heap, class)?;
+        }
         note_escape(tables, tag, extra);
         return Ok(Next::Stop);
     }
@@ -1347,6 +1352,31 @@ pub fn validate_result(
         Recipient::Owner(invoker.domain()),
         Mode::RepeatedSharing,
         Extra::Borrowed(invoker.pid),
+    ))
+}
+
+/// Judges what an initializer has answered as the receiver of the turns of `actor` (§15.12.3): storage of the
+/// actor, data admissible for repeated sharing, or a value that refers to these two alone. A block, a context
+/// and an exception belong to the execution that made them, and are none.
+pub fn validate_receiver(
+    heap: &Heap,
+    tables: &crate::shared_tables::SharedTables,
+    root: Oop,
+    actor: ActorId,
+) -> Decided<Result<(), Violation>> {
+    heap.local_escape(root);
+    if !root.is_reference() || heap.is_reference_free(root) {
+        return boundary_free();
+    }
+    let tables = tables.read();
+    boundary_decider(walk(
+        heap,
+        &tables,
+        tables.boundary_kinds(),
+        root,
+        Recipient::Owner(Domain::Actor(actor)),
+        Mode::RepeatedSharing,
+        Extra::Receiver,
     ))
 }
 

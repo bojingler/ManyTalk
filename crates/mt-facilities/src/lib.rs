@@ -348,6 +348,19 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Actors (§13–15, §31.1; ADR-017 G)
     // ADR-037 B.2, G (slice WS-Y3b): a handover — its spec and the spawner's bindings escape.
     entry("actorSpawn", E::IndependentCreation, actors::SPAWN).escape(EscapeClass::Handover),
+    // The creations that answer a handle for the initialization (§15.12.1), handovers alike.
+    entry(
+        "actorCreateWith",
+        E::IndependentCreation,
+        actors::CREATE_WITH,
+    )
+    .escape(EscapeClass::Handover),
+    entry(
+        "actorCreateFrom",
+        E::IndependentCreation,
+        actors::CREATE_FROM,
+    )
+    .escape(EscapeClass::Handover),
     entry("actorSend", E::IndependentCreation, actors::SEND).escape(EscapeClass::EscapeArgs),
     // ADR-037 B.2 (slice WS-Y3b): a handover — the drained requests' failure description and the
     // reports it allocates go to other processes.
@@ -627,8 +640,8 @@ mod tests {
         // four rows of restart offers (§19.12.9), the four of a shared storage's ranges
         // (§4.14.1), the two of a scope's next settled child (§10.3), `actorSenderBinding`, and
         // `transferRegion` and `arrayRegionAt`, the region of a received unit (§4.17.5), and the
-        // three rows of a transfer argument (§15.11.2).
-        assert_eq!(PRIMITIVES.len(), 95);
+        // three rows of a transfer argument (§15.11.2); and the two creations of §15.12.1.
+        assert_eq!(PRIMITIVES.len(), 97);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());

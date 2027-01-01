@@ -55,6 +55,12 @@ ActorControl >> close [
 	^ OwnershipError signal: 'only the principal of an actor control, or the actor itself, may close it'
 ]
 
+{ #category : #controlling }
+ActorControl >> terminate [
+	"Ask the actor to end, as close does (spec §15.12.3, §15.7). If its initialization hasn't ended, that is asked to cancel."
+	^ self close
+]
+
 { #category : #printing }
 ActorControl >> printOn: aStream [
 	aStream nextPutAll: 'an ActorControl'

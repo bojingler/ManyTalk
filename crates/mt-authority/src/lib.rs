@@ -290,7 +290,7 @@ pub use barrier::{
 pub use batch::{BATCH_TAGS, SubdivisionBatch};
 pub use boundary::{
     BoundaryKinds, Carried, LentStorage, MessageWalk, Mode, Recipient, Violation, validate_message,
-    validate_result, validate_store_into, validate_structured,
+    validate_receiver, validate_result, validate_store_into, validate_structured,
 };
 pub use context::{Access, AuthorityContext, CACHE_WAYS, DefaultLease, Selection};
 pub use fresh::{

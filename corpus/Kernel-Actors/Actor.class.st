@@ -62,6 +62,94 @@ Actor class >> spawn: aBehaviourClass with: anActorSpec [
 	^ self privateSpawn: aBehaviourClass spec: spec
 ]
 
+{ #category : #creating }
+Actor class >> createFrom: aTransferArgument [
+	"An actor whose turns have the root of aTransferArgument for their receiver (spec §15.12.1). See createFrom:spec:."
+	^ self createFrom: aTransferArgument spec: nil
+]
+
+{ #category : #creating }
+Actor class >> createFrom: aTransferArgument spec: anActorSpec [
+	"Create an actor from a unit of mine (spec §15.12): the root of aTransferArgument is the receiver of its turns from the start, and no
+	initialization turn runs. Answers an ActorCreation, whose initialization is complete. The unit is the actor's in the same step, and
+	aTransferArgument is accepted. Whatever refuses the creation leaves both as they were, and no actor exists: see
+	ActorReference >> send:with: for the reasons of a unit. InvalidArgument for anything but a TransferArgument; BoundaryViolation for a
+	TransferResult, which is what a producer answers. anActorSpec describes the actor as for spawn:with:, without arguments; nil for an
+	ordinary one. In a transaction it signals TransactionEffectError."
+	| creation spec |
+	creation := ActorCreation basicNew.
+	spec := self withDefaultReporter: (self specWithoutArguments: anActorSpec).
+	^ creation setParts: (self
+		privateCreateFrom: aTransferArgument
+		spec: spec
+		environment: (ChangeJournal isEvaluation ifTrue: [ self environmentOfTheEvaluation ]))
+]
+
+{ #category : #creating }
+Actor class >> createWith: aSafeCallable arguments: anArray [
+	"An actor whose first turn evaluates aSafeCallable, which answers the receiver of all later turns (spec §15.12.1). See
+	createWith:arguments:spec:."
+	^ self createWith: aSafeCallable arguments: anArray spec: nil
+]
+
+{ #category : #creating }
+Actor class >> createWith: aSafeCallable arguments: anArray spec: anActorSpec [
+	"Create an actor by construction (spec §15.12): its first turn evaluates aSafeCallable with the elements of anArray, and what that answers is
+	the receiver of its turns. Answers an ActorCreation. Its initialization completes with the actor's reference, or fails as the initializer
+	does, or is cancelled if the actor is terminated first; in the last two cases the actor ends without a turn.
+	aSafeCallable and every argument must be able to cross to the actor (BoundaryViolation): an ordinary block can't. A TransferArgument among
+	the arguments gives the actor its unit. What the initializer answers must be the actor's own storage or data for repeated sharing, and
+	no block, context or exception. anActorSpec describes the actor as for spawn:with:, without arguments; nil for an ordinary one. In a
+	transaction it signals TransactionEffectError."
+	| creation spec |
+	anArray isArray ifFalse: [ ^ InvalidArgument signal: 'the arguments of an initializer are an Array' ].
+	(aSafeCallable isKindOf: SafeCallable)
+		ifTrue: [
+			aSafeCallable numArgs = anArray size
+				ifFalse: [ ^ InvalidArgument signal: 'the initializer takes ', aSafeCallable numArgs printString, ' arguments and is given ', anArray size printString ] ]
+		ifFalse: [ aSafeCallable isBlock ifFalse: [ ^ InvalidArgument signal: 'an initializer is a safe callable' ] ].
+	creation := ActorCreation basicNew.
+	spec := ((self withDefaultReporter: (self specWithoutArguments: anActorSpec)) ifNil: [ ActorSpec named: nil ])
+		withArguments: { aSafeCallable. anArray asReadOnlyCopy } asReadOnlyCopy.
+	^ creation setParts: (ChangeJournal isEvaluation
+		ifTrue: [ self privateCreate: ChangeJournalCarrier spec: (ChangeJournalCarrier spec: spec for: ActorCreation) ]
+		ifFalse: [ self privateCreate: ActorCreation spec: spec ])
+]
+
+{ #category : #private }
+Actor class >> specWithoutArguments: anActorSpecOrNil [
+	"anActorSpecOrNil, which must be one without arguments: these come beside the initializer, and a unit takes none."
+	anActorSpecOrNil isNil ifTrue: [ ^ nil ].
+	(Behavior classOf: anActorSpecOrNil) == ActorSpec ifFalse: [ ^ InvalidArgument signal: 'an actor is described by an ActorSpec' ].
+	anActorSpecOrNil arguments isNil ifFalse: [ ^ InvalidArgument signal: 'the ActorSpec has arguments, which are for Actor spawn:with:' ].
+	^ anActorSpecOrNil
+]
+
+{ #category : #private }
+Actor class >> environmentOfTheEvaluation [
+	"The writer and the workspace of the running evaluation, for every turn of an actor without an initialization turn (§13.3): binding, value,
+	binding, value."
+	| flat |
+	flat := OrderedCollection new.
+	(ChangeJournal environmentOf: ChangeJournal writer origin: ChangeJournal origin) do: [ :each | flat addAll: each ].
+	^ flat asArray
+]
+
+{ #category : #private }
+Actor class >> privateCreate: aBehaviourClass spec: anActorSpec [
+	"The actorCreateWith primitive: as privateSpawn:spec:, and it answers the reference, the control and the handle for the
+	initialization, which aBehaviourClass newActorBehaviour: decides."
+	<primitive: #actorCreateWith>
+	^ InvalidArgument signal: 'an actor is created by Actor createWith:arguments:'
+]
+
+{ #category : #private }
+Actor class >> privateCreateFrom: aTransferArgument spec: anActorSpecOrNil environment: anArrayOrNil [
+	"The actorCreateFrom primitive. It answers the reference, the control and the handle for the initialization."
+	<primitive: #actorCreateFrom>
+	^ InvalidArgument signal: 'an actor is created by Actor createFrom:'
+]
+
 { #category : #reporting }
 Actor class >> defaultReporter [
 	"The reporter of an actor spawned without one (§15.4; ADR-017 open question 9): the Transcript

@@ -2143,3 +2143,29 @@ storage, as it would if the actor had done so after the acceptance, and using it
 while, so a transfer by the actor has counted it as a member.
 
 **A result by transfer** (§4.18) has no such rule in the specification, and is judged as before.
+
+## Amendment (the creation of an actor with a handle for its start, 2027-01-01)
+
+§15.12. `Actor spawn:` (E.1) stays as it is. Beside it come `createWith:arguments:` and `createFrom:`, which answer an `ActorCreation`.
+
+**One way through the runtime.** `prim_spawn`, `prim_create_with` and `prim_create_from` judge what they were given and reserve everything first, as E.1 has it.
+Then everything is allocated, and `accept_creation` does the rest in one step, which allocates nothing: the actor with its home region,
+its units, its receiver or its init message, and its handles. With units this step runs inside a world stop, like the acceptance of a message
+with units, and by the same checks. A recipient that doesn't exist yet stands there as `NOBODY_YET`, an id that no actor has.
+
+**By construction** the init turn runs `ActorCreation class >> newActorBehaviour:`, which evaluates the initializer with its
+arguments. So an evaluation's actor is carried by `ChangeJournalCarrier` as before. The handle is the `Future` of the init message's child record, and its
+settlement is that of any other: no new kind was needed.
+
+**What is a receiver** (`validate_receiver`): the actor's own storage, data for repeated sharing, or a value of both. It is asked where somebody has a handle.
+`newActorBehaviour:` of a spawned actor may still answer a block.
+
+**The turn starts with the acceptance,** as it always has. So the first row of §15.12.3's table on orders, a termination before the start, doesn't
+occur here, which the text allows: nobody can tell it from a turn that was cancelled before its first step. An init turn that
+ends without a receiver closes the actor, also if it was cancelled and not failed.
+
+**By transfer** there is no init message, and the `Future` is published with the reference in the same step. What the bindings of an
+evaluation are for its turns, no init turn can declare. So the creator hands them over, and they are compared with its own.
+
+**What it answers** is allocated before the acceptance, in the creator's home region, whichever domain it has selected.
+

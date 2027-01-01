@@ -106,7 +106,8 @@ fn the_contract_states_every_rows_escape_class() {
     );
     // Slice WS-Y1's audit: 77 safe rows and 2 escapeArgs rows; slice WS-Y3's
     // `collectLocalGarbage`; slice WS-Y3b's 47 safe rows and 6 handover rows (`childCreate`,
-    // `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate`, `regionCreate`); slice
+    // `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate`, `regionCreate`), and two more, the
+    // creations `actorCreateWith` and `actorCreateFrom`; slice
     // WS-RG's safe `allocationDomainAdmits`; without `identityEqual` and `identityHash`, which the
     // runtime answers itself (§1.7.4); the safe `exceptionIsResumable` (§18.3) and `numberAsFloat`;
     // fourteen safe rows of TESSERA's (ADR-T01, table F and B.4); the two accesses to a variable
@@ -114,7 +115,7 @@ fn the_contract_states_every_rows_escape_class() {
     // of letters and case (§1.11); `actorSenderBinding` (ADR-017); and the collections' two accesses
     // to an element (slice WS-SP1), 150 in all.
     // A change of the audit changes the counts here, in ADR-037 B.2 and in the table together.
-    assert_eq!((safe.len(), escape_args.len(), handover.len()), (150, 2, 6));
+    assert_eq!((safe.len(), escape_args.len(), handover.len()), (150, 2, 8));
     let names: BTreeSet<&str> = rows().into_iter().map(|row| row.name).collect();
     for name in safe.iter().chain(&escape_args).chain(&handover) {
         assert!(names.contains(name.as_str()), "{name} is a row");
@@ -652,7 +653,8 @@ fn the_safe_rows_probes_keep_the_local_space_s_invariants() {
     // fork (`scopeFork`) each handed a fresh read-only value, with the creator's dynamic binding
     // set to it (the bindings escape with the creation), the prelude's actor and one a round
     // closed again (`actorSpawn`, `actorClose`), a storage over a fresh String
-    // (`sharedStorageCreate`) and a region (`regionCreate`).
+    // (`sharedStorageCreate`) and a region (`regionCreate`), and the two creations of §15.12.1
+    // (`actorCreateWith`, `actorCreateFrom`).
     doit.push_str(
         "probes do: [ :p | 1 to: 100 do: [ :i | p value: i ] ]. \
          1 to: 20 do: [ :i | | v | v := (Array with: i with: i printString) asReadOnlyCopy. \
@@ -663,6 +665,9 @@ fn the_safe_rows_probes_keep_the_local_space_s_invariants() {
              (Actor spawn: ActorTestRecorder \
                  with: (ActorSpec build: [ :spec | spec arguments: log ])) close. \
              SharedStorage size: 2 initial: i printString. \
+             (Actor createWith: [ :it | it ] asSafeCallable arguments: { v }) control close. \
+             (Actor createFrom: (TransferArgument root: v unit: \
+                 (TransferUnit define: OwnedRegion create))) control close. \
              OwnedRegion create ]. \
          #done",
     );

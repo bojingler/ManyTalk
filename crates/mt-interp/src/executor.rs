@@ -2401,13 +2401,34 @@ impl<'vm> Executor<'vm> {
             match turn.kind {
                 MessageKind::Init => {
                     let behaviour = *v;
+                    // §15.12.3: with a handle for the initialization, which completes with the reference, the
+                    // behaviour is judged as well.
+                    let (active, reference) = (self.interp.ledger)
+                        .with_actor(turn.actor, |r| (r.active, r.reference))
+                        .unwrap_or((None, self.interp.nil));
+                    let handle = active
+                        .and_then(|turn| self.interp.ledger.with_child(turn.idx, |r| r.handle));
+                    let observed = handle.is_some_and(|handle| !handle.is_null());
+                    if observed
+                        && let Err(violation) = mt_authority::validate_receiver(
+                            self.heap,
+                            &self.interp.authority,
+                            behaviour,
+                            turn.actor,
+                        )
+                        .verdict
+                    {
+                        return Assembled::Settled(
+                            self.boundary_failure(process, violation.describe()),
+                        );
+                    }
                     // ADR-037 C.4, G (slice WS-Y3): the behaviour goes into the actor's record.
                     self.heap.local_escape(behaviour);
                     self.interp.ledger.with_actor(turn.actor, |r| {
                         r.behaviour = behaviour;
                         r.initialized = true;
                     });
-                    return Assembled::Settled(Settled::Succeeded(self.interp.nil));
+                    return Assembled::Settled(Settled::Succeeded(reference));
                 }
                 MessageKind::Send => {
                     return Assembled::Settled(Settled::Succeeded(self.interp.nil));

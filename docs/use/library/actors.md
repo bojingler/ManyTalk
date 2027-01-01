@@ -72,6 +72,33 @@ hand it on, make a new argument: each goes once. A reference into the region tha
 the same actor in a later message, `shop send: #reprice: with: anItem`, and the actor can use it. Until a message has been accepted, all of it is yours, and after a refusal you
 can send the same argument again.
 
+## Start an actor with what you have built
+
+`Actor createFrom:` takes the same argument. Its root is the actor then, as it is, and the actor can work at once:
+
+```smalltalk
+| region names creation |
+region := OwnedRegion create.
+names := region allocateDuring: [ OrderedCollection with: 'ink' with: 'pen' ].
+creation := Actor createFrom: (TransferArgument root: names unit: (TransferUnit define: region)).
+(creation reference request: #size) value
+"=> 2"
+```
+
+`Actor createWith:arguments:` builds the actor in its own first turn, by a block that holds nothing of yours:
+
+```smalltalk
+| creation |
+creation := Actor createWith: [ :size | Array new: size withAll: 0 ] asSafeCallable arguments: { 3 }.
+creation initialization value.
+(creation reference request: #size) value
+"=> 3"
+```
+
+Both answer three things. `reference` is for everybody who sends to the actor, and `control` ends it (`creation control terminate`).
+`initialization` is a future that completes once the actor can take messages. If the block fails, it fails with the
+same error, and the actor ends. `Actor spawn:` answers the control alone, and nobody learns from it that a start has failed.
+
 ## Errors
 
 | Error | When |

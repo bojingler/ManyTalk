@@ -408,6 +408,11 @@ them now: rename yours.
 
 ### Added
 
+- **An actor can start with a unit, and its creator learns how the start went** (§15.12; ADR-017's amendment).
+  `Actor createFrom: aTransferArgument` makes the root of the unit the actor itself, without a copy. `Actor createWith: aSafeCallable
+  arguments: anArray` builds it in the actor's first turn. Both answer an `ActorCreation` with `reference`, `control` and
+  `initialization`, a future that completes, fails or is cancelled with the start. `ActorControl >> terminate` is `close` under the
+  specification's name. [How to start an actor](docs/use/library/actors.md#start-an-actor-with-what-you-have-built).
 - **`TransferArgument` hands a unit to an actor in a message** (§15.11; ADR-017's amendment). Its `state` tells whoever holds it whether a
   message has been accepted with it. Whatever refuses a message, the argument can be sent again. See "What to change in a program of
   0.11", number 34.

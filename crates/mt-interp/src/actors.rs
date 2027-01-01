@@ -813,10 +813,13 @@ impl Interpreter {
                 let mut roots: [&mut dyn Roots; 1] = [&mut *process];
                 fault = self.report(heap, &mut roots, aid, pid, selector, failed, description);
             }
-            if turn.kind == MessageKind::Init {
-                let closed = self.close_actor(heap, process, aid);
-                fault = fault.and(closed);
-            }
+        }
+        // An actor without a receiver can run no turn (§15.12.3): its initialization failed, or was cancelled.
+        if turn.kind == MessageKind::Init
+            && self.ledger.with_actor(aid, |r| r.initialized) != Some(true)
+        {
+            let closed = self.close_actor(heap, process, aid);
+            fault = fault.and(closed);
         }
         match self.ledger.turn_ended(aid, idx) {
             TurnEnd::Next { next, wake } => {
@@ -1327,6 +1330,53 @@ pub fn prim_spawn(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    create(interp, heap, process, call, Creating::Spawned)
+}
+
+/// `Actor class >> privateCreate: aBehaviourClass spec: anActorSpec` (§15.12.1, by construction): as
+/// [`prim_spawn`], but a unit may go along with the behaviour's arguments, the behaviour is judged
+/// ([`mt_authority::validate_receiver`]), and it answers an `Array` of the reference, the control and the
+/// handle for the initialization.
+pub fn prim_create_with(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    create(interp, heap, process, call, Creating::Constructed)
+}
+
+/// `Actor class >> privateCreateFrom: aTransferArgument spec: anActorSpec environment: anArrayOrNil` (§15.12.1,
+/// by transfer): the root of the unit is the receiver of the actor's turns, and no initialization turn
+/// runs. The Array holds `binding, value` pairs of the creator's for every turn (§13.3). Answers what
+/// [`prim_create_with`] answers, with a handle that is complete.
+pub fn prim_create_from(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    create(interp, heap, process, call, Creating::Transferred)
+}
+
+/// How an actor comes by the receiver of its turns, and what its creator gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Creating {
+    /// `Actor spawn:`: an initialization turn makes the behaviour. Answers the control.
+    Spawned,
+    /// By construction (§15.12.1): likewise, with a handle for the initialization.
+    Constructed,
+    /// By transfer: the receiver is the root of a unit.
+    Transferred,
+}
+
+fn create(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    creating: Creating,
+) -> Out {
     // Slice WS-MV6 (ADR-035 K.4 item 6, D143; ADR-017's amendment): only `Actor class`'s own
     // methods spawn through the primitive — `spawn:with:`, which starts an evaluation's actor
     // through System's `ChangeJournalCarrier`, so that it carries the evaluation's writer —, the
@@ -1336,8 +1386,8 @@ pub fn prim_spawn(
     if !interp.load_step() && !spawn_permitted(interp, heap, process) {
         return Ok(PrimResult::Fail);
     }
-    let class = call.arg(process, 0);
-    if !interp.is_class_object(heap, class) {
+    let first = call.arg(process, 0);
+    if creating != Creating::Transferred && !interp.is_class_object(heap, first) {
         return Ok(PrimResult::Fail);
     }
     if process.txn.is_some() {
@@ -1346,7 +1396,7 @@ pub fn prim_spawn(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "spawning an actor is independent creation, refused inside a transaction",
+            "creating an actor is independent creation, refused inside a transaction",
         );
     }
     let spec = call.arg(process, 1);
@@ -1366,7 +1416,7 @@ pub fn prim_spawn(
             process,
             call,
             global_names::INVALID_ARGUMENT,
-            "Actor spawn:with: takes an ActorSpec",
+            "an actor is described by an ActorSpec",
         );
     };
     let fields = match interp.actor_spec_fields(heap, process, &spec) {
@@ -1381,18 +1431,29 @@ pub fn prim_spawn(
             );
         }
     };
+    // What every turn of an actor without an initialization turn starts with. It is read once, like the spec.
+    let environment = if creating == Creating::Transferred {
+        match interp.environment_of_the_creator(heap, process, call.arg(process, 2)) {
+            Ok(Some(pairs)) => pairs,
+            Ok(None) => return Ok(PrimResult::Fail),
+            Err(f) => return Ok(crate::primitives::fault(interp, heap, process, call, f)),
+        }
+    } else {
+        Vec::new()
+    };
     // The name and the behaviour's arguments become actor state: deeply shareable only (§15.1;
-    // the verdicts of `Recipient::Actor` do not depend on the id, which does not exist yet).
-    for index in [actor_spec::NAME, actor_spec::ARGUMENTS] {
-        if let Err(violation) = validate(
-            heap,
-            &interp.authority,
-            spec[index],
-            Recipient::Actor(ActorId::new(u32::MAX, u32::MAX)),
-            Mode::RepeatedSharing,
-        )
-        .verdict
-        {
+    // `NOBODY_YET` is who gets them), and so does the environment. An actor that answers a handle can get
+    // units as well (§15.12.1), by an argument or by what it starts from.
+    let walk = MessageWalk::new(&process.authority);
+    let from = (creating == Creating::Transferred).then_some(first);
+    let given = [spec[actor_spec::NAME], spec[actor_spec::ARGUMENTS]];
+    for each in from
+        .into_iter()
+        .chain(given)
+        .chain(environment.iter().copied())
+    {
+        let verdict = validate_message(heap, &interp.authority, each, NOBODY_YET, &walk).verdict;
+        if let Err(violation) = verdict {
             return interp.signal_well_known_from_primitive(
                 heap,
                 process,
@@ -1402,24 +1463,82 @@ pub fn prim_spawn(
             );
         }
     }
+    let carried = walk.carried();
     let mark = interp.scratch.len();
+    if creating == Creating::Spawned && !carried.arguments.is_empty() {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            "Actor spawn: takes no TransferArgument: Actor createFrom: aTransferArgument starts an actor with a unit",
+        );
+    }
+    if from.is_some_and(|from| interp.transfer_argument_parts(heap, from).is_none()) {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            "Actor createFrom: takes a TransferArgument",
+        );
+    }
+    let units = match interp.check_units(heap, process, NOBODY_YET, &carried) {
+        Ok(units) => units,
+        Err(refusal) => return interp.refuse_send(heap, process, call, mark, refusal),
+    };
     interp.scratch.extend_from_slice(&spec);
-    let out = spawn_judged(interp, heap, process, call, &fields, mark);
+    interp.scratch.extend_from_slice(&carried.arguments);
+    interp.scratch.extend_from_slice(&environment);
+    let request = Request {
+        creating,
+        fields,
+        units,
+        spec: mark,
+        environment: environment.len(),
+    };
+    let out = create_judged(interp, heap, process, call, &request);
     interp.scratch.truncate(mark);
     out
 }
 
-/// The creation of [`prim_spawn`]'s actor from the spec it has judged: `fields`, and the oop fields
-/// in the copy rooted at `interp.scratch[spec..]`, by their index in the spec. The caller takes the
-/// copy off the holder, and what an allocation that fails leaves above it.
-fn spawn_judged(
+/// The id that stands for an actor which doesn't exist yet, and owns nothing, where a boundary asks who receives.
+const NOBODY_YET: ActorId = ActorId::new(u32::MAX, u32::MAX);
+
+/// A creation that has been judged. What it consists of is rooted on the scratch holder, from `spec` on: the
+/// fields of the spec, the transfer arguments of `units`, and the words of the environment.
+struct Request {
+    creating: Creating,
+    fields: SpecFields,
+    units: Vec<Unit>,
+    spec: usize,
+    environment: usize,
+}
+
+impl Request {
+    /// Where the transfer arguments are on the scratch holder.
+    fn arguments(&self) -> std::ops::Range<usize> {
+        let first = self.spec + actor_spec::SLOT_COUNT;
+        first..first + self.units.len()
+    }
+
+    /// Where the environment is.
+    fn environment(&self) -> std::ops::Range<usize> {
+        let first = self.arguments().end;
+        first..first + self.environment
+    }
+}
+
+/// The creation of an actor from what has been judged. The caller takes that off the scratch holder, and what an
+/// allocation that fails leaves above it.
+fn create_judged(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
-    fields: &SpecFields,
-    spec: usize,
+    request: &Request,
 ) -> Out {
+    let (creating, spec) = (request.creating, request.spec);
     let ledger = Arc::clone(&interp.ledger);
     let mark = interp.scratch.len();
     if ledger
@@ -1461,7 +1580,7 @@ fn spawn_judged(
             "the admission ledger has no actor record left",
         );
     };
-    let Ok(mut reservation) = ledger.reserve(Plan::ONE_CHILD) else {
+    let Ok(reservation) = ledger.reserve(Plan::ONE_CHILD) else {
         return interp.actor_exhausted(
             heap,
             process,
@@ -1497,7 +1616,9 @@ fn spawn_judged(
     // actor an evaluation starts, through `Actor class >> privateSpawn:spec:` too, names no other
     // writer than the evaluation's. Before the objects below, at the scratch mark.
     let pairs = process.snapshot_bindings().len();
-    let offered = if pairs == 0 {
+    let environment = if creating == Creating::Transferred {
+        interp.declared_environment(heap, process, request.environment())?
+    } else if pairs == 0 {
         interp.nil
     } else {
         let array_class = interp.require_class(well_known_classes::ARRAY)?;
@@ -1515,8 +1636,9 @@ fn spawn_judged(
         rt_set_slot(heap, array, 2 * pairs, interp.nil)?;
         array
     };
-    interp.scratch.push(offered);
-    // The objects, before acceptance (a failure here leaves nothing behind).
+    // The objects, before acceptance (a failure here leaves nothing behind), each rooted at its place from `mark`
+    // on ([`made`]).
+    interp.scratch.push(environment);
     let reference = {
         let mut roots: [&mut dyn Roots; 1] = [process];
         interp.alloc_runtime(
@@ -1537,104 +1659,278 @@ fn spawn_judged(
         )?
     };
     interp.scratch.push(control);
-    let selector = interp.actor_symbol(heap, |s| s.new_actor_behaviour);
-    interp.scratch.push(selector);
-    let arguments = interp.scratch[spec + actor_spec::ARGUMENTS];
-    interp.scratch.push(arguments);
-    let spawner = Pid(process.pid);
-    let message = {
+    let handle = if creating == Creating::Spawned {
+        Oop::NULL
+    } else {
         let mut roots: [&mut dyn Roots; 1] = [process];
-        interp.new_actor_message(
-            heap,
-            &mut roots,
-            mark + 3,
-            mark + 4,
-            1,
-            0,
-            MessageKind::Init,
-            spawner,
-        )?
+        interp.new_future_handle(heap, &mut roots, false)?
     };
-    let (offered, reference, control) = (
-        interp.scratch[mark],
-        interp.scratch[mark + 1],
-        interp.scratch[mark + 2],
-    );
-    interp.scratch.truncate(mark);
+    interp.scratch.push(handle);
+    let spawner = Pid(process.pid);
+    let message = if creating == Creating::Transferred {
+        Oop::NULL
+    } else {
+        let at = interp.scratch.len();
+        let selector = interp.actor_symbol(heap, |s| s.new_actor_behaviour);
+        interp.scratch.push(selector);
+        let arguments = interp.scratch[spec + actor_spec::ARGUMENTS];
+        interp.scratch.push(arguments);
+        let mut roots: [&mut dyn Roots; 1] = [process];
+        let kind = MessageKind::Init;
+        let message =
+            interp.new_actor_message(heap, &mut roots, at, at + 1, 1, 0, kind, spawner)?;
+        interp.scratch.truncate(at);
+        message
+    };
+    interp.scratch.push(message);
+    // What the creator gets, in its own storage, whichever domain it has selected.
+    let answer = if creating == Creating::Spawned {
+        interp.scratch[mark + made::CONTROL]
+    } else {
+        interp.new_runtime_object(heap, process, well_known_classes::ARRAY, 3)?
+    };
+    interp.scratch.push(answer);
     // Read afresh: the allocations above are GC points.
-    let class = call.arg(process, 0);
-    let name = interp.scratch[spec + actor_spec::NAME];
-    let reporter = interp.scratch[spec + actor_spec::REPORTER];
-    // ADR-037 C.4, G (slice WS-Y3): the record's oops enter the ledger.
-    for o in [reference, name, class, reporter, offered] {
-        heap.local_escape(o);
+    let first = call.arg(process, 0);
+    interp.scratch.push(first);
+    debug_assert_eq!(interp.scratch.len(), mark + made::COUNT);
+    // The units are judged before the stop, since that takes as long as they are large ([`Interpreter::judge_units`]).
+    if !request.units.is_empty() {
+        for at in request.arguments() {
+            let parts = interp.transfer_argument_parts(heap, interp.scratch[at]);
+            (interp.scratch).push(parts.map_or(Oop::NULL, |parts| parts.root));
+        }
+        let regions: Vec<_> = request.units.iter().map(|unit| unit.region).collect();
+        let roots = mark + made::COUNT;
+        // Nobody can have kept a reference to what this actor owns.
+        let to = Receiving::from(Domain::Actor(NOBODY_YET));
+        let judged = interp.judge_units(heap, process, roots, &regions, to, Afterwards::GoesOn);
+        interp.scratch.truncate(roots);
+        if let Err(why) = judged {
+            return interp.refuse_send(heap, process, call, mark, Refusal::Boundary(why));
+        }
     }
-    // Acceptance: the actor, its home region, its init message.
-    let aid = ledger.accept_actor(
-        actor_reservation,
-        ActorInit {
-            reference,
-            name,
-            behaviour: class,
-            capacity: fields.capacity,
-            admission: fields.admission,
-            pool: fields.pool,
-            band: fields.band,
-            reporter,
-            environment: offered,
-            spawner,
-        },
-    );
-    rt_set_slot(heap, reference, actor_reference::ACTOR, actor_id_oop(aid)?)?;
-    rt_set_slot(heap, reference, actor_reference::NAME, name)?;
-    rt_set_slot(heap, control, actor_control::ACTOR, actor_id_oop(aid)?)?;
-    rt_set_slot(
-        heap,
-        control,
-        actor_control::PRINCIPAL,
-        small(spawner.as_small()),
-    )?;
-    rt_set_slot(heap, control, actor_control::REFERENCE, reference)?;
-    let (region, _) = home_credit.create_region(mt_authority::Domain::Actor(aid));
-    ledger.add_actor_region(aid, region.0);
-    let init = ChildInit {
+    let sender = Principal::of(&process.authority);
+    let records = Records {
+        actor: actor_reservation,
+        home: home_credit,
+        message: reservation,
         pid,
-        handle: Oop::NULL,
-        requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        hash: 0,
-        id: None,
-        pool: fields.pool,
-        base_priority: fields.band,
-        control_principal: spawner,
-        // An actor message starts an origin of its own (slice WS-K77; `accept_message`).
-        origin: pid,
-        result_mode: ResultMode::Repeated,
-        parent: None,
-        actor: None,
     };
-    // ADR-037 C.4, G (slice WS-Y3): the init message enters the ledger.
-    heap.local_escape(message);
-    let queued = match ledger.accept_message(
-        aid,
-        &mut reservation,
-        init,
-        message,
-        MessageKind::Init,
-        spawner,
-    ) {
-        Ok((_, Accepted::Start(queued, _))) => queued,
-        // A fresh actor is idle and accepting: nothing else can happen.
-        Ok((_, Accepted::Queued)) | Err(_) => {
-            return Err(VmError::Layout("a fresh actor refused its init message"));
+    let accepted = if request.units.is_empty() {
+        Ok(interp.accept_creation(heap, sender, request, mark, records)?)
+    } else {
+        // §15.12.2: the actor, its units and its handles in one event, like a message with units (B.4).
+        let mut stop = interp.stop_world(heap, process);
+        let heap: &mut Heap = &mut stop;
+        let checked = request.arguments().try_for_each(|at| {
+            (interp.check_unit(heap, sender, NOBODY_YET, interp.scratch[at])).map(drop)
+        });
+        match checked {
+            Ok(()) => Ok(interp.accept_creation(heap, sender, request, mark, records)?),
+            Err(refusal) => Err(refusal),
         }
     };
-    drop(reservation);
-    interp.scratch.push(control);
-    let started = interp.start_init_turn(heap, process, aid, queued);
-    let control = interp.scratch.pop().expect("pushed above");
-    started?;
+    let (aid, queued) = match accepted {
+        Ok(accepted) => accepted,
+        Err(refusal) => return interp.refuse_send(heap, process, call, mark, refusal),
+    };
+    if !request.units.is_empty() {
+        // The creator's retained aliases fault from now on, as a sender's do.
+        process.authority.flush();
+        mt_authority::Quiescer::quiesce(&*interp.sched, &[Domain::Actor(aid)]);
+    }
+    if let Some(queued) = queued {
+        interp.start_init_turn(heap, process, aid, queued)?;
+    }
+    let answer = interp.scratch[mark + made::ANSWER];
     // A turn that could not start was reported through the host.
-    Ok(interp.answer_after_a_call(process, call, control))
+    Ok(interp.answer_after_a_call(process, call, answer))
+}
+
+/// The places of what a creation has made, on the scratch holder behind what it was asked for.
+mod made {
+    /// What the turns start with, or what the initialization turn may declare; or `nil`.
+    pub const ENVIRONMENT: usize = 0;
+    /// The `ActorReference`.
+    pub const REFERENCE: usize = 1;
+    /// The `ActorControl`.
+    pub const CONTROL: usize = 2;
+    /// The handle for the initialization, or `NULL`.
+    pub const HANDLE: usize = 3;
+    /// The initialization message, or `NULL`.
+    pub const MESSAGE: usize = 4;
+    /// What the creator gets.
+    pub const ANSWER: usize = 5;
+    /// The behaviour's class, or the transfer argument that the actor starts from.
+    pub const FIRST: usize = 6;
+    /// How many there are.
+    pub const COUNT: usize = 7;
+}
+
+/// What a creation has reserved for its acceptance, which can't fail for want of it.
+struct Records<'a> {
+    actor: mt_ledger::ActorReservation<'a>,
+    home: mt_authority::TagCredit,
+    message: mt_ledger::Reservation<'a>,
+    /// Of the initialization turn.
+    pid: Pid,
+}
+
+impl Interpreter {
+    /// The acceptance of a creation (§15.12.2), by the creator `sender`: the actor with its home region, its units, the
+    /// receiver of its turns or the message that makes one, and its handles. It allocates nothing in the heap, and runs
+    /// inside a world stop if there are units. What has been made is on the scratch holder from `mark` on. Answers the
+    /// initialization message, whose turn starts now.
+    fn accept_creation(
+        &mut self,
+        heap: &mut Heap,
+        sender: Principal,
+        request: &Request,
+        mark: usize,
+        records: Records<'_>,
+    ) -> Result<(ActorId, Option<Queued>), VmError> {
+        let ledger = Arc::clone(&self.ledger);
+        let (fields, spawner) = (&request.fields, Pid(sender.pid));
+        let made = |place: usize| mark + place;
+        let reference = self.scratch[made(made::REFERENCE)];
+        let control = self.scratch[made(made::CONTROL)];
+        let handle = self.scratch[made(made::HANDLE)];
+        let message = self.scratch[made(made::MESSAGE)];
+        let environment = self.scratch[made(made::ENVIRONMENT)];
+        let name = self.scratch[request.spec + actor_spec::NAME];
+        let reporter = self.scratch[request.spec + actor_spec::REPORTER];
+        let transferred = request.creating == Creating::Transferred;
+        let first = self.scratch[made(made::FIRST)];
+        let behaviour = match self.transfer_argument_parts(heap, first) {
+            Some(parts) if transferred => parts.root,
+            _ => first,
+        };
+        // ADR-037 C.4, G (slice WS-Y3): the record's oops enter the ledger.
+        for o in [reference, name, behaviour, reporter, environment] {
+            heap.local_escape(o);
+        }
+        let aid = ledger.accept_actor(
+            records.actor,
+            ActorInit {
+                reference,
+                name,
+                behaviour,
+                capacity: fields.capacity,
+                admission: fields.admission,
+                pool: fields.pool,
+                band: fields.band,
+                reporter,
+                environment,
+                spawner,
+            },
+        );
+        rt_set_slot(heap, reference, actor_reference::ACTOR, actor_id_oop(aid)?)?;
+        rt_set_slot(heap, reference, actor_reference::NAME, name)?;
+        rt_set_slot(heap, control, actor_control::ACTOR, actor_id_oop(aid)?)?;
+        let principal = small(spawner.as_small());
+        rt_set_slot(heap, control, actor_control::PRINCIPAL, principal)?;
+        rt_set_slot(heap, control, actor_control::REFERENCE, reference)?;
+        let (home, _) = records.home.create_region(Domain::Actor(aid));
+        ledger.add_actor_region(aid, home.0);
+        for (at, unit) in request.arguments().zip(&request.units) {
+            let moved =
+                (self.authority).transfer_to(unit.region, unit.unit, sender, Domain::Actor(aid));
+            debug_assert!(moved.is_ok(), "checked inside the same stop");
+            let accepted = small(transfer_argument::ACCEPTED);
+            rt_set_slot(heap, self.scratch[at], transfer_argument::STATE, accepted)?;
+            self.leave_out(heap, unit.region);
+            ledger.add_actor_region(aid, unit.region.0);
+        }
+        if request.creating != Creating::Spawned {
+            let answer = self.scratch[made(made::ANSWER)];
+            for (i, part) in [reference, control, handle].into_iter().enumerate() {
+                rt_set_slot(heap, answer, i, part)?;
+            }
+        }
+        if transferred {
+            // No initialization turn runs, and a later termination doesn't change the handle (§15.12.3).
+            ledger.with_actor(aid, |r| r.initialized = true);
+            self.publish_outcome(heap, handle, &Settled::Succeeded(reference), spawner);
+            return Ok((aid, None));
+        }
+        let init = ChildInit {
+            pid: records.pid,
+            handle,
+            requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            hash: 0,
+            id: None,
+            pool: fields.pool,
+            base_priority: fields.band,
+            control_principal: spawner,
+            // An actor message starts an origin of its own (slice WS-K77; `accept_message`).
+            origin: records.pid,
+            result_mode: ResultMode::Repeated,
+            parent: None,
+            actor: None,
+        };
+        // ADR-037 C.4, G (slice WS-Y3): the init message enters the ledger.
+        heap.local_escape(message);
+        let mut reservation = records.message;
+        let kind = MessageKind::Init;
+        let accepted = ledger.accept_message_with(
+            aid,
+            &mut reservation,
+            init,
+            message,
+            kind,
+            spawner,
+            |idx| {
+                let _ = self.bind_handle_child(heap, handle, idx);
+            },
+        );
+        match accepted {
+            Ok((_, Accepted::Start(queued, _))) => Ok((aid, Some(queued))),
+            // A fresh actor is idle and accepting: nothing else can happen.
+            Ok((_, Accepted::Queued)) | Err(_) => {
+                Err(VmError::Layout("a fresh actor refused its init message"))
+            }
+        }
+    }
+
+    /// The `binding, value` pairs in `given`, an Array or `nil`, that the creator of an actor has bound itself, with these
+    /// values (§13.3; as the initialization turn declares them, [`prim_declare_environment`]). `None` if it is anything else.
+    fn environment_of_the_creator(
+        &self,
+        heap: &mut Heap,
+        process: &mut Process,
+        given: Oop,
+    ) -> Result<Option<Vec<Oop>>, mt_authority::AccessFault> {
+        if given == self.nil {
+            return Ok(Some(Vec::new()));
+        }
+        if !self.is_array(heap, given) || !self.logical_len(heap, given).is_multiple_of(2) {
+            return Ok(None);
+        }
+        let len = self.logical_len(heap, given);
+        let pairs = crate::primitives::read_arguments(self, heap, process, given, len)?;
+        let bound = process.snapshot_bindings();
+        let has = |pair: &[Oop; 2]| bound.iter().any(|&(key, value)| [key, value] == *pair);
+        Ok(pairs.as_chunks().0.iter().all(has).then_some(pairs))
+    }
+
+    /// The words at `pairs` on the scratch holder as the environment of an actor, or `nil` if there are none.
+    fn declared_environment(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        pairs: std::ops::Range<usize>,
+    ) -> Result<Oop, VmError> {
+        if pairs.is_empty() {
+            return Ok(self.nil);
+        }
+        let environment = self.new_runtime_array(heap, process, pairs.len())?;
+        for (i, at) in pairs.enumerate() {
+            rt_set_slot(heap, environment, i, self.scratch[at])?;
+        }
+        heap.set_tag(environment, Tag::VALUE);
+        Ok(environment)
+    }
 }
 
 /// `ActorReference >> privateSend: aSymbol arguments: anArray kind: aKind` and

@@ -3730,8 +3730,6 @@ executor, in parallel and with `--low-latency`.
   object for a result collection of the region selects the region itself
 - **waiting-access selection** (§4.14.5): 15 rows — an extent in which accesses to the objects of a
   shared region wait for a grant
-- **actor creation by transfer** (§15.12): 15 rows — an actor starts with a unit that its creator hands
-  over
 
 ### Stricter than §28.3's table
 

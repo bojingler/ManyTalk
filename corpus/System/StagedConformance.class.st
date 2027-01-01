@@ -136,8 +136,7 @@ StagedConformance class >> initialize [
 			#'contexts of live activations only'
 			#'protected runtime objects'
 			#'direct shared allocation by children'
-			#'waiting-access selection'
-			#'actor creation by transfer');
+			#'waiting-access selection');
 		complete
 ]
 

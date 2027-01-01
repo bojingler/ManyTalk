@@ -505,6 +505,11 @@ runtime of milestone M3; WS-A4 built its core.
 - **Its specification** is read once, with the creator's authority: another process may write a lent
   slot of an `ActorSpec` that isn't completed while `actorSpawn` runs. What the primitive judges, and
   what the actor gets, is the copy rooted in `Interpreter::scratch` (the amendment to E.1).
+- **A creation** is judged, reserved and allocated first, and then accepted in one step
+  (`Interpreter::accept_creation`; §15.12.2), inside a world stop if units go along. `Actor spawn:` answers the control.
+  `createWith:arguments:` and `createFrom:` answer a handle for the start as well: the `Future` of the init message, or
+  one that is complete, where the root of a unit is the receiver and no init turn runs. What an initializer answers is
+  judged then (`validate_receiver`). An actor without a receiver closes.
 - **Turn authority** is an `actor` field of the turn's `AuthorityContext`, admitted by the slow path
   of the barrier.
 - **Messages.** Every accepted message is a child record whose turn process materialises when the

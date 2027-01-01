@@ -13,6 +13,10 @@ use crate::PrimFn;
 
 /// `Actor class >> privateSpawn: aClass spec: anActorSpecOrNil` (ADR-017 E.1).
 pub(crate) const SPAWN: PrimFn = actors::prim_spawn;
+/// `Actor class >> privateCreate:spec:` (§15.12.1, by construction).
+pub(crate) const CREATE_WITH: PrimFn = actors::prim_create_with;
+/// `Actor class >> privateCreateFrom:spec:environment:` (§15.12.1, by transfer).
+pub(crate) const CREATE_FROM: PrimFn = actors::prim_create_from;
 /// `ActorReference >> privateSend:arguments:kind:` and `privateRequest:arguments:transferTo:`
 /// (ADR-017 B.2–B.5).
 pub(crate) const SEND: PrimFn = actors::prim_send;

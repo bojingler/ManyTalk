@@ -339,3 +339,47 @@ ConformanceExhaustionTest >> testAWaitingSendDoesNotWaitForRuntimeResources [
 	self assert: before equals: self footprint.
 	self assert: actor == (actor request: #yourself) value
 ]
+
+{ #category : #tests }
+ConformanceExhaustionTest >> testActorCreationAdmissionFailureEstablishesNothing [
+	<conforms: 'F-34.3-142'>
+	<conforms: 'F-34.3-590'>
+	<conforms: 'X-27.6.10-09'>
+	"Foundation §15.12.2, §27.6.10: a resource failure immediately before the acceptance, for an actor from a unit and for one with a unit among the
+	arguments of its initializer. No actor, and the unit and its argument are what they were."
+	{ [ :argument | Actor createFrom: argument spec: (ActorSpec named: 'exhausted 1') ].
+		[ :argument | Actor createWith: [ :it | it root ] asSafeCallable arguments: { argument } spec: (ActorSpec named: 'exhausted 2') ] }
+		doWithIndex: [ :create :i |
+			| region root argument before var refused |
+			region := OwnedRegion create.
+			root := region allocateDuring: [ Array with: #stays ].
+			argument := TransferArgument root: root unit: (TransferUnit define: region).
+			before := self footprint.
+			self failAt: #beforeCompoundAcceptance class: #admission operation: #actorSpawn during: [
+				refused := [ create value: argument. #accepted ] on: ResourceExhausted do: [ :e | e return: #exhausted ] ].
+			self assert: refused == #exhausted.
+			self assert: before equals: self footprint.
+			self deny: (RuntimeDiagnostics actors anySatisfy: [ :row | (row at: 1) = ('exhausted ', i printString) ]).
+			self assert: #prepared equals: argument state.
+			self assert: region isSealed.
+			self assert: #stays equals: (root at: 1).
+			self assert: (create value: argument) initialization value isNil not ]
+]
+
+{ #category : #tests }
+ConformanceExhaustionTest >> testAnInitializationThatCannotBeStarted [
+	"Foundation §15.12.2, §15.12.3: after the acceptance a lack of resources is no refusal any more. The creation answers, the initialization has failed,
+	the actor ends without a turn, and the unit stays with it. An actor from a unit has no first turn, so nothing can fail there."
+	| region root argument var creation |
+	region := OwnedRegion create.
+	root := region allocateDuring: [ Array with: 1 ].
+	argument := TransferArgument root: root unit: (TransferUnit define: region).
+	self failAt: #afterChildAcceptance class: #application operation: #actorTurn during: [
+		creation := Actor createWith: [ :it | it root ] asSafeCallable arguments: { argument } ].
+	self assert: creation initialization awaitOutcome isFailed.
+	self assert: creation reference state == #terminated.
+	self should: [ creation reference send: #size ] raise: ActorUnavailable.
+	self assert: #accepted equals: argument state.
+	self should: [ root at: 1 ] raise: OwnershipError.
+	self should: [ region unit ] raise: OwnershipError
+]
