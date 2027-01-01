@@ -1146,6 +1146,11 @@ mod tests {
             .unwrap()
     }
 
+    /// Held by each test that allocates: the records ([`BIRTHS`]) are the process's, by an
+    /// object's address, and every heap gives out its addresses from the same virtual base. A test
+    /// that allocated beside another's store took over the other's record.
+    static ONE_HEAP: Mutex<()> = Mutex::new(());
+
     /// This thread's counters (the tests run on threads of their own).
     fn mine() -> Counts {
         COUNTS.with(|c| lock(c).clone())
@@ -1161,6 +1166,7 @@ mod tests {
     /// old, and the collector's own copying counts nothing (ADR-031 J.3, I.2).
     #[test]
     fn initialising_ageing_and_the_collectors_exclusion() {
+        let _alone = lock(&ONE_HEAP);
         let mut heap = Heap::new(HeapConfig {
             initial_words: 64 * 1024,
             max_words: 1024 * 1024,
@@ -1301,6 +1307,7 @@ mod tests {
     /// `other`, read from each object's header.
     #[test]
     fn the_class_axis_reads_the_header() {
+        let _alone = lock(&ONE_HEAP);
         let mut heap = Heap::new(HeapConfig {
             initial_words: 64 * 1024,
             max_words: 1024 * 1024,
