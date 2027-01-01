@@ -4144,7 +4144,19 @@ McpEndpoint >> noteWriterOf: aSystemChange [
 	| key |
 	key := self keyOfRecord: aSystemChange.
 	key isNil ifTrue: [ ^ self ].
-	lastWriters at: key put: (Dictionary new
+	self noteWriterOf: aSystemChange at: key kind: aSystemChange kind.
+	"The methods that came with a class's definition or new version are its sender's too, though no record tells of them alone."
+	aSystemChange newMethods do: [ :each |
+		self
+			noteWriterOf: aSystemChange
+			at: 'method ', aSystemChange className asString, ' ', (each at: 1) asString, ' ', (each at: 2) asString
+			kind: (aSystemChange kind == #classDefined ifTrue: [ #methodAdded ] ifFalse: [ #methodChanged ]) ]
+]
+
+{ #category : #bases }
+McpEndpoint >> noteWriterOf: aSystemChange at: aKey kind: aKind [
+	"aSystemChange's writer as the latest of the target aKey, which it changed as aKind says."
+	lastWriters at: aKey put: (Dictionary new
 		at: 'writer' put: aSystemChange writer;
 		at: 'session' put: aSystemChange sessionWord;
 		at: 'name' put: (self writerNameOf: aSystemChange writer);
@@ -4152,7 +4164,7 @@ McpEndpoint >> noteWriterOf: aSystemChange [
 		at: 'epoch' put: aSystemChange epoch;
 		at: 'at' put: (aSystemChange time ifNil: [ SystemClock wallMillis ]);
 		at: 'by' put: (self wordsOfWriter: aSystemChange writer);
-		at: 'kind' put: aSystemChange kind asString;
+		at: 'kind' put: aKind asString;
 		yourself)
 ]
 

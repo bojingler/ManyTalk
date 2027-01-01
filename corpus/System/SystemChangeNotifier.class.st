@@ -74,7 +74,7 @@ SystemChangeNotifier class >> announcingMethods [
 		{ SystemDictionary. #primRemoveKey: }.
 		{ PackageManager. #abandoned:by:since:advances: }.
 		{ PackageManager. #publish:for: }.
-		{ PackageManager. #publishClass:of:replacing:since:advances: }.
+		{ PackageManager. #publishClass:of:replacing:since:advances:newMethods: }.
 		{ #SourcesWriter. #announce:in: } }
 ]
 
@@ -522,6 +522,9 @@ SystemChangeNotifier >> changed: aSystemChange [
 			put: change epoch ].
 	(self class nameChangeKinds includes: change kind) ifTrue: [
 		self remember: change writer at: { change className. nil. nil } kind: change kind ].
+	"The methods that came with the class, after its name, which says whose it is."
+	change newMethods do: [ :each |
+		self remember: change writer at: { change className. each at: 1. each at: 2 } kind: #methodAdded ].
 	registry notePackagesOf: change.
 	subscribers publish: change.
 	registry deliver: change light: light
