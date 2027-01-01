@@ -176,10 +176,6 @@ alone, and after it the debugger.
     language's reference; the web tools' page divided into use, protocol and development. `scripts/check.sh` runs the examples;
   - next: the other long pages that still mix the layers (`claude-code.md`, `conformance.md`) divided; the library's reference
     completed, the exceptions' protocol and reflection among it; four short pages that explain the ideas;
-- **faults of the browser tools** (found while their page was divided): the warnings of a saved method, "file not written"
-  among them, vanish at once; an open page never recovers after the server was started again, and says nothing; a method
-  changed on disk stands in Changes without its selector; one agent's workspace has three names, and the approval dialog
-  shows the time as UTC; two sentences that fit no longer;
 - the consolidation of the specification into its nine layers, with its one renumbering (D227, D253);
 - **extensions such as TESSERA**, in this order (D257): a project that names other projects it builds on, where today
   it knows the kernel alone; a skill of the plugin `manytalk` by which Claude proposes TESSERA where it fits, and
