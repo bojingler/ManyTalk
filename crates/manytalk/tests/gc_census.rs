@@ -266,7 +266,9 @@ fn expect(d: &HashMap<String, i64>, tag: &str, wanted: &[(&str, i64)]) -> HashMa
     wanted.retain(|_, v| *v != 0);
     assert_eq!(
         execution, wanted,
-        "{tag}: the census per iteration (left) against the hand count (right)"
+        "{tag}: the census per iteration (left) against the hand count (right). Where rungs 2, 3 and 10 load \
+         a few immediates more of the image's, `Array` and `ByteBuffer` have come to one place of `PlainElements`' \
+         table (rung 2's note)"
     );
     lookups
 }
