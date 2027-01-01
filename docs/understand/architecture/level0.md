@@ -146,6 +146,9 @@ See: ADR-022 C.5–C.8; WS-L1.1.
 - **Acceptance.** A completed attempt is accepted after one validation, the code epoch's; there is
   no read set to check. Its chunks join the committed state, an identity result keeping the hash it
   got at allocation (§2.2).
+- **Who holds what, ahead of an answer.** A transfer that asks everybody what he holds (§4.17.4) gets from a process with live attempts
+  what it has now and what it would go back to (`Level0Table::each_rewind_point`). If it has an object that is left out, its
+  attempts are rewound as after a change of code (`Level0Table::rewind_all`).
 - **Helping and waiting.** An attempt that no worker runs at the moment is run by the continuation
   itself, *helping*; a running or held one is waited for with a managed `#level0` wait, a
   cancellation point.

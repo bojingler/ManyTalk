@@ -1299,6 +1299,14 @@ impl Ledger {
 
     /// Visits every oop the actor table holds, naming the collectable records to `ephemerons`
     /// when it takes ephemeron roots (ADR-023 D.4).
+    /// Hands `see` the record of every actor.
+    pub fn each_actor(&self, see: &mut dyn FnMut(&ActorRecord)) {
+        let slots = self.actors.read();
+        for record in slots.entries.iter().filter_map(|slot| slot.record.as_ref()) {
+            see(&lock(record));
+        }
+    }
+
     pub(crate) fn trace_actors(
         &self,
         visitor: &mut dyn FnMut(&mut Oop),

@@ -126,12 +126,15 @@ mod rules;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::attempt::Undone;
 use mt_authority::AuthorityContext;
+use mt_authority::tm::Location;
 use mt_core::{
     AccessWaitIdx, ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, LeaseIdx,
     OfferIdx, Oop, Pid, ScopeIdx, ServiceId, Stack,
 };
-use mt_heap::{Roots, Visit};
+pub use mt_heap::Held;
+use mt_heap::{Reached, Roots, Visit};
 
 pub use attempt::{
     Attempt, AttemptKind, ChainMarks, Kept, KeptValue, Labels, Layer, MemberLink, MemberMode,
@@ -2498,24 +2501,6 @@ impl Process {
     }
 }
 
-/// What a process holds ([`Process::for_each_held`]). An oop may be null.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Held {
-    /// This object.
-    Object(Oop),
-    /// The `Context` of an activation that runs: its receiver and its variables. Any other context holds
-    /// nothing (§28.1).
-    Activation(Oop),
-    /// What the activation of a block has captured.
-    Environment {
-        /// The closure, which tells what that is. Null or something else in the body of a child or of a safe
-        /// callable, and then it is all of `outer` and of the contexts around it.
-        closure: Oop,
-        /// The context that the block was made in.
-        outer: Oop,
-    },
-}
-
 impl Process {
     /// Hands `visitor` what the process holds at this point of its established execution (§4.12.4): its
     /// activations with their receivers, variables and unfinished expressions, its bindings, the exceptions
@@ -2526,15 +2511,28 @@ impl Process {
     /// exceptions held in reserve. A block's activation holds the closure, which holds what it has captured,
     /// and not the whole context that the block was made in ([`Held::Environment`]).
     pub fn for_each_held(&self, visitor: &mut dyn FnMut(Held)) {
-        let mut object = |oop| visitor(Held::Object(oop));
-        self.stack.iter().for_each(|&oop| object(oop));
-        self.alloc_authorities.iter().for_each(|&oop| object(oop));
-        for &(key, value) in self.dyn_bindings.iter().chain(&self.proc_local) {
-            object(key);
-            object(value);
+        self.stack.iter().for_each(|&o| visitor(Held::Object(o)));
+        self.held_bindings(&self.alloc_authorities, &self.dyn_bindings, visitor);
+        self.held_bindings(&[], &self.proc_local, visitor);
+        (self.handlers.iter()).for_each(|h| visitor(Held::Object(h.exception)));
+        Self::held_by_frames(&self.frames, visitor);
+    }
+
+    fn held_bindings(
+        &self,
+        authorities: &[Oop],
+        bindings: &[(Oop, Oop)],
+        visitor: &mut dyn FnMut(Held),
+    ) {
+        authorities.iter().for_each(|&o| visitor(Held::Object(o)));
+        for &(key, value) in bindings {
+            visitor(Held::Object(key));
+            visitor(Held::Object(value));
         }
-        self.handlers.iter().for_each(|h| object(h.exception));
-        for frame in self.frames.iter() {
+    }
+
+    fn held_by_frames(frames: &[Frame], visitor: &mut dyn FnMut(Held)) {
+        for frame in frames {
             visitor(Held::Object(frame.receiver));
             visitor(Held::Activation(frame.context));
             if let FrameKind::Native(mut kind) = frame.kind {
@@ -2542,6 +2540,53 @@ impl Process {
             } else if !frame.outer.is_null() {
                 let (closure, outer) = (frame.closure, frame.outer);
                 visitor(Held::Environment { closure, outer });
+            }
+        }
+    }
+
+    /// What everybody else may take the process to hold ([`Roots::held`]; §4.12.4, "Tentative and provisional
+    /// execution"). In a transaction it holds what it held at the entry, and a member of a transaction's family
+    /// nothing at all: it began inside. What an attempt has written in place counts by its old contents.
+    ///
+    /// A process that runs ahead of an answer (Level 0) hands what it holds now as well as what it goes back to. So
+    /// what it has only ahead of the answer counts too, which refuses a transfer that could be decided later.
+    fn for_each_established(&self, visitor: &mut dyn FnMut(Held)) {
+        if self.kind.is_shell() {
+            return;
+        }
+        let attempt = self.attempt.as_deref();
+        match attempt.filter(|attempt| attempt.kind == AttemptKind::Transaction) {
+            Some(attempt) if attempt.member.is_some() || attempt.parent.is_some() => {}
+            Some(attempt) => {
+                let entry = &attempt.checkpoint;
+                // The receiver and the argument of the boundary frame lie above the height.
+                let height = self.stack.len().min(entry.operand_height + 2);
+                (self.stack[..height].iter()).for_each(|&o| visitor(Held::Object(o)));
+                self.held_bindings(&entry.alloc_authorities, &entry.dyn_bindings, visitor);
+                self.held_bindings(&[], &entry.proc_local, visitor);
+                let handlers = self.handlers.iter().take(entry.handlers);
+                handlers.for_each(|h| visitor(Held::Object(h.exception)));
+                let inside = self.live_index(attempt.boundary);
+                let frames = inside.map_or(self.frames.len(), |boundary| boundary + 1);
+                Self::held_by_frames(&self.frames[..frames], visitor);
+            }
+            None => {
+                self.for_each_held(visitor);
+                if let Some(table) = &self.level0 {
+                    table.each_rewind_point(&mut |oop| visitor(Held::Object(oop)));
+                }
+            }
+        }
+        for entry in attempt.iter().flat_map(|attempt| attempt.undo.entries()) {
+            if let (Location::Slot { object, slot }, Undone::Oop(old)) = (entry.location, entry.old)
+            {
+                let attempt = attempt.map_or(0, |attempt| attempt.id.0);
+                visitor(Held::Displaced {
+                    object,
+                    slot,
+                    old,
+                    attempt,
+                });
             }
         }
     }
@@ -2561,6 +2606,44 @@ impl Process {
 impl Roots for Process {
     fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         self.trace_from(visit, 0, 0, visitor);
+    }
+
+    fn held(&mut self, see: &mut dyn FnMut(Held)) {
+        self.for_each_established(see);
+    }
+
+    fn recall(&mut self, nil: Oop, reaches: &mut dyn FnMut(Reached) -> bool) {
+        let ahead = self.level0.as_ref().is_some_and(|table| table.live() > 0);
+        if self.kind.is_shell() || (self.attempt.is_none() && !ahead) {
+            return;
+        }
+        if let Some(attempt) = self.attempt.as_deref_mut() {
+            (attempt.undo).forget_old(nil, &mut |old| reaches(Reached::Object(old)));
+        }
+        // Everything, established or not: what is established reaches nothing that was left out, and the old contents
+        // in the log no longer do.
+        let mut found = false;
+        self.trace(Visit::Read, &mut |oop| {
+            found = found || reaches(Reached::Object(*oop));
+        });
+        if let Some(attempt) = self.attempt.as_deref_mut() {
+            for entry in attempt.undo.entries() {
+                if let Location::Slot { object, slot } = entry.location
+                    && matches!(entry.old, Undone::Oop(_))
+                {
+                    found = found || reaches(Reached::Slot(object, slot));
+                }
+            }
+            if found {
+                attempt.code_epoch = Attempt::RUN_AGAIN;
+            }
+        }
+        if found
+            && ahead
+            && let Some(table) = &self.level0
+        {
+            table.rewind_all(Attempt::RUN_AGAIN);
+        }
     }
 }
 

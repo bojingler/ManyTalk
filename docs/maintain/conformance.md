@@ -3721,10 +3721,6 @@ not by a test of each: a row that turns out to be met gets its test and stage 1.
   that still runs; it dies with it, changes nothing in it and shows another process nothing of it
 - **protected runtime objects** (§28.2): 4 rows — no reflective copy, instantiation or store makes a
   second future, lease, receiver or other protected object
-- **validation of the whole transfer unit** (§4.17.4): 5 rows — a transfer is judged by every member of
-  its unit, whoever holds it. Today a member counts that the root reaches or that the owner holds. One that
-  somebody outside the owner holds doesn't yet: a process that had the unit before, its transaction, an idle
-  actor, or the invoker of a callback that has linked storage of its own in the invoker's
 - **direct shared allocation by children** (§4.21.2): 8 rows — a structured child whose invoker
   allocates in a shared region allocates there itself; until then a callback that answers a mutable
   object for a result collection of the region selects the region itself

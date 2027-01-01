@@ -1398,3 +1398,34 @@ fn a_look_lets_others_go_on_within_a_long_object() {
         assert_eq!(looks_in(s, build), looks, "{build}");
     }
 }
+
+#[test]
+fn after_a_collection_one_walk_through_the_heap_finds_the_regions_again() {
+    // The units have had another owner, so that the walk through one owner's storage would not do.
+    let mut s = Session::open(None);
+    let source = "| first second third make one other | \
+         first := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'first')) reference. \
+         second := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'second')) reference. \
+         third := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'third')) reference. \
+         make := [ | region root | \
+           region := OwnedRegion create. \
+           root := region allocateDuring: [ (1 to: 50) collect: [ :i | Array with: i ] ]. \
+           TransferResult root: root unit: (TransferUnit define: region) ]. \
+         (first request: #receive: with: make value) value. \
+         (second request: #receive: with: make value) value. \
+         RuntimeDiagnostics collectGarbage. \
+         one := (first request: #passOnTo: with: third) value. \
+         other := (second request: #passOnTo: with: third) value. \
+         (one == #accepted and: [ other == #accepted ]) ifTrue: [ 1 ] ifFalse: [ 0 ]";
+    assert_eq!(s.int(source), 1);
+    assert_eq!(
+        s.interp.unit_looks(),
+        4,
+        "two before the collection and two after it"
+    );
+    assert_eq!(
+        s.interp.unit_finds(),
+        1,
+        "the walk for the first serves the second"
+    );
+}

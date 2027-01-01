@@ -12,7 +12,7 @@ use std::ops::Range;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
-use mt_core::Oop;
+use mt_core::{Oop, Tag};
 
 use crate::{Heap, lock};
 
@@ -58,6 +58,15 @@ impl Stretches {
         if !self.lost.swap(true, Relaxed) {
             *lock(&self.before) = Vec::new();
         }
+    }
+
+    fn begin_anew(&self) {
+        lock(&self.before).clear();
+        for word in [&self.from, &self.to, &self.chunk] {
+            word.store(0, Relaxed);
+        }
+        self.collections.store(NOTHING, Relaxed);
+        self.lost.store(false, Relaxed);
     }
 
     #[inline]
@@ -173,25 +182,52 @@ impl Heap {
     }
 }
 
-#[cfg(any(test, feature = "heap-verify"))]
 impl crate::WorldStop<'_> {
-    /// Hands `see` every object of the active space, whether anybody designates it or not, but for those of
-    /// discarded attempts.
-    pub fn each_object(&self, mut see: impl FnMut(Oop)) {
+    /// Hands `see` every object of the active space, whether anybody designates it or not, with the word behind it
+    /// and the end of its chunk. Those of discarded attempts are left out.
+    fn each_placed(&self, mut see: impl FnMut(Oop, (usize, usize, usize))) {
         for chunk in self.chunks().iter().filter(|chunk| !chunk.discarded) {
             let mut at = chunk.start;
             while at < chunk.top {
                 let oop = self.active_space().address(at);
-                see(oop);
-                at += self.object_words(oop);
+                let behind = at + self.object_words(oop);
+                see(oop, (at, behind, chunk.end));
+                at = behind;
             }
         }
+    }
+
+    /// Hands `see` every object of the active space, whether anybody designates it or not, but for those of
+    /// discarded attempts.
+    pub fn each_object(&self, mut see: impl FnMut(Oop)) {
+        self.each_placed(|oop, _| see(oop));
+    }
+
+    /// Goes through the heap once and notes where every object lies whose tag `whose` has stretches for, also
+    /// after a collection or [`Stretches::give_up`]. Nobody allocates for these owners in the meantime, and
+    /// `all` are all the stretches that `whose` answers. Not for a heap with a young space of each process's own,
+    /// which it doesn't go through.
+    pub fn find_again<'s>(
+        &self,
+        all: &[&'s Stretches],
+        mut whose: impl FnMut(Tag) -> Option<&'s Stretches>,
+    ) {
+        assert!(!self.low_latency(), "the young spaces are not gone through");
+        for stretches in all {
+            stretches.begin_anew();
+        }
+        let collections = self.collections();
+        self.each_placed(|oop, place| {
+            if let Some(stretches) = whose(self.tag(oop)) {
+                stretches.note(collections, place);
+            }
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use mt_core::{ClassIndex, Tag, WorkerId};
+    use mt_core::{ClassIndex, WorkerId};
 
     use super::*;
     use crate::space::CHUNK_WORDS;
@@ -277,6 +313,36 @@ mod tests {
         let second = allocate(&mut heap, 3, 20);
         note(&heap, &stretches, second);
         assert_eq!(found(&heap, &stretches, 20), None, "the first is missing");
+    }
+
+    #[test]
+    fn what_was_lost_is_found_again_in_one_walk_through_the_heap() {
+        let (mut heap, one, other) = (heap(), Stretches::default(), Stretches::default());
+        let mut roots = RootSet::new();
+        for i in 0..3_000 {
+            let request = AllocRequest::pointers(ClassIndex::new(1).unwrap(), i % 90)
+                .with_tag(Tag(20 + i as u32 % 3));
+            let oop = heap.alloc(WorkerId(0), &mut roots, request).unwrap();
+            roots.push(oop);
+        }
+        heap.collect(&mut [&mut roots]);
+        one.give_up();
+        {
+            let stop = heap.stop_world(&mut [&mut roots]);
+            stop.find_again(&[&one, &other], |tag| match tag.0 {
+                20 => Some(&one),
+                21 => Some(&other),
+                _ => None,
+            });
+        }
+        for (stretches, tag) in [(&one, 20), (&other, 21)] {
+            let mine = roots.iter().filter(|&&oop| heap.tag(oop) == Tag(tag));
+            let mut mine: Vec<Oop> = mine.copied().collect();
+            mine.sort_unstable_by_key(|oop| oop.raw());
+            let mut all = found(&heap, stretches, tag).expect("no collection has come since");
+            all.sort_unstable_by_key(|oop| oop.raw());
+            assert_eq!(all, mine);
+        }
     }
 
     #[test]

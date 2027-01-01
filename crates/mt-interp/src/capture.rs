@@ -625,6 +625,18 @@ pub(crate) fn captured_value(
     level: u16,
     index: u16,
 ) -> Result<Oop, VmError> {
+    let (ctx, slot) = captured_place(interp, heap, closure, level, index)?;
+    rt_slot(heap, ctx, slot)
+}
+
+/// Where the outer binding `level`/`index` of `closure` lives: a context and its slot.
+pub(crate) fn captured_place(
+    interp: &Interpreter,
+    heap: &Heap,
+    closure: Oop,
+    level: u16,
+    index: u16,
+) -> Result<(Oop, usize), VmError> {
     let mut ctx = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
     for _ in 1..level {
         if is_nil(interp, ctx) {
@@ -635,7 +647,7 @@ pub(crate) fn captured_value(
     if is_nil(interp, ctx) {
         return Err(VmError::Layout("captured binding without a context"));
     }
-    rt_slot(heap, ctx, context::NAMED_SLOTS + index as usize)
+    Ok((ctx, context::NAMED_SLOTS + index as usize))
 }
 
 /// The boundary engine's verdict on `value`, shared with `recipient` (§7, §6.9.4).

@@ -714,7 +714,7 @@ text = "the same transfer being rejected when the producer keeps an alias to the
 source = "spec/foundation_specification.md:14836"
 class = "B"
 stage = 1
-tests = ["Conformance-Transfer.ConformanceTransferUnitTest>>testAStrayThatItsOwnerHoldsIsAMember", "Conformance-Transfer.ConformanceUnitHoldersTest>>testRandomGraphsGoByTheRule"]
+tests = ["Conformance-Transfer.ConformanceTransferUnitTest>>testAStrayThatItsOwnerHoldsIsAMember", "Conformance-Transfer.ConformanceTransferUnitTest>>testWhatACallbackLinkedInItsInvokersStorage", "Conformance-Transfer.ConformanceUnitHeldOutsideTest>>testWhatAnotherActorHolds", "Conformance-Transfer.ConformanceUnitHoldersTest>>testRandomGraphsGoByTheRule"]
 status = "passing"
 
 [[requirement]]
@@ -808,10 +808,9 @@ group = "General combinations"
 text = "the same rejection when the only reference is held by a variable that a process suspended in a wait reads after the wait"
 source = "spec/foundation_specification.md:14845"
 class = "B"
-stage = 10
-awaits = "validation of the whole transfer unit"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceUnitHeldOutsideTest>>testAVariableOfAProcessThatWaits"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-280"
@@ -819,10 +818,9 @@ group = "General combinations"
 text = "another process’s transaction tentatively overwriting the only published reference to such a member and then aborting: the transfer being rejected whether it is attempted before, during, or after that transaction"
 source = "spec/foundation_specification.md:14846"
 class = "B"
-stage = 10
-awaits = "validation of the whole transfer unit"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceUnitHeldOutsideTest>>testWhatATransactionOverwritesAndRestores"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-281"
@@ -830,10 +828,9 @@ group = "General combinations"
 text = "the same transaction publishing instead: a transfer attempted after its publication being accepted"
 source = "spec/foundation_specification.md:14847"
 class = "B"
-stage = 10
-awaits = "validation of the whole transfer unit"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceUnitHeldOutsideTest>>testWhatATransactionOverwritesAndPublishes"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-282"
@@ -874,7 +871,7 @@ text = "an allocation of the unit with an inadmissible outgoing reference design
 source = "spec/foundation_specification.md:14851"
 class = "B"
 stage = 1
-tests = ["Conformance-Transfer.ConformanceTransferUnitTest>>testAStrayThatAWeakReferenceDesignates", "Conformance-Transfer.ConformanceTransferUnitTest>>testAStrayThatAWeakReferenceOfTheUnitDesignates", "Conformance-Transfer.ConformanceUnitHoldersTest>>testRandomGraphsGoByTheRule"]
+tests = ["Conformance-Transfer.ConformanceTransferUnitTest>>testAStrayThatAWeakReferenceDesignates", "Conformance-Transfer.ConformanceTransferUnitTest>>testAStrayThatAWeakReferenceOfTheUnitDesignates", "Conformance-Transfer.ConformanceUnitHeldOutsideTest>>testRandomUnitsThatGoOn", "Conformance-Transfer.ConformanceUnitHoldersTest>>testRandomGraphsGoByTheRule"]
 status = "passing"
 
 [[requirement]]
@@ -1436,10 +1433,9 @@ group = "General combinations"
 text = "a unit with a member that holds a reference which the recipient does not admit, where the only reference to that member is held by the receiver of an idle actor that nothing can reach: the transfer ending in one of two ways, rejected with `BoundaryViolation`, a weak reference to the receiver then still yielding it; or accepted with the member left out, that weak reference then reading as cleared"
 source = "spec/foundation_specification.md:14901"
 class = "B"
-stage = 10
-awaits = "validation of the whole transfer unit"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceUnitHeldOutsideTest>>testAStrayThatAnIdleActorHolds"]
+status = "passing"
 notes = "By reading: today the transfer is accepted whether or not the actor has been collected, since it is judged by what its root reaches, and the weak reference stays uncleared."
 
 [[requirement]]
@@ -1482,10 +1478,9 @@ text = "an attempt that holds, only through a weak-reference read, an allocation
 source = "spec/foundation_specification.md:14905"
 class = "I"
 applies_to = "internal retry"
-stage = 10
-awaits = "validation of the whole transfer unit"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceUnitHeldOutsideTest>>testAnAttemptThatReadTheStrayFromAWeakReference"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-331"

@@ -1,0 +1,390 @@
+"A member of a unit that somebody other than its owner holds (§4.17.4, §4.12.4): a process that had the unit before, in a
+variable, in an Array of its own, or in one that its transaction has written in, and an actor that nothing can reach."
+Class {
+	#name : #ConformanceUnitHeldOutsideTest,
+	#superclass : #ConformanceTransferUnitCase,
+	#category : 'Conformance-Transfer'
+}
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest class >> holderAndEnvelope [
+	"An Array of the current process that holds a member of a unit, and an envelope with the unit, whose root holds the
+	member as well."
+	^ RuntimeDiagnostics withoutLevelZeroDo: [
+		| region member root |
+		region := OwnedRegion create.
+		member := region allocateDuring: [ Array new: 1 ].
+		root := region allocateDuring: [ Array with: member ].
+		(Array with: member) -> (TransferResult root: root unit: (TransferUnit define: region)) ]
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest class >> weakArrayAndEnvelope [
+	"As holderAndEnvelope, with a weak array."
+	| pair |
+	pair := self holderAndEnvelope.
+	^ (WeakArray with: (pair key at: 1)) -> pair value
+]
+
+{ #category : #'tests - variables' }
+ConformanceUnitHeldOutsideTest >> testAVariableOfAProcessThatWaits [
+	<conforms: 'F-34.3-279'>
+	"This process had the unit before. It waits for the answer of the actor that tries to pass the unit on, and its
+	variable alone holds the member, which it reads after the wait."
+	| region member root outcome |
+	region := OwnedRegion create.
+	member := region allocateDuring: [ Array new: 1 ].
+	root := region allocateDuring: [ Array with: member ].
+	outcome := (self actor
+		request: #spoil:thenPassOnTo:
+		with: (TransferResult root: root unit: (TransferUnit define: region))
+		with: self actor) value.
+	self assert: #BoundaryViolation equals: outcome.
+	self should: [ member at: 1 ] raise: OwnershipError
+]
+
+{ #category : #'tests - transactions' }
+ConformanceUnitHeldOutsideTest >> testWhatATransactionOverwritesAndRestores [
+	<conforms: 'F-34.3-280'>
+	"This process had the unit before, and its Array alone holds the stray. Its transaction overwrites that and aborts."
+	| pair keeper recipient before during after |
+	pair := self class holderAndEnvelope.
+	keeper := self actor.
+	recipient := self actor.
+	before := (keeper request: #spoil:thenPassOnTo: with: pair value with: recipient) value.
+	during := keeper request: #after:passOnTo:thenReach: withArguments: { #overwritten280. recipient. #tried280 }.
+	[ Transaction atomic: [
+		pair key at: 1 put: nil.
+		Checkpoint reach: #overwritten280.
+		Checkpoint await: #tried280.
+		ZeroDivide signal ] ] on: ZeroDivide do: [ :e | e return: nil ].
+	after := (keeper request: #passOnTo: with: recipient) value.
+	self
+		assert: #(#BoundaryViolation #BoundaryViolation #BoundaryViolation) asArray
+		equals: { before. during value. after }.
+	self deny: (pair key at: 1) isNil
+]
+
+{ #category : #'tests - transactions' }
+ConformanceUnitHeldOutsideTest >> testWhatATransactionOverwritesAndPublishes [
+	<conforms: 'F-34.3-281'>
+	"As above, and the transaction publishes: then nothing holds the stray."
+	| pair keeper recipient before during |
+	pair := self class holderAndEnvelope.
+	keeper := self actor.
+	recipient := self actor.
+	before := (keeper request: #spoil:thenPassOnTo: with: pair value with: recipient) value.
+	during := keeper request: #after:passOnTo:thenReach: withArguments: { #overwritten281. recipient. #tried281 }.
+	Transaction atomic: [
+		pair key at: 1 put: nil.
+		Checkpoint reach: #overwritten281.
+		Checkpoint await: #tried281 ].
+	self
+		assert: #(#BoundaryViolation #BoundaryViolation #accepted) asArray
+		equals: { before. during value. (keeper request: #passOnTo: with: recipient) value }
+]
+
+{ #category : #'tests - transactions' }
+ConformanceUnitHeldOutsideTest >> testAnAttemptThatReadTheStrayFromAWeakReference [
+	<conforms: 'F-34.3-330'>
+	"The transaction of this process reads the weak reference, the transfer leaves the stray out, and the transaction
+	runs again and reads that the reference is cleared."
+	| pair keeper passed answer |
+	pair := self class weakArrayAndEnvelope.
+	keeper := self actor.
+	(keeper request: #receive: with: pair value) value.
+	(keeper request: #spoil) value.
+	passed := keeper request: #after:passOnTo:thenReach: withArguments: { #read330. self actor. #passed330 }.
+	answer := Transaction atomic: [
+		| seen |
+		seen := pair key at: 1.
+		Checkpoint reach: #read330.
+		Checkpoint await: #passed330.
+		seen isNil ].
+	self assert: #accepted equals: passed value.
+	self assert: answer.
+	self assert: (pair key at: 1) isNil
+]
+
+{ #category : #'tests - actors' }
+ConformanceUnitHeldOutsideTest >> testAStrayThatAnIdleActorHolds [
+	<conforms: 'F-34.3-862'>
+	"The first actor keeps the member and passes the unit on; nothing can reach that actor any more. It holds an object of
+	a shared region as well, whose weak reference tells whether the actor has been collected. Until an actor can be created
+	by transfer, that object stands for its receiver, to which no other process can have a weak reference."
+	| weak keeper outcome |
+	weak := WeakArray new: 1.
+	keeper := self keeperOfAUnitWhoseMemberAnIdleActorHolds: weak.
+	outcome := (keeper request: #passOnTo: with: self actor) value.
+	outcome == #BoundaryViolation ifFalse: [
+		self assert: #accepted equals: outcome.
+		self assert: (weak at: 1) isNil ]
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest >> keeperOfAUnitWhoseMemberAnIdleActorHolds: aWeakArray [
+	^ RuntimeDiagnostics withoutLevelZeroDo: [
+		| pair idle keeper witness |
+		pair := self class holderAndEnvelope.
+		pair key at: 1 put: nil.
+		witness := SharedRegion create allocateDuring: [ Array with: #witness ].
+		aWeakArray at: 1 put: witness.
+		idle := self actor.
+		keeper := self actor.
+		(idle request: #receive:besides: with: pair value with: witness) value.
+		self assert: #accepted equals: (idle request: #passOnTo: with: keeper) value.
+		(keeper request: #spoil) value.
+		keeper ]
+]
+
+{ #category : #'tests - several' }
+ConformanceUnitHeldOutsideTest >> testWhatAnotherActorHolds [
+	<conforms: 'F-34.3-271'>
+	"The actor had the unit before and has kept a member in its state. Once it has let go, the unit may go, and the weak
+	reference that this process has kept is cleared."
+	| pair first second third |
+	pair := self class weakArrayAndEnvelope.
+	first := self actor.
+	second := self actor.
+	third := self actor.
+	(first request: #receive:besides: with: pair value with: nil) value.
+	self assert: #accepted equals: (first request: #passOnTo: with: second) value.
+	(second request: #spoil) value.
+	self assert: #BoundaryViolation equals: (second request: #passOnTo: with: third) value.
+	self deny: (pair key at: 1) isNil.
+	(first request: #hold: with: nil) value.
+	self assert: #accepted equals: (second request: #passOnTo: with: third) value.
+	self assert: (pair key at: 1) isNil
+]
+
+{ #category : #'tests - several' }
+ConformanceUnitHeldOutsideTest >> testAThirdOwner [
+	"This process holds the second member. The second owner spoils the first one, which nobody holds, and passes the unit
+	on. That this process holds something of it is not forgotten: the third owner spoils the second member, and the unit stays
+	there until this process lets go."
+	| region var root held second third |
+	region := OwnedRegion create.
+	root := region allocateDuring: [ Array with: (Array new: 1) with: (Array new: 1) ].
+	held := Array with: (root at: 2).
+	second := self actor.
+	third := self actor.
+	(second request: #receive: with: (TransferResult root: root unit: (TransferUnit define: region))) value.
+	root := nil.
+	(second request: #spoil) value.
+	self assert: #accepted equals: (second request: #passOnTo: with: third) value.
+	(third request: #spoilAt: with: 2) value.
+	self assert: #BoundaryViolation equals: (third request: #passOnTo: with: self actor) value.
+	held at: 1 put: nil.
+	self assert: #accepted equals: (third request: #passOnTo: with: self actor) value
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest class >> footprintAndEnvelope [
+	"As holderAndEnvelope, with the footprint of a range over the Array in place of it. The Array lies in another region of this
+	process, and nobody holds it."
+	^ RuntimeDiagnostics withoutLevelZeroDo: [
+		| region member root another array |
+		region := OwnedRegion create.
+		member := region allocateDuring: [ Array new: 1 ].
+		root := region allocateDuring: [ Array with: member ].
+		another := OwnedRegion create.
+		array := another allocateDuring: [ Array with: member ].
+		(another control registerRangeOf: array from: 1 length: 1)
+			-> (TransferResult root: root unit: (TransferUnit define: region)) ]
+]
+
+{ #category : #'tests - several' }
+ConformanceUnitHeldOutsideTest >> testAFootprintOfAnEarlierOwner [
+	"§4.12.4: the footprint holds nothing, and once the member has been left out it yields nothing that leads there."
+	| pair keeper |
+	pair := self class footprintAndEnvelope.
+	self assert: pair key isValid.
+	keeper := self actor.
+	(keeper request: #receive: with: pair value) value.
+	(keeper request: #spoil) value.
+	self assert: #accepted equals: (keeper request: #passOnTo: with: self actor) value.
+	self deny: pair key isValid.
+	self assert: pair key target isNil
+]
+
+{ #category : #'tests - several' }
+ConformanceUnitHeldOutsideTest >> testWhatAScopeOfAnEarlierOwnerKeeps [
+	"The member is the result of a child, and the open scope alone still has the child, for nextSettled."
+	| region keeper |
+	region := OwnedRegion create.
+	keeper := self actor.
+	TaskScope run: [ :scope |
+		| var handle |
+		scope keepSettled.
+		region allocateDuring: [
+			handle := scope fork: [ Array new: 1 ].
+			scope join ].
+		self hand: (region allocateDuring: [ Array with: handle value ]) of: region to: keeper.
+		handle := nil.
+		(keeper request: #spoil) value.
+		self assert: #BoundaryViolation equals: (keeper request: #passOnTo: with: self actor) value.
+		scope nextSettled.
+		self assert: #accepted equals: (keeper request: #passOnTo: with: self actor) value ]
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest >> hand: aRoot of: aRegion to: anActorReference [
+	"In a method of its own, so that no variable keeps the root."
+	(anActorReference request: #receive: with: (TransferResult root: aRoot unit: (TransferUnit define: aRegion))) value
+]
+
+{ #category : #'tests - several' }
+ConformanceUnitHeldOutsideTest >> testTheRefusalSaysThatSomebodyElseHoldsIt [
+	| pair keeper text |
+	pair := self class holderAndEnvelope.
+	keeper := self actor.
+	(keeper request: #receive: with: pair value) value.
+	(keeper request: #spoil) value.
+	text := (keeper request: #refusalOfPassingOnTo: with: self actor) value.
+	self assert: (text includesSubstring: 'somebody other than its owner still holds it').
+	self assert: (text includesSubstring: 'an instance of Array').
+	self assert: 1 equals: pair key size
+]
+
+{ #category : #'tests - transactions' }
+ConformanceUnitHeldOutsideTest >> testAWeakReferenceThatATransactionHasOverwritten [
+	"The published contents of the weak array designate the stray, and the transaction of this process has put something
+	else there. The transfer leaves the stray out, so the abort brings no reference to it back. What the
+	transaction has put there stays for as long as it runs."
+	| pair keeper passed other |
+	pair := self class weakArrayAndEnvelope.
+	keeper := self actor.
+	(keeper request: #receive: with: pair value) value.
+	(keeper request: #spoil) value.
+	passed := keeper request: #after:passOnTo:thenReach: withArguments: { #overwrittenWeakly. self actor. #passedMeanwhile }.
+	other := Array with: #other.
+	[ Transaction atomic: [
+		pair key at: 1 put: other.
+		Checkpoint reach: #overwrittenWeakly.
+		Checkpoint await: #passedMeanwhile.
+		self assert: other == (pair key at: 1).
+		ZeroDivide signal ] ] on: ZeroDivide do: [ :e | e return: nil ].
+	self assert: #accepted equals: passed value.
+	self assert: (pair key at: 1) isNil
+]
+
+{ #category : #'tests - transactions' }
+ConformanceUnitHeldOutsideTest >> testAStrayThatATransactionHasPutSomewhere [
+	"The transaction has read the stray from a weak reference and put it into an Array of this process, which its
+	variables no longer tell. It runs again, and finds the reference cleared."
+	| pair place keeper passed rounds |
+	pair := self class weakArrayAndEnvelope.
+	place := Array new: 1.
+	rounds := SharedStorage size: 1 initial: 0.
+	keeper := self actor.
+	(keeper request: #receive: with: pair value) value.
+	(keeper request: #spoil) value.
+	passed := keeper request: #after:passOnTo:thenReach: withArguments: { #putAway. self actor. #passedAfterwards }.
+	Transaction atomic: [
+		place at: 1 put: (pair key at: 1).
+		Checkpoint reach: #putAway.
+		Checkpoint await: #passedAfterwards.
+		rounds at: 1 put: (rounds at: 1) + 1 ].
+	self assert: #accepted equals: passed value.
+	self assert: (place at: 1) isNil.
+	self assert: 1 equals: (rounds at: 1)
+]
+
+{ #category : #'tests - actors' }
+ConformanceUnitHeldOutsideTest >> testWhatAnActorWasOnlyOffered [
+	"This process creates an actor while a dynamic binding of it has the member. The record of the actor keeps the value as
+	an offer for the actor's environment until its next turn. Nobody can get it from there, so it holds nothing."
+	| pair keeper offered dynamic |
+	pair := self class weakArrayAndEnvelope.
+	dynamic := DynamicBinding default: nil.
+	offered := dynamic value: (pair key at: 1) during: [ self actor ].
+	keeper := self actor.
+	(keeper request: #receive: with: pair value) value.
+	(keeper request: #spoil) value.
+	self assert: #accepted equals: (keeper request: #passOnTo: with: self actor) value.
+	self assert: (pair key at: 1) isNil.
+	self deny: offered isNil
+]
+
+{ #category : #'random units' }
+ConformanceUnitHeldOutsideTest class >> planFrom: aRandom [
+	"What becomes of a unit of ten nodes, whose root lists them all. #links: of each node the two that it refers to, 0 for
+	none. Then who has which nodes: this process holds some and has weak references to all, the actor that receives the
+	unit spoils some with a reference to its own storage, holds some, and leaves some in the root."
+	| some |
+	some := [ :one :of | (1 to: 10) asArray select: [ :i | (aRandom nextInt: of) <= one ] ].
+	^ Dictionary new
+		at: #links put: ((1 to: 10) asArray collect: [ :i |
+			{ (aRandom nextInt: 14) - 4 max: 0. (aRandom nextInt: 20) - 10 max: 0 } ]);
+		at: #heldHere put: (some value: 1 value: 6);
+		at: #spoiled put: (some value: 1 value: 5);
+		at: #heldByTheKeeper put: (some value: 1 value: 6);
+		at: #inTheRoot put: (some value: 1 value: 4);
+		yourself
+]
+
+{ #category : #'random units' }
+ConformanceUnitHeldOutsideTest class >> build: aPlan in: aRegion [
+	"{ the envelope. the nodes that this process holds. a weak array with all of them }."
+	^ RuntimeDiagnostics withoutLevelZeroDo: [
+		| nodes weak |
+		weak := WeakArray new: 10.
+		nodes := aRegion allocateDuring: [ (1 to: 10) asArray collect: [ :i | Array with: i with: nil with: nil with: nil ] ].
+		(aPlan at: #links) doWithIndex: [ :pair :i |
+			pair doWithIndex: [ :to :k | to = 0 ifFalse: [ (nodes at: i) at: k + 1 put: (nodes at: to) ] ].
+			weak at: i put: (nodes at: i) ].
+		{ TransferResult root: nodes unit: (TransferUnit define: aRegion).
+			(aPlan at: #heldHere) collect: [ :i | nodes at: i ].
+			weak } ]
+]
+
+{ #category : #'random units' }
+ConformanceUnitHeldOutsideTest class >> reachedIn: aPlan from: numbers [
+	"The numbers of the nodes that the given ones lead to, these included."
+	| reached pending |
+	reached := Set new.
+	pending := OrderedCollection withAll: numbers.
+	[ pending isEmpty ] whileFalse: [
+		| i |
+		i := pending removeFirst.
+		(i = 0 or: [ reached includes: i ]) ifFalse: [
+			reached add: i.
+			pending addAll: ((aPlan at: #links) at: i) ] ].
+	^ reached
+]
+
+{ #category : #'random units' }
+ConformanceUnitHeldOutsideTest >> passTheUnitOf: seed [
+	"1 if the unit could go on from the actor that had it to another one."
+	| plan built keeper outcome reached lost |
+	plan := self class planFrom: (Random seed: seed).
+	built := self class build: plan in: OwnedRegion create.
+	keeper := self actor.
+	(keeper request: #receive: with: (built at: 1)) value.
+	built at: 1 put: nil.
+	(keeper request: #changeByThePlanOf: with: seed) value.
+	reached := self class reachedIn: plan from: (plan at: #heldHere) , (plan at: #heldByTheKeeper) , (plan at: #inTheRoot).
+	outcome := (keeper request: #passOnTo: with: self actor) value.
+	self
+		assert: seed -> (((plan at: #spoiled) anySatisfy: [ :i | reached includes: i ]) ifTrue: [ #BoundaryViolation ] ifFalse: [ #accepted ])
+		equals: seed -> outcome.
+	"A node that nobody holds and that leads to a spoiled one is gone, and every node that somebody holds is there."
+	lost := (1 to: 10) asArray select: [ :i |
+		(reached includes: i) not and: [
+			(self class reachedIn: plan from: { i }) anySatisfy: [ :each | (plan at: #spoiled) includes: each ] ] ].
+	1 to: 10 do: [ :i |
+		(reached includes: i) ifTrue: [ self deny: ((built at: 3) at: i) isNil description: 'seed ' , seed printString , ': cleared, node ' , i printString ].
+		(outcome == #accepted and: [ lost includes: i ])
+			ifTrue: [ self assert: ((built at: 3) at: i) isNil description: 'seed ' , seed printString , ': kept, node ' , i printString ] ].
+	self assert: (plan at: #heldHere) size equals: (built at: 2) size.
+	^ outcome == #accepted ifTrue: [ 1 ] ifFalse: [ 0 ]
+]
+
+{ #category : #'random units' }
+ConformanceUnitHeldOutsideTest >> testRandomUnitsThatGoOn [
+	<conforms: 'F-34.3-285'>
+	"Both outcomes come up often."
+	| accepted |
+	accepted := (1 to: 200) inject: 0 into: [ :sum :seed | sum + (self passTheUnitOf: seed) ].
+	self assert: (accepted between: 40 and: 160) description: accepted printString
+]

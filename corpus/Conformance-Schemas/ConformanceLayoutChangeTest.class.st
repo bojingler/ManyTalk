@@ -641,3 +641,31 @@ ConformanceLayoutChangeTest class >> count: index in: rounds until: stop wrong: 
 			self expect: false or: e class name asString , ': ' , e messageText asString in: wrong.
 			e return ]
 ]
+
+{ #category : #tests }
+ConformanceLayoutChangeTest >> testAUnitWhoseClassHasChanged [
+	"§4.17.4, §28.3: the instances lie elsewhere after the change, and with another length. What is in the region is
+	judged all the same: the one that refers to storage of this process keeps the unit back for as long as it does."
+	self with: #normal do: [ :class |
+		| region root other unit actor try |
+		region := OwnedRegion create.
+		root := region allocateDuring: [ class new ].
+		other := region allocateDuring: [ class new ].
+		self class add: 'beta' to: class.
+		root perform: #beta: with: 1.
+		other perform: #beta: with: OrderedCollection new.
+		actor := Actor spawn: class.
+		try := [ :aUnit |
+			[ actor reference request: #alpha: with: (TransferResult root: root unit: aUnit).
+				#accepted ]
+					on: BoundaryViolation
+					do: [ :e | e return: #BoundaryViolation ] ].
+		unit := TransferUnit define: region.
+		self assert: #BoundaryViolation equals: (try value: unit).
+		unit unseal.
+		other perform: #beta: with: 2.
+		self assert: #accepted equals: (try value: (TransferUnit define: region)).
+		self assert: 1 equals: (actor reference request: #made) value.
+		self assert: #OwnershipError equals: (self class refusalOf: [ other perform: #beta ]).
+		actor close ]
+]

@@ -203,8 +203,27 @@ ConformanceTransferUnitTest >> unitAfterTrying: aSymbol [
 			ConformanceTransferUnitTest unitAfterTrying: aSymbol over: storage log: log ]
 				under: (BorrowRequest exclusive: region control wholeRegionFootprint)) first at: 1 ]
 		on: Error
-		do: [ :e | e return: e class name asSymbol ].
+		do: [ :e | e return: ((e isKindOf: CollectionFailure) ifTrue: [ e failures first className ] ifFalse: [ e class name ]) asSymbol ].
 	^ { log at: 1. results. (storage at: 1) at: 1 }
+]
+
+{ #category : #'ways out' }
+ConformanceTransferUnitTest class >> linkThroughAnArrayOfItsOwn: aMember over: anArray [
+	"An Array that a callback allocates belongs to its invoker, so it can be linked in the invoker's storage, and nothing
+	looks into it there (§4.21.5)."
+	(anArray at: 1) at: 1 put: (Array with: aMember)
+]
+
+{ #category : #'tests - a stray' }
+ConformanceTransferUnitTest >> testWhatACallbackLinkedInItsInvokersStorage [
+	<conforms: 'F-34.3-271'>
+	"The one way out: what the callback allocates for itself is its invoker's, and the invoker holds the stray through it
+	after the callback has ended."
+	| answer |
+	answer := self unitAfterTrying: #linkThroughAnArrayOfItsOwn:over:.
+	self assert: #stored equals: (answer at: 1).
+	self assert: 1 equals: (answer at: 3) size.
+	self assert: #BoundaryViolation equals: (answer at: 2)
 ]
 
 { #category : #'tests - a stray' }

@@ -290,6 +290,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     doesn't lead to the stream. Now it signals `BoundaryViolation`, whose text names the class, as long as `source` holds the
     stream. Assign `nil` to the variable before the send, or make the helper outside `allocateDuring:`. What you no longer
     hold is no obstacle. Nothing changes for a future, a task or a callback that ends with its unit.
+
+    The same holds for an actor that passes a unit on, and then for everybody who had the unit before. If you keep a
+    reference to an object of a unit that you have sent, and the actor puts something of its own into that object, takes it out
+    of the unit's root and passes the unit on, its send is refused until you let go. The text says that somebody else
+    holds the object.
+
 26. **A weak reference to an object that is left behind is `nil` after the transfer.** *Without an error.* Nobody held the
     object, so a collection could have cleared the reference at any time. Now a transfer can do it too. If everything that lies
     in the region may go along, all of it goes, and nothing is cleared. Otherwise what nobody holds is left behind. Then a
@@ -708,9 +714,10 @@ with the version that has built it, or with a later one that has the same image 
 - **Print it in a line that holds only a comment** evaluates the lines above it too, up to an empty one, if the comment is an example's answer
   or ends its paragraph, and so do **Do it** and **Inspect it**. An example that was pasted with its answer, `"=> 70"`, printed nil. In a comment
   that stands over code nothing is evaluated, and the workspace asks for a selection.
-- **A transfer is judged by every member of its unit, whoever holds it** (§4.17.4, §4.12.4; F-34.3-267 and 16 more rows; ADR-011's
-  amendment). It was judged by what its root reaches, in 0.11.0 and before. So a unit went through with an object that refers to
-  storage of its former owner, if the root didn't lead there; now it is refused if the sender still holds that object.
+- **A transfer is judged by every member of its unit, whoever holds it** (§4.17.4, §4.12.4; F-34.3-267 and 21 more rows; ADR-011's
+  amendments). It was judged by what its root reaches, in 0.11.0 and before. So a unit went through with an object that refers to
+  storage of its former owner, if the root didn't lead there; now it is refused if somebody still holds that object: the sender,
+  or a process or an actor that had the unit before.
   And it was refused because of a weak reference in it to an object that nobody holds; now it goes, and the reference is cleared.
   Whether a collection came before no longer makes a difference.
   A unit may have any size: with more than 65,536 objects it was refused as too large. See "What to change in a program of 0.11"
@@ -807,12 +814,8 @@ One belongs to the changed class layouts:
 - **One save changes one class.** To move a variable to the class above, with what the objects hold in it, use `Behavior primReshape:`, which
   takes several classes at once.
 
-Three are new, and concern a unit that is handed over (see "Fixed"):
+Two more are new, and concern a unit that is handed over (see "Fixed"):
 
-- **An object of it that somebody else still holds is not looked at yet** (§4.17.4). That can be a process that had the unit
-  before, its transaction, an idle actor, or the invoker of a `parallelCollectTransfer:` whose callback has linked an object of
-  its own in the invoker's storage. Such a unit is judged by what its root reaches and what its sender holds, and nothing
-  is cleared. Nobody reads foreign storage through it: every access still asks who owns the object.
 - **A variable of a loop's body, or of the block of an `ifTrue:`, holds its object until the method returns** or the variable gets
   another one, if the compiler has merged the block into the method. So a send after the loop can be refused because of it.
   Assign `nil` at the end of the block, or build the unit in a method of its own.
@@ -820,6 +823,8 @@ Three are new, and concern a unit that is handed over (see "Fixed"):
   the sender holds is looked through as well if an object lies in the region that may not go along, if a collection has come
   since the region was filled, or if children or a transaction have allocated in it. So make helpers that refer to the sender's
   own objects outside `allocateDuring:`. A future or a callback that ends with its unit has no such cost.
+  Of a unit that had another owner before, an object that may not go along asks for more: everything that all processes and
+  actors hold is looked through, and they stand still meanwhile.
 
 One more was there before. It concerns tests:
 

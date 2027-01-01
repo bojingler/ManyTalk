@@ -44,7 +44,7 @@ use crate::space::{
     MEMBER_CHUNK_WORDS, NESTED_CHUNK_WORDS, body_words, chunk_words_for, header_words,
     room_chunk_words,
 };
-use crate::{Heap, Roots};
+use crate::{Heap, Held, Reached, Roots};
 
 /// Largest element count a single allocation may request.
 pub const MAX_LEN: usize = 1 << 40;
@@ -414,6 +414,14 @@ impl Roots for Several<'_, '_> {
         for r in self.0.iter_mut() {
             r.trace(visit, visitor);
         }
+    }
+
+    fn held(&mut self, see: &mut dyn FnMut(Held)) {
+        self.0.iter_mut().for_each(|r| r.held(see));
+    }
+
+    fn recall(&mut self, nil: Oop, reaches: &mut dyn FnMut(Reached) -> bool) {
+        self.0.iter_mut().for_each(|r| r.recall(nil, reaches));
     }
 }
 

@@ -325,6 +325,13 @@ attempt's code epoch with the layout epoch (`Interpreter::poll_layout`), for a c
 attempt and a chain ask the same. What is left to do is the rollback, and for that the change has given each
 entry of the undo log its slot's new number (`UndoEntry::translate`). An entry of a removed variable restores nothing.
 
+**An object that a transfer leaves out.** A transfer leaves out what nobody holds (§4.17.4). An open attempt can have such an
+object all the same, out of a weak reference. Then it gets a code epoch that no session ever has (`Attempt::RUN_AGAIN`,
+`Process::recall`), and runs again like an attempt whose code has changed. Old contents in its undo log that lead there become `nil`, so
+that no rollback brings the object back. For the question who holds something, a process inside an attempt answers by the
+state at its entry, with the contents that the attempt has displaced (`mt_heap::Held`; ADR-011's amendment "who else holds an
+object of a unit").
+
 A conflict met once the process's cancellation has begun inside the attempt (`Attempt::cancelling`)
 ends the attempt as a cancellation instead, which a retry would erase. `RetryWait::Grants`'s wait is
 a hook the in-attempt waiting forms install (`RetryWaitHook`).

@@ -55,7 +55,8 @@ with its domains, local allocation, escapes and local collections (WS-Y3;
 - **Stretches** (`mt_heap::Stretches`; ADR-011's amendment "what lies in the region first"): where the objects lie that one owner
   has allocated, so that they are found again without a walk from a root. An object is noted right after its allocation
   (`Heap::note_in`), and lengthens the last stretch if it lies close behind the one before in the same chunk. After a
-  collection the stretches know nothing. The regions of a program use them ([part 3](ownership-and-authority.md)).
+  collection the stretches know nothing, until one walk through the heap in a stop finds all objects of the asked owners again
+  (`WorldStop::find_again`). The regions of a program use them ([part 3](ownership-and-authority.md)).
 - **Checked reads in one locate** (WS-PF6; round PF's C1). `slot_checked`, `slot_checked_unless`
   (the ownership tag handed to a predicate before the load: a shared location is read through its
   mode instead), `byte_checked`, `word_checked` and `bytes_checked` answer an element, or `None`,
@@ -274,6 +275,10 @@ An allocation that finds the space above the threshold leads a round of the safe
   (§28.3) rewrites its method dictionary or the globals table inside such a round, a *world stop*
   (ADR-015 H7). No collection or compaction rehashes a method dictionary: a Symbol's hash never
   changes ([part 7](syntax-sources-image.md#packages-declarations-and-the-image-format)).
+- **What a holder holds** (`mt_heap::Held`; ADR-011's amendment "who else holds an object of a unit"). Beside the visit of the
+  collector, `Roots` has a question for the established state of a program: `Roots::held`. A transfer asks it in a stop, and
+  the leader passes it on to what the stopped workers have lent (`WorldStop::each_lent`). Who doesn't answer it counts as
+  holding everything that the collector visits. `Roots::recall` has the attempts run again that have an object which nobody holds.
 - **Clean stops** (ADR-011 A.2 as amended; WS-LY1). A worker may stop inside an operation, where it waits
   to lead a collection for an allocation, say, with a length or a slot number in a local that no
   root visit reaches. So each park says where it stands: the executor's own safepoint

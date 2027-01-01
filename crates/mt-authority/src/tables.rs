@@ -450,8 +450,8 @@ pub struct Region {
     /// allocation's one look at this record decides.
     pub lent_whole: u32,
     /// Whether somebody other than the owner may hold a reference to an object of the region: an alias
-    /// that an earlier owner has kept (§4.17.2, §4.17.4 "What an acceptance must learn"). Set at a
-    /// transfer ([`AuthorityTables::note_held_outside`]) and never taken back.
+    /// that an earlier owner has kept (§4.17.2, §4.17.4 "What an acceptance must learn"). Each transfer says it
+    /// anew ([`AuthorityTables::note_held_outside`]).
     pub held_outside: bool,
 }
 
@@ -1107,6 +1107,15 @@ impl AuthorityTables {
     ) -> Option<(&Region, Option<&Arc<Stretches>>)> {
         let entry = self.regions.get(&region.0)?;
         Some((&entry.region, entry.stretches.as_ref()))
+    }
+
+    /// Every region with stretches into which nobody allocates as it is: a unit seals it, so that it has neither a
+    /// selection that is admitted nor a lease.
+    pub fn sealed_stretches(&self) -> HashMap<RegionId, &Stretches> {
+        (self.regions.iter())
+            .filter(|(_, entry)| entry.region.sealed.is_some())
+            .filter_map(|(&id, entry)| Some((RegionId(id), &**entry.stretches.as_ref()?)))
+            .collect()
     }
 
     /// Somebody other than the owner may allocate in `region` from now on.
@@ -3272,11 +3281,11 @@ impl AuthorityTables {
             .map(|f| f.region)
     }
 
-    /// From the transfer that is being accepted on, somebody other than the owner of `region` may hold a
-    /// reference to an object of it ([`Region::held_outside`]).
-    pub fn note_held_outside(&mut self, region: RegionId) {
+    /// Whether somebody other than the owner of `region` may hold a reference to an object of it, from the transfer
+    /// that is being accepted on ([`Region::held_outside`]).
+    pub fn note_held_outside(&mut self, region: RegionId, held: bool) {
         if let Some(entry) = self.regions.get_mut(&region.0) {
-            entry.region.held_outside = true;
+            entry.region.held_outside = held;
         }
     }
 

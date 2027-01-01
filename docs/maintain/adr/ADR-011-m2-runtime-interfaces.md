@@ -5529,13 +5529,13 @@ object that nobody held. The code is `mt_interp::unit_members`.
 |---|---|---|
 | ends with the transfer: a future, a task, a callback | nobody | the walk from the root |
 | goes on: the sender of a message; an actor whose turn answers with a unit, which goes on with its state alone | the owner | a second walk through the owner's own storage, from the process's stack and bindings (`Process::for_each_held`) and the actor's state |
-| either, where others can hold one | the owner, and others, who are not asked yet | both walks, and they refuse what they find. What neither finds isn't taken for left out, so nothing is cleared, and weak references are followed like others |
+| either, where others can hold one | the owner, and others | everybody is asked: see the amendment "who else holds an object of a unit" |
 
 A process that ends holds nothing, and while it ran it could leave such an object in no storage that outlives it: each store
 there is validated for its destination (ADR-018 B.4 step 5). There is one exception. What a structured child allocates for
 itself is its invoker's, can be linked in the invoker's storage, and nothing looks into it there. The store marks the child's
 lease as escaped (ADR-018 A9.1), and with the mark the third row applies. It applies as well when an earlier owner may have
-kept an alias (`Region::held_outside`, set at the transfer that leaves one), and while the owner has children that run.
+kept an alias (`Region::held_outside`, which each transfer says anew), and while the owner has children that run.
 
 **What counts as held** is less than the collector's roots. Left out are the logs of an attempt, what execution ahead of an
 answer has read (ADR-022 D.7) and the exceptions held in reserve. A closure holds what its code captures, by its manifest, and
@@ -5601,7 +5601,7 @@ and a store. Otherwise a new stretch begins, two words in a list. What others ha
 stretch as well, and the look passes over it by its tag. No compiled code, no store and no collector knows of this, and neither
 does an image.
 
-**The stretches know everything or nothing.** They are given up for good
+**The stretches know everything or nothing.** They are given up
 
 - when a collection has come since the first object, since it moves them;
 - when somebody else can allocate in the region: with every fresh subdivision of a lease, and with the default leases of structured
@@ -5631,8 +5631,59 @@ message from the second sender took 3.7 ms; that is an indication, for the machi
 something behind; a mark set by a store of a doubtful reference, since every store into the region would have to ask, in compiled
 code too, and a forgotten one would be a hole; chunks of its own for each region, since a region for each element of a parallel
 collection would take a chunk each. A list of the region's objects that the collector keeps up to date is left for the
-day when units that live through collections turn out to matter.
+day when units that live through collections turn out to matter more than the next amendment provides for.
 
 **The proof.** In the build that verifies the heap each acceptance by the look goes through the whole heap for an object of the
 region that nobody has noted (`Interpreter::assert_nothing_missed`). The random graphs know both permitted outcomes. What makes the
 look decide, and what leaves the decision to the walks, has a test each (`mt-interp/tests/allocation_leases.rs`).
+
+## Amendment (who else holds an object of a unit, 2027-01-01)
+
+An earlier owner of a unit may have kept a reference into it; so may the invoker in whose storage a callback has linked its own;
+and so may children of the owner that still run. Until now such a unit was judged by what its root reaches and what its owner
+holds (the third row of the table two amendments before). §4.17.4 ("What an acceptance must learn") asks for the holder of each such
+reference, where it lies.
+
+**In this order**, and the first that decides ends it:
+
+1. *The look at the region* (the amendment before). It asks nobody, so it does as well here.
+2. *The same look after a walk through the heap*, if it isn't known where the objects lie. The world stops, every object of the
+   semispace is passed once, and what belongs to a sealed region is noted (`WorldStop::find_again`,
+   `Interpreter::find_regions_again`). That serves all sealed regions, so that the units that an actor passes on after a
+   collection cost one such walk together and not one each. Not under `--low-latency`: there children allocate in young
+   spaces that only their processes can go through, and the third way follows at once.
+3. *Everybody is asked* (`mt_interp::unit_members::everybody`), where something in the region may not go along. The world
+   stops, and the walk of `unit_members` goes through what every process and every actor holds. It follows their storage
+   alone: no store puts a reference to owned storage into shared storage.
+
+**What somebody holds** he says himself: `Roots` has a second question beside the collector's, `held`, with the answers of
+`mt_heap::Held`. So a kind of holder can't be added for the collector and forgotten here: who doesn't answer counts as
+holding all that the collector visits. A process answers by its activations, as in slice one; an interpreter by the handles of its
+embedder and by what an operation under way keeps; the ledger and the world by their records.
+
+- **In a transaction** a process holds what it held at the entry: the frames up to the boundary, the stack below it, the bindings of the
+  checkpoint. What its attempt has written in place counts by the old contents in the undo log (`Held::Displaced`); of nested
+  attempts the outer one's count, whose id is the lower. A member of a transaction's family holds nothing, since it began inside.
+- **Ahead of an answer** (Level 0) a process hands both what it has now and what it would go back to. The first is too much: a transfer can
+  be refused for what a process has only ahead. It can be tried again once the answer is there.
+- **An idle actor** that nobody can reach holds its state until a collection ends it, as §4.12.4 has it.
+
+**What nobody holds is left out in the same stop.** At the acceptance, a moment later, somebody could have read it from a weak
+reference. So in this third case weak references are cleared before the acceptance, and stay so if the transfer is refused
+after all, for another unit of the same message, say. To a program that is what a collection does at any time.
+
+**An open attempt that has such an object** has read it from a weak reference, and is run again (`Roots::recall`, F-34.3-330). It gets a
+code epoch that the session never has (`Attempt::RUN_AGAIN`), so it goes the way of an attempt whose code has changed: at its
+next send, its next quantum or its commit. Whether it has one is found by a walk from its own state, which ends at
+everything that somebody holds. Published contents that it has displaced are cleared in its log, so that a rollback brings nothing back.
+
+**The price.** The second way costs a walk through the heap, the third one through what all processes and actors own, both in a
+stop. The third is taken only if an object that may not go along lies in a region that somebody else has had. Shorter
+would be to ask the earlier owners alone; but they can have handed the reference on to their children, and the
+region would have to know them all. Tried once, on a machine in use and with a process that holds 100,000 objects: an actor passes a
+unit of 50 objects on in 20 µs by the look, in 0.4 ms with the walk through the heap first, and in 3.5 ms where everybody is asked.
+
+**The proof.** The build that verifies the heap asks everybody after each decision that the owner's storage or the region alone
+has made, and compares (`assert_everybody_agrees`): no difference in the whole suite, in four modes. 200 random units go on from one
+actor to another, with nodes that this process, the actor or nobody holds, and with a rule written down a second time. The rows
+F-34.3-279 to -281, -330 and -862 have a test each (`ConformanceUnitHeldOutsideTest`).

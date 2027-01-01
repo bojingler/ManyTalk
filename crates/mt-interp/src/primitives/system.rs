@@ -810,6 +810,14 @@ impl Roots for Both<'_> {
             r.trace(visit, visitor);
         }
     }
+
+    fn held(&mut self, see: &mut dyn FnMut(mt_heap::Held)) {
+        self.0.iter_mut().for_each(|r| r.held(see));
+    }
+
+    fn recall(&mut self, nil: Oop, reaches: &mut dyn FnMut(mt_heap::Reached) -> bool) {
+        self.0.iter_mut().for_each(|r| r.recall(nil, reaches));
+    }
 }
 
 /// `Compiler class >> evaluate:` / `evaluate:for:`: the host compiles a doit, the interpreter

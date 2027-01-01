@@ -649,13 +649,18 @@ impl WorkerSlot {
     /// The leader traces the lent roots of a `PARKED` or `HELD` slot as `visit` (ADR-034 A.5: a
     /// compaction traces them twice in its stop, and its test builds a third time).
     pub(crate) fn trace_lent(&self, visit: Visit, visitor: &mut dyn FnMut(&mut mt_core::Oop)) {
+        self.with_lent(&mut |roots| roots.trace(visit, visitor));
+    }
+
+    /// The leader of a stop looks at the lent roots of a `PARKED` or `HELD` slot.
+    pub(crate) fn with_lent(&self, see: &mut dyn FnMut(&mut dyn Roots)) {
         let guard = lock(&self.lent);
         if let Some(ptr) = guard.0 {
             // SAFETY: the slot is `PARKED` or `HELD`, so the lending thread is blocked inside the
             // call that published `ptr` and the referent is reachable from no other thread;
             // the leader is the only one dereferencing it, and it does so while holding the
             // slot's lock, which `unlend` also takes.
-            unsafe { (*ptr).trace(visit, visitor) };
+            see(unsafe { &mut *ptr });
         }
     }
 }

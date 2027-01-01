@@ -855,19 +855,24 @@ impl Holding {
     }
 }
 
-/// Who owns a unit, as [`AuthorityTables::holding`] asks.
+/// Whose storage is looked through for an object of a unit ([`AuthorityTables::holding`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UnitOwner {
-    /// The process, or the actor.
-    pub domain: Domain,
-    /// The fresh storage of a structured child's default allocation lease: its region is the invoker's, and
-    /// what the child has put there it holds itself (§4.21.5).
-    pub default: Option<SubdivisionId>,
+pub enum Holders {
+    /// The owner's alone: nobody else can hold one.
+    Owner {
+        /// The process, or the actor.
+        domain: Domain,
+        /// The fresh storage of a structured child's default allocation lease: its region is the invoker's, and
+        /// what the child has put there it holds itself (§4.21.5).
+        default: Option<SubdivisionId>,
+    },
+    /// That of every process and actor.
+    Everybody,
 }
 
 impl AuthorityTables {
-    /// What the reference `oop` is for `owner`, who holds it and owns the unit `unit` (§4.12.4).
-    pub fn holding(&self, heap: &Heap, oop: Oop, unit: RegionId, owner: UnitOwner) -> Holding {
+    /// What the reference `oop` is for the one of `holders` who holds it, as the unit `unit` goes (§4.12.4).
+    pub fn holding(&self, heap: &Heap, oop: Oop, unit: RegionId, holders: Holders) -> Holding {
         if heap.is_reference_free(oop) {
             return Holding::Foreign;
         }
@@ -901,10 +906,15 @@ impl AuthorityTables {
         if region == unit {
             return Holding::Member;
         }
-        let owned = self
-            .region(region)
-            .is_some_and(|r| r.domain == owner.domain)
-            || owner.default.is_some_and(|sub| self.lies_beneath(tag, sub));
+        let owned = match holders {
+            Holders::Owner { domain, default } => {
+                self.region(region).is_some_and(|r| r.domain == domain)
+                    || default.is_some_and(|sub| self.lies_beneath(tag, sub))
+            }
+            Holders::Everybody => self
+                .region(region)
+                .is_some_and(|r| r.domain != Domain::Shared),
+        };
         match owned {
             false => Holding::Foreign,
             true if class == kinds.closure => Holding::Closure,
@@ -912,18 +922,16 @@ impl AuthorityTables {
         }
     }
 
-    /// Whether a part of the region of the storage tagged `tag` is lent: its borrower may be writing there.
-    pub fn region_is_lent(&self, tag: Tag) -> bool {
-        self.region_of_tag(tag)
-            .is_some_and(|region| self.region_has_loans(region))
-    }
-
-    /// The explicitly created regions of `owner` with a registered range or subregion, but `except`.
-    pub fn registered_regions(&self, owner: Domain, except: RegionId) -> Vec<RegionId> {
+    /// The explicitly created regions of `holders` with a registered range or subregion, but `except`.
+    pub fn registered_regions(&self, holders: Holders, except: RegionId) -> Vec<RegionId> {
+        let theirs = |domain| match holders {
+            Holders::Owner { domain: owner, .. } => domain == owner,
+            Holders::Everybody => domain != Domain::Shared,
+        };
         let mut regions: Vec<RegionId> = self
             .registrations_by_region()
             .filter(|&region| region != except)
-            .filter(|&region| self.region(region).is_some_and(|r| r.domain == owner))
+            .filter(|&region| self.region(region).is_some_and(|r| theirs(r.domain)))
             .collect();
         regions.sort_unstable_by_key(|region| region.0);
         regions.dedup();
@@ -1892,14 +1900,16 @@ mod tests {
     #[test]
     fn what_the_owner_of_a_unit_holds_is_told_by_its_tag_and_its_class() {
         // §4.12.4, `mt_interp::unit_members`: only the owner's storage, and what the runtime keeps for it, can
-        // lead into the unit.
+        // lead into the unit, or the storage of anybody where others can hold something of it. Shared storage never.
         let mut w = World::new();
         let (unit, home) = (w.a, w.tables.create_region(Domain::Process(1)));
         let home_tag = w.tables.root_tag(home);
-        let owner = UnitOwner {
+        let owner = Holders::Owner {
             domain: Domain::Process(1),
             default: None,
         };
+        let shared = w.tables.create_region(Domain::Shared);
+        let shared_tag = w.tables.root_tag(shared);
         let inside = w.object(THING, w.tag_a(), &[]);
         let plain = w.object(THING, home_tag, &[inside]);
         let block = w.object(CLOSURE, home_tag, &[]);
@@ -1908,25 +1918,25 @@ mod tests {
         let task = w.object(TASK, Tag::RUNTIME, &[inside]);
         let value = w.value(&[inside]);
         let strangers = w.object(THING, w.tag_b(), &[]);
+        let of_all = w.object(THING, shared_tag, &[]);
         let number = w.value(&[]);
-        for (oop, expected) in [
-            (inside, Holding::Member),
-            (plain, Holding::Storage),
-            (block, Holding::Closure),
-            (context, Holding::Context),
-            (future, Holding::Foreign),
-            (task, Holding::Storage),
-            (value, Holding::Value),
-            (strangers, Holding::Foreign),
-            (number, Holding::Foreign),
+        for (oop, expected, of_anybody) in [
+            (inside, Holding::Member, Holding::Member),
+            (plain, Holding::Storage, Holding::Storage),
+            (block, Holding::Closure, Holding::Closure),
+            (context, Holding::Context, Holding::Context),
+            (future, Holding::Foreign, Holding::Foreign),
+            (task, Holding::Storage, Holding::Storage),
+            (value, Holding::Value, Holding::Value),
+            (strangers, Holding::Foreign, Holding::Storage),
+            (of_all, Holding::Foreign, Holding::Foreign),
+            (number, Holding::Foreign, Holding::Foreign),
         ] {
             let tag = w.heap.tag(oop);
             w.tables.set_boundary_kinds(w.kinds.clone());
-            assert_eq!(
-                w.tables.holding(&w.heap, oop, unit, owner),
-                expected,
-                "{tag:?}"
-            );
+            let holding = |holders| w.tables.holding(&w.heap, oop, unit, holders);
+            assert_eq!(holding(owner), expected, "{tag:?}");
+            assert_eq!(holding(Holders::Everybody), of_anybody, "{tag:?}");
         }
     }
 

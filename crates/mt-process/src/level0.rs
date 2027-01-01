@@ -832,6 +832,34 @@ impl Level0Table {
         true
     }
 
+    /// The slots that a rewind or a recovery can go back to: those of the live attempts, and of the accepted ones
+    /// whose segment hasn't been released (ADR-028 D.1).
+    fn rewind_points(&self) -> impl Iterator<Item = u8> + '_ {
+        (0..LEVEL0_SLOTS as u8).filter(|&slot| self.state(slot) != Level0State::Free)
+    }
+
+    /// Hands `see` what the sends of these attempts would find again (C.7): the temporaries and operands of their
+    /// frames.
+    pub(crate) fn each_rewind_point(&self, see: &mut dyn FnMut(Oop)) {
+        for slot in self.rewind_points() {
+            self.with_issue(slot, |issue| {
+                issue
+                    .temps
+                    .iter()
+                    .chain(&issue.operands)
+                    .for_each(|&oop| see(oop));
+            });
+        }
+    }
+
+    /// Has every one of them rewound when its owner asks for the outcome, as after a change of code: `epoch` is none
+    /// that the session ever has.
+    pub(crate) fn rewind_all(&self, epoch: u64) {
+        for slot in self.rewind_points() {
+            self.with_issue(slot, |issue| issue.code_epoch = epoch);
+        }
+    }
+
     /// Reads or rewrites the issue record of `slot` — the rewind point (C.7) and the predictor's
     /// record (H.2) — under its lock.
     pub fn with_issue<R>(&self, slot: u8, f: impl FnOnce(&mut Level0Issue) -> R) -> R {

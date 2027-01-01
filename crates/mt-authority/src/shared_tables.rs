@@ -708,8 +708,8 @@ impl SharedTables {
     }
 
     /// [`AuthorityTables::note_held_outside`].
-    pub fn note_held_outside(&self, region: RegionId) {
-        self.write().note_held_outside(region);
+    pub fn note_held_outside(&self, region: RegionId, held: bool) {
+        self.write().note_held_outside(region, held);
     }
 
     /// [`AuthorityTables::discard`].

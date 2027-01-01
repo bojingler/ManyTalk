@@ -48,9 +48,14 @@ ConformanceUnitKeeper >> sizeOfWhatIsGiven: anObject [
 
 { #category : #changing }
 ConformanceUnitKeeper >> spoil [
+	self spoilAt: 1
+]
+
+{ #category : #changing }
+ConformanceUnitKeeper >> spoilAt: anInteger [
 	"The member refers to storage of mine outside the unit, and the root no longer refers to the member."
-	(root at: 1) at: 1 put: OrderedCollection new.
-	root at: 1 put: nil
+	(root at: anInteger) at: 1 put: OrderedCollection new.
+	root at: anInteger put: nil
 ]
 
 { #category : #passing }
@@ -60,6 +65,15 @@ ConformanceUnitKeeper >> passOnTo: anActorReference [
 		#accepted ]
 			on: Error
 			do: [ :e | e return: e class name asSymbol ]
+]
+
+{ #category : #passing }
+ConformanceUnitKeeper >> refusalOfPassingOnTo: anActorReference [
+	"The text of the exception that refuses it."
+	^ [ anActorReference send: #receive: with: (TransferResult root: root unit: unit).
+		'accepted' ]
+			on: BoundaryViolation
+			do: [ :e | e return: e messageText ]
 ]
 
 { #category : #passing }
@@ -78,6 +92,18 @@ ConformanceUnitKeeper >> after: aSymbol passOnTo: anActorReference thenReach: an
 	outcome := self passOnTo: anActorReference.
 	Checkpoint reach: anotherSymbol.
 	^ outcome
+]
+
+{ #category : #changing }
+ConformanceUnitKeeper >> changeByThePlanOf: seed [
+	"The root is the Array of all nodes. I give some of them a reference to storage of mine, hold others, and take some out
+	of the root. See ConformanceUnitHeldOutsideTest class >> planFrom:."
+	| plan nodes |
+	plan := ConformanceUnitHeldOutsideTest planFrom: (Random seed: seed).
+	nodes := root.
+	(plan at: #spoiled) do: [ :i | (nodes at: i) at: 4 put: OrderedCollection new ].
+	member := (plan at: #heldByTheKeeper) collect: [ :i | nodes at: i ].
+	(1 to: nodes size) do: [ :i | ((plan at: #inTheRoot) includes: i) ifFalse: [ nodes at: i put: nil ] ]
 ]
 
 { #category : #producing }

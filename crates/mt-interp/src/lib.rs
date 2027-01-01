@@ -237,7 +237,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use mt_authority::SharedTables;
 use mt_core::layout::special_objects;
 use mt_core::{ClassIndex, Oop, WorkerId};
-use mt_heap::{AllocError, Heap, Roots, Visit};
+use mt_heap::{AllocError, Heap, Held, Reached, Roots, Visit};
 use mt_ledger::{Capacities, CountingGovernor, Ledger};
 use mt_process::{Process, ProcessKind, Termination, WaitReason};
 use mt_sched::{Mode, Scheduler};
@@ -1108,6 +1108,22 @@ impl World {
         taken
     }
 
+    /// Hands `see` what the world keeps for somebody (§4.12.4, "Runtime records"): the outcomes of evaluations,
+    /// settlements under way, and the operands of collections that lend one element after the other. The
+    /// families are tentative, and the tables are the runtime's own. The world is stopped.
+    pub(crate) fn held(&self, see: &mut dyn FnMut(Held)) {
+        let mut any = |oop: &mut Oop| see(Held::Any(*oop));
+        for step in lock(&self.outcomes).values_mut() {
+            executor::trace_raw(step, &mut any);
+        }
+        for pending in lock(&self.pending_settlements).values_mut() {
+            pending.trace(&mut any);
+        }
+        for lending in lock(&self.sequential).values_mut() {
+            lending.request.trace(&mut any);
+        }
+    }
+
     /// Visits every oop the world holds (run while the world is stopped), the same locations in
     /// the same order in every visit: nothing the world holds is keyed by oops since slice WS-PF6
     /// took the table of resized objects away (D205; a resized object carries its logical length),
@@ -1206,6 +1222,8 @@ pub struct Interpreter {
     pub(crate) stretches_of: std::cell::Cell<u64>,
     /// How many units went because everything in their region could ([`unit_region`]).
     unit_looks: u64,
+    /// How many walks through the heap have found the objects of regions again (`unit_members::everybody`).
+    unit_finds: u64,
     /// Processes a host holds outside the scheduler (tests stepping a process themselves);
     /// traced as roots so their stacks survive collections triggered by the running process.
     parked: Vec<Process>,
@@ -1432,6 +1450,7 @@ impl Interpreter {
             stretches: std::cell::RefCell::new(None),
             stretches_of: std::cell::Cell::new(u64::MAX),
             unit_looks: 0,
+            unit_finds: 0,
             parked: Vec::new(),
             known: None,
             cache,
@@ -2438,6 +2457,16 @@ impl Interpreter {
                 }
                 self.1.trace(visit, visitor);
             }
+
+            fn held(&mut self, see: &mut dyn FnMut(Held)) {
+                self.0.iter_mut().for_each(|r| r.held(see));
+                self.1.held(see);
+            }
+
+            fn recall(&mut self, nil: Oop, reaches: &mut dyn FnMut(Reached) -> bool) {
+                self.0.iter_mut().for_each(|r| r.recall(nil, reaches));
+                self.1.recall(nil, reaches);
+            }
         }
         let mut both = Both(roots, self);
         let mut all: [&mut dyn Roots; 1] = [&mut both];
@@ -2485,6 +2514,16 @@ impl Interpreter {
                     r.trace(visit, visitor);
                 }
                 self.1.trace(visit, visitor);
+            }
+
+            fn held(&mut self, see: &mut dyn FnMut(Held)) {
+                self.0.iter_mut().for_each(|r| r.held(see));
+                self.1.held(see);
+            }
+
+            fn recall(&mut self, nil: Oop, reaches: &mut dyn FnMut(Reached) -> bool) {
+                self.0.iter_mut().for_each(|r| r.recall(nil, reaches));
+                self.1.recall(nil, reaches);
             }
         }
         self.in_operating_system(|interp| {
@@ -2644,13 +2683,14 @@ impl Interpreter {
     }
 
     /// Whether a class's layout has changed since the attempt of `process` began: what it has
-    /// logged, buffered and recorded by slot numbers means nothing to its next instruction.
+    /// logged, buffered and recorded by slot numbers means nothing to its next instruction. Or whether a transfer
+    /// has left out an object that the attempt has (`Attempt::RUN_AGAIN`).
     #[inline]
     pub(crate) fn layout_moved(&self, process: &Process) -> bool {
-        process
-            .attempt
-            .as_deref()
-            .is_some_and(|attempt| attempt.code_epoch < self.layout_epoch())
+        process.attempt.as_deref().is_some_and(|attempt| {
+            attempt.code_epoch < self.layout_epoch()
+                || attempt.code_epoch == mt_process::Attempt::RUN_AGAIN
+        })
     }
 
     /// The class index of well-known class `position` (`mt_core::layout::well_known_classes`),
@@ -2936,6 +2976,30 @@ impl Roots for Interpreter {
         self.cache.clear_at_collection(self.world.image_methods());
         self.operations.clear();
         self.char_positions.clear();
+    }
+
+    /// What this worker alone has: the embedder's handles, the processes that it steps itself, and what an
+    /// operation under way on another worker keeps. What all workers share is asked for once
+    /// (`unit_members`).
+    fn held(&mut self, see: &mut dyn FnMut(Held)) {
+        self.held_by_host(see);
+        self.scratch.iter().for_each(|&oop| see(Held::Any(oop)));
+        let mut any = |oop: &mut Oop| see(Held::Any(*oop));
+        self.exported.carried.trace(&mut any);
+        self.exported.described.trace(&mut any);
+        self.exported.made.iter_mut().for_each(&mut any);
+    }
+
+    fn recall(&mut self, nil: Oop, reaches: &mut dyn FnMut(Reached) -> bool) {
+        self.parked.iter_mut().for_each(|p| p.recall(nil, reaches));
+    }
+}
+
+impl Interpreter {
+    /// Hands `see` what the embedder holds: its handles, and the processes that it steps itself.
+    pub(crate) fn held_by_host(&mut self, see: &mut dyn FnMut(Held)) {
+        self.pinned.iter().for_each(|&oop| see(Held::Object(oop)));
+        self.parked.iter_mut().for_each(|p| p.held(see));
     }
 }
 

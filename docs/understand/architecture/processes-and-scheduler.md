@@ -351,6 +351,11 @@ The admission ledger (§27.6) holds slabs of `ChildRecord` (in sixteen shards), 
   failure a transaction's attempt is delivered when its step limit is reached (ADR-019 B.12 and
   L.7 as amended for ADR-T01 H3).
 
+**Records as holders** (§4.12.4). A transfer that asks everybody what he holds goes through the parked processes
+(`Scheduler::each_parked`), the actors by their receiver, reporter, declared environment and messages (`Ledger::each_actor`), and the
+other records (`Ledger::trace_all_but_actors`). What a creator has only offered for the environment of its actor
+is no holder: nobody gets a value out of it who hasn't got it already.
+
 ## Futures, tasks and transfers
 
 [ADR-011](../../maintain/adr/ADR-011-m2-runtime-interfaces.md) (Accepted 2026-10-18) fixes, in one record, the

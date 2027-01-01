@@ -175,6 +175,7 @@ pub mod gc_log;
 mod gc_par;
 pub mod guard;
 mod handshake;
+mod holders;
 // ADR-038 B (the administrator's decision D201; slice WS-S1): the semantic hashes' mixer, and the
 // hash of a Symbol's name, which the symbol table is keyed by.
 mod hash;
@@ -251,6 +252,7 @@ pub use gc::{
 pub use gc_par::{CopyPool, MAX_COPY_THREADS};
 pub use handshake::{ATTN_GATE, ATTN_SAFEPOINT, ATTN_STACK, ATTN_STOP, StopSleeps, WorkerSlot};
 pub use hash::{SYMBOL_DOMAIN, SemanticMixer, symbol_hash};
+pub use holders::{Held, Reached};
 pub use idle::{IdleCollected, IdleReading};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};

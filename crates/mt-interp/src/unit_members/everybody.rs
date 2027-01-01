@@ -1,0 +1,237 @@
+//! **Where somebody other than the owner may hold an object of the unit** (§4.17.4, "What an acceptance must
+//! learn", the third row; ADR-011's amendment of that name): an earlier owner that has kept an alias, the invoker
+//! in whose storage a callback has linked its own, a child that still runs.
+//!
+//! Most of the time everything that lies in the region may go, and nobody has to be asked
+//! ([`crate::unit_region`]). After a collection, or where children have allocated there, one walk through the heap
+//! finds the objects of every sealed region again ([`Interpreter::find_regions_again`]), and the next units need
+//! none.
+//!
+//! Otherwise the world stops, and the walk of [`unit_members`](super) goes through what everybody holds: every
+//! process, as others may see it (in a transaction by its state at the entry), every actor by its record, and
+//! what the runtime keeps to deliver. Shared storage needs no look, since nothing that somebody owns gets there.
+//! What an open attempt has written counts by what was there before.
+//!
+//! What nobody holds is left out in the same stop, and not only at the acceptance: once the others go on, a weak
+//! reference could yield it. To a program that looks like a collection, also if the transfer is refused after
+//! all. An open attempt that has read such an object runs again.
+
+use std::sync::Arc;
+
+use mt_heap::Stretches;
+
+use super::*;
+
+/// How many slots a step of a walk in a stop looks at: there is nobody to let go on.
+const ALL: usize = usize::MAX / 2;
+
+/// Tells whether something leads to an object of the unit that nobody holds.
+struct LeftOut<'a> {
+    at: At<'a>,
+    walk: &'a UnitWalk,
+    /// What leads to none.
+    clean: Addresses,
+}
+
+impl LeftOut<'_> {
+    fn reached_from(&mut self, from: Reached) -> bool {
+        let heap = self.at.heap;
+        let mut pending = vec![match from {
+            Reached::Object(oop) => oop,
+            Reached::Slot(oop, slot) => heap.slot(oop, slot),
+        }];
+        let mut seen = Vec::new();
+        while let Some(oop) = pending.pop() {
+            // What somebody holds leads to what is held. That a slot of it has been written in an attempt is asked
+            // for by itself.
+            if !self.walk.is_unreached(heap, oop) || !self.clean.insert(oop) {
+                continue;
+            }
+            seen.push(oop);
+            match self.walk.holding(&self.at, oop) {
+                Holding::Foreign => {}
+                Holding::Member => {
+                    seen.iter().for_each(|oop| {
+                        self.clean.remove(oop);
+                    });
+                    return true;
+                }
+                _ if heap.format(oop).holds_oops() => {
+                    let len = self.at.tables.boundary_kinds().judged_slots(heap, oop);
+                    pending.extend((0..len).map(|i| heap.slot(oop, i)));
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+}
+
+impl Interpreter {
+    /// Decides about the unit of `region` with the root in the scratch slot `root` by what everybody holds, and
+    /// leaves out what nobody does. A GC point.
+    pub(super) fn walk_everywhere(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        root: usize,
+        region: RegionId,
+        recipient: Domain,
+        after: Afterwards,
+    ) -> Result<(), (String, bool)> {
+        let stop = self.stop_world(heap, process);
+        let (walk, refused) = self.ask_everybody(&stop, process, root, region, recipient, after);
+        if let Some(refused) = refused {
+            return Err((self.why_refused(&stop, &walk, &refused), walk.uncertain));
+        }
+        self.recall_attempts(&stop, &walk);
+        let held = walk.held;
+        self.clear_left_out(&stop, walk);
+        (self.unit_walks).push(UnitWalk::decided(region, recipient, held));
+        Ok(())
+    }
+
+    /// The walk from the root and from what everybody holds, and why the unit can't go, if so. Changes nothing.
+    fn ask_everybody(
+        &mut self,
+        stop: &WorldStop<'_>,
+        process: &Process,
+        root: usize,
+        region: RegionId,
+        recipient: Domain,
+        after: Afterwards,
+    ) -> (UnitWalk, Option<Refused>) {
+        let mut walk = UnitWalk::new(region, recipient, Holders::Everybody);
+        walk.step = ALL;
+        self.held_by_others(stop, &mut walk);
+        let begun = {
+            let at = &At {
+                interp: self,
+                heap: stop,
+                tables: &self.authority.read(),
+            };
+            walk.take_along(at, self.scratch[root])
+        };
+        self.held_by_owner(stop, process, after, &mut walk);
+        let refused = match begun {
+            Err(violation) => Some(violation.into()),
+            Ok(()) => loop {
+                match walk.step(self, stop) {
+                    Ok(true) => break None,
+                    Ok(false) => {}
+                    Err(refused) => break Some(refused),
+                }
+            },
+        };
+        (walk, refused)
+    }
+
+    /// Gives `walk` what everybody but the process that transfers holds, and what open attempts have displaced.
+    fn held_by_others(&mut self, stop: &WorldStop<'_>, walk: &mut UnitWalk) {
+        let (activations, held) = (&mut walk.others_activations, &mut walk.others_hold);
+        let displaced = &mut walk.displaced;
+        // The processes that this worker steps itself, and the embedder's handles.
+        let mut mine = Vec::new();
+        self.held_by_host(&mut |what| mine.push(what));
+        let this = &*self;
+        let mut sort = |what: Held| match what {
+            Held::Any(oop) if this.is_runtime_context(stop, oop) => activations.push(oop),
+            Held::Displaced {
+                object,
+                slot,
+                old,
+                attempt,
+            } => {
+                let entry = displaced.entry((object, slot)).or_insert((attempt, old));
+                if attempt < entry.0 {
+                    *entry = (attempt, old);
+                }
+            }
+            what => this.sort_held(stop, what, activations, held),
+        };
+        mine.into_iter().for_each(&mut sort);
+        stop.each_lent(&mut |roots| roots.held(&mut sort));
+        self.sched.each_parked(&mut |p| p.held(&mut sort));
+        self.world.held(&mut sort);
+        self.ledger
+            .trace_all_but_actors(&mut |oop| sort(Held::Object(*oop)));
+        self.ledger.each_actor(&mut |record| {
+            self.held_by_actor(stop, record, held);
+            let messages = record.queue.iter().map(|queued| queued.message);
+            held.extend(messages.chain(record.active.as_ref().map(|active| active.message)));
+        });
+        held.retain(|oop| oop.is_reference());
+        activations.retain(|oop| oop.is_reference());
+    }
+
+    /// Has every open attempt run again that has an object which `walk` leaves out.
+    fn recall_attempts(&self, stop: &WorldStop<'_>, walk: &UnitWalk) {
+        let tables = self.authority.read();
+        let mut left_out = LeftOut {
+            at: At {
+                interp: self,
+                heap: stop,
+                tables: &tables,
+            },
+            walk,
+            clean: Addresses::default(),
+        };
+        let nil = stop.nil();
+        let mut reaches = |from| left_out.reached_from(from);
+        stop.each_lent(&mut |roots| roots.recall(nil, &mut reaches));
+        self.sched.each_parked(&mut |p| p.recall(nil, &mut reaches));
+    }
+
+    /// Goes through the heap and finds the objects of every sealed region, so that they can be looked at again
+    /// ([`Interpreter::whole_region_may_go`]). A GC point.
+    pub(super) fn find_regions_again(&mut self, heap: &mut Heap, process: &mut Process) {
+        self.unit_finds += 1;
+        let authority = Arc::clone(&self.authority);
+        let stop = self.stop_world(heap, process);
+        let tables = authority.read();
+        let sealed = tables.sealed_stretches();
+        let all: Vec<&Stretches> = sealed.values().copied().collect();
+        // Objects of one region lie side by side as a rule, and most objects are in none of these.
+        let mut last = (Tag::RUNTIME, None);
+        stop.find_again(&all, |tag| {
+            if tag.0 < Tag::FIRST_SUBDIVISION {
+                return None;
+            }
+            if tag != last.0 {
+                let region = tables.region_of_tag(tag);
+                last = (tag, region.and_then(|region| sealed.get(&region).copied()));
+            }
+            last.1
+        });
+    }
+
+    /// How many walks through the heap have found regions again, on this worker.
+    #[doc(hidden)]
+    pub fn unit_finds(&self) -> u64 {
+        self.unit_finds
+    }
+
+    /// Compares a decision that one owner's storage or the region alone has given with the one by what everybody
+    /// holds. They agree unless it hangs on something that nobody may hold.
+    #[cfg(feature = "heap-verify")]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn assert_everybody_agrees(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        root: usize,
+        region: RegionId,
+        recipient: Domain,
+        after: Afterwards,
+        outcome: &Result<(), (String, bool)>,
+    ) {
+        let stop = self.stop_world(heap, process);
+        let (walk, refused) = self.ask_everybody(&stop, process, root, region, recipient, after);
+        let hangs = walk.uncertain || matches!(outcome, Err((_, true)));
+        assert!(
+            hangs || outcome.is_ok() == refused.is_none(),
+            "the unit of {region:?} by its owner alone: {outcome:?}, by everybody: {}",
+            refused.map_or("it may go", |r| r.violation.describe())
+        );
+    }
+}

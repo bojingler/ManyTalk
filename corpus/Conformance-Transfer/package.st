@@ -21,7 +21,8 @@ receiver per §8.11.3, Task execute:transferTo: where the producer's outcome is 
 TransferResult build:/root:unit:) and pass since M2 round 2; the §33.5 construction helper
 TransferResult build: has its own TransferResultBuildTest (R-33.5-01). ReceiverTerminationTest has
 the end of a receiving process beyond the scripted orders: however it ends, whatever its producers
-do, and how many there are (§4.20.4). ConformanceTransferUnitTest and ConformanceUnitHoldersTest have
-what a transfer is judged by, every member of its unit whoever holds it (§4.17.4), with the fixtures
+do, and how many there are (§4.20.4). ConformanceTransferUnitTest, ConformanceUnitHoldersTest and
+ConformanceUnitHeldOutsideTest have what a transfer is judged by, every member of its unit whoever holds it (§4.17.4), the
+last one where that is an earlier owner, with the fixtures
 ConformanceTransferUnitCase and ConformanceUnitKeeper, an actor."
 Package { #name : #'Conformance-Transfer', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Concurrency', #'Kernel-Structured', #'Kernel-Actors', #'Kernel-Transactions' ] }

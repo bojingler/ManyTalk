@@ -45,6 +45,7 @@ use crate::compact::{Compaction, SideTables, side_table_bytes};
 use crate::ephemeron::EphemeronRootTable;
 use crate::gc_par::MAX_COPY_THREADS;
 use crate::handshake::WorkerSlot;
+use crate::holders::{Held, Reached};
 use crate::ids::IdTable;
 use crate::reshape::Reshaping;
 use crate::rule::{Decision, Kind, Method, Reading, Rule, RuleClock};
@@ -123,6 +124,19 @@ pub trait Roots {
     /// Visits every oop the holder owns as `visit` (see the trait's contract); the visitor may
     /// replace it where [`Visit::rewrites`].
     fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop));
+
+    /// Hands `see` what the holder holds in the established execution (§4.12.4), and what its open attempts have
+    /// displaced. Asked in a stop, and nothing is replaced. Who says no more than what the collector visits
+    /// counts as holding all of it; a holder of several others asks each of them.
+    fn held(&mut self, see: &mut dyn FnMut(Held)) {
+        self.trace(Visit::Read, &mut |oop| see(Held::Any(*oop)));
+    }
+
+    /// A transfer has left objects out, and nothing may yield them again. An open attempt of this holder whose own
+    /// state reaches one, by the answer of `reaches`, is run again; and published contents that it has displaced
+    /// and that lead to one become `nil`. Only a weak slot and a variable of an activation that has ended can
+    /// have such contents.
+    fn recall(&mut self, _nil: Oop, _reaches: &mut dyn FnMut(Reached) -> bool) {}
 }
 
 impl Roots for Oop {
@@ -140,6 +154,14 @@ impl Roots for Vec<Oop> {
 impl<T: Roots + ?Sized> Roots for &mut T {
     fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         (**self).trace(visit, visitor);
+    }
+
+    fn held(&mut self, see: &mut dyn FnMut(Held)) {
+        (**self).held(see);
+    }
+
+    fn recall(&mut self, nil: Oop, reaches: &mut dyn FnMut(Reached) -> bool) {
+        (**self).recall(nil, reaches);
     }
 }
 

@@ -75,7 +75,8 @@ use mt_core::{
     ActorId, AllocationClass, ChildIdx, FaultOperation, InjectionPoint, Oop, Pid, PoolId, Tag,
 };
 use mt_heap::{
-    AllocRequest, EphemeronRootHolder, EphemeronRoots, Heap, Roots, SettledEphemeronRoot, Visit,
+    AllocRequest, EphemeronRootHolder, EphemeronRoots, Heap, Held, Reached, Roots,
+    SettledEphemeronRoot, Visit,
 };
 use mt_ledger::{
     ACTOR_VALUE_PART, Accepted, ActorEphemeron, ActorEphemerons, ActorInit, ActorState, Admission,
@@ -693,6 +694,16 @@ impl Interpreter {
                             r.trace(visit, visitor);
                         }
                         self.1.trace(visit, visitor);
+                    }
+
+                    fn held(&mut self, see: &mut dyn FnMut(Held)) {
+                        self.0.iter_mut().for_each(|r| r.held(see));
+                        self.1.held(see);
+                    }
+
+                    fn recall(&mut self, nil: Oop, reaches: &mut dyn FnMut(Reached) -> bool) {
+                        self.0.iter_mut().for_each(|r| r.recall(nil, reaches));
+                        self.1.recall(nil, reaches);
                     }
                 }
                 let mut both = Both(roots, &mut process);

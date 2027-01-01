@@ -2887,6 +2887,12 @@ impl Ledger {
         visitor: &mut dyn FnMut(&mut Oop),
         ephemerons: &mut dyn ActorEphemerons,
     ) {
+        self.trace_all_but_actors(visitor);
+        self.trace_actors(visitor, ephemerons);
+    }
+
+    /// Visits what the records of children, endpoints, scopes, leases and offers hold.
+    pub fn trace_all_but_actors(&self, visitor: &mut dyn FnMut(&mut Oop)) {
         for shard in self.children.iter() {
             for record in lock(shard).slab.iter_mut() {
                 record.trace(visitor);
@@ -2900,7 +2906,6 @@ impl Ledger {
             record.trace(visitor);
         }
         lock(&self.offers).trace(visitor);
-        self.trace_actors(visitor, ephemerons);
     }
 }
 

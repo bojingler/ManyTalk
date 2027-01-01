@@ -662,6 +662,18 @@ impl UndoLog {
         &self.entries
     }
 
+    /// The old contents that `left_out` takes become `nil`, as a collection clears a weak slot: a rollback would
+    /// yield an object again that a transfer has left out (§4.17.4).
+    pub(crate) fn forget_old(&mut self, nil: Oop, left_out: &mut dyn FnMut(Oop) -> bool) {
+        for entry in &mut self.entries {
+            if let Undone::Oop(old) = &mut entry.old
+                && left_out(*old)
+            {
+                *old = nil;
+            }
+        }
+    }
+
     /// Records that `location` is about to be written and held `old` (ADR-019 C.2), unless it was
     /// logged already since the floor: answers whether an entry was added. `hash` answers an
     /// object's identity hash — the location's object's here, and the objects of the entries since
@@ -1707,6 +1719,11 @@ pub struct Attempt {
 }
 
 impl Attempt {
+    /// The code epoch of an attempt that has to run again though no code has changed: a transfer has left out an
+    /// object that it has read through a weak reference (§4.17.4; [`Roots::recall`](mt_heap::Roots::recall)). No
+    /// session ever reaches this epoch.
+    pub const RUN_AGAIN: u64 = u64::MAX;
+
     /// The record of the first attempt of a transaction (B.4 step 2): `id` is also its age, no
     /// retry yet, every log empty.
     pub fn new(

@@ -23,6 +23,17 @@ use crate::unit_members::{Found, STEP};
 /// Something may not go along, or there is no room to tell.
 struct Undecided;
 
+/// What a look at a region has found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// Everything that lies there may go along.
+    MayGo,
+    /// Something may not. Whether anybody holds it is another question.
+    SomethingMayNot,
+    /// It isn't known where the objects lie.
+    Unknown,
+}
+
 /// The look at one region.
 struct RegionLook {
     region: RegionId,
@@ -115,7 +126,7 @@ impl RegionLook {
 
 impl Interpreter {
     /// Whether everything that lies in `region`, and the root of its unit in the scratch slot `root`, may go to
-    /// `recipient`. `false` decides nothing. A GC point: another worker's stop is answered between two steps.
+    /// `recipient`. A GC point: another worker's stop is answered between two steps.
     pub(crate) fn whole_region_may_go(
         &mut self,
         heap: &mut Heap,
@@ -123,14 +134,14 @@ impl Interpreter {
         root: usize,
         region: RegionId,
         recipient: Domain,
-    ) -> bool {
+    ) -> Look {
         let look = {
             let tables = self.authority.read();
             let Some((record, Some(stretches))) = tables.region_to_allocate_in(region) else {
-                return false;
+                return Look::Unknown;
             };
             let Some(lying) = stretches.walk(heap) else {
-                return false;
+                return Look::Unknown;
             };
             let mut look = RegionLook {
                 region,
@@ -144,31 +155,31 @@ impl Interpreter {
             (look.judge(heap, &tables, self.scratch[root]).is_ok()).then_some(look)
         };
         let Some(mut look) = look else {
-            return false;
+            return Look::SomethingMayNot;
         };
         loop {
             match look.step(heap, &self.authority.read()) {
                 Ok(true) => break,
                 Ok(false) => {}
-                Err(Undecided) => return false,
+                Err(Undecided) => return Look::SomethingMayNot,
             }
             // A run that forces collections forces one here, where another worker's could be.
             if heap.gc_stress_every() != 0 {
-                return false;
+                return Look::Unknown;
             }
             if heap.attention() != 0 {
                 process.authority.flush();
                 let mut roots: [&mut dyn Roots; 2] = [process, self];
                 heap.safepoint(&mut roots);
                 if !look.lying.holds(heap) {
-                    return false;
+                    return Look::Unknown;
                 }
             }
         }
         #[cfg(feature = "heap-verify")]
         self.assert_nothing_missed(heap, process, region);
         self.unit_looks += 1;
-        true
+        Look::MayGo
     }
 
     /// How many units went because everything in their region could, on this worker.

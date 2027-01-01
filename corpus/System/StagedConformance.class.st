@@ -135,7 +135,6 @@ StagedConformance class >> initialize [
 		deviations: #(
 			#'contexts of live activations only'
 			#'protected runtime objects'
-			#'validation of the whole transfer unit'
 			#'direct shared allocation by children'
 			#'waiting-access selection'
 			#'transfer arguments'

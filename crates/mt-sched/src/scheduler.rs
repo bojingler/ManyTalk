@@ -5189,6 +5189,17 @@ impl Scheduler {
         }
     }
 
+    /// Hands `see` every process that the scheduler holds; one that runs is its worker's. The world is stopped.
+    pub fn each_parked(&self, see: &mut dyn FnMut(&mut Process)) {
+        for pid in self.pids() {
+            if let Some(slot) = self.slot(pid)
+                && let Some(process) = lock(&slot.process).as_deref_mut()
+            {
+                see(process);
+            }
+        }
+    }
+
     /// Flushes the authority caches of every parked process; the running process is the
     /// caller's and is flushed at the call site.
     pub fn flush_parked_caches(&self) {
