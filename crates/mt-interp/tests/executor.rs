@@ -3669,8 +3669,9 @@ fn open_parallel_on(
 }
 
 /// §28.3; ADR-011's amendment of 2027-01-01: a stop in which no worker is inside an operation comes
-/// beside eight workers that allocate in endless loops and collect at every twentieth allocation, in
-/// a few rounds, and each of them goes on afterwards.
+/// beside eight workers that allocate in endless loops and collect at every twentieth allocation, and
+/// each of them goes on afterwards. However slow the machine is, a round in vain is followed by one
+/// that is opened when all eight stand at the gate.
 #[test]
 fn a_clean_stop_comes_beside_workers_that_allocate_and_collect() {
     const STOPS: u32 = 10;
@@ -3710,8 +3711,52 @@ fn a_clean_stop_comes_beside_workers_that_allocate_and_collect() {
     }
     drop(done);
     watch.join().unwrap();
-    assert!(rounds < 10 * STOPS, "{rounds} rounds for {STOPS} stops");
+    assert!(rounds <= 2 * STOPS, "{rounds} rounds for {STOPS} stops");
     // As a session ends its pool: the workers still collect.
+    s.heap.idle(&mut [&mut s.interp], || drop(pool));
+}
+
+/// §28.3: a worker sent to the gate from inside the last operation of its process is idle when the
+/// clean stop comes, so it does not pass the executor's safepoint there. What runs on it next has to
+/// come on, with no other stop to help it: where the executor asked only for a stop, the bit ended
+/// each of its quanta at the first poll.
+#[cfg(debug_assertions)]
+#[test]
+fn a_worker_sent_to_the_gate_goes_on_after_a_wait() {
+    use mt_interp::held::Point;
+    const LENGTH: usize = 777;
+    let (mut s, pool) = open_parallel(2);
+    let inside = Arc::new(AtomicU64::new(0));
+    let asked = Arc::clone(&inside);
+    s.interp
+        .hold_processes(Some(Box::new(move |_, heap, _, point| {
+            point == Point::Allocation(LENGTH) && {
+                asked.fetch_add(1, Ordering::AcqRel);
+                // Until the gate asks for this worker, which stands inside an operation.
+                heap.attention() & ATTN_GATE == 0
+            }
+        })));
+    s.admit("Array new: 777");
+    while inside.load(Ordering::Acquire) == 0 {
+        s.heap.idle(&mut [&mut s.interp], std::thread::yield_now);
+    }
+    let rounds = s.heap.stop_world_clean(&mut [&mut s.interp]).rounds();
+    assert!(rounds > 1, "the allocation stood inside an operation");
+    s.interp.hold_processes(None);
+    let pid = s.admit("| var n | n := 0. 1 to: 1000 do: [ :i | n := n + i ]. n");
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    let finished = |s: &Session| {
+        let slot = s.sched.slot(pid);
+        slot.is_none_or(|slot| slot.state() == SlotState::Terminal)
+    };
+    while !finished(&s) {
+        assert!(
+            std::time::Instant::now() < until,
+            "the worker never comes on"
+        );
+        let pause = || std::thread::sleep(Duration::from_millis(1));
+        s.heap.idle(&mut [&mut s.interp], pause);
+    }
     s.heap.idle(&mut [&mut s.interp], || drop(pool));
 }
 

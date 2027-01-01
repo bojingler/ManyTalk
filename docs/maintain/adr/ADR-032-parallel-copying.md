@@ -4936,3 +4936,7 @@ The oracle `Copier` knows the plan too, and gets the same budget. The tests comp
 an instance with the plan slot by slot, and the parallel copy with the serial one, at 1, 4, 8 and 15
 threads over seeded hierarchies with labels, weak objects, ephemerons, IDs, resized objects and
 stand-ins, and beside a frozen region whose outward slots alone name the instances.
+
+The copy counts the instances that it gave another shape, by class. The asker tells the count, and
+the heap verifier of the test builds finds as many after the copy, and none in the frozen region. So
+an instance that the copy left in its old shape shows at once, also where nothing uses it.

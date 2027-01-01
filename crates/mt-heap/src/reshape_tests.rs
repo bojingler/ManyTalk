@@ -1000,6 +1000,46 @@ fn a_record_that_was_not_stored_stops_the_change() {
     });
 }
 
+/// The heap verifier's other rule: an instance that the copy missed is found in the same stop, also
+/// where its class loses variables or keeps their number.
+#[test]
+fn the_verifier_counts_the_instances_that_got_their_shape() {
+    for [old, new] in [["abcde", "ab"], ["ab", "ba"], ["ab", "abcde"]] {
+        let mut heap = Heap::new(config(1));
+        let class = record(Format::Pointers, old.len() as u32);
+        let class = heap.classes_mut().define(class).unwrap();
+        let layout = |names: &str| {
+            let names = names.chars();
+            names
+                .map(|name| Var::new(class, name.to_string()))
+                .collect()
+        };
+        let map = SlotMap::of(LayoutChange {
+            class,
+            superclass: None,
+            ephemeron: false,
+            old: layout(old),
+            new: layout(new),
+            renamed: Vec::new(),
+        });
+        let plan = ReshapePlan::new(vec![map.unwrap()], heap.classes().len(), 0).unwrap();
+        let (w, mut roots) = (heap.worker(), RootSet::new());
+        for _ in 0..10 {
+            let request = AllocRequest::pointers(class, old.len());
+            let o = heap.alloc(w, &mut roots, request).unwrap();
+            roots.push(o);
+        }
+        carry_out(&mut heap, &mut roots, &plan).unwrap();
+        let passes = |given: u64| {
+            let reshaping = crate::reshape::Reshaping::of_plan(&plan);
+            let verify = || heap.shared.verify_reshaped(&reshaping, &[given]);
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(verify)).is_ok()
+        };
+        assert!(passes(10));
+        assert!(!passes(9), "{old} to {new}, one missed");
+    }
+}
+
 /// The heap verifier's rule (the test builds): an instance that a change missed is found by the next
 /// collection.
 #[test]

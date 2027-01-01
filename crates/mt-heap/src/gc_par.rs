@@ -894,6 +894,8 @@ mod imp {
         tags: Vec<u32>,
         last_tag: u32,
         objects: u64,
+        /// Of them those that got another shape, by the plan's maps.
+        reshaped: Vec<u64>,
         words: u64,
         /// The words of space 3's objects it copied (ADR-037 E.3 (a); the System view's words
         /// copied out by global stops, slice WS-Y4).
@@ -958,6 +960,7 @@ mod imp {
                 tags: Vec::new(),
                 last_tag: 0,
                 objects: 0,
+                reshaped: Vec::new(),
                 words: 0,
                 local_words: 0,
                 discarded_cleared: 0,
@@ -1507,7 +1510,11 @@ mod imp {
             }
             let h0 = Header0::from_raw(raw);
             let shape = shape_of(src, i, h0);
-            if RESHAPES && let Some(map) = self.reshaping.and_then(|r| r.map(h0)) {
+            if RESHAPES
+                && let Some((reshaping, (at, map))) =
+                    self.reshaping.and_then(|r| Some((r, r.map(h0)?)))
+            {
+                reshaping.count(&mut lane.reshaped, at);
                 return self.reshape(lane, w, (src, i, is_local), &shape, map);
             }
             let n = shape.total_words();
@@ -1780,7 +1787,11 @@ mod imp {
             h0: Header0,
         ) {
             let shape = shape_of(src, i, h0);
-            if RESHAPES && let Some(map) = self.reshaping.and_then(|r| r.map(h0)) {
+            if RESHAPES
+                && let Some((reshaping, (at, map))) =
+                    self.reshaping.and_then(|r| Some((r, r.map(h0)?)))
+            {
+                reshaping.count(&mut lane.reshaped, at);
                 let f = self.reshape(lane, w, (src, i, is_local), &shape, map);
                 self.view(lane).store(s, f.raw());
                 return;
@@ -2938,6 +2949,13 @@ mod imp {
             } = leader;
             lanes.push(lane);
             let (mut objects, mut discarded_cleared, mut live_words) = (0, 0, 0);
+            let reshaped = lanes.iter().fold(Vec::new(), |sum: Vec<u64>, lane| {
+                if sum.is_empty() {
+                    return lane.reshaped.clone();
+                }
+                let mine = lane.reshaped.iter().copied().chain(std::iter::repeat(0));
+                sum.iter().zip(mine).map(|(a, b)| a + b).collect()
+            });
             let mut local_words = 0u64;
             #[cfg(feature = "gc-census")]
             let mut census_moves = Vec::new();
@@ -2995,6 +3013,7 @@ mod imp {
                 chunks,
                 ids: new_ids,
                 objects,
+                reshaped,
                 live_words,
                 threads: copied_threads,
                 #[cfg(feature = "gc-census")]

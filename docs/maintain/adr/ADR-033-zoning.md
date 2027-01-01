@@ -5606,6 +5606,10 @@ verifier of the test builds holds the region's objects to their class's record t
   It is a flag beside H.9's estimate of garbage, which a re-form starts again. `WorldStop::walk_region`
   then goes through the region's objects by `Region::starts`, which a re-form remakes. No list of
   addresses is kept, for a re-form moves them.
+- **For M10.** The flag speaks of replaced methods alone. It doesn't say that the dictionaries lead to all code of
+  the region: a load freezes methods and blocks too that are installed nowhere. The corpus has none,
+  but the saved image of a running system may. Whoever saves or loads one, or finds the region's code by
+  the dictionaries alone, has to look at that first.
 - **No re-form inside it.** `Cause::Reshape` never begins one, and a stop that reshapes collects once.
 
 ## Amendment of G.4 (slice WS-LY2: the first writer of a frozen object, 2027-01-01)

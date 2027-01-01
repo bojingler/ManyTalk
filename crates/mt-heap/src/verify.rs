@@ -55,6 +55,20 @@ pub enum HeapFault {
         /// What is wrong.
         what: &'static str,
     },
+    /// The instance at `at`, in the frozen region or not, has fewer slots than its class's record
+    /// names.
+    Slots {
+        /// The word index of the object's first word.
+        at: usize,
+        /// Whether it lies in the frozen region.
+        region: bool,
+        /// Its class.
+        class: mt_core::ClassIndex,
+        /// Its slots.
+        slots: usize,
+        /// The named slots by the record.
+        named: usize,
+    },
     /// A reference slot — word `slot` of the object at `holder`, or a root of the heap's own when
     /// `holder` is `None` — refers to `target`, which is no object's first word below the active
     /// semispace's top: `what` says why.
@@ -83,6 +97,21 @@ impl std::fmt::Display for HeapFault {
             }
             HeapFault::Header { at, h0, what } => {
                 write!(f, "the object at word {at}: H0 {h0:#018x} {what}")
+            }
+            HeapFault::Slots {
+                at,
+                region,
+                class,
+                slots,
+                named,
+            } => {
+                let place = if *region { " in the frozen region" } else { "" };
+                write!(
+                    f,
+                    "the object at word {at}{place}, of class {}, has {slots} slots, fewer slots \
+                     than its class's record names: {named}",
+                    class.get()
+                )
             }
             HeapFault::Reference {
                 holder: Some(holder),
@@ -334,18 +363,50 @@ pub(crate) fn verify_marked(
 }
 
 impl SharedHeap {
-    /// Whether the instance of shape `shape` has fewer slots than its class's record names. More
-    /// are no fault: a class has an indexed part or none, and no record tells which. A stand-in
+    /// Whether the instance of shape `shape` at `at` has fewer slots than its class's record names.
+    /// More are no fault: a class has an indexed part or none, and no record tells which. A stand-in
     /// carries the class of its remote object, a compiled method or block has slots of its own.
-    fn lacks_named_slots(&self, shape: &crate::space::Shape) -> bool {
-        matches!(
-            shape.format,
-            mt_core::Format::Pointers | mt_core::Format::Weak | mt_core::Format::Ephemeron
-        ) && !shape.header.remote()
-            && self
-                .classes
-                .get(shape.header.class_index())
-                .is_some_and(|record| shape.len < record.instance_size as usize)
+    fn named_slots(
+        &self,
+        at: usize,
+        region: bool,
+        shape: &crate::space::Shape,
+    ) -> Result<(), HeapFault> {
+        use mt_core::Format::{Ephemeron, Pointers, Weak};
+        let class = shape.header.class_index();
+        let named = match self.classes.get(class) {
+            Some(record) if matches!(shape.format, Pointers | Weak | Ephemeron) => {
+                record.instance_size as usize
+            }
+            _ => 0,
+        };
+        if shape.header.remote() || shape.len >= named {
+            return Ok(());
+        }
+        Err(HeapFault::Slots {
+            at,
+            region,
+            class,
+            slots: shape.len,
+            named,
+        })
+    }
+
+    /// Whether every object of the semispace's chunks has the named slots that its class's record
+    /// names, at any moment of a stop: a collection need not have gone before.
+    pub(crate) fn verify_slots(&self) -> Result<(), HeapFault> {
+        let space = self.active_space();
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let space = space.view();
+        for c in &crate::lock(&self.chunks).chunks {
+            let mut at = c.start;
+            while at < c.top {
+                let shape = space.shape_at(at).expect("the objects lie back to back");
+                self.named_slots(at, false, &shape)?;
+                at += shape.total_words();
+            }
+        }
+        Ok(())
     }
 
     /// The heap verifier (ADR-034 E.4; ADR-033 D.4; see the module documentation) over the active
@@ -426,9 +487,7 @@ impl SharedHeap {
                 {
                     return Err(fault("carries REMOTE on an object that is not a stand-in"));
                 }
-                if self.lacks_named_slots(&shape) {
-                    return Err(fault("has fewer slots than its class's record names"));
-                }
+                self.named_slots(at, false, &shape)?;
                 starts.set(at);
                 done.objects += 1;
                 with_id += usize::from(header.has_id());
@@ -461,11 +520,7 @@ impl SharedHeap {
                 if at.saturating_add(shape.total_words()) > region_top {
                     return Err(fault("in the frozen region ends past its top"));
                 }
-                if self.lacks_named_slots(&shape) {
-                    return Err(fault(
-                        "in the frozen region has fewer slots than its class's record names",
-                    ));
-                }
+                self.named_slots(at, true, &shape)?;
                 region_starts.set(at);
                 with_id += usize::from(header.has_id());
                 at += shape.total_words();
@@ -599,6 +654,44 @@ impl SharedHeap {
             });
         }
         Ok(done)
+    }
+
+    /// After a copy that reshapes (§28.3): every instance of a class that got another shape is one
+    /// that the copy gave it to. An instance that it missed has the right header and, where its class
+    /// shrank or keeps its size, slots enough: the count alone tells. None lies in the frozen region,
+    /// which no copy reaches.
+    #[cfg(any(test, feature = "heap-verify"))]
+    pub(crate) fn verify_reshaped(&self, reshaping: &crate::reshape::Reshaping<'_>, given: &[u64]) {
+        let space = self.active_space();
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        let space = space.view();
+        let region = self.region_space();
+        let is_one = |shape: &crate::space::Shape| reshaping.map(shape.header).is_some();
+        let mut found = Vec::new();
+        for chunk in &crate::lock(&self.chunks).chunks {
+            let mut at = chunk.start;
+            while at < chunk.top {
+                let shape = space.shape_at(at).expect("the heap was verified");
+                if let Some((class, _)) = reshaping.map(shape.header) {
+                    reshaping.count(&mut found, class);
+                }
+                at += shape.total_words();
+            }
+        }
+        assert_eq!(
+            found, given,
+            "heap-verify: the instances of reshaped classes, and those that the copy gave their new \
+             shape (§28.3)"
+        );
+        let mut at = 0;
+        while at < region.top() {
+            let shape = region.shape_at(at).expect("the heap was verified");
+            assert!(
+                !is_one(&shape),
+                "heap-verify: an instance of a reshaped class in the frozen region (§28.3)"
+            );
+            at += shape.total_words();
+        }
     }
 
     /// [`SharedHeap::verify_heap`] after a collection, a fault a panic that names it (the tests

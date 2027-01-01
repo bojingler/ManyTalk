@@ -104,6 +104,8 @@ pub(crate) const IDLE: u32 = 2;
 pub(crate) const HELD: u32 = 3;
 /// No thread owns the slot (never attached, or its handle was dropped).
 pub(crate) const DETACHED: u32 = 4;
+/// The place at the gate of a worker that waits for a clean stop itself.
+const ASKS: u64 = u64::MAX;
 
 /// No requester holds leadership.
 const NO_LEADER: u32 = u32::MAX;
@@ -300,6 +302,9 @@ pub struct WorkerSlot {
     /// Whether the worker parked or waits [`Place::Between`]: stored before `state`, whose release
     /// publishes it to the leader that reads `state`.
     between: AtomicBool,
+    /// Where the worker stands at the gate ([`ATTN_GATE`]): one more than the openings there were when
+    /// it came ([`Handshake::openings`]); [`ASKS`] where it waits for a clean stop itself, else 0.
+    at_gate: AtomicU64,
     lent: Mutex<Lent>,
     hash_state: AtomicU64,
     attached: AtomicBool,
@@ -348,6 +353,7 @@ impl WorkerSlot {
             attention: AtomicU32::new(0),
             state: AtomicU32::new(DETACHED),
             between: AtomicBool::new(false),
+            at_gate: AtomicU64::new(0),
             lent: Mutex::new(Lent(None)),
             hash_state: AtomicU64::new(0),
             attached: AtomicBool::new(false),
@@ -455,17 +461,39 @@ impl WorkerSlot {
         self.state.load(Ordering::Acquire) == DETACHED || self.between.load(Ordering::Relaxed)
     }
 
-    /// Asks the worker to stay at its next place between two instructions ([`ATTN_GATE`]); nothing
-    /// for one in a managed wait, which stands at such a place already.
+    /// Asks the worker to stay at its next place between two instructions ([`ATTN_GATE`]). One in a
+    /// managed wait stands at such a place already, and comes to the gate when it goes on.
     pub(crate) fn send_to_the_gate(&self) {
-        if self.state.load(Ordering::Acquire) == PARKED {
+        if self.attention.load(Ordering::Relaxed) & ATTN_GATE == 0 {
             self.attention.fetch_or(ATTN_GATE, Ordering::Release);
         }
     }
 
-    /// Leaves the gate.
+    /// The worker stands between two instructions, and begins no other before an opening after the
+    /// first `openings`.
+    pub(crate) fn come_to_the_gate(&self, openings: u64) {
+        self.at_gate.store(openings + 1, Ordering::Release);
+    }
+
+    /// The worker waits for a clean stop, and begins no instruction whatever is opened.
+    pub(crate) fn asks_at_the_gate(&self) {
+        self.at_gate.store(ASKS, Ordering::Release);
+    }
+
+    /// Goes on, or asks for a clean stop no more.
     pub(crate) fn leave_the_gate(&self) {
+        self.at_gate.store(0, Ordering::Release);
         self.attention.fetch_and(!ATTN_GATE, Ordering::AcqRel);
+    }
+
+    /// Whether a round would find the worker between two instructions: at the gate, in a managed
+    /// wait, or no worker at all. One that came before the last of `openings` is about to go on,
+    /// whether it has noticed or not.
+    pub(crate) fn is_at_the_gate(&self, openings: u64) -> bool {
+        let at_gate = self.at_gate.load(Ordering::Acquire);
+        at_gate == ASKS
+            || at_gate == openings + 1
+            || matches!(self.state.load(Ordering::Acquire), IDLE | HELD | DETACHED)
     }
 
     /// Leaves `PARKED` after the release: takes the roots back, state `RUNNING`.
@@ -639,6 +667,8 @@ pub(crate) struct Handshake {
     released: AtomicU64,
     /// How many workers wait for a clean stop after a round in vain: what keeps others at the gate.
     asking: AtomicU32,
+    /// How often the gate was opened for a step ([`Handshake::open_the_gate`]).
+    openings: AtomicU64,
     kind: AtomicU32,
     /// The tests' lost wake (slice WS-PF7): the release looks at no `sleeping` flag.
     #[cfg(test)]
@@ -652,6 +682,7 @@ impl Handshake {
             epoch: AtomicU64::new(0),
             released: AtomicU64::new(0),
             asking: AtomicU32::new(0),
+            openings: AtomicU64::new(0),
             kind: AtomicU32::new(0),
             #[cfg(test)]
             skip_wakes: AtomicBool::new(false),
@@ -777,6 +808,16 @@ impl Handshake {
     /// The worker has its stop, or gave up by a panic.
     pub(crate) fn has_got(&self) {
         self.asking.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    /// Lets every worker at the gate go on for a step.
+    pub(crate) fn open_the_gate(&self) {
+        self.openings.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// How often that was so far: a worker at the gate goes on when it changes.
+    pub(crate) fn openings(&self) -> u64 {
+        self.openings.load(Ordering::Acquire)
     }
 
     /// Whether a worker waits for a clean stop after a round in vain.

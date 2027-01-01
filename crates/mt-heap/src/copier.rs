@@ -95,6 +95,8 @@ pub(crate) struct Copier<'a> {
     new_ids: IdTable,
     nil: Oop,
     objects: u64,
+    /// Of them those that got another shape, by the plan's maps.
+    reshaped: Vec<u64>,
     /// The words of the copied objects, exactly (ADR-031 I.1; since slice WS-R1P.1 in every
     /// build: the live words the threshold, the TLAB size and the diagnostics read, ADR-032 C.3).
     live_words: u64,
@@ -248,7 +250,11 @@ impl Copier<'_> {
             .from
             .shape_at(i)
             .expect("heap invariant: every object has a valid header");
-        let map = self.reshaping.and_then(|reshaping| reshaping.map(h0));
+        let map = self.reshaping.and_then(|reshaping| {
+            let (at, map) = reshaping.map(h0)?;
+            reshaping.count(&mut self.reshaped, at);
+            Some(map)
+        });
         let new = map.map(|map| (map, NewShape::of(h0, shape.len, map)));
         let n = new
             .as_ref()
@@ -698,6 +704,7 @@ impl SharedHeap {
             new_ids,
             nil: Oop::NULL,
             objects: 0,
+            reshaped: Vec::new(),
             live_words: 0,
             #[cfg(feature = "gc-census")]
             census_moves: Vec::new(),
@@ -790,6 +797,7 @@ impl SharedHeap {
             chunks: cp.chunks,
             ids: cp.new_ids,
             objects: cp.objects,
+            reshaped: cp.reshaped,
             live_words: cp.live_words,
             threads: 1,
             #[cfg(feature = "gc-census")]

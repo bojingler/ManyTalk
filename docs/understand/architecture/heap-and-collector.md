@@ -272,7 +272,9 @@ An allocation that finds the space above the threshold leads a round of the safe
   is inside. `Heap::stop_world_clean` takes a stop only with all others between; else it releases
   the round and opens another. Meanwhile the others stay at the gate: an attention bit
   (`ATTN_GATE`) ends a worker's quantum, and its safepoint between two instructions keeps it until
-  the stop has come. So each finishes the operation that it is in and begins no other. Whoever waits
+  the stop has come. The asker opens the next round when all stand there, or lets them go on for a step
+  where that takes longer than 10 to 80 ms, for an operation may wait for one of them.
+  So each finishes the operation that it is in and begins no other. Whoever waits
   for a clean stop counts as between, and checks inside it what it prepared.
 - **What asked for it, and its pause** (ADR-032 E as amended; WS-E11, the System view's group C). At
   a collection's end, inside its round, the leader counts it once under its trigger
@@ -575,7 +577,8 @@ The copy is compiled in two forms, with a plan and without, so an ordinary colle
 more. It pays its chunks' tails from the room that was tested and gets back what a full chunk was
 filled with, so no interleaving of its threads carves beyond it, which the collection asserts in the
 debug builds. The serial copy knows the plan too and is the oracle of its tests. The heap verifier
-holds every instance to the number of named slots that its class's record tells; a class doesn't
+holds every instance to the number of named slots that its class's record tells, and finds as many
+reshaped instances as the copy counted, by class, and none in the frozen region. A class doesn't
 record whether it has an indexed part, so more slots are no fault.
 
 ## The heap rule and the ceiling

@@ -3392,7 +3392,8 @@ impl Heap {
 
     /// The collection of a round this worker leads, every worker in `others` stopped and this
     /// one's TLAB published ([`lead_as`](Self::lead_as); [`WorldStop::collect_with`], with a plan
-    /// that gives objects another shape): `woken` copy threads wait for its seats.
+    /// that gives objects another shape): `woken` copy threads wait for its seats. Answers how many
+    /// instances got another shape, by the plan's maps.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn collect_in_round(
         &self,
@@ -3403,7 +3404,7 @@ impl Heap {
         request: usize,
         woken: usize,
         reshaping: Option<reshape::Reshaping<'_>>,
-    ) {
+    ) -> Vec<u64> {
         // ADR-032 E.11.7's F1 (slice WS-LS1): the young space's stop is allocation-driven
         // where it was needed — its leader finds space 3 carved out at the round's start.
         let driven = match trigger {
@@ -3417,7 +3418,8 @@ impl Heap {
             .shared
             .collection_threads(cause)
             .min(1 + others.len() + woken);
-        self.shared
+        let reshaped = self
+            .shared
             .collect_world(roots, others, cause, threads, request, reshaping);
         // Slice WS-E11: the collection's trigger and its pause's bucket, at its end.
         let (pause, collections) = {
@@ -3443,6 +3445,7 @@ impl Heap {
                 gc_log::amend_low_space(mark.name());
             }
         }
+        reshaped
     }
 
     /// What a collection's leader does once its round, with `stopped` other workers, is closed;

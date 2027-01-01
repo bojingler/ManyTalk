@@ -1256,6 +1256,8 @@ pub(crate) struct Collected {
     pub(crate) chunks: Vec<Chunk>,
     pub(crate) ids: IdTable,
     pub(crate) objects: u64,
+    /// The instances that got another shape (§28.3), by the plan's maps; empty where none did.
+    pub(crate) reshaped: Vec<u64>,
     /// The words of the copied objects, exactly (ADR-031 I.1; ADR-032 C.3): the live words, which
     /// the threshold rule, the TLAB size and the diagnostics read, never the to-space's top.
     pub(crate) live_words: u64,
@@ -3239,7 +3241,7 @@ impl SharedHeap {
         threads: usize,
         request: usize,
         reshaping: Option<Reshaping<'_>>,
-    ) {
+    ) -> Vec<u64> {
         debug_assert_eq!(reshaping.is_some(), cause == Cause::Reshape);
         // ADR-034 E.4 (the test builds): the layout oracle's compaction in place of the copy, when
         // asked for (`crate::slide_oracle::compacts`: oracle mode copies under `never`, the setting
@@ -3260,7 +3262,7 @@ impl SharedHeap {
             #[cfg(feature = "barrier-verify")]
             self.barrier_verify_snapshot(self.active_space().top(), self.collections());
             self.verify_after_collection("the layout oracle's compaction");
-            return;
+            return Vec::new();
         }
         // ADR-033 G.7, H.9 (slice WS-FC3): a re-form's mark where a trigger asks — a request, a
         // ceiling's pressure, the test builds' knob —, before the method is decided: a re-form
@@ -3315,7 +3317,7 @@ impl SharedHeap {
                 LEVEL0_BOUND_IN_GC.store(false, Ordering::Relaxed);
                 // ADR-033 stage C: the region's report line after the compaction.
                 crate::frozen::region::note(self.region_space(), self.region_state());
-                return;
+                return Vec::new();
             }
             // C.4: the side tables refused. Under `always` the copy where it fits; under `auto`
             // the copy within its reservation, the round's bound the copying bound (out of memory
@@ -3657,12 +3659,18 @@ impl SharedHeap {
         self.barrier_verify_snapshot(top, self.collections());
         // ADR-034 E.4, ADR-033 D.4 (the test builds): the heap verifier after every collection.
         #[cfg(any(test, feature = "heap-verify"))]
-        self.verify_after_collection("a copy");
+        {
+            self.verify_after_collection("a copy");
+            if let Some(reshaping) = &reshaping {
+                self.verify_reshaped(reshaping, &collected.reshaped);
+            }
+        }
         // ADR-031 I.2 (measuring build `gc-census`): the census's records follow the copy.
         #[cfg(feature = "gc-census")]
         crate::gc_census::collection_ends(&collected.census_moves, to.base, &labelled_ranges);
         #[cfg(feature = "level0-bound")]
         LEVEL0_BOUND_IN_GC.store(false, Ordering::Relaxed);
+        collected.reshaped
     }
 }
 

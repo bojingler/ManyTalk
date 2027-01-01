@@ -62,12 +62,28 @@ pub(crate) struct Reshaping<'a> {
 }
 
 impl<'a> Reshaping<'a> {
-    /// The map of the object with the header `h0`, where the copy gives it another shape.
+    /// One without a word for tails.
+    #[cfg(test)]
+    pub(crate) fn of_plan(plan: &'a ReshapePlan) -> Reshaping<'a> {
+        Reshaping { plan, tails: 0 }
+    }
+
+    /// The map of the object with the header `h0`, where the copy gives it another shape, and the
+    /// map's place among the plan's.
     #[inline]
-    pub(crate) fn map(&self, h0: Header0) -> Option<&'a SlotMap> {
-        self.plan
-            .map(h0.class_index())
-            .filter(|map| map.reshapes() && !h0.remote())
+    pub(crate) fn map(&self, h0: Header0) -> Option<(usize, &'a SlotMap)> {
+        let at = self.plan.position(h0.class_index())?;
+        let map = &self.plan.maps()[at];
+        (map.reshapes() && !h0.remote()).then_some((at, map))
+    }
+
+    /// One more instance of the class at `at` in `counts`.
+    #[inline]
+    pub(crate) fn count(&self, counts: &mut Vec<u64>, at: usize) {
+        if counts.is_empty() {
+            counts.resize(self.plan.maps().len(), 0);
+        }
+        counts[at] += 1;
     }
 }
 
@@ -213,6 +229,19 @@ impl std::fmt::Display for Short {
 impl std::error::Error for Short {}
 
 impl WorldStop<'_> {
+    /// For a change that found no instance and so copies nothing (test builds).
+    ///
+    /// # Panics
+    ///
+    /// When an object of the semispace, dead ones and those of discarded attempts included, has
+    /// fewer slots than its class's record names: [`walk`](Self::walk) missed it.
+    #[cfg(any(test, feature = "heap-verify"))]
+    pub fn verify_slots(&self) {
+        if let Err(fault) = self.heap.shared.verify_slots() {
+            panic!("heap-verify after a change without an instance: {fault}");
+        }
+    }
+
     /// Every object of the semispace: counts the instances of the plan's classes and collects the
     /// objects that `wanted` takes, which it asks for each one, by several threads at once and
     /// reading only. Dead objects and those of discarded attempts are among them.
@@ -389,7 +418,14 @@ impl WorldStop<'_> {
     /// The collection inside this stop whose copy gives the instances their new shape, `room` what
     /// [`room_for`](Self::room_for) answered in it. Once a stop; every address read before it is
     /// out of date after it. The class records say already how many named slots an instance has.
-    pub fn collect_with(&mut self, roots: &mut [&mut dyn Roots], plan: &ReshapePlan, room: Room) {
+    /// Answers how many instances of each class got another shape, by class: all that are alive,
+    /// those of the young space too.
+    pub fn collect_with(
+        &mut self,
+        roots: &mut [&mut dyn Roots],
+        plan: &ReshapePlan,
+        room: Room,
+    ) -> Vec<(ClassIndex, u64)> {
         self.assert_clean();
         assert_eq!(room.epoch, self.epoch, "the room of another stop");
         assert!(self.collected.is_none(), "one collection in a stop");
@@ -397,33 +433,36 @@ impl WorldStop<'_> {
         let others = stopped(&self.slots, &self.others);
         let heap = &mut *self.heap;
         let me = heap.worker.0;
-        let posted = handshake::or_abort_in_stop(me, RoundKind::Collect, others.len(), || {
-            let shared = Arc::clone(&heap.shared);
-            let wanted = shared.copy_threads_wanted(Cause::Reshape, others.len());
-            let round = shared.copiers.wake(wanted);
-            heap.collect_in_round(
-                roots,
-                &others,
-                Cause::Reshape,
-                Trigger::Reshape,
-                0,
-                round.woken,
-                Some(Reshaping {
-                    plan,
-                    tails: room.tails,
-                }),
-            );
-            drop(round);
-            debug_assert!(
-                shared.active_space().top() <= room.words,
-                "the copy carved {} words, {} were tested",
-                shared.active_space().top(),
-                room.words
-            );
-            heap.refresh();
-            shared.post_pages()
-        });
+        let (posted, reshaped) =
+            handshake::or_abort_in_stop(me, RoundKind::Collect, others.len(), || {
+                let shared = Arc::clone(&heap.shared);
+                let wanted = shared.copy_threads_wanted(Cause::Reshape, others.len());
+                let round = shared.copiers.wake(wanted);
+                let reshaped = heap.collect_in_round(
+                    roots,
+                    &others,
+                    Cause::Reshape,
+                    Trigger::Reshape,
+                    0,
+                    round.woken,
+                    Some(Reshaping {
+                        plan,
+                        tails: room.tails,
+                    }),
+                );
+                drop(round);
+                debug_assert!(
+                    shared.active_space().top() <= room.words,
+                    "the copy carved {} words, {} were tested",
+                    shared.active_space().top(),
+                    room.words
+                );
+                heap.refresh();
+                (shared.post_pages(), reshaped)
+            });
         self.collected = Some(posted);
+        let classes = plan.maps().iter().map(SlotMap::class);
+        classes.zip(reshaped).filter(|&(_, n)| n > 0).collect()
     }
 
     fn assert_clean(&self) {
