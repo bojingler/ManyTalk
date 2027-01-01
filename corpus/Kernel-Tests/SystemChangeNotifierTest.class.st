@@ -372,6 +372,18 @@ SystemChangeNotifierTest >> testAnEvaluationClaimsNoImageCodeByARecord [
 	self assert: (SystemChangeNotifier isImageName: #SystemChangeNotifier)
 ]
 
+{ #category : #tests }
+SystemChangeNotifierTest >> testChangesWithTheSameContentAreEqual [
+	"ADR-014 §5: a change is a value. One that brought no methods says nothing of any, whether its maker named none or wasn't asked, so two of the same content are equal."
+	| one other |
+	one := SystemChange kind: #classChanged className: #SystemChangeNotifierTest side: nil selector: nil epoch: 7.
+	other := (SystemChange kind: #classChanged className: #SystemChangeNotifierTest side: nil selector: nil epoch: 7) withNewMethods: #().
+	self assert: one equals: other.
+	self assert: one hash equals: other hash.
+	self assert: 0 equals: other newMethods size.
+	self deny: one = (one withNewMethods: #(#(#instance #one)))
+]
+
 { #category : #'tests - plain data' }
 SystemChangeNotifierTest >> testWhatNobodyTypedKeepsItsWriter [
 	"§28.3, D274, ADR-035 K.4 item 6: a method that the system wrote anew for a variable's new name
