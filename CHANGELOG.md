@@ -7,6 +7,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.11.1]
+
+### Fixed
+
+- **A `Fraction` divided by zero can be resumed with any value** (§5.5.5). `[ (1/2) / 0 ] on: ZeroDivide do: [ :e | e
+  resume: 5 ]` signalled `MessageNotUnderstood: reduced`, and `e dividend` was 1. The expression answers 5 now, and the
+  dividend is `(1/2)`. The same goes for a division by a `Fraction` that is zero and for its `reciprocal`, and
+  `0s2 raisedTo: -1` can be resumed with a value that is no number.
+
 ## [0.11.0] - 2026-12-31
 
 ManyTalk 0.11.0 brings **TESSERA**, persistent objects that several machines keep together, as an experiment in the

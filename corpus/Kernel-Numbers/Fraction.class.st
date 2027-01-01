@@ -72,7 +72,10 @@ Fraction >> * aNumber [
 
 { #category : #arithmetic }
 Fraction >> / aNumber [
+	"The exact quotient, an Integer where it is one; ZeroDivide for a zero divisor, whose resumption
+	value is that of the division."
 	aNumber isFraction ifFalse: [ ^ aNumber adaptToFraction: self andSend: #/ ].
+	aNumber isZero ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
 	^ (Fraction
 		numerator: numerator * aNumber denominator
 		denominator: denominator * aNumber numerator) reduced
@@ -85,6 +88,7 @@ Fraction >> negated [
 
 { #category : #arithmetic }
 Fraction >> reciprocal [
+	self isZero ifTrue: [ ^ (ZeroDivide dividend: 1) signal ].
 	^ (Fraction numerator: denominator denominator: numerator) reduced
 ]
 
@@ -151,7 +155,9 @@ Fraction >> adaptToInteger: anInteger andSend: aSelector [
 	aSelector = #+ ifTrue: [ ^ (Fraction numerator: scaled + numerator denominator: denominator) reduced ].
 	aSelector = #- ifTrue: [ ^ (Fraction numerator: scaled - numerator denominator: denominator) reduced ].
 	aSelector = #* ifTrue: [ ^ (Fraction numerator: anInteger * numerator denominator: denominator) reduced ].
-	aSelector = #/ ifTrue: [ ^ (Fraction numerator: scaled denominator: numerator) reduced ].
+	aSelector = #/ ifTrue: [
+		self isZero ifTrue: [ ^ (ZeroDivide dividend: anInteger) signal ].
+		^ (Fraction numerator: scaled denominator: numerator) reduced ].
 	aSelector = #< ifTrue: [ ^ scaled < numerator ].
 	aSelector = #> ifTrue: [ ^ scaled > numerator ].
 	aSelector = #<= ifTrue: [ ^ scaled <= numerator ].
@@ -169,7 +175,9 @@ Fraction >> performWithInteger: aSelector with: anInteger [
 	aSelector = #+ ifTrue: [ ^ (Fraction numerator: numerator + scaled denominator: denominator) reduced ].
 	aSelector = #- ifTrue: [ ^ (Fraction numerator: numerator - scaled denominator: denominator) reduced ].
 	aSelector = #* ifTrue: [ ^ (Fraction numerator: numerator * anInteger denominator: denominator) reduced ].
-	aSelector = #/ ifTrue: [ ^ (Fraction numerator: numerator denominator: scaled) reduced ].
+	aSelector = #/ ifTrue: [
+		anInteger isZero ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
+		^ (Fraction numerator: numerator denominator: scaled) reduced ].
 	aSelector = #< ifTrue: [ ^ numerator < scaled ].
 	aSelector = #> ifTrue: [ ^ numerator > scaled ].
 	aSelector = #<= ifTrue: [ ^ numerator <= scaled ].

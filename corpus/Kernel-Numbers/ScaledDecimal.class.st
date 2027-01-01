@@ -120,10 +120,11 @@ ScaledDecimal >> / aNumber [
 { #category : #arithmetic }
 ScaledDecimal >> raisedTo: aNumber [
 	"The power, kept a ScaledDecimal with my scale when it is exact (an Integer exponent), a
-	Float otherwise."
+	Float otherwise. A zero has no negative power: ZeroDivide, which a handler may resume with
+	anything, a value that is no number included."
 	| power |
 	power := super raisedTo: aNumber.
-	^ (power isInteger or: [ power isFraction ])
+	^ (power isInteger or: [ power isNumber and: [ power isFraction ] ])
 		ifTrue: [ power asScaledDecimal: scale ]
 		ifFalse: [ power ]
 ]
