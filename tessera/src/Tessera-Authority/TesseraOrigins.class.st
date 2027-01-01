@@ -20,7 +20,7 @@ TesseraOrigins >> setRows: someRows [
 	someRows do: [ :each | origins at: { each first. each at: 2 } asReadOnlyCopy put: each last ]
 ]
 
-{ #category : #private }
+{ #category : #asking }
 TesseraOrigins >> from: aStateOrNil [
 	"The states that aStateOrNil goes back to, itself first: each the one that the group of the one before went on from. A group goes on from an earlier lineage's alone, so that this ends."
 	| found var at var next |
@@ -63,4 +63,15 @@ TesseraOrigins >> doesState: aState goOnFrom: anotherState [
 { #category : #private }
 TesseraOrigins >> is: aState of: aGroup [
 	^ aState first = aGroup first and: [ (aState at: 2) = (aGroup at: 2) ]
+]
+
+{ #category : #asking }
+TesseraOrigins >> wayFrom: aState to: anotherState [
+	"The states through which the history of aState goes back to anotherState: aState first, then each from which a group on the way began, the last of them a state of the group of anotherState at its index or later. nil where anotherState is no earlier state of that history, nor the same (doesState:goOnFrom:)."
+	| way |
+	way := OrderedCollection new.
+	(self from: aState) do: [ :each |
+		way add: each.
+		(self is: each of: anotherState) ifTrue: [ ^ (each at: 3) >= (anotherState at: 3) ifTrue: [ way asArray ] ifFalse: [ nil ] ] ].
+	^ nil
 ]

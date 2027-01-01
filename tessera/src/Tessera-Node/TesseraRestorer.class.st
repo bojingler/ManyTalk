@@ -2,7 +2,7 @@
 
 In their order: standing says what there is, the usable backups with their digests among it; reserve:lineage: names the new groups, the machines of each and the backup it starts from, and answers which homes no backup holds (unreserve: takes that back before the fence); makeIssuer writes the request for the trust root on the authority's machine, and beginIssuer takes what the root certified there; endLineage:for: fences the present lineage. That cannot be taken back, so it names both lineages, as standing and reserve:lineage: gave them, and is refused where another was reserved since. It ends every channel, mine too: the authority provisions this machine for the new lineage in the same step, and its answer names the two files that are carried here (TesseraTrustSetup takeIn:) before anything else is asked.
 
-keep:of:lineage:in:as: and lost:of:lineage: say of each old voter what became of its state: a reconciliation reads what was recorded so, and nothing else. recover:from:reading:like: brings back with it what the backup lacks, and has the new group begin from that. No machine of it may begin before. Once the machines of the new groups have their backups and run, returnToService:accepting: declares the baseline, with the empty places by name. After that settle:from:reading:like: has each home commit what the old voters show about the requests of before; and at the end giveUpBodyOf:, by a right of its own, says that what they retained is no longer kept.
+keep:of:lineage:in:as: and lost:of:lineage: say of each old voter what became of its state: a reconciliation reads what was recorded so, and nothing else. recover:from:reading:like: brings back with it what the backup lacks, and has the new group begin from that. No machine of it may begin before. Once the machines of the new groups have their backups and run, returnToService:accepting: declares the baseline, with the empty places by name. After that settle:from:reading:like: has each home commit what the old voters show about the requests of before; and at the end giveUpBodyOf:, by a right of its own, says that what they retained is no longer kept, once nothing needs it any more; the deployment's policy says whether backups are waited for (TesseraTrustSetup keepOldData:).
 
 Each answers lines for the operator, and may be asked again: a request's key is a digest of what it asks, and reserve:lineage: orders nothing where the very same is reserved (reserveAgain:lineage: does). What the authority refuses is signalled with its reason (TesseraAuthorityRefused)."
 Class {
@@ -30,18 +30,27 @@ TesseraRestorer >> standing [
 	stream := WriteStream on: String new.
 	(what at: 3) do: [ :each | self putLineage: each of: what on: stream ].
 	stream nextPutAll: 'usable backups: '; nextPutAll: (what at: 5) printString; cr.
+	stream nextPutAll: 'old data are kept '; nextPutAll: (TesseraLineages wordsForRetention: ((what at: 16) ifTrue: [ #whileABackupNeedsThem ] ifFalse: [ #untilSettled ])); cr.
 	(what at: 11) do: [ :each | (each at: 3) isNil ifFalse: [ stream nextPutAll: 'no machine of group '; nextPutAll: each first printString; nextPutAll: ' may begin yet: '; nextPutAll: (each at: 3) utf8Decoded; cr ] ].
-	(what at: 4) do: [ :each |
+	(what at: 17) do: [ :each | stream
+		nextPutAll: 'what the machines of lineage '; print: each first;
+		nextPutAll: ((each at: 3) isNil
+			ifTrue: [ each last = 0
+				ifTrue: [ ' kept is not needed any more (giveUpBodyOf:)' ]
+				ifFalse: [ ' kept is not waited for by this deployment''s policy (giveUpBodyOf:), though ' , each last printString , ' of the backups that may still be restored are not known to hold what was settled' ] ]
+			ifFalse: [ ' kept may still be needed: ' , (each at: 3) utf8Decoded ]); cr ].
+	(what at: 4) with: (what at: 18) do: [ :each :gone |
 		stream
 			nextPutAll: '  '; nextPutAll: (TesseraTce hexOf: each first);
 			nextPutAll: ((each at: 2) isNil ifTrue: [ ', recovered from what was kept' ] ifFalse: [ ', by ' , (each at: 2) utf8Decoded ]);
 			nextPutAll: ', lineage '; nextPutAll: (each at: 3) printString;
 			nextPutAll: ', group '; nextPutAll: (each at: 4) printString;
 			nextPutAll: ', through entry '; nextPutAll: (each at: 5) printString;
-			nextPutAll: ', homes '; nextPutAll: (self listOf: (each at: 6)); cr ].
+			nextPutAll: ', homes '; nextPutAll: (self listOf: (each at: 6));
+			nextPutAll: (gone isEmpty ifTrue: [ '' ] ifFalse: [ '; NOT KNOWN TO HOLD all that became of the requests of before, which the old data of lineage ' , (self listOf: gone) , ' might have shown: they are given up' ]); cr ].
 	(what at: 7) isEmpty ifFalse: [ stream nextPutAll: 'homes that no usable backup holds: '; nextPutAll: (self listOf: (what at: 7)); cr ].
 	(what at: 8) > 0 ifTrue: [ stream nextPutAll: 'a lease of a fenced lineage may last another '; nextPutAll: ((what at: 8) + 999999 // 1000000) printString; nextPutAll: ' s'; cr ].
-	what last ifTrue: [ stream nextPutAll: 'this deployment has declared that one person may restore and decide about what was lost'; cr ].
+	(what at: 15) ifTrue: [ stream nextPutAll: 'this deployment has declared that one person may restore and decide about what was lost'; cr ].
 	self putOrders: (what at: 13) of: (what at: 14) on: stream.
 	^ stream contents
 ]
@@ -427,7 +436,7 @@ TesseraRestorer >> late: aGroup home: aHome [
 	[ from <= count ] whileTrue: [ | result |
 		result := self order: (TesseraTce encode: { 0. self newKey. from }) home: aHome of: aGroup.
 		result first = 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: (result at: 2) utf8Decoded ].
-		count := result last.
+		count := result at: 7.
 		from := (result at: 4) isEmpty ifTrue: [ count + 1 ] ifFalse: [ from + (result at: 4) size ].
 		(result at: 4) do: [ :each | found at: (self keyOf: each) put: each ] ].
 	stream := WriteStream on: String new.
@@ -527,9 +536,15 @@ TesseraRestorer >> decide: someKeyBytes as: aDigest of: aGroup home: aHome [
 
 { #category : #private }
 TesseraRestorer >> order: someBytes home: aHome of: aGroup [
-	"The result of aHome for the order (TesseraHome carryOut:), asked for until the node that leads the group has brought it, two minutes at most. It is ordered anew each time that I am asked."
+	"order:home:of:within: two minutes."
+	^ self order: someBytes home: aHome of: aGroup within: 120000
+]
+
+{ #category : #private }
+TesseraRestorer >> order: someBytes home: aHome of: aGroup within: someMillis [
+	"The result of aHome for the order (TesseraHome carryOut:), asked for until the node that leads the group has brought it, or that time is over. It is ordered anew each time that I am asked."
 	| deadline key |
-	deadline := SystemClock monotonicMillis + 120000.
+	deadline := SystemClock monotonicMillis + someMillis.
 	key := self newKey.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [
 		(self step: #settle argument: { aGroup. aHome. someBytes. key } key: key) ifNotNil: [ :bytes | ^ TesseraTce decode: bytes ].
@@ -597,35 +612,40 @@ TesseraRestorer >> returnToService: aLineage accepting: someNames [
 
 { #category : #steps }
 TesseraRestorer >> giveUpBodyOf: aLineage [
-	"What the voters of aLineage, a fenced one, retained counts as not kept from now on, for good. While one of them is kept I ask the homes first, for which the right to give up a body is enough, and refuse where one of them could still learn something from it."
-	| what kept issued |
-	what := self step: #standing argument: nil.
-	kept := OrderedCollection new.
-	(what at: 10) do: [ :each | each first = aLineage ifTrue: [ (each at: 2) do: [ :row | ((row at: 4) notNil and: [ (row at: 4) > 0 ]) ifTrue: [ kept add: (row at: 2) utf8Decoded ] ] ] ].
-	kept isEmpty ifTrue: [ ^ self giveUpUnaskedTheBodyOf: aLineage ].
-	issued := self sessionsOf: aLineage in: what.
-	(what at: 11) do: [ :group | (group at: 2) isNil ifFalse: [ (what at: 12) do: [ :home | | result open |
-		result := self order: (TesseraTce encode: { 0. #[]. 1000000000 }) home: home of: group first.
-		result first = 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: (result at: 2) utf8Decoded ].
-		open := (TesseraIdRuns fromRuns: (result at: 5)) intersection: issued.
-		open isEmpty ifFalse: [ ^ TesseraAuthorityRefused new signal: 'home ' , home printString , ' does not know what became of requests under the sessions ' , (self wordsForRuns: open runs) , ', and what is kept of ' , (self listOf: kept) , ' may show it: settle:from:reading:like: first. Where it was read already and shows no more, giveUpUnaskedTheBodyOf: goes ahead' ] ] ] ].
-	^ self giveUpUnaskedTheBodyOf: aLineage
+	"What the voters of aLineage, a fenced one, retained counts as not kept from now on, for good. I ask the homes first of which the identity authority does not know that they know what became of every request which those voters may show, for which the right to give up a body is enough. What they say passes the authority, and it judges: it refuses where one of them could still learn something, and while a backup that may be restored is not known to hold what was settled, unless the deployment's policy does not wait for backups (TesseraAuthority giveUpBodyOf:caller:key:). standing says beforehand what it would."
+	(self homesToAskAbout: aLineage in: (self step: #standing argument: nil)) do: [ :each | | result |
+		result := self order: (TesseraTce encode: { 0. #[]. 1000000000 }) home: each last of: each first.
+		result first = 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: (result at: 2) utf8Decoded ] ].
+	^ self surrender: aLineage unasked: false
+]
+
+{ #category : #private }
+TesseraRestorer >> homesToAskAbout: aLineage in: aStanding [
+	"{ group. home } each (TesseraLineages homesOpenIn:)."
+	(aStanding at: 17) do: [ :each | each first = aLineage ifTrue: [ ^ each at: 2 ] ].
+	^ #()
 ]
 
 { #category : #steps }
 TesseraRestorer >> giveUpUnaskedTheBodyOf: aLineage [
-	"giveUpBodyOf: whatever the homes do not know yet: it stays unknown for good."
-	self step: #surrender argument: aLineage.
-	^ 'the body of lineage ' , aLineage printString , ' is given up'
+	"giveUpBodyOf: whatever the homes do not know yet, which stays unknown for good, and whatever a backup may lack. I say what of both there is, and so ask the homes that did not say what they know, a minute at most for all of them: whatever they answer, and where none does, the body is given up."
+	| deadline |
+	deadline := SystemClock monotonicMillis + 60000.
+	(self homesToAskAbout: aLineage in: (self step: #standing argument: nil)) do: [ :each |
+		[ self order: (TesseraTce encode: { 0. #[]. 1000000000 }) home: each last of: each first within: deadline - SystemClock monotonicMillis ] on: TesseraAuthorityRefused do: [ :e | e return: nil ] ].
+	^ self surrender: aLineage unasked: true
 ]
 
 { #category : #private }
-TesseraRestorer >> sessionsOf: aLineage in: aStanding [
-	"Every session that the fenced lineage issued, as runs."
-	| through before |
-	through := ((aStanding at: 3) detect: [ :each | each first = aLineage ]) at: 3.
-	before := (aStanding at: 3) inject: 0 into: [ :high :each | (each first < aLineage and: [ (each at: 3) notNil ]) ifTrue: [ high max: (each at: 3) ] ifFalse: [ high ] ].
-	^ TesseraIdRuns from: before + 1 to: through
+TesseraRestorer >> surrender: aLineage unasked: aBoolean [
+	| left homes lost |
+	left := self step: #surrender argument: { aLineage. aBoolean }.
+	homes := left at: 2.
+	lost := left at: 3.
+	^ 'the body of lineage ' , aLineage printString , ' is given up'
+		, (homes isEmpty ifTrue: [ '' ] ifFalse: [ '; not every home had said that it knows what became of ' , (TesseraLineages wordsForRequestsThrough: aLineage) , ' (missing: ' , (self listOf: homes) , '), and what is unknown there stays so for good' ])
+		, (lost isEmpty ifTrue: [ '' ] ifFalse: [ '; a later lineage began without the homes ' , (self listOf: lost) , ', and what they had cannot be brought back from there any more' ])
+		, (left last = 0 ifTrue: [ '' ] ifFalse: [ '; what became of ' , (TesseraLineages wordsForRequestsThrough: aLineage) , ' is not known to be in ' , left last printString , ' of the backups that may still be restored, and a group that began from one of them could not find it out any more: ' , (TesseraLineages wordsForBackups: (left at: 4) of: left last) ])
 ]
 
 { #category : #steps }
@@ -633,4 +653,17 @@ TesseraRestorer >> destroyed: aDigestInHex [
 	"The backup of that digest was destroyed: no lineage starts from it any more."
 	self step: #destroy argument: (TesseraTce bytesFromHex: aDigestInHex).
 	^ 'the backup ' , aDigestInHex , ' counts as destroyed'
+]
+
+{ #category : #steps }
+TesseraRestorer >> destroyedAllThatIsReplacedBy: aFileName [
+	"Every backup that the one in that file of this process's data directory can stand in for was destroyed: each earlier state of its history that holds no home which it lacks. What the nodes deleted of their own is among them, which they tell nobody. None of them can be restored after this, so the file is read whole first. I say how many others there are."
+	| its var answer var count |
+	its := self readBackup: aFileName.
+	count := 0.
+	[ answer := self step: #destroyOlder argument: its digest key: self newKey.
+		count := count + answer first.
+		(answer at: 2) > 0 ] whileTrue.
+	^ count printString , (count = 1 ifTrue: [ ' older backup counts' ] ifFalse: [ ' older backups count' ]) , ' as destroyed, and ' , aFileName , ' stands in for ' , (count = 1 ifTrue: [ 'it' ] ifFalse: [ 'them' ])
+		, (answer last = 0 ifTrue: [ '' ] ifFalse: [ '. It cannot stand in for ' , answer last printString , ' other' , (answer last = 1 ifTrue: [ '' ] ifFalse: [ 's' ]) , ', which hold something that it lacks or are newer: standing tells them, and destroyed: says it of one' ])
 ]

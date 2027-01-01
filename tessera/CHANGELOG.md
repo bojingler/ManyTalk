@@ -11,6 +11,18 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### How long old machines' data are kept (2027-01-01)
+
+Restoring stays switched off. For a deployment whose group was brought back from a backup:
+
+- **The old machines' data are kept while a backup needs them.** `giveUpBodyOf:` is refused as long as a backup may be restored that is not known to hold what the homes settled, since a group that began from it might have to read those machines again.
+  Until now the guide alone said so. The refusal names the backups, and what can be done; `standing` says the same beforehand.
+- **Each deployment can change that rule,** since its own rules may forbid keeping the data that long: `TesseraTrustSetup here keepOldData: #untilSettled`, on the identity authority's machine, in that one place. The authority records each change, says at its start which rule holds, and
+  `standing` shows it. [docs/restoring.md](docs/restoring.md) says what the shorter one may cost.
+- **The authority judges whether old data may go,** and no longer the operator's tool alone. It knows from the homes' own words up to which entry each has settled everything, and compares a backup's last entry with that, not the time at which it was made. An old machine of which nobody has said what became of it counts as one that may be kept.
+- **One step for all old backups:** `destroyedAllThatIsReplacedBy: '<file>'` says of every backup that this one can stand in for that it is destroyed, and how many others there are. Until now `destroyed:` had to be said of each.
+- **`giveUpUnaskedTheBodyOf:` goes ahead on any day outside a restoration, as before, and says what it leaves:** the homes that have not said that they know everything, and the backups that may lack it. The authority's journal keeps that.
+
 ### A stored class whose variables changed places (2027-01-01)
 
 - **A node does not start with a class whose instance variables have another order or other names** than those with which it stored the class's objects. It says both. Until now only their number was looked at:

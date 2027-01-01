@@ -355,8 +355,8 @@ TesseraAuthorityWire class >> rotatingRequest: aBoolean [
 
 { #category : #restoring }
 TesseraAuthorityWire class >> steps [
-	"What a restoration asks of the identity authority (§6.4.3; TM9's slice 9g1), by their numbers on the wire. By an operator: a lineage reserved, or its reservation withdrawn, its issuer made and begun (TesseraTrustSetup), the present lineage fenced, a group begun from a recovered state, the baseline declared, a body given up, a backup said to be destroyed, what stands told, what is kept of an old voter recorded, and a home ordered to commit what was found out. By a machine of the new group: its backup confirmed, its storage shown, and the orders for its homes fetched, the results of earlier ones with that. By either: a backup registered."
-	^ #(#register #reserve #makeIssuer #beginIssuer #fence #recover #confirm #show #declare #surrender #destroy #standing #keep #settle #orders #unreserve #decisions)
+	"What a restoration asks of the identity authority (§6.4.3; TM9's slice 9g1), by their numbers on the wire. By an operator: a lineage reserved, or its reservation withdrawn, its issuer made and begun (TesseraTrustSetup), the present lineage fenced, a group begun from a recovered state, the baseline declared, a body given up, a backup said to be destroyed, or all that one can stand in for, what stands told, what is kept of an old voter recorded, and a home ordered to commit what was found out. By a machine of the new group: its backup confirmed, its storage shown, and the orders for its homes fetched, the results of earlier ones with that. By either: a backup registered."
+	^ #(#register #reserve #makeIssuer #beginIssuer #fence #recover #confirm #show #declare #surrender #destroy #standing #keep #settle #orders #unreserve #decisions #destroyOlder)
 ]
 
 { #category : #restoring }
@@ -367,7 +367,7 @@ TesseraAuthorityWire class >> nameOfStep: aName [
 
 { #category : #restoring }
 TesseraAuthorityWire class >> stepRequest: aName argument: anArgument key: aKey [
-	"[13, step, argument, key]. The argument: { description. statement. credential } of a backup for register; { lineage. groups } for reserve, each group { number. machines. digest }; { lineage. the one reserved } for fence; { group. lineage. description. the old lineage whose voters were read. a digest of what was said of them then } for recover; { group. storage } for confirm and show, whose machine the channel names; { lineage. places } for declare, each place { group. machine }; a lineage for surrender and unreserve; a digest for destroy; { lineage. group. machine. kind. digest or nil } for keep; { group. home. the order's bytes. what tells this asking from another } for settle, answered with the home's result or nil; { group. nil, or { home. the order's digest. its result's bytes } } for orders, answered with { home. the next order's bytes } or nil; { home. n } for decisions, those about its requests among the orders from the n-th on; nil for the others. The key is an operator's (§6.3), and empty where a machine asks."
+	"[13, step, argument, key]. The argument: { description. statement. credential } of a backup for register; { lineage. groups } for reserve, each group { number. machines. digest }; { lineage. the one reserved } for fence; { group. lineage. description. the old lineage whose voters were read. a digest of what was said of them then } for recover; { group. storage } for confirm and show, whose machine the channel names; { lineage. places } for declare, each place { group. machine }; { lineage. whether its body is given up whatever is open } for surrender, answered with what that leaves (TesseraLineages leftBy:); a lineage for unreserve; a digest for destroy and destroyOlder; { lineage. group. machine. kind. digest or nil } for keep; { group. home. the order's bytes. what tells this asking from another } for settle, answered with the home's result or nil; { group. nil, or { home. the order's digest. its result's bytes } } for orders, answered with { home. the next order's bytes } or nil; { home. n } for decisions, those about its requests among the orders from the n-th on; nil for the others. The key is an operator's (§6.3), and empty where a machine asks."
 	^ TesseraTce encode: { 13. self steps indexOf: aName. anArgument. aKey }
 ]
 
@@ -391,8 +391,8 @@ TesseraAuthorityWire class >> isStep: aStructure [
 	name := self steps at: (aStructure at: 2).
 	argument := aStructure at: 3.
 	(#(#makeIssuer #beginIssuer #standing) includes: name) ifTrue: [ ^ argument isNil ].
-	(name == #surrender or: [ name == #unreserve ]) ifTrue: [ ^ TesseraTrustRecords isUnsigned: argument ].
-	name == #destroy ifTrue: [ ^ argument class == ByteArray ].
+	name == #unreserve ifTrue: [ ^ TesseraTrustRecords isUnsigned: argument ].
+	(name == #destroy or: [ name == #destroyOlder ]) ifTrue: [ ^ argument class == ByteArray ].
 	name == #keep ifTrue: [
 		^ argument isArray and: [ argument size = 5 and: [
 			((argument at: 3) class == ByteArray) and: [
@@ -401,6 +401,7 @@ TesseraAuthorityWire class >> isStep: aStructure [
 	(argument isArray and: [ argument size = (name == #recover ifTrue: [ 5 ] ifFalse: [ name == #settle ifTrue: [ 4 ] ifFalse: [ name == #register ifTrue: [ 3 ] ifFalse: [ 2 ] ] ]) ]) ifFalse: [ ^ false ].
 	name == #register ifTrue: [ ^ argument allSatisfy: [ :each | each class == ByteArray ] ].
 	(TesseraTrustRecords isUnsigned: argument first) ifFalse: [ ^ false ].
+	name == #surrender ifTrue: [ ^ argument last == true or: [ argument last == false ] ].
 	name == #orders ifTrue: [ ^ argument last isNil or: [ self isResult: argument last ] ].
 	(#(#recover #settle) includes: name) ifTrue: [
 		((TesseraTrustRecords isUnsigned: (argument at: 2)) and: [ (argument at: 3) class == ByteArray ]) ifFalse: [ ^ false ].

@@ -243,7 +243,7 @@ TesseraAuthorityWireTest >> testTheStepsOfARestoration [
 		{ #confirm. { 2. storage }. { { 2. #[1] }. { nil. storage }. storage } }.
 		{ #show. { 2. storage }. { { 2. digest }. { 2 } } }.
 		{ #declare. { 2. { { 2. #[1] } } }. { { 2. { { 2 } } }. { 2. { { #[1]. 2 } } }. { 2. #[1] } } }.
-		{ #surrender. 1. { nil. -1. { 1 } } }.
+		{ #surrender. { 1. false }. { 1. nil. { 1 }. { -1. false }. { nil. true }. { 1. 1 }. { 1. nil }. { 1. true. true } } }.
 		{ #destroy. digest. { nil. 1 } }.
 		{ #standing. nil. { 1 } }.
 		{ #keep. { 1. 1. #[1]. 2. digest }. { nil. #[1]. { 1. 1. #[1]. 2 }. { 1. 1. 5. 2. digest }. { 1. 1. #[1]. 2. 3 }. { -1. 1. #[1]. 2. digest }. { 1. nil. #[1]. 2. digest }. { 1. 1. #[1]. nil. digest } } }.
@@ -251,9 +251,11 @@ TesseraAuthorityWireTest >> testTheStepsOfARestoration [
 		{ #orders. { 2. { 1. digest. #[1] } }. { { 2 }. { nil. nil }. { 2. #[1] }. { 2. { 1. digest } }. { 2. { 1. #[1]. #[1] } }. { 2. { #[1]. digest. #[1] } }. { 2. { 1. digest. 1 } } } }.
 		{ #unreserve. 3. { nil. #[3]. -1. { 3 } } }.
 		{ #decisions. { 1. 501 }. { 1. { 1 }. { nil. 1 }. { 1. nil }. { 1. 1. 1 } } }.
+		{ #destroyOlder. digest. { nil. 1. { digest } } }.
 		{ #keep. { 1. 1. #[1]. 0. nil }. #() }.
+		{ #surrender. { 1. true }. #() }.
 		{ #orders. { 2. nil }. #() } }.
-	self assert: ((good copyFrom: 1 to: good size - 2) collect: [ :each | each first ]) asArray equals: TesseraAuthorityWire steps asArray.
+	self assert: ((good copyFrom: 1 to: good size - 3) collect: [ :each | each first ]) asArray equals: TesseraAuthorityWire steps asArray.
 	good do: [ :each | | read |
 		read := TesseraAuthorityWire requestFrom: (TesseraAuthorityWire stepRequest: each first argument: (each at: 2) key: #[9]).
 		self assert: read first equals: #step:.
@@ -261,8 +263,8 @@ TesseraAuthorityWireTest >> testTheStepsOfARestoration [
 		self assert: { (read at: 2) first first. (read at: 2) first last } equals: { each first. #[9] }.
 		each last do: [ :bad |
 			self should: [ TesseraAuthorityWire requestFrom: (TesseraAuthorityWire stepRequest: each first argument: bad key: #[9]) ] raise: TesseraFrameError ] ].
-	{ { 13. 0. nil. #[] }. { 13. 18. nil. #[] }. { 13. 12. nil. 1 }. { 13. 12. nil } } do: [ :each |
+	{ { 13. 0. nil. #[] }. { 13. 19. nil. #[] }. { 13. 12. nil. 1 }. { 13. 12. nil } } do: [ :each |
 		self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: each) ] raise: TesseraFrameError ].
 	self assert: (TesseraAuthorityWire answerFrom: (TesseraAuthorityWire stepBytes: #destroy result: digest)) equals: { #step. #destroy. digest }.
-	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 13. 18. nil }) ] raise: TesseraFrameError
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 13. 19. nil }) ] raise: TesseraFrameError
 ]

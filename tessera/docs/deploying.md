@@ -53,7 +53,7 @@ manytalk run --project tessera --kernel corpus \
 
 It writes `tessera authority lease <L> ms, margin <M> ms, guard <G> ms`, then
 `tessera authority rotation period <P> s, revocations <N>`, `tessera authority session rate <R> a
-minute to one caller` and `tessera authority ready`. Started
+minute to one caller`, `tessera authority keeps old data …` and `tessera authority ready`. Started
 with `runAuthority: 7400 obeying: #('operator')`, it also carries out the acts of the operator whom
 that caller stands for ([below](#excluding-a-machine)). The deployment's genesis is in its journal already, from the operator's
 step `beginIssuer:…`: the group's voters `node-1` to `node-<voters>`, the lease's duration, the
@@ -67,7 +67,9 @@ allows that its credential proves:
 - **sessions**: a caller asks for its own, and closes its own. One caller gets at most as many in any
   minute as the deployment's session rate says, 600 unless the deployment states another; a request
   past it is refused with `LimitExceeded(sessionRate)`, and other callers' are not concerned. State it
-  on the authority's machine while its process does not run: `TesseraTrustSetup here sessionRate: 60`;
+  on the authority's machine while its process does not run: `TesseraTrustSetup here sessionRate: 60`.
+  How long the data of old machines are kept after a group was brought back from a backup is stated in the same way
+  ([restoring.md](restoring.md#if-your-own-rules-forbid-keeping-them-that-long));
 - **leases**: each voter asks for its own, and asks again when no more than the margin is left
   (Appendix A: 60-minute leases, a margin of 30 minutes; a test may scale them, decision T39).
 
@@ -641,7 +643,7 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 
 ## Updating to a newer version
 
-**There is no way back.** A node that ran a newer version does not start with ManyTalk 0.11 again. It ends with
+**There is no way back.** The identity authority does not start with ManyTalk 0.11 again once a backup is registered, and a node that ran a newer version never does. Such a node ends with
 `Unhandled TesseraLogFault: the record of eligibility of node 3 fails its checksum: it stops`. Nothing is damaged
 then: start it with the newer version, and delete nothing. So keep the newer version's folder once a node ran it.
 

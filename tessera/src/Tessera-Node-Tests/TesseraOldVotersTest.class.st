@@ -528,27 +528,41 @@ TesseraOldVotersTest >> testWhatIsOpenIsTheHomesWord [
 	self assert: (words beginsWith: 'home 1   every request of before is answered as what became of it') description: words
 ]
 
+{ #category : #fixtures }
+TesseraOldVotersTest >> toldToAsk: someHomes answering: aBlock [
+	"toldAnswering: where the authority tells that those homes of group 2 may not know everything of lineage 1 (TesseraLineages homesOpenIn:), which it does once lineage 2 serves."
+	| told restorer |
+	told := self tell: #standingOfLineages with: #().
+	self assert: ((told at: 17) first at: 2) isEmpty description: 'nobody is asked while a restoration is under way'.
+	restorer := TesseraToldRestorer new.
+	restorer
+		standing: ((1 to: told size) collect: [ :i | i = 17 ifTrue: [ { { 1. someHomes collect: [ :each | { 2. each } ]. nil. 0 } } ] ifFalse: [ told at: i ] ]) asArray
+		homes: #()
+		answering: aBlock.
+	^ restorer
+]
+
 { #category : #tests }
-TesseraOldVotersTest >> testTheBodyIsNotGivenUpWhileAHomeCouldLearnFromIt [
-	"Homes 1 and 2 are asked first, while a voter is kept: home 2 knows less than everything about session 2, and sessions of another lineage are not what lineage 1's voters could tell of. Where nothing is kept nobody is asked."
-	| var open var restorer why |
-	open := { { 2. 2 }. { 5000. 5001 } }.
+TesseraOldVotersTest >> testTheHomesAreAskedBeforeABodyIsGivenUp [
+	"The tool asks the homes that may not know everything, so that the authority hears what each says, and leaves it to the authority to judge. A home that does not answer, or refuses, holds the step up. What the step leaves is said."
+	| asked var restorer var why |
 	self keep: #(2).
-	restorer := self toldAnswering: [ :home :order | self assert: order first equals: 0. { 1. #(). #(). #(). home = 1 ifTrue: [ { { 5000. 5001 } } ] ifFalse: [ open ]. 0 } ].
-	why := self refusalOf: [ restorer giveUpBodyOf: 1 ].
-	self assert: (why beginsWith: 'home 2 does not know what became of requests under the sessions 2, and what is kept of node-2 may show it') description: why.
-	self assert: restorer steps isEmpty.
-	open := #().
+	asked := OrderedCollection new.
+	restorer := self toldToAsk: #(1 2) answering: [ :home :order | self assert: order first equals: 0. asked add: home. { 1. #(). #(). #(). { { 2. 2 } }. 0. 0. 30 } ].
 	self assert: (restorer giveUpBodyOf: 1) equals: 'the body of lineage 1 is given up'.
-	self assert: restorer steps last asArray equals: { #surrender. 1 }.
-	restorer := self toldAnswering: [ :home :order | TesseraAuthorityRefused new signal: 'home 1 did not answer' ].
-	self assert: (self refusalOf: [ restorer giveUpBodyOf: 1 ]) equals: 'home 1 did not answer'.
-	restorer giveUpUnaskedTheBodyOf: 1.
-	self assert: restorer steps size equals: 1.
+	self assert: asked asArray equals: { 1. 2 }.
+	self assert: restorer steps asArray equals: { { #surrender. { 1. false } } }.
+	restorer := self toldToAsk: #(1 2) answering: [ :home :order | home = 1 ifTrue: [ { 1. #(). #(). #(). #(). 0. 0. 30 } ] ifFalse: [ { 2. 'the storage is full' utf8Encoded } ] ].
+	self assert: (self refusalOf: [ restorer giveUpBodyOf: 1 ]) equals: 'the storage is full'.
+	self assert: restorer steps isEmpty.
+	restorer left: { 1. { 1. 2 }. { 5 }. { { #[10 11]. 'node-9' utf8Encoded. 2. 3. 17 } }. 3 }.
+	why := restorer giveUpUnaskedTheBodyOf: 1.
+	self assert: why equals: 'the body of lineage 1 is given up; not every home had said that it knows what became of the requests of lineage 1 (missing: 1, 2), and what is unknown there stays so for good; a later lineage began without the homes 5, and what they had cannot be brought back from there any more; what became of the requests of lineage 1 is not known to be in 3 of the backups that may still be restored, and a group that began from one of them could not find it out any more: 0a0b (by node-9, group 3 of lineage 2, through entry 17) and 2 more'.
+	self assert: restorer steps asArray equals: { { #surrender. { 1. true } } }.
 	self keep: #().
 	restorer := self toldAnswering: [ :home :order | self fail: 'asked' ].
 	restorer giveUpBodyOf: 1.
-	self assert: restorer steps size equals: 1
+	self assert: restorer steps asArray equals: { { #surrender. { 1. false } } }
 ]
 
 { #category : #tests }
@@ -617,7 +631,7 @@ TesseraOldVotersTest >> testAVoterOfABodyGivenUpIsNotCounted [
 	self tell: #restoredBy:bodiesGivenUpBy: with: { #('operator'). #('operator') }.
 	self keep: #(2 3).
 	self order: (self read: #(2 3)).
-	give := [ self refusalOf: [ self tell: #giveUpBodyOf:caller:key: with: { 1. 'operator' utf8Encoded. self newKey } ] ].
+	give := [ self refusalOf: [ self tell: #giveUpUnaskedTheBodyOf:caller:key: with: { 1. 'operator' utf8Encoded. self newKey } ] ].
 	self assert: give value equals: 'lineage 2 has not declared its baseline yet, and may still need what the machines of lineage 1 kept'.
 	store := self storeOnDisk.
 	self assert: (self begin: store from: (self read: #(2 3)) path).
@@ -635,4 +649,91 @@ TesseraOldVotersTest >> testAVoterOfABodyGivenUpIsNotCounted [
 	self assert: { (row first at: 5). (((self tell: #standingOfLineages with: #()) at: 3) first at: 5) } equals: { true. false }.
 	self assert: ((((self tell: #standingOfLineages with: #()) at: 3) first) copyFrom: 1 to: 4) asArray equals: (row first copyFrom: 1 to: 4) asArray.
 	self assert: (self refusalOf: [ self read: #(2 3) ]) equals: why
+]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testAllOlderBackupsAreSaidToBeDestroyed [
+	"The tool reads the new backup's file whole, asks until the authority has none left that it can stand in for, each time under a key of its own, and says how many it were and how many others there are. Where the file is damaged or not there nothing is said to be destroyed."
+	| restorer say |
+	self keep: #().
+	restorer := self toldAnswering: [ :home :order | self fail: 'asked' ].
+	restorer disk: disk.
+	say := [ :count :others | restorer older: count others: others. restorer destroyedAllThatIsReplacedBy: 'backups/mine' ].
+	self assert: (say value: 130 value: 0) equals: '130 older backups count as destroyed, and backups/mine stands in for them'.
+	self assert: restorer steps asArray equals: (Array new: 3 withAll: { #destroyOlder. made description digest }).
+	self assert: restorer keys asSet size equals: 3.
+	self assert: (say value: 1 value: 2) equals: '1 older backup counts as destroyed, and backups/mine stands in for it. It cannot stand in for 2 others, which hold something that it lacks or are newer: standing tells them, and destroyed: says it of one'.
+	self assert: restorer steps size equals: 4.
+	disk replace: 'backups/mine' bytes: (disk bytesOf: 'backups/mine') reversed asByteArray.
+	self should: [ say value: 1 value: 0 ] raise: TesseraStoreRefused.
+	self should: [ restorer destroyedAllThatIsReplacedBy: 'backups/none' ] raise: TesseraStoreRefused.
+	self assert: restorer steps size equals: 4
+]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testStandingTellsNoDeclarationThatNobodyMade [
+	"The deployment did not declare that one person holds both rights."
+	| words |
+	self tell: #restoredBy:bodiesGivenUpBy:lossesDecidedBy:oneHolder: with: { #('operator'). #('keeper'). #('judge'). false }.
+	self keep: #(2).
+	words := (self toldAnswering: nil) standing.
+	self deny: (words includesSubstring: 'one person may restore') description: (self lineOf: words)
+]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testStandingTellsTheDeclarationThatWasMade [
+	"The deployment declared it, and keeps old data until they are settled."
+	| words |
+	self tell: #restoredBy:bodiesGivenUpBy:lossesDecidedBy:oneHolder: with: { #('operator'). #('operator'). #('operator'). true }.
+	self tell: #keepOldData: with: { #untilSettled }.
+	self keep: #(2).
+	words := (self toldAnswering: nil) standing.
+	self assert: (words includesSubstring: 'one person may restore') description: (self lineOf: words)
+]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testOnlyHomesThatMayNotKnowAreAsked [
+	"Home 2 alone may not know everything, and no other is asked: not one that said so before, and none that no group serves, for which nobody would answer. Given up unasked, it is asked too, so that what is told is so, and what it answers, or that it does not, holds nothing up."
+	| restorer asked var answer |
+	self keep: #(2).
+	asked := OrderedCollection new.
+	answer := [ { 1. #(). #(). #(). #(). 0. 0. 30 } ].
+	restorer := self toldToAsk: #(2) answering: [ :home :order | asked add: home. answer value ].
+	self assert: (restorer giveUpBodyOf: 1) equals: 'the body of lineage 1 is given up'.
+	self assert: asked asArray equals: { 2 }.
+	answer := [ TesseraAuthorityRefused new signal: 'home 2 did not answer' ].
+	self assert: (self refusalOf: [ restorer giveUpBodyOf: 1 ]) equals: 'home 2 did not answer'.
+	restorer giveUpUnaskedTheBodyOf: 1.
+	self assert: asked asArray equals: { 2. 2. 2 }.
+	self assert: restorer steps last asArray equals: { #surrender. { 1. true } }
+]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testStandingMarksABackupThatMayLackWhatIsGone [
+	"One that was registered once the body of lineage 1 was given up, and is not known to hold what was settled."
+	| told words |
+	self keep: #(2).
+	told := self tell: #standingOfLineages with: #().
+	words := [ :marks | | restorer |
+		restorer := TesseraToldRestorer new.
+		restorer standing: ((1 to: told size) collect: [ :i | i = 18 ifTrue: [ marks ] ifFalse: [ told at: i ] ]) asArray homes: #() answering: nil.
+		restorer standing ].
+	self assert: (told at: 4) size equals: 1.
+	self assert: (told at: 18) first isEmpty.
+	self deny: ((words value: { #() }) includesSubstring: 'NOT KNOWN TO HOLD').
+	self assert: ((words value: { { 1. 2 } }) includesSubstring: '; NOT KNOWN TO HOLD all that became of the requests of before, which the old data of lineage 1, 2 might have shown: they are given up')
+]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testStandingTellsWhatOfTheOldDataIsNeeded [
+	"Nothing of lineage 1, as far as is known; nothing of lineage 2 by the deployment's policy, and it is said what that leaves; and why lineage 3's may be needed."
+	| told restorer words |
+	self keep: #(2).
+	told := self tell: #standingOfLineages with: #().
+	restorer := TesseraToldRestorer new.
+	restorer standing: ((1 to: told size) collect: [ :i | i = 17 ifTrue: [ { { 1. #(). nil. 0 }. { 2. #(). nil. 3 }. { 3. #(). 'this is why' utf8Encoded. 4 } } ] ifFalse: [ told at: i ] ]) asArray homes: #() answering: nil.
+	words := restorer standing.
+	self assert: (words includesSubstring: 'what the machines of lineage 1 kept is not needed any more (giveUpBodyOf:)') description: words.
+	self assert: (words includesSubstring: 'what the machines of lineage 2 kept is not waited for by this deployment''s policy (giveUpBodyOf:), though 3 of the backups that may still be restored are not known to hold what was settled') description: words.
+	self assert: (words includesSubstring: 'what the machines of lineage 3 kept may still be needed: this is why') description: words
 ]

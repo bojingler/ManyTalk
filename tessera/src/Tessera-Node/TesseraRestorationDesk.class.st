@@ -58,7 +58,10 @@ TesseraRestorationDesk >> take: aName with: anArgument on: aChannel [
 
 { #category : #private }
 TesseraRestorationDesk >> carryOut: aName with: anArgument key: aKey by: aCaller on: aChannel [
-	aName == #surrender ifTrue: [ ^ authority giveUpBodyOf: anArgument caller: aCaller key: aKey ].
+	aName == #surrender ifTrue: [
+		^ anArgument last
+			ifTrue: [ authority giveUpUnaskedTheBodyOf: anArgument first caller: aCaller key: aKey ]
+			ifFalse: [ authority giveUpBodyOf: anArgument first caller: aCaller key: aKey ] ].
 	aName == #settle ifTrue: [ ^ self settle: (anArgument at: 3) as: anArgument last home: (anArgument at: 2) group: anArgument first by: aCaller key: aKey ].
 	aName == #standing ifTrue: [
 		authority checkLooker: aCaller.
@@ -75,6 +78,7 @@ TesseraRestorationDesk >> carryOut: aName with: anArgument key: aKey by: aCaller
 	aName == #recover ifTrue: [ ^ authority recoverGroup: anArgument first in: (anArgument at: 2) from: (anArgument at: 3) reading: (anArgument at: 4) as: anArgument last caller: aCaller key: aKey ].
 	aName == #declare ifTrue: [ ^ authority declareBaselineOf: anArgument first accepting: anArgument last caller: aCaller key: aKey ].
 	aName == #keep ifTrue: [ ^ authority keep: (anArgument at: 3) of: (anArgument at: 2) in: anArgument first as: (anArgument at: 4) digest: anArgument last caller: aCaller key: aKey ].
+	aName == #destroyOlder ifTrue: [ ^ authority destroyBackupsReplacedBy: anArgument caller: aCaller key: aKey ].
 	^ authority destroyBackup: anArgument caller: aCaller key: aKey
 ]
 
@@ -118,11 +122,12 @@ TesseraRestorationDesk >> takeResult: aResultOrNil andOrderFor: aGroup [
 
 { #category : #private }
 TesseraRestorationDesk >> noteResult: someBytes of: aDigest by: aHome in: aGroup [
-	"someBytes are what aHome says to the order with that digest (TesseraHome carryOut:): where it carried a decision out, that stands from now on. Its list of findings says which decisions it holds, one among them perhaps whose result was never brought, since the node that led died, or since another order had its place here by then. What has another form is passed over: it comes from another process, and mine has to go on."
+	"someBytes are what aHome says to the order with that digest (TesseraHome carryOut:): where it carried a decision out, that stands from now on. Its list of findings says which decisions it holds, one among them perhaps whose result was never brought, since the node that led died, or since another order had its place here by then. And it says under which sessions of before it does not know everything, with the index of its group's log through which that holds: what is settled is recorded by that (TesseraAuthority isOpen:at:in:through:); a node of 0.11 sends no index. What has another form is passed over: it comes from another process, and mine has to go on."
 	| result |
 	result := TesseraRecords decoded: someBytes.
-	(result isArray and: [ result size = 7 and: [ result first = 1 ] ]) ifFalse: [ ^ self ].
+	(result isArray and: [ (result size between: 7 and: 8) and: [ result first = 1 ] ]) ifFalse: [ ^ self ].
 	authority wasCarriedOut: aDigest by: aHome in: aGroup.
+	result size = 8 ifTrue: [ authority isOpen: (result at: 5) at: aHome in: aGroup through: result last ].
 	(result at: 4) isArray ifFalse: [ ^ self ].
 	(result at: 4) do: [ :each | (self isDecidedFinding: each) ifTrue: [
 		authority wasDecided: (TesseraTce encode: ((TesseraTce decode: each first) at: 2)) because: each last last by: aHome ] ]

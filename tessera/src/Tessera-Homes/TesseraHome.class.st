@@ -4468,7 +4468,7 @@ TesseraHome >> worldOrdered: someBytes [
 
 { #category : #restoration }
 TesseraHome >> carryOut: someBytes [
-	"Carry out an order, a TCE-1 item: { 0. any bytes. n }, tell the late findings from the n-th on; { 1. a report }, commit what it settles (reconcileBy:); { 2. a KEY's bytes. a digest }, a person has decided about that finding (decideLate:evidence:). Answers the bytes of { 1. the runs that a report leaves open because this home holds other keys. why findings of it were refused, in words. findings. the runs of sessions of before of which this home does not know everything now (openRuns). how many findings nobody has decided about. how many there are in all }, or of { 2. why the order is refused }; nil where I do not lead, or stopped leading before it was done.
+	"Carry out an order, a TCE-1 item: { 0. any bytes. n }, tell the late findings from the n-th on; { 1. a report }, commit what it settles (reconcileBy:); { 2. a KEY's bytes. a digest }, a person has decided about that finding (decideLate:evidence:). Answers the bytes of { 1. the runs that a report leaves open because this home holds other keys. why findings of it were refused, in words. findings. the runs of sessions of before of which this home does not know everything now (openRuns). how many findings nobody has decided about. how many there are in all. the index through which I had applied my group's log as I said so: a backup that ends there or later holds all of it }, or of { 2. why the order is refused }; nil where I do not lead, or stopped leading before it was done.
 
 	The findings are told on demand alone, and a page at a time (lateFrom:): a result has to fit a frame, or the node that brings it could not go on."
 	| order term |
@@ -4487,7 +4487,7 @@ TesseraHome >> carryOut: someBytes [
 				^ TesseraTce encode: { 2. ('a person decided about that finding already, at revision ' , its first printString , ', for another reason: this decision is recorded nowhere here') utf8Encoded } ] ].
 			self decideLate: (order at: 2) evidence: (order at: 3) ].
 		self ensureReady = term ifFalse: [ ^ nil ].
-		TesseraTce encode: { 1. outcome first. outcome last. page. self openRuns. self lateReport size. self lateList size } ]
+		TesseraTce encode: { 1. outcome first. outcome last. page. self openRuns. self lateReport size. self lateList size. appliedIndex } ]
 		on: TesseraTrustRefused
 		do: [ :e | e return: (TesseraTce encode: { 2. (e messageText ifNil: [ 'refused' ]) utf8Encoded }) ]
 ]

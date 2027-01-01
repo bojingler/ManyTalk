@@ -221,7 +221,7 @@ TesseraReconciledGroupTest >> testARefusedRequestIsToldAsOne [
 	self reconcile.
 	found := self submit: (self attempt: #sellOneFor: with: { 'o1' } token: 'r2' session: alice attempt: 1) at: self leader.
 	self assert: { found isRejected. found isLate } equals: { true. true }.
-	self assert: self lastResult last equals: 2.
+	self assert: (self lastResult at: 7) equals: 2.
 	words := self toldOf: [ :restorer :stream | restorer putLate: ((self order: { 0. #[1]. 1 }) at: 4) on: stream ].
 	self assert: (words includesSubstring: 'refused, and nothing is missing: a request of alice, session ' , alice session printString , ', token r2') description: words.
 	self assert: (words includesSubstring: 'CARRIED OUT, AND ITS CHANGE IS MISSING: a request of alice, session ' , alice session printString , ', token r3, in lineage 1     it asked for (1 replenish:) with (5)') description: words
@@ -245,7 +245,7 @@ TesseraReconciledGroupTest >> testARefusedFindingHoldsUpNoOther [
 	self assert: result first equals: 1.
 	self assert: (result at: 3) size equals: 1.
 	self assert: ((result at: 3) first utf8Decoded beginsWith: 'the finding fits no entry').
-	self assert: result last equals: 1
+	self assert: (result at: 7) equals: 1
 ]
 
 { #category : #helpers }
@@ -371,7 +371,7 @@ TesseraReconciledGroupTest >> testADecidedRequestStaysDecidedThroughAnotherResto
 	bytes := TesseraTce encode: { 2. key. TesseraSha384 digestOf: 'done again by hand' utf8Encoded }.
 	self tell: #take:for:in:caller:key: with: { bytes. 1. 2. 'judge' utf8Encoded. #[1] }.
 	self assert: ((self order: (TesseraTce decode: bytes)) copyFrom: 6 to: 7) asArray equals: { 0. 1 }.
-	self assert: self lastResult size = 7 description: 'by which the desk knows one that was carried out (TesseraRestorationDesk noteResult:of:by:in:)'.
+	self assert: self lastResult size = 8 description: 'by which the desk knows one that was carried out (TesseraRestorationDesk noteResult:of:by:in:)'.
 	self tell: #wasCarriedOut:by:in: with: { TesseraSha384 digestOf: bytes. 1. 2 }.
 	self restoreReading: #().
 	self activate.
@@ -442,4 +442,288 @@ TesseraReconciledGroupTest >> testAFindingWithoutAReceiptIsNotTaken [
 	self activate.
 	report := [ self readLater: #(1 2 3). self reportOn: 1. 'a report' ] on: Error do: [ :e | e return: e class name asString , ', ' , (e messageText ifNil: [ '' ]) ].
 	self assert: report = 'a report' description: 'the home answered the order with ' , result first printString , ', a caller''s question with ' , answer , '; the reconciliation of its voters ends in ' , report
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testTheAuthorityKnowsWhichBackupHoldsWhatWasSettled [
+	"Finding 53 (T109), with a real home and real backups. Lineage 2 began from the backup alone. It makes one before the old voters' directories are found, and one after it settled what they show. By the index that came with the home's word the authority tells them apart, and the state that a group would begin with from each says the same: under the sessions of lineage 1 something is open in the first two and nothing in the last. The index is exact: in the home's state one entry before it something is open still. So the old data are kept until the first two are said to be destroyed."
+	| first early log open give word var content |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	first := backup.
+	self assert: (self replenish: 5 token: 'r2' as: alice) isCommitted.
+	self restoreReading: #().
+	self activate.
+	self readLater: #(1 2 3).
+	self tell: #restoredBy:bodiesGivenUpBy: with: { #('operator'). #('operator') }.
+	self backUp.
+	early := backup.
+	give := [ self refusalOf: [ self tell: #giveUpBodyOf:caller:key: with: { 1. 'operator' utf8Encoded. #[90] } ] ].
+	word := [ self tell: #isOpen:at:in:through: with: { self lastResult at: 5. 1. 2. self lastResult last } ].
+	open := [ :each |
+		content := TesseraTce decode: (each copiesAtMyEndFor: configurations asArray) first last.
+		(TesseraRecovery fromTce: (content at: 29)) incompleteRuns notEmpty ].
+	self order: { 0. #[]. 1 }.
+	word value.
+	self assert: (give value includesSubstring: '(missing: home 1)') description: give value.
+	self reconcile.
+	self assert: self lastResult last > early description position first.
+	word value.
+	log := (world request: #backupFrom: with: self leader) observation value.
+	self assert: (#(1 0) collect: [ :before | | home |
+		home := TesseraHome newActorBehaviour: { configuration inGroup: (TesseraBackup entryFrom: log entries first) group. TesseraBackupLog of: log }.
+		home applyThrough: self lastResult last - before.
+		(TesseraRecovery fromTce: ((TesseraTce decode: home checkpointBytes) at: 29)) incompleteRuns notEmpty ]) asArray equals: { true. false }.
+	self assert: (give value includesSubstring: 'not known to be in 2 of the backups') description: give value.
+	self backUp.
+	self assert: backup description position first >= self lastResult last.
+	self assert: (give value includesSubstring: 'not known to be in 2 of the backups') description: give value.
+	{ first. early } do: [ :each | self assert: (give value includesSubstring: (TesseraTce hexOf: each description digest)) ].
+	self deny: (give value includesSubstring: (TesseraTce hexOf: backup description digest)).
+	self assert: { open value: early. open value: backup } equals: { true. false }.
+	{ first. early } do: [ :each | self tell: #destroyBackup:caller:key: with: { each description digest. 'operator' utf8Encoded. ByteArray with: 91 with: each description lineage } ].
+	self assert: give value isNil
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testTheBodyOfALineageOfWhichNobodySpoke [
+	"Lineage 2 began from the earlier of two backups of lineage 1 and served: carol was told that c1 is committed. It is lost, and lineage 3 begins from the later backup of lineage 1. Nobody has to say what became of lineage 2's voters, whose log does not go on from there. c1 is unknown in lineage 3, whose home says that carol's session is open, and lineage 2's voters still show it committed. giveUpBodyOf: 2 has to be refused."
+	| early late carol word verdict |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	early := backup.
+	self assert: (self replenish: 5 token: 'r2' as: alice) isCommitted.
+	self backUp.
+	late := backup.
+	self tell: #restoredBy:bodiesGivenUpBy: with: { #('operator'). #('operator') }.
+	backup := early.
+	self restore.
+	self activate.
+	carol := self sessionOf: 'carol'.
+	self assert: (self replenish: 7 token: 'c1' as: carol) isCommitted.
+	self runFor: 20000.
+	backup := late.
+	self fenceOld.
+	self beginNew.
+	self activate.
+	self assert: (self lookUp: 'c1' as: carol) kind equals: #outcomeUnknown.
+	verdict := self verdictOn: 'c1' as: carol.
+	self order: { 0. #[]. 1 }.
+	self assert: ((TesseraIdRuns fromRuns: (self lastResult at: 5)) includes: carol session).
+	word := self refusalOf: [ self tell: #isOpen:at:in:through: with: { self lastResult at: 5. 1. 3. self lastResult last }. self tell: #giveUpBodyOf:caller:key: with: { 2. 'operator' utf8Encoded. #[90] } ].
+	self assert: word notNil description: 'given up, though lineage 2''s voters show of c1: ' , verdict printString
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testAGroupThatBeganWithWhatWasSettled [
+	"Lineage 2 settled all of lineage 1's requests and made a backup, from which lineage 3 began. The home of lineage 3 knows all of them from its first entry on, and so does every backup of it. The operator gives up lineage 1's body unasked, and has to be told that nothing is left open by it."
+	| answer |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	self assert: (self replenish: 5 token: 'r2' as: alice) isCommitted.
+	self tell: #restoredBy:bodiesGivenUpBy: with: { #('operator'). #('operator') }.
+	self restoreReading: #(1 2 3).
+	self activate.
+	self reconcile.
+	self tell: #isOpen:at:in:through: with: { self lastResult at: 5. 1. 2. self lastResult last }.
+	self backUp.
+	self restoreReading: #().
+	self activate.
+	self backUp.
+	self assert: (self replenish: 5 token: 'd1' as: (self sessionOf: 'dave')) isCommitted description: 'd1'.
+	self order: { 0. #[]. 1 }.
+	self deny: ((TesseraIdRuns fromRuns: (self lastResult at: 5)) includes: alice session) description: 'the home knows everything of lineage 1'.
+	self assert: backup description position first < self lastResult last description: 'the word comes after the backup'.
+	answer := self tell: #giveUpUnaskedTheBodyOf:caller:key: with: { 1. 'operator' utf8Encoded. #[90] }.
+	self assert: (answer at: 2) asArray = #() asArray description: 'homes said not to know it: ' , (answer at: 2) printString , ', backups said to lack it: ' , ((answer at: 3) collect: [ :each | each copyFrom: 2 to: 4 ]) printString
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testABodyThatAloneShowsARequestOfTheLineageBefore [
+	"Alice was told that r2 is committed, after lineage 1's backup. Lineage 2 began with what lineage 1's voters showed, r2 among it, and was lost before it served. Lineage 1's disks are lost then too, and so is the file of the recovered state. Lineage 3 begins from the backup and serves, and r2 is unknown there. Then a disk of lineage 2 is found and kept: nothing else shows r2. standing calls it not needed any more, and giveUpBodyOf: 2 goes ahead."
+	| first recovered verdict need word |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	first := backup.
+	self assert: (self replenish: 5 token: 'r2' as: alice) isCommitted.
+	self tell: #restoredBy:bodiesGivenUpBy: with: { #('operator'). #('operator') }.
+	self restoreReading: #(1 2 3).
+	recovered := backup.
+	self runFor: (self minutes: 12).
+	backup := first.
+	self fenceOld.
+	1 to: 3 do: [ :each | self tell: #keep:of:in:as:digest:caller:key: with: { ('node-' , each printString) utf8Encoded. 1. 1. 0. nil. 'operator' utf8Encoded. { 9. each } } ].
+	self sayKept: #().
+	self beginNew.
+	self activate.
+	self assert: (self lookUp: 'r2' as: alice) kind equals: #outcomeUnknown.
+	"The file of the recovered state was on those machines alone."
+	self tell: #destroyBackup:caller:key: with: { recovered description digest. 'operator' utf8Encoded. #[92] }.
+	self sayKept: #(1 2 3).
+	verdict := self verdictOn: 'r2' as: alice.
+	self order: { 0. #[]. 1 }.
+	self assert: ((TesseraIdRuns fromRuns: (self lastResult at: 5)) includes: alice session) description: 'the home says that it does not know everything under her session'.
+	need := (((self tell: #standingOfLineages with: #()) at: 17) detect: [ :each | each first = 2 ]) last.
+	word := self refusalOf: [ self tell: #isOpen:at:in:through: with: { self lastResult at: 5. 1. 3. self lastResult last }. self tell: #giveUpBodyOf:caller:key: with: { 2. 'operator' utf8Encoded. #[90] } ].
+	self assert: verdict equals: #completed.
+	self assert: (need notNil and: [ word notNil ]) description: 'standing says why it is needed: ' , need printString , ', the refusal: ' , word printString , ', and lineage 2''s voters show of r2: ' , verdict printString
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testABackupThatAloneShowsARequestIsLeft [
+	"Lineage 2 began from the earlier of two backups of lineage 1; alice was told that r2 is committed, and only the later one holds it. All old voters are lost. The operator follows the guide: a new backup, and destroyedAllThatIsReplacedBy: with it. The later one of lineage 1 counts as replaced, and can never be restored again."
+	| early late mine counted |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	early := backup.
+	self assert: (self replenish: 5 token: 'r2' as: alice) isCommitted.
+	self backUp.
+	late := backup.
+	self tell: #restoredBy:bodiesGivenUpBy: with: { #('operator'). #('operator') }.
+	backup := early.
+	self restore.
+	self activate.
+	self assert: (self lookUp: 'r2' as: alice) kind equals: #outcomeUnknown.
+	self backUp.
+	mine := backup.
+	counted := self tell: #destroyBackupsReplacedBy:caller:key: with: { mine description digest. 'operator' utf8Encoded. #[91] }.
+	self assert: (((self tell: #standingOfLineages with: #()) at: 4) collect: [ :each | each at: 5 ]) asArray = { mine description position first. late description position first }
+		description: 'counted as destroyed: ' , counted printString , ', left: ' , (((self tell: #standingOfLineages with: #()) at: 4) collect: [ :each | { each at: 3. each at: 5 } ]) printString
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testALostHomeThatTheNextLineageServesAllTheSame [
+	"Home 2 was created in lineage 1 after the backup, and is lost: lineage 2's group began without it. Its nodes are told the deployment's two homes, as the deployment has two, so home 2 begins empty there, and serves. Carol, of lineage 2, is told that c1 at home 2 is committed. Lineage 2 made a backup with both homes before that, and lineage 3 begins from it. Then lineage 2's disks are found. c1 is unknown at home 2, which says that carol's session is open, and lineage 2's voters show c1 completed. Home 1 is taken to have settled everything. giveUpBodyOf: 2 has to be refused for home 2."
+	| further second carol var key standing word var verdict result |
+	self tell: #restoredBy:bodiesGivenUpBy: with: { #('operator'). #('operator') }.
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	further := self newHomeConfiguration.
+	self assert: (self openHome: further) notNil.
+	self restore.
+	self activate.
+	self tell: #ensureGenesisHomes: with: { 2 }.
+	second := self configurationOf: 2.
+	self assert: second lowSerial > 1 description: 'it is none that begins in this lineage'.
+	targets add: (RemoteStandIn for: (Smalltalk at: self rootClass) oid: (self openHome: second) oid timeline: 1).
+	configurations := configurations asOrderedCollection add: second; yourself.
+	self runFor: 20000.
+	carol := self sessionOf: 'carol'.
+	self backUp.
+	self assert: ((backup description homes collect: [ :each | each first ]) asArray = #(1 2) asArray).
+	self assert: (self deliver: #replenish: with: #(3) token: 'c1' as: carol home: 2 at: self leader) isCommitted description: 'c1'.
+	self runFor: 20000.
+	self restoreReading: #().
+	self activate.
+	self sayKept: #(1 2 3).
+	self assert: (self deliver: #replenish: with: #(3) token: 'c1' as: carol home: 2 at: self leader) kind equals: #outcomeUnknown.
+	self inOld: [
+		key := (Tessera attemptOn: (targets at: 2) requestId: (carol requestId: 'c1') send: #replenish: withArguments: #(3) attempt: 1) key.
+		verdict := (TesseraVerdicts of: (self ask: #retainedVoters) mechanism: 3) verdictOnKey: (TesseraTce decode: key) ].
+	(world request: #order:by: withArguments: { 2. TesseraTce encode: { 0. #[]. 1 } }) observation value.
+	self runFor: 10000.
+	result := self lastResult.
+	self assert: ((TesseraIdRuns fromRuns: (result at: 5)) includes: carol session) description: 'home 2 says so itself'.
+	self tell: #isOpen:at:in:through: with: { result at: 5. 2. 3. result last }.
+	self tell: #isOpen:at:in:through: with: { #(). 1. 3. result last }.
+	"The policy is the default. A new backup, and all that it stands in for is destroyed, as the guide says."
+	self backUp.
+	self tell: #destroyBackupsReplacedBy:caller:key: with: { backup description digest. 'operator' utf8Encoded. #[91] }.
+	standing := ((self tell: #standingOfLineages with: #()) at: 17) detect: [ :each | each first = 2 ].
+	word := self refusalOf: [ self tell: #giveUpBodyOf:caller:key: with: { 2. 'operator' utf8Encoded. #[90] } ].
+	self assert: word notNil description: 'given up; homes to ask, as standing said: ' , (standing at: 2) printString , ', why needed: ' , (standing at: 3) printString , '; lineage 2''s voters show of c1: ' , verdict printString
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testStepTenDoesNotTellWhatAnotherRestorationCan [
+	"As in testABodyThatAloneShowsARequestOfTheLineageBefore: lineage 2's disks alone show r2, a request of lineage 1. The operator does step 10 with them. Their report is about lineage 2's own sessions, so r2 stays unknown, and the authority says that only another restoration brings it back. Lineage 4, begun from the first backup with the same disks, has r2 again with its receipt."
+	| first recovered receipt fences rows |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	first := backup.
+	receipt := (self replenish: 5 token: 'r2' as: alice) receipt.
+	self restoreReading: #(1 2 3).
+	recovered := backup.
+	self runFor: (self minutes: 12).
+	backup := first.
+	self fenceOld.
+	1 to: 3 do: [ :each | self tell: #keep:of:in:as:digest:caller:key: with: { ('node-' , each printString) utf8Encoded. 1. 1. 0. nil. 'operator' utf8Encoded. { 9. each } } ].
+	self sayKept: #().
+	self beginNew.
+	self activate.
+	self sayKept: #(1 2 3).
+	"Step 10, with lineage 2's voters, from the first backup, which both histories have in common."
+	fences := (TesseraStatement fromSigned: (self tell: #fenceStatement with: #())) body first.
+	reconciliation := TesseraReconciliation of: first verdicts: (TesseraVerdicts of: ((worlds at: 2) request: #retainedVoters) observation value mechanism: 3 beganAt: recovered description position first) lineage: 2 group: 2 configurations: configurations.
+	(world request: #reconcile:by: withArguments: { 1. self shared: (reconciliation reportOn: 1 issuedIn: 2 from: fences first last + 1 through: fences last last evidence: (TesseraSha384 digestOf: #[1]) since: first) } asReadOnlyCopy) observation value.
+	self runFor: 10000.
+	self assert: (self lookUp: 'r2' as: alice) kind equals: #outcomeUnknown.
+	self assert: (((((self tell: #standingOfLineages with: #()) at: 17) detect: [ :each | each first = 2 ]) at: 3) utf8Decoded includesSubstring: 'the requests made before lineage 2 began, that step does not tell: only another restoration brings it back')
+		description: ((self tell: #standingOfLineages with: #()) at: 17) printString.
+	"Another restoration, from the same backup, reading the same disks."
+	backup := first.
+	self fenceOld.
+	self sayKept: #().
+	self runFor: (self minutes: 12).
+	self tell: #advanceTo: with: { self now * 1000 }.
+	reconciliation := TesseraReconciliation of: first verdicts: (TesseraVerdicts of: ((worlds at: 2) request: #retainedVoters) observation value mechanism: 3 beganAt: recovered description position first) lineage: 2 group: 2 configurations: configurations.
+	backup := reconciliation recovered.
+	rows := (((self tell: #standingOfLineages with: #()) at: 10) detect: [ :each | each first = 2 ]) at: 2.
+	self tell: #recoverGroup:in:from:reading:as:caller:key: with: { 4. 4. backup description bytes. 2. TesseraLineages digestOfRows: rows. 'operator' utf8Encoded. #[94] }.
+	self beginNew.
+	self activate.
+	self assert: (self replenish: 5 token: 'r2' as: alice) receipt = receipt description: 'another restoration brings r2 back'
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testWhatALostHomeHadIsNotGivenUpUnsaid [
+	"Home 2 of lineage 1 was created after the backup, and n1 was committed in it: its counter is 3. Lineage 2 began without it, and serves it, begun empty. Lineage 1's disks are found; both homes are told what they show, so that every outcome is known, and n1's change is missing. In lineage 2 the plain step is refused, since those disks may be all that shows what home 2 had. Lineage 2 is lost, and lineage 3 begins from its backup, which names home 2. Nothing that home 2 had has come back, and the step is refused for the same reason."
+	| further var second reference before word var result |
+	self tell: #restoredBy:bodiesGivenUpBy: with: { #('operator'). #('operator') }.
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	further := self newHomeConfiguration.
+	reference := self openHome: further.
+	targets add: (RemoteStandIn for: (Smalltalk at: self rootClass) oid: reference oid timeline: 1).
+	configurations add: further.
+	self assert: (self deliver: #replenish: with: #(3) token: 'n1' as: alice home: 2 at: self leader) isCommitted.
+	configurations removeLast.
+	self restore.
+	self activate.
+	self tell: #ensureGenesisHomes: with: { 2 }.
+	second := self configurationOf: 2.
+	targets removeLast.
+	targets add: (RemoteStandIn for: (Smalltalk at: self rootClass) oid: (self openHome: second) oid timeline: 1).
+	configurations := configurations asOrderedCollection add: second; yourself.
+	self runFor: 20000.
+	self readLater: #(1 2 3).
+	self reconcile.
+	"The very request of before, to the root that it was sent to."
+	second := targets at: 2.
+	targets at: 2 put: (RemoteStandIn for: (Smalltalk at: self rootClass) oid: reference oid timeline: 1).
+	result := self deliver: #replenish: with: #(3) token: 'n1' as: alice home: 2 at: self leader.
+	targets at: 2 put: second.
+	self assert: { result kind. result isLate } equals: { #committed. true }.
+	self sayOpenIn: 2.
+	self backUp.
+	self tell: #destroyBackupsReplacedBy:caller:key: with: { backup description digest. 'operator' utf8Encoded. #[91] }.
+	before := self refusalOf: [ self tell: #giveUpBodyOf:caller:key: with: { 1. 'operator' utf8Encoded. #[90] } ].
+	self assert: (before beginsWith: 'a later lineage began without home 2') description: before printString.
+	self restoreReading: #().
+	self activate.
+	self sayOpenIn: 3.
+	result := (self deliver: #replenish: with: #(3) token: 'd1' as: (self sessionOf: 'dave') home: 2 at: self leader) result.
+	word := self refusalOf: [ self tell: #giveUpBodyOf:caller:key: with: { 1. 'operator' utf8Encoded. #[90] } ].
+	self assert: word equals: before.
+	self assert: result = 3 description: 'it had 3 before it was lost, and began again at 0'
+]
+
+{ #category : #fixtures }
+TesseraReconciledGroupTest >> sayOpenIn: aGroup [
+	"Each home is asked, and its own word brought to the authority."
+	configurations do: [ :each | | word |
+		(world request: #order:by: withArguments: { each home. TesseraTce encode: { 0. #[]. 1 } }) observation value.
+		self runFor: 10000.
+		word := self lastResult.
+		self tell: #isOpen:at:in:through: with: { word at: 5. each home. aGroup. word last } ]
 ]

@@ -41,7 +41,7 @@ An operator's machine takes the steps, as a caller to whom the authority's proce
 
 Whoever has one of them may look: `standing`, and `late:`.
 
-- **Give the right to restore for the time of a restoration only.** Start the authority without it afterwards. As long as somebody has it, they can tell the homes that a request
+- **Give the right to restore for the time of a restoration only.** That lasts until step 10 is done and the old backups are said to be destroyed ([below](#how-long-the-old-machines-data-are-kept)). Start the authority without it afterwards. As long as somebody has it, they can tell the homes that a request
   never ran, and a caller who believes that runs it again.
 - **Somebody else decides about losses.** Whoever had a part in a restoration is refused to decide about what it lost, also where they have both rights: otherwise one person could
   bring back an old state and settle alone what became of the rest. Where a single person runs the deployment, say so with `oneHolder: true` as you start the authority. Each such decision is recorded as one of that kind.
@@ -72,7 +72,7 @@ begin. It does not know what the homes were told: for that run step 10 again.
 | 6 | `lost: 'node-3' of: 1 lineage: 1` | says that nothing can be read of an old machine any more; one call for each |
 | | `keep: 'node-1' of: 1 lineage: 1 in: 'node-1' as: #copiedAfterTheWait` | or that its data are there: [see below](#the-disks-of-the-old-machines) |
 | 7 | `recover: 2 from: '…' reading: { … } like: …` | brings back what the kept ones show. Leave it out where none is kept |
-| 8 | `(TesseraAdministrator at: 7400) expect: 'next-1' roles: { TesseraTrustRecords replicaOfGroup: 2 }` | provisions a new machine, and each caller's; they enroll as ever. Then start the new nodes, each with the file in its own data directory and `beginningFrom: '…'` |
+| 8 | `(TesseraAdministrator at: 7400) expect: 'next-1' roles: { TesseraTrustRecords replicaOfGroup: 2 }` | provisions a new machine, and each caller's; they enroll as ever. Then start the new nodes, each with the file in its own data directory and `beginningFrom: '…'`. **A home that the backup lacks begins empty,** where the nodes are told of it: what was in it is lost, and it answers the requests of before with `outcomeUnknown` |
 | 9 | `returnToService: 2 accepting: #()` | the group serves. It is refused while a node does not run |
 | 10 | `settle: 2 from: '…' reading: { … } like: …` | has the homes say of the requests of before what became of them. Leave it out where no old machine is kept |
 
@@ -155,7 +155,58 @@ group began from. Then:
 - `settle:` also names requests whose results the old group had already thrown away, a day after they ended. They stand nowhere else, so keep what it prints.
 - For a machine of an earlier lineage there is `settle: 3 lineage: 1 from: … reading: … like: …`.
 
-**When you need the old disks no more,** `giveUpBodyOf: 1` says so, by a right of its own (`bodiesGivenUpBy:`), and only after it may you destroy them. What is unknown then
-stays unknown for good. Wait until the new group has a backup of its own that reads whole: should that group be lost too, the old disks may be all there is. Keep them also as long as
-you might still restore a backup that was made before step 10: a group that begins from it needs them again. It is refused while a restoration is under way, from `reserve:` until the new lineage is in service, or until you take the reservation back (`unreserve:`). It asks the homes first, and is refused while one of them could still learn something from a disk that is kept.
-Where step 10 was done and has shown all that there is, `giveUpUnaskedTheBodyOf: 1` goes ahead.
+## How long the old machines' data are kept
+
+The old machines' disks hold what the homes did after the backup, readable by anybody who has them. TESSERA never deletes them. **When nothing needs them any more, `giveUpBodyOf: 1` says so,** by a right of its own
+(`bodiesGivenUpBy:`), and only after it may you destroy them. It cannot be taken back: what is unknown then stays unknown for good. After a second restoration there are two old groups, and each is given up by its own step.
+
+**`standing` tells you beforehand** whether the data of each old group may still be needed, and why. `giveUpBodyOf:` is refused for the same reasons:
+
+| Refused while | Why | What to do |
+|---|---|---|
+| a restoration is under way, from `reserve:` until the new group serves | the new group may begin from them | finish it, or take the reservation back (`unreserve:`) |
+| a home has not said that it knows what became of every request that those machines may show | they may be all that shows it. Where the old group began with more than the present one did, those are the requests of the groups before it too | step 10. What those machines show of an *earlier* group's requests, step 10 does not tell, and the refusal says so: only another restoration that reads them brings it back, from the backup that the old group began from or an older one. Where nothing more is to come back, `giveUpUnaskedTheBodyOf: 1` |
+| nobody has said what became of an old machine, and something above or below is open | its disk may be there | `keep:` or `lost:`, as in step 6 |
+| a later group began without a home that the old group may have had | they may be all that shows what was in it, also where the home is served again, begun empty | another restoration that reads them, or `giveUpUnaskedTheBodyOf: 1` |
+| a backup may still be restored that is not known to hold what became of those requests | a group that began from it might need them again | a new backup, and say that the old ones are destroyed, as below. **You can change this rule** |
+
+**To be done with the old backups,** once the refusal names backups and no longer homes, for every old group: step 10 needs the file that the group began from, and another restoration an old backup.
+
+1. Let the new group make a backup: its nodes do, where you told them `backsUpEvery:` ([deploying.md](deploying.md#backups-of-a-group)). Copy its file into `operator/data` and read it (`look:`).
+2. Say that the older ones are destroyed, all at once, by the right to restore, with the file of the new one:
+
+```smalltalk
+(TesseraRestorer at: 7400) destroyedAllThatIsReplacedBy: 'g2.n1.l2.000000005678'
+```
+
+It reads that file whole, and then counts every backup as destroyed that the new one can stand in for: each earlier state of the same history, where it holds no home that the new one lacks. Nobody can restore them any more, whatever files are left.
+Those that the nodes had deleted by themselves are among them, which nobody had told the authority.
+
+3. **Look at those that are left.** The answer says how many the new one cannot stand in for, and `standing` lists them. Where the group began from an older backup than the newest, the newer one may hold requests that this group never saw, and be all that shows them. The same holds of one that
+   has a home with which the present group did not begin. `destroyed: '<digest>'` says of a single one that it is destroyed.
+4. Destroy the files last: of each backup that counts as destroyed, with its copies, and the one that `recover:` wrote.
+
+A node that could not reach the authority registers its backup later, perhaps once the old data are gone. `standing` marks such a one: **do not restore it while there is another.**
+
+### If your own rules forbid keeping them that long
+
+Whether backups are waited for is a policy of your deployment. It is set in one place, on the identity authority's machine while the authority's process does not run, as the session rate is
+([deploying.md](deploying.md#the-identity-authority)):
+
+```smalltalk
+TesseraTrustSetup here keepOldData: #untilSettled
+```
+
+| Policy | The old machines' data are kept |
+|---|---|
+| `#whileABackupNeedsThem` | until every home knows what became of the old group's requests, and every backup that may be restored is known to hold it. This holds unless you state the other |
+| `#untilSettled` | until every home knows it. No backup is waited for |
+
+It holds for the whole deployment, until you state it again. The authority says which one holds each time it starts, `standing` shows it, and the authority's journal records each change.
+
+- **What `#untilSettled` may cost:** if the new group is lost too, and you go back to a backup that does not hold what became of those requests, they are `outcomeUnknown` again, for good. `giveUpBodyOf:` names such
+  backups as it goes ahead. Make a new one soon, and destroy them as above.
+- **What no policy changes:** nothing is given up during a restoration, and `giveUpBodyOf:` waits for the homes as long as anything may be left of an old machine.
+- **If the data have to be gone by a date,** `giveUpUnaskedTheBodyOf: 1` goes ahead on any day outside a restoration, under both policies and whatever is open. It asks the homes for a minute at most, and says which have not said that they know everything, and which backups
+  may lack it. No date is watched for you.
+- **Who gave what up, whether unasked, and what that left** stays in the authority's journal.

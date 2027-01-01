@@ -388,19 +388,19 @@ TesseraRestorerTest >> testNobodyElseTakesAStep [
 	size := authority journal size.
 	steps := {
 		{ #reserve. { 1. #() } }. { #makeIssuer. nil }. { #beginIssuer. nil }. { #fence. { 1. 2 } }. { #recover. { 2. 2. #[1]. 1. #[2] } }.
-		{ #declare. { 2. #() } }. { #destroy. digest }. { #keep. { 1. 1. #[1]. 0. nil } }. { #unreserve. 2 } }.
+		{ #declare. { 2. #() } }. { #destroy. digest }. { #destroyOlder. digest }. { #keep. { 1. 1. #[1]. 0. nil } }. { #unreserve. 2 } }.
 	steps do: [ :each |
 		self assert: (self step: each first argument: each last on: ops) equals: 'this caller is not authorized to order a restoration'.
 		self assert: (self step: each first argument: each last on: keeper) equals: 'this caller is not authorized to order a restoration'.
 		self assert: (self step: each first argument: each last on: node) equals: 'a step that only a caller asks for' ].
-	self assert: (self step: #surrender argument: 1 on: ops) equals: 'this caller is not authorized to give up a lineage''s body'.
+	{ true. false } do: [ :unasked | self assert: (self step: #surrender argument: { 1. unasked } on: ops) equals: 'this caller is not authorized to give up a lineage''s body' ].
 	{ { #standing. nil }. { #settle. { 1. 1. self reportNamed: #[1]. #[2] } }. { #decisions. { 1. 1 } } } do: [ :each |
 		self assert: (self step: each first argument: each last on: ops) equals: 'this caller has no right in a restoration'.
 		self assert: (self step: each first argument: each last on: node) equals: 'a step that only a caller asks for' ].
 	self assert: (self step: #settle argument: { 1. 1. self reportNamed: #[1]. #[2] } on: keeper) equals: 'this caller is not authorized to order a restoration'.
 	self assert: (self step: #settle argument: { 1. 1. TesseraTce encode: { 2. #[1]. #[2] }. #[2] } on: keeper) equals: 'this caller is not authorized to decide about lost changes'.
 	self assert: (self step: #standing argument: nil on: keeper) first = 1 description: 'whoever has one of the rights may look'.
-	self assert: (self step: #surrender argument: 1 on: node) equals: 'a step that only a caller asks for'.
+	self assert: (self step: #surrender argument: { 1. false } on: node) equals: 'a step that only a caller asks for'.
 	self assert: (self step: #register argument: { #[1]. #[2]. #[3] } on: ops) equals: 'this caller is not authorized to order a restoration'.
 	replica := 'a step that only a machine of that group takes'.
 	self assert: (self step: #confirm argument: { 1. self storageOf: 'ops' } on: ops) equals: replica.
@@ -626,7 +626,7 @@ TesseraRestorerTest >> testNoBodyIsGivenUpWhereNothingIsRestored [
 	authority declareBaselineOf: 2 accepting: #() caller: 'chief' utf8Encoded key: #[5].
 	authority restores: TesseraProfile restoreActivation.
 	keeper := self nextNamed: 'keeper' roles: { TesseraTrustRecords caller: 'keeper' utf8Encoded }.
-	said := self step: #surrender argument: 1 on: keeper.
+	said := self step: #surrender argument: { 1. true } on: keeper.
 	self assert: (authority lineages at: 1) hasBody description: 'the body is given up: ' , said printString
 ]
 
@@ -831,4 +831,73 @@ TesseraRestorerTest >> testAResultOfAnotherFormIsNoFault [
 			[ desk takeResult: { 1. TesseraSha384 digestOf: its last. TesseraTce encode: result } andOrderFor: 2. 'taken' ]
 				on: Error do: [ :e | e return: ((e isKindOf: TesseraAuthorityRefused) ifTrue: [ 'refused' ] ifFalse: [ e class name asString ]) ] ]) asArray.
 	self assert: (told allSatisfy: [ :each | #('taken' 'refused') includes: each ]) description: told printString
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testOldDataAreGivenUpOnceNothingNeedsThem [
+	"Finding 53 (T109), over channels. node-2 of lineage 1 is kept. The home's word comes with a result that a machine of the group brings: one without an index, as a node of 0.11 brings it, tells nothing. Then the backup and the state recovered from it stand in the way, until chief says that they are destroyed. The step says by which of its two forms it is asked."
+	| link var chief next keeper node fetch give word order first |
+	self prepare; backUp.
+	first := digest.
+	self grantALeaseOn: (self storageOf: 'node-2').
+	link := self callerNamed: 'chief'.
+	chief := self restorerOver: link.
+	self upToTheFence: chief.
+	chief endLineage: 1 for: 2.
+	self untilEnded: link.
+	next := self nextNamed: 'chief' roles: nil.
+	chief := self restorerOver: next.
+	loop letPass: 20000000.
+	chief step: #keep argument: { 1. 1. 'node-2' utf8Encoded. 2. first } key: #[1].
+	chief step: #recover argument: { 2. 2. (self recoveredThrough: 9) bytes. 1. TesseraLineages digestOfRows: (authority lineages keptOf: 1) }.
+	#('node-4' 'node-5' 'node-6') do: [ :each |
+		authority advanceTo: loop reading.
+		authority confirmBackupTo: each utf8Encoded in: 2 storage: (self storageOf: each); showStorage: (self storageOf: each) of: each utf8Encoded in: 2 ].
+	chief returnToService: 2 accepting: #().
+	self assert: (chief standing includesSubstring: 'old data are kept while a backup needs them').
+	keeper := self nextNamed: 'keeper' roles: { TesseraTrustRecords caller: 'keeper' utf8Encoded }.
+	node := self nextNamed: 'node-4' roles: { TesseraTrustRecords replicaOfGroup: 2 }.
+	give := [ :unasked | self step: #surrender argument: { 1. unasked } on: keeper ].
+	fetch := [ :result | self step: #orders argument: { 2. result } on: node ].
+	order := TesseraTce encode: { 0. #[]. 1000000000 }.
+	self assert: (self step: #settle argument: { 2. 1. order. #[1] } on: keeper) isNil.
+	word := [ :rest | { 1. TesseraSha384 digestOf: order. TesseraTce encode: { 1. #(). #(). #() } , rest } ].
+	fetch value: (word value: { #(). 0. 0 }).
+	self assert: ((give value: false) includesSubstring: '(missing: home 1)').
+	self assert: (chief standing includesSubstring: 'what the machines of lineage 1 kept may still be needed: not every home has said') description: chief standing.
+	fetch value: (word value: { { { 1. 1 } }. 0. 0. 12 }).
+	self assert: ((give value: false) includesSubstring: '(missing: home 1)') description: 'something is open there'.
+	fetch value: (word value: { #(). 0. 0. 12 }).
+	self assert: ((give value: false) beginsWith: 'what became of the requests of lineage 1 is not known to be in 2 of the backups').
+	self assert: (#(11 12) collect: [ :end | authority lineages doesBackup: { first. nil. 2. 2. end. { 1 } } showSettled: 1 ]) asArray equals: { false. true }.
+	self assert: ((give value: false) includesSubstring: (TesseraTce hexOf: first) , ' (by ').
+	self assert: ((give value: false) includesSubstring: ', group 1 of lineage 1, through entry 5)').
+	self assert: (TesseraTce encode: (chief step: #destroyOlder argument: (self recoveredThrough: 9) digest key: #[2])) equals: (TesseraTce encode: { 1. 0. 0 }).
+	self assert: ((give value: false) includesSubstring: 'not known to be in 1 of the backups').
+	chief destroyed: (TesseraTce hexOf: (self recoveredThrough: 9) digest).
+	self assert: (chief standing includesSubstring: 'what the machines of lineage 1 kept is not needed any more (giveUpBodyOf:)') description: chief standing.
+	self assert: (TesseraTce encode: (give value: false)) equals: (TesseraTce encode: { 1. #(). #(). #(). 0 }).
+	self deny: (chief standing includesSubstring: 'what the machines of lineage 1 kept').
+	self deny: (authority lineages at: 1) hasBody
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testTheListOfFindingsIsAskedOnce [
+	"A home with one finding tells it with the first page, as its result has it now, the log's index last. Nothing is left to ask for."
+	| finding asked told restorer |
+	finding := {
+		TesseraTce encode: { 51. { 10. 1. 1. 'alice' utf8Encoded. 1001. 'r1' utf8Encoded }. 1. TesseraSha384 digestOf: #[1]. { 2. 1 } }.
+		TesseraTce encode: { 20. 1 }.
+		TesseraTce encode: { 30. 1 }.
+		#().
+		TesseraTce encode: { 11. nil. { 1. 'replenish:' utf8Encoded }. { 1 }. #(). nil }.
+		nil }.
+	asked := OrderedCollection new.
+	restorer := TesseraToldRestorer new.
+	restorer standing: nil homes: nil answering: [ :home :order |
+		asked add: order last.
+		{ 1. #(). #(). order last = 1 ifTrue: [ { finding } ] ifFalse: [ #() ]. #(). 1. 1. 4711 } ].
+	told := restorer late: 2 home: 7.
+	self assert: (told includesSubstring: 'MISSING') description: told.
+	self assert: asked asArray equals: { 1 }
 ]

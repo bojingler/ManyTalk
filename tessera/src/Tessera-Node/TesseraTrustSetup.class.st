@@ -354,6 +354,12 @@ TesseraTrustSetup >> sessionRate: aCount [
 ]
 
 { #category : #authority }
+TesseraTrustSetup >> keepOldData: aSymbol [
+	"On the authority's machine, whose process does not run: state how long the deployment keeps what the machines of an ended group left, where a group is brought back from a backup (TESSERA §6.4.3; finding 53, T109; TesseraAuthority keepOldData:). #whileABackupNeedsThem, which holds until a deployment states its own: they are not given up while a backup that may be restored would need them again. #untilSettled: as soon as the homes know what became of every request of before, and no backup is waited for. It holds until it is stated anew, and each change is recorded. docs/restoring.md says what the second one may cost."
+	^ 'old data are kept ' , (TesseraLineages wordsForRetention: ((TesseraAuthorityMain issuingAuthorityOn: disk suite: suite) keepOldData: aSymbol))
+]
+
+{ #category : #authority }
 TesseraTrustSetup >> checkMasterSecretOf: anAuthority [
 	(suite holdsSecret: anAuthority masterSecretName) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no enrollment master secret (makeEnrollmentSecret)' ]
 ]

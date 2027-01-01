@@ -1018,3 +1018,28 @@ TesseraTrustSetupTest >> testADamagedTrustOfTheNextLineageIsToldToTheOperator [
 	self assert: (said beginsWith: 'the files of the next issuer: ') description: said.
 	self assert: { served isStopped. served lineage } equals: { false. 1 }
 ]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testTheOperatorStatesHowLongOldDataAreKept [
+	"Finding 53 (T109): at the authority's machine, whose process does not run, as the session rate. The authority that starts there next keeps it; until it is stated, a backup that needs the old data holds them."
+	| said |
+	self beginAuthority.
+	self assert: self authorityAgain oldDataKept equals: #whileABackupNeedsThem.
+	said := (self on: authority) keepOldData: #untilSettled.
+	self assert: said equals: 'old data are kept until what they show is settled, and no backup is waited for'.
+	self assert: self authorityAgain oldDataKept equals: #untilSettled.
+	self should: [ (self on: authority) keepOldData: #aWeek ] raise: TesseraAuthorityRefused.
+	self assert: self authorityAgain oldDataKept equals: #untilSettled.
+	self assert: ((self on: authority) keepOldData: #whileABackupNeedsThem) equals: 'old data are kept while a backup needs them'.
+	self assert: self authorityAgain oldDataKept equals: #whileABackupNeedsThem
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAPolicyBeforeTheGenesisIsRefused [
+	"Stated where no authority was begun yet: refused, and nothing is left behind that would stand in the way of the beginning."
+	| said |
+	said := [ (self on: authority) keepOldData: #untilSettled. 'taken' ] on: Error do: [ :e | e return: e class name asString ].
+	self assert: said equals: 'TesseraAuthorityRefused'.
+	self beginAuthority.
+	self assert: self authorityAgain oldDataKept equals: #whileABackupNeedsThem
+]

@@ -1099,7 +1099,8 @@ fn a_group_is_brought_back_from_a_backup() {
 /// the receipt that it had, and a new one commits on top of it. A node that was started with the
 /// backup before that ended and said why, and starts with the recovered state then. Once in
 /// service, the home is told what the old logs show (§6.4.4), and a request that was never sent is
-/// no longer answered as unknown.
+/// no longer answered as unknown. The old machines' data are not given up while the old group's
+/// backups lack that, until the deployment says that it waits for none (finding 53, T109).
 #[test]
 fn a_group_takes_up_what_its_old_machines_show() {
     a_restoration("reconciliation", true);
@@ -1410,8 +1411,8 @@ fn a_restoration(name: &str, reading: bool) {
             let why = String::from_utf8_lossy(&output.stderr).to_string();
             assert!(
                 !output.status.success()
-                    && why.contains("home 1 does not know what became of requests")
-                    && why.contains("what is kept of node-1, node-2 may show it"),
+                    && why.contains("(missing: home 1)")
+                    && why.contains("what may be left of node-1, node-2 may show it"),
                 "{why}"
             );
             let told = restore(&format!("settle: {found}"));
@@ -1428,8 +1429,41 @@ fn a_restoration(name: &str, reading: bool) {
                     || (since >= Duration::from_secs(60) && became == "sessionRetired"),
                 "{became}, {since:?} after the new group began"
             );
+            // The home knows everything now, and the old group's backups lack it (finding 53, T109):
+            // they hold the old machines' data back, unless the deployment says otherwise, at the
+            // authority's machine while its process does not run.
+            let output = asked_over(&deployed, &dir, "operator", &[authority], &act);
+            let why = String::from_utf8_lossy(&output.stderr).to_string();
+            assert!(
+                !output.status.success()
+                    && why.contains("the requests of lineage 1 is not known to be in ")
+                    && why.contains(", group 1 of lineage 1, through entry "),
+                "{why}"
+            );
+            let kept =
+                "old data are kept until what they show is settled, and no backup is waited for";
+            kill_slot(&mut processes, 3);
+            let said = "TesseraTrustSetup here keepOldData: #untilSettled";
+            assert_eq!(deployed.step(&dir, "authority", said), kept);
+            let places = [Place::Port(authority)];
+            let child = start_at(&deployed, &dir, who, (&places, &[]), &eval, &lines);
+            processes.0[3] = Some(child);
+            run.ready(&mut processes.0[3..4], &[AUTHORITY], &dir);
+            let begins: Vec<&str> = (run.lines.iter())
+                .filter(|(_, tag, _)| *tag == AUTHORITY)
+                .filter_map(|(_, _, line)| line.strip_prefix("tessera authority keeps old data "))
+                .collect();
+            let words = &kept["old data are kept ".len()..];
+            assert_eq!(begins, ["while a backup needs them", words]);
+            assert!(stands().contains(kept), "{}", stands());
             let told = restore("giveUpBodyOf: 1");
-            assert_eq!(told, "the body of lineage 1 is given up");
+            assert!(
+                told.starts_with(
+                    "the body of lineage 1 is given up; what became of the requests of lineage 1 is not \
+                     known to be in "
+                ),
+                "{told}"
+            );
             12
         } else {
             assert_eq!(later(5)[0], "outcomeUnknown");

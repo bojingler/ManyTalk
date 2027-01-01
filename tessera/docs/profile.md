@@ -292,6 +292,7 @@ The port's own values, for what Appendix A leaves open:
 | Bytes that wait for one peer | 32 MiB, then the channel ends: a last stop behind the unsent bound |
 | Messages between replicas are left out | while 1 MiB waits; their sender repeats them |
 | Sessions issued to one caller in any minute | 600, until the deployment states its own (§1.5; `TesseraTrustSetup sessionRate:`) |
+| What the machines of an ended recovery lineage retained is kept (§6.4.3) | while a backup that may be restored would need it again, until the deployment states another policy (`TesseraTrustSetup keepOldData:`) |
 | Openings judged in one pass of a loop | 4 |
 | A channel under a credential that was replaced since | is opened again at once, and after 1 second where that fails |
 | Connecting again to a voter | 250 ms after the last attempt; at once where the channel stood for longer |

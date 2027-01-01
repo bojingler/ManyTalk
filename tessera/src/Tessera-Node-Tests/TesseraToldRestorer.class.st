@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraToldRestorer,
 	#superclass : #TesseraRestorer,
-	#instVars : [ 'told', 'homes', 'answer', 'steps', 'disk', 'decisions' ],
+	#instVars : [ 'told', 'homes', 'answer', 'steps', 'disk', 'decisions', 'left', 'older', 'others', 'keys' ],
 	#category : 'Tessera-Node-Tests'
 }
 
@@ -22,7 +22,7 @@ TesseraToldRestorer >> step: aName argument: anArgument [
 		from := anArgument last.
 		^ { all copyFrom: from to: (from + 1 min: all size). from + 2 <= all size ifTrue: [ from + 2 ] ifFalse: [ nil ] } ].
 	steps := (steps ifNil: [ #() asArray ]) copyWith: { aName. anArgument }.
-	^ nil
+	^ aName == #surrender ifTrue: [ left ifNil: [ { anArgument first. #(). #(). #(). 0 } ] ] ifFalse: [ nil ]
 ]
 
 { #category : #accessing }
@@ -52,6 +52,37 @@ TesseraToldRestorer >> homesOf: aNode trust: aTrust [
 ]
 
 { #category : #private }
-TesseraToldRestorer >> order: someBytes home: aHome of: aGroup [
+TesseraToldRestorer >> order: someBytes home: aHome of: aGroup within: someMillis [
 	^ answer value: aHome value: (TesseraTce decode: someBytes)
+]
+
+{ #category : #initialization }
+TesseraToldRestorer >> left: aStructure [
+	"What the authority answers where a body is given up (TesseraLineages leftBy:)."
+	left := aStructure
+]
+
+{ #category : #initialization }
+TesseraToldRestorer >> older: aCount others: anotherCount [
+	"How many backups another one can stand in for, and how many it cannot; the authority takes sixty-four at a time."
+	older := aCount.
+	others := anotherCount.
+	keys := #() asArray
+]
+
+{ #category : #accessing }
+TesseraToldRestorer >> keys [
+	"The key of each turn in which older backups were said to be destroyed."
+	^ keys
+]
+
+{ #category : #private }
+TesseraToldRestorer >> step: aName argument: anArgument key: aKey [
+	| now |
+	aName == #destroyOlder ifFalse: [ ^ self step: aName argument: anArgument ].
+	steps := self steps copyWith: { aName. anArgument }.
+	keys := keys copyWith: aKey.
+	now := older min: 64.
+	older := older - now.
+	^ { now. older. others }
 ]

@@ -172,3 +172,18 @@ TesseraRestoredStagingTest >> testNothingStagesUnderAnIncompleteSession [
 	self assert: (self send: #labelOf: with: { self shelf: far } reading: { self shelf: far } token: 'far' as: dave home: 1) isCommitted.
 	self assert: placed value equals: 1
 ]
+
+{ #category : #tests }
+TesseraRestoredStagingTest >> testAHomesWordCountsInTheGroupsLog [
+	"Finding 53 (T109). Two homes share the group's log, and each has fewer entries than that. The index that a home tells with its word about the requests of before (TesseraHome carryOut:) is the log's, as the position is where a backup ends, and not its own revision."
+	| result |
+	self prepareShelves.
+	self backUp.
+	self restore.
+	self activate.
+	(world request: #order:by: withArguments: { 1. TesseraTce encode: { 0. #[]. 1 } } asReadOnlyCopy) observation value.
+	self runFor: 10000.
+	result := TesseraTce decode: (world request: #settled) observation value last last.
+	self assert: result last > ((self homeOf: self leader) request: #revision) observation value description: result last printString , ', and the home has as many revisions or more by now'.
+	self assert: result last <= (world request: #committedLog) observation value last index
+]
