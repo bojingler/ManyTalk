@@ -576,7 +576,8 @@ SystemChange >> newMethods [
 
 { #category : #copying }
 SystemChange >> withNewMethods: somePairs [
-	"A copy of me that names the methods that came with the class."
+	"A copy of me that names the methods that came with the class; I myself where none did, so that two changes of the same content stay equal."
+	somePairs isEmpty ifTrue: [ ^ self ].
 	^ SystemChange basicNew
 		setKind: kind className: className side: side selector: selector epoch: epoch;
 		setMethod: method origin: origin tools: tools;

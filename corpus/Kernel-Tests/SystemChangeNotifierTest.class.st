@@ -372,6 +372,18 @@ SystemChangeNotifierTest >> testAnEvaluationClaimsNoImageCodeByARecord [
 	self assert: (SystemChangeNotifier isImageName: #SystemChangeNotifier)
 ]
 
+{ #category : #tests }
+SystemChangeNotifierTest >> testChangesWithTheSameContentAreEqual [
+	"ADR-014 §5: a change is a value. One that brought no methods says nothing of any, whether its maker named none or wasn't asked, so two of the same content are equal."
+	| one other |
+	one := SystemChange kind: #classChanged className: #SystemChangeNotifierTest side: nil selector: nil epoch: 7.
+	other := (SystemChange kind: #classChanged className: #SystemChangeNotifierTest side: nil selector: nil epoch: 7) withNewMethods: #().
+	self assert: one equals: other.
+	self assert: one hash equals: other hash.
+	self assert: 0 equals: other newMethods size.
+	self deny: one = (one withNewMethods: #(#(#instance #one)))
+]
+
 { #category : #'tests - plain data' }
 SystemChangeNotifierTest >> testTheServiceTakesItsProtocolAndPlainDataAlone [
 	"Slice WS-MV6, groups 2 and 3: the service's reference is a class variable any evaluation reads (classVarNamed: 'Service'); a turn of anything outside the class side's protocol — a private method that writes the writers' table, instVarAt:put:, perform:with: — fails before it runs (ActorMessage >> runOn:, acceptsActorMessage:), and a request's argument of a program's own class runs none of its methods in the service's turn, told by class and refused; the class side's own requests go on (the control)."
