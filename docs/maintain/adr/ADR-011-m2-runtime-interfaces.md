@@ -5453,6 +5453,13 @@ notice.
   yet to do. So after 10 ms, and then after twice as long each time up to 80 ms, the asker opens the
   gate: everybody there goes on for a step. The time of other workers' rounds is not counted, for
   they are what it waits for.
+- **What a parked worker has published lasts through several rounds.** Before the gate each park of the
+  executor was one round, so the `Process` object that it publishes for the diagnostics
+  (`Scheduler::publish_parked`) could be read in that round alone, where nothing moved. At the gate a
+  collection can lie between two rounds: the next leader read an old address, which ended the whole
+  session. The published object is a root now (`Scheduler::trace_roots`), and was the only oop in a
+  word of a worker's that no root visit reached. The rest of what a worker publishes is made anew at
+  each park (its allocation frame, the state of its hash stream, where it stands), or is a number.
 - **Whoever waits for a clean stop counts as `Between`.** Otherwise each asker would cost the others
   rounds, and without the gate two of them could send each other away without end. So its own locals
   are the asker's affair: in the stop it compares what it had prepared with the code epoch and the

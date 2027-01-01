@@ -278,7 +278,10 @@ An allocation that finds the space above the threshold leads a round of the safe
   the stop has come. The asker opens the next round when all stand there, or lets them go on for a step
   where that takes longer than 10 to 80 ms, for an operation may wait for one of them.
   So each finishes the operation that it is in and begins no other. Whoever waits
-  for a clean stop counts as between, and checks inside it what it prepared.
+  for a clean stop counts as between, and checks inside it what it prepared. A worker at the gate parks
+  through several rounds without running between them, and one of them may collect: what it has made
+  known for other workers to read and holds an oop has to be a root, as the process that it runs is
+  (`Scheduler::publish_parked`).
 - **What asked for it, and its pause** (ADR-032 E as amended; WS-E11, the System view's group C). At
   a collection's end, inside its round, the leader counts it once under its trigger
   (`mt_heap::Trigger`) and once in its pause's bucket (`PAUSE_BOUNDS`: below 1 ms, 1 to 10, 10 to

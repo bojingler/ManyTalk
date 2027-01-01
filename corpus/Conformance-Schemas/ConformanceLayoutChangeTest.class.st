@@ -331,6 +331,90 @@ ConformanceLayoutChangeTest >> testChangesBesideBusyProcesses [
 ]
 
 { #category : #'tests - beside others' }
+ConformanceLayoutChangeTest >> testWhatIsSeenOfOthersBesideChanges [
+	"§31 beside §28.3: a worker waits for a change's event between two instructions, through more than one
+	stop of the world, and collections move everything in between. What it has made known of the
+	process that it runs has to stay right meanwhile: every diagnostic that reads it, a cancellation, a
+	wait with a limit of time and every kind of collection go on beside one change after the other. One
+	worker for everybody waits for nobody: there few changes will do."
+	self with: #normal do: [ :class |
+		| stop wrong rounds busy changes |
+		changes := (RuntimeDiagnostics workers at: 1) == #reference ifTrue: [ 3 ] ifFalse: [ 20 ].
+		stop := SharedStorage size: 1 initial: false.
+		wrong := SharedStorage size: 1 initial: nil.
+		rounds := SharedStorage size: 7 initial: 0.
+		busy := (1 to: 7) collect: [ :index |
+			Task execute: [
+				Processor activeProcess name: 'besideChanges' , index printString.
+				ConformanceLayoutChangeTest count: index in: rounds until: stop wrong: wrong do: [
+					ConformanceLayoutChangeTest perform: (#(#lookAtOthers: #lookAtOthers: #computeBeside: #computeBeside: #cancelBeside: #collectCopying: #collectOtherwise:) at: index) with: wrong ] ] ].
+		[ 1 to: changes do: [ :index | ConformanceLayoutChangeTest grow: class by: 'seen' , index printString ].
+		"Each of them has come round beside the changes."
+		[ (1 to: 7) allSatisfy: [ :index | (rounds at: index) > 0 or: [ (wrong at: 1) notNil ] ] ] whileFalse: [ Processor yield ] ]
+			ensure: [ stop at: 1 put: true ].
+		busy do: [ :each | each observation value ].
+		self assert: nil equals: (wrong at: 1).
+		self assert: 2 + changes equals: class instSize ]
+]
+
+{ #category : #'beside others' }
+ConformanceLayoutChangeTest class >> lookAtOthers: wrong [
+	"Every diagnostic that tells of processes which other workers run."
+	RuntimeDiagnostics processes do: [ :row |
+		| name |
+		name := row at: 2.
+		self expect: (name isNil or: [ name isString or: [ name isSymbol ] ]) or: #nameOfAProcess in: wrong ].
+	RuntimeDiagnostics workers.
+	RuntimeDiagnostics attempts.
+	RuntimeDiagnostics scopes.
+	RuntimeDiagnostics leases.
+	RuntimeDiagnostics actors.
+	RuntimeDiagnostics waitChains.
+	RuntimeDiagnostics ledgerCounts.
+	Processor yield
+]
+
+{ #category : #'beside others' }
+ConformanceLayoutChangeTest class >> computeBeside: wrong [
+	| var sum |
+	sum := 0.
+	1 to: 2000 do: [ :index | sum := sum + index ].
+	self expect: sum = 2001000 or: #sum in: wrong
+]
+
+{ #category : #'beside others' }
+ConformanceLayoutChangeTest class >> cancelBeside: wrong [
+	"A process that only a cancellation ends, and a wait that only its limit of time ends. Under the
+	reference executor time stands as long as anybody runs."
+	| endless |
+	endless := Task execute: [ [ true ] whileTrue: [ self computeBeside: wrong ] ].
+	(RuntimeDiagnostics workers at: 1) == #reference
+		ifTrue: [ Processor yield ]
+		ifFalse: [ Processor awaitEventAfter: Processor eventCount forMillis: 1 ].
+	endless cancel.
+	self
+		expect: ([ endless observation value. #ended ] on: ProducerCancelled do: [ :e | e return: #cancelled ]) == #cancelled
+		or: #notCancelled
+		in: wrong
+]
+
+{ #category : #'beside others' }
+ConformanceLayoutChangeTest class >> collectCopying: wrong [
+	"One collection a turn, where one worker runs everybody."
+	RuntimeDiagnostics collectGarbage.
+	Processor yield
+]
+
+{ #category : #'beside others' }
+ConformanceLayoutChangeTest class >> collectOtherwise: wrong [
+	"In place, and with the region of frozen code made anew."
+	RuntimeDiagnostics collectGarbageCompacting.
+	Processor yield.
+	RuntimeDiagnostics collectCodeGarbage.
+	Processor yield
+]
+
+{ #category : #'tests - beside others' }
 ConformanceLayoutChangeTest >> testTwoChangesAtOnce [
 	"Two processes add variables to one class and to one of their own each, all at once. A change made
 	up before another one's is refused with CodeChangeConflict and made up again, so none is lost."

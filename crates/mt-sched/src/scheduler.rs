@@ -609,7 +609,8 @@ const fn runs_after(word: u64) -> u64 {
 /// running process's `Process` object and steps, stored only when the worker parks at a
 /// safepoint with it ([`Scheduler::publish_parked`]) and cleared when it resumes, so that a
 /// world stop's leader — the one reader, whose acquire of the parked state orders the worker's
-/// stores before its own reads — names a running process without touching it.
+/// stores before its own reads — names a running process without touching it. `object` is a root of
+/// every collection meanwhile.
 #[derive(Debug, Default)]
 #[repr(align(128))]
 struct WorkerRun {
@@ -4869,8 +4870,10 @@ impl Scheduler {
     /// (L1.1's departure 1) with the shell's own steps —, for the leader of a world stop, which
     /// reads them while the worker stays parked: the worker's release of its parked state orders
     /// these stores before the leader's reads, and no collection moves the object inside a
-    /// quiescence round. [`clear_parked`](Self::clear_parked) withdraws them when the worker
-    /// resumes, so that an object a collection's round moved is never read afterwards.
+    /// quiescence round. One that moves it in a round between two that the worker parks through
+    /// without running ([`Heap::safepoint_between`](mt_heap::Heap::safepoint_between)) changes the
+    /// published word with it: it is a root ([`trace_roots`](Self::trace_roots)).
+    /// [`clear_parked`](Self::clear_parked) withdraws it when the worker resumes.
     pub fn publish_parked(&self, worker: WorkerId, object: Oop, steps: u64, shell: bool) {
         if let Some(run) = self.runs.get(worker.0 as usize) {
             run.steps.store(steps, Ordering::Relaxed);
@@ -5161,8 +5164,17 @@ impl Scheduler {
     }
 
     /// Visits every oop of every process the scheduler holds (the running one is the
-    /// worker's root).
+    /// worker's root), and the objects that parked workers have published
+    /// ([`publish_parked`](Self::publish_parked)): a worker that waits at the gate of a clean stop
+    /// (§28.3) parks through several rounds, and a leader after a collecting one reads them too.
     pub fn trace_roots(&self, visit: mt_heap::Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        for run in &self.runs {
+            let mut object = Oop::from_raw(run.object.load(Ordering::Relaxed));
+            if object.is_reference() {
+                visitor(&mut object);
+                run.object.store(object.raw(), Ordering::Relaxed);
+            }
+        }
         for pid in self.pids() {
             if let Some(slot) = self.slot(pid)
                 && let Some(process) = lock(&slot.process).as_deref_mut()
@@ -8234,6 +8246,15 @@ mod tests {
             (parked.object, parked.steps, parked.parked_shell),
             (object, 1234, false)
         );
+        // A collection in a round that the worker parks through moves it.
+        let moved = Oop::from_address(0x2000);
+        let mut visited = Vec::new();
+        sched.trace_roots(mt_heap::Visit::Copy, &mut |oop| {
+            visited.push(*oop);
+            *oop = moved;
+        });
+        assert_eq!(visited, [object], "the one published object is a root");
+        assert_eq!(sched.worker_runs()[3].object, moved);
         sched.clear_parked(WorkerId(3));
         assert_eq!(
             sched.worker_runs()[3].object,
