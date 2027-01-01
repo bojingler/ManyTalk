@@ -1047,6 +1047,21 @@ impl ClassDef {
     }
 }
 
+/// The package that a method's category names: `*Package` or `*Package-protocol`, Tonel's convention
+/// for a method on a class of another package. It is the longest name that `is_package` knows, so that
+/// with Shop and Shop-Core `*Shop-Core-accessing` names Shop-Core, wherever it stands. `None` for a
+/// category without a star and for one that names no package; capitals count. The image decides by the
+/// same rule (`Package class >> nameInCategory:known:`).
+pub fn extension_package(category: &str, is_package: impl Fn(&str) -> bool) -> Option<&str> {
+    let named = category.strip_prefix('*')?;
+    let ends = named.match_indices('-').map(|(at, _)| at);
+    let mut ends: Vec<usize> = ends.chain([named.len()]).collect();
+    ends.reverse();
+    ends.into_iter()
+        .map(|end| &named[..end])
+        .find(|name| is_package(name))
+}
+
 /// Extension methods for a class defined in another package (`.extension.st`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExtensionDef {
@@ -3983,6 +3998,31 @@ Registry >> count [ ^ count ]
             Some(TemporariesPolicy::Immutable)
         );
         assert_eq!(TemporariesPolicy::from_symbol("other"), None);
+    }
+
+    #[test]
+    fn a_category_names_the_longest_package_there_is() {
+        // The same table is `PackageCategoryTest`'s in the corpus.
+        let packages = ["Shop", "Shop-Core", "Shop-Core-Tests", "Kernel-Objects"];
+        let named = |category| extension_package(category, |name| packages.contains(&name));
+        for (category, package) in [
+            ("*Shop", Some("Shop")),
+            ("*Shop-accessing", Some("Shop")),
+            ("*Shop-Core", Some("Shop-Core")),
+            ("*Shop-Core-accessing", Some("Shop-Core")),
+            ("*Shop-Core-Tests-a-b", Some("Shop-Core-Tests")),
+            ("*Shop-Cores", Some("Shop")),
+            ("*Shop-", Some("Shop")),
+            ("*Shops", None),
+            ("*shop-core", None),
+            ("*Nowhere-Shop", None),
+            ("*", None),
+            ("", None),
+            ("accessing", None),
+            ("Shop-Core", None),
+        ] {
+            assert_eq!(named(category), package, "{category:?}");
+        }
     }
 
     #[test]

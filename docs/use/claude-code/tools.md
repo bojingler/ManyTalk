@@ -292,7 +292,7 @@ Each of these changes the running image **and** the project's files. They answer
 
 If somebody else changed it last, [you are asked first](permissions.md#the-questions-that-the-image-asks-you). ManyTalk's own
 classes can't be changed in a project. They can get new methods, in a category that begins with `*` and the name of your
-package; such a method is kept in a file of yours, such as `src/Greetings/Integer.extension.st`.
+package, `*Greetings` or `*Greetings-counting`; such a method is kept in a file of yours, such as `src/Greetings/Integer.extension.st`.
 
 ### `classify_class`
 

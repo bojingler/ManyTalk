@@ -386,6 +386,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
     A future, a task and a callback of `parallelCollectTransfer:` answer a `TransferResult` as before.
 
+35. **A method that your package adds to a class of another package has to name your package in its category.** *With an error,* from
+    `build`, `run`, `test`, `lint` and the servers, which names every such method at once. `src/Shop-Core/Object.extension.st` built with
+    `{ #category : #accessing }` and with `#'*Kernel-Objects-shop'`, and in the image both passed for the kernel's own. Write
+    `#'*Shop-Core-accessing'`, as the message says. In a class's own file a star that names another package, or none, is refused too.
+    [One line changes a whole folder](docs/use/language/packages.md#methods-for-a-class-of-another-package).
+    *In the browser and for Claude,* saving under a star that names no package is refused, `*shop-core` for a package Shop-Core: such a method
+    got into no file.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -790,6 +798,11 @@ them now: rename yours.
 - **A reference into a region that you have handed over may be sent to its new owner,** if that is an actor (§15.11.4): in a message of its
   own, in a value, or in another unit. To you it is no use any more, and the actor can use it like everything that it owns. Until now
   the message was refused with `BoundaryViolation`. Any other actor still gets none.
+- **Packages whose names begin alike no longer take each other's methods.** With Shop and Shop-Core, a method in `*Shop-Core-accessing` went
+  into the extension files of both, in an export and when the browser saved, and the next build found it twice. `manytalk test --project` ran a
+  test of the kernel's Web-Tools with an application's package Web. The longest name of a package that there is counts now, everywhere.
+- **An export has all methods of a class that was moved into the package that had added methods to it.** Those stand under that package's star, in
+  its extension file, which the export left out.
 - **`-0.0 abs` is `0.0`,** `rounded` of a `Float` is the nearest integer for every number, and `Float nan sign` is 0, as its comment says.
   See "What to change in a program of 0.11", 33.
 - **A fault of the runtime in a worker thread ends the program,** with the message of the panic and the status 101, as one in the main

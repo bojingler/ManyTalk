@@ -578,6 +578,8 @@ Under `--project` every change that would alter what the kernel defines is `refu
 A new method for a class of the kernel is filed under an extension category of a package of the application, `*Shapes`, and
 goes into that package's `<Class>.extension.st`.
 
+With and without a project, a method is `refused` in a category whose star names no package: it would get into no file.
+
 ## Files on disk
 
 With a sources root the image knows when a file changes outside it
@@ -597,6 +599,7 @@ or null for a file that is gone. Each target:
 
 `code.loadFromDisk { files: [{ path, hash, keep? }], renamed?, removed?, check? }` takes the files' versions into the image, if they still are what
 `hash` says: first the packages' records, then classes defined or changed, methods saved, methods removed, classes removed.
+A method whose category doesn't name the package in whose directory its file is stays out, with the builder's sentence.
 `keep` has the keys of targets changed on both sides of which the image's version stays and is written over the file.
 
 If a class header among them takes values from objects that exist, or has a new instance variable where another is missing, somebody

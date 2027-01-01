@@ -129,6 +129,30 @@ Integer >> dozens [
 
 In the browser, give the method the protocol `*Shop`: the package's name behind a star. Then it goes into this file.
 
+**The star says to which package a method belongs,** and nothing else does: the browser, an export and the tools go by it. With a
+protocol it reads `*Shop-accessing`. So in the folder of Shop the category has to name Shop, as soon as the class is another package's:
+
+```smalltalk src/Shop/Integer.extension.st
+Extension { #name : #Integer }
+
+{ #category : #accessing }
+Integer >> dozens [
+	^ self * 12
+]
+"=> src/Shop/Integer.extension.st:4:1: Integer >> dozens: Shop adds this method to a class of Kernel-Numbers, so its category has to name Shop, and `accessing` names none. Write { #category : #'*Shop-accessing' } …"
+```
+
+Capitals count. If there is a package Shop-Core too, `*Shop-Core-accessing` names that one, wherever it stands: the longest name of a
+package counts. The build names all such methods at once. Where a whole folder has plain protocols, this line puts the star before them, on macOS
+and Linux:
+
+```sh
+perl -pi -e "s/^\{ #category : #?'?([^*'\s][^']*?)'? \}/{ #category : #'*Shop-\$1' }/" src/Shop/*.extension.st
+```
+
+It changes the files, so commit them before, and look at the difference after. A method without a category, or with a star that names another
+package, it leaves to you.
+
 In standard Smalltalk such a method may also replace one that is there, for everybody. In ManyTalk **a class of the kernel takes only messages
 that it doesn't understand yet,** not even from a superclass. The kernel counts on its own methods, and so do all other packages:
 

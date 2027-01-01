@@ -4312,14 +4312,11 @@ ToolSession >> isKernelPackage: aPackageName among: someApplicationPackages [
 { #category : #'operations - project' }
 ToolSession >> extensionPackageOf: aCategoryOrNil [
 	"The package an extension category names — *Package, or *Package-protocol: the longest package name PackageManager knows that fits —, or nil for a category that is not one, or names no package."
-	| var best |
+	| names |
 	(self isExtensionCategory: aCategoryOrNil) ifFalse: [ ^ nil ].
-	best := nil.
-	PackageManager packageNames do: [ :each | | name |
-		name := each asString.
-		((self isExtensionCategory: aCategoryOrNil ofPackage: name) and: [ best isNil or: [ name size > best size ] ])
-			ifTrue: [ best := name ] ].
-	^ best
+	names := PackageManager packageNames.
+	^ (Package nameInCategory: aCategoryOrNil known: [ :name | names anySatisfy: [ :each | each asString = name ] ])
+		ifNotNil: [ :package | package asString ]
 ]
 
 { #category : #'operations - project' }
@@ -5506,7 +5503,7 @@ ToolSession >> methodsOf: aBehavior [
 
 { #category : #'operations - export' }
 ToolSession >> ownMethodsOf: aBehavior [
-	"aBehavior's own methods that are not extensions of another package (isExtensionCategory:), sorted by selector, without the generated initializeDeclaredBindings (isGeneratedMethod:): the class header generates it, and the boot refuses it in a source (WS-B7.1's Duplicate, ADR-021 F.1), so code.export and the sources writer leave it out (slice WS-E8.4)."
+	"aBehavior's own methods in categories without a star (isExtensionCategory:), sorted by selector, without the generated initializeDeclaredBindings (isGeneratedMethod:): the class header generates it, and the boot refuses it in a source (WS-B7.1's Duplicate, ADR-021 F.1), so code.export and the sources writer leave it out (slice WS-E8.4)."
 	^ (self methodsOf: aBehavior)
 		reject: [ :method | (self isExtensionCategory: method category) or: [ self isGeneratedMethod: method ] ]
 ]
@@ -5540,19 +5537,22 @@ ToolSession >> isExtensionCategory: aCategoryOrNil [
 
 { #category : #'operations - export' }
 ToolSession >> isExtensionCategory: aCategoryOrNil ofPackage: aPackageName [
-	"Whether a method category marks an extension method of aPackageName: *Package or *Package-protocol."
-	| text |
+	"Whether a method category marks an extension method of aPackageName: *Package or *Package-protocol, and no package with a longer name that fits (Package class >> nameInCategory:known:): *Shop-Core-accessing is of Shop-Core, and not of Shop. The names are asked for only where the category begins so."
+	| text names |
 	(self isExtensionCategory: aCategoryOrNil) ifFalse: [ ^ false ].
 	text := aCategoryOrNil asString.
-	^ text = ('*', aPackageName) or: [ text beginsWith: '*', aPackageName, '-' ]
+	text = ('*', aPackageName) ifTrue: [ ^ true ].
+	(text beginsWith: '*', aPackageName, '-') ifFalse: [ ^ false ].
+	names := PackageManager packageNames.
+	^ (Package nameInCategory: text known: [ :name | name = aPackageName asString or: [ names anySatisfy: [ :each | each asString = name ] ] ]) asString = aPackageName asString
 ]
 
 { #category : #'operations - export' }
 ToolSession >> extensionFilesOfPackage: aPackageName [
-	"The <Class>.extension.st files of aPackageName as [{ path, tonel }]: one for every class of another package with methods filed under *aPackageName, sorted by class name."
+	"The <Class>.extension.st files of aPackageName as [{ path, tonel }]: one for every class with methods filed under *aPackageName, sorted by class name. A class of aPackageName itself has such methods where it was moved into the package that had extended it; the sources' writer keeps them in this file too."
 	| files |
 	files := OrderedCollection new.
-	((Smalltalk allClasses reject: [ :each | (self packageNameOf: each) = aPackageName ]) sorted: [ :a :b | (Behavior nameOf: a) asString <= (Behavior nameOf: b) asString ])
+	(Smalltalk allClasses sorted: [ :a :b | (Behavior nameOf: a) asString <= (Behavior nameOf: b) asString ])
 		do: [ :class | | text |
 			text := self tonelOfExtensionsOf: class inPackage: aPackageName.
 			text isNil ifFalse: [
@@ -6865,7 +6865,7 @@ ToolSession >> adoptTarget: aTarget path: aPath headers: headers [
 		ifFalse: [
 			kind == #package
 				ifTrue: [ self adoptPackage: aTarget path: aPath application: application ]
-				ifFalse: [ self adoptMethod: aTarget application: application ] ].
+				ifFalse: [ self adoptMethod: aTarget path: aPath application: application ] ].
 	outcome isNil ifTrue: [ ^ nil ].
 	outcome isString ifTrue: [ ^ outcome ].
 	outcome isRefusal ifTrue: [ ^ outcome tag asString, ': ', (outcome text ifNil: [ 'refused' ]) asString ].
@@ -6876,8 +6876,8 @@ ToolSession >> adoptTarget: aTarget path: aPath headers: headers [
 ]
 
 { #category : #'operations - disk' }
-ToolSession >> adoptMethod: aTarget application: someApplicationPackagesOrNil [
-	"A method's disk version applied: saved with its source and category on disk, or removed when the disk has none; nil when there is nothing to do, a sentence when it is refused before the manager, else the manager's outcome."
+ToolSession >> adoptMethod: aTarget path: aPath application: someApplicationPackagesOrNil [
+	"A method's disk version applied: saved with its source and category on disk, which has to name the package in whose directory the file is, as the builder has it (Package class >> problemOfCategory:ofMethod:in:onClassOf:known:), or removed when the disk has none; nil when there is nothing to do, a sentence when it is refused before the manager, else the manager's outcome."
 	| class behavior selector source |
 	class := self boundClassNamed: (aTarget at: 3).
 	source := aTarget at: 7.
@@ -6890,9 +6890,25 @@ ToolSession >> adoptMethod: aTarget application: someApplicationPackagesOrNil [
 		someApplicationPackagesOrNil ifNotNil: [ :application |
 			(self kernelRefusalOfRemoving: { selector asString } from: behavior application: application) ifNotNil: [ :text | ^ text ] ].
 		^ [ self applyCodeChange: (MethodRemoval behavior: behavior selector: selector) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
+	(self categoryProblemOf: selector in: behavior category: (aTarget at: 8) path: aPath) ifNotNil: [ :text | ^ text ].
 	someApplicationPackagesOrNil ifNotNil: [ :application |
 		(self kernelRefusalOfMethod: selector in: behavior category: (aTarget at: 8) application: application) ifNotNil: [ :text | ^ text ] ].
 	^ [ self applyCodeChange: (MethodSave behavior: behavior source: source category: (aTarget at: 8) epoch: nil) ] on: Error do: [ :e | e return: (self failureText: e) ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> categoryProblemOf: aSelector in: aBehavior category: aCategoryOrNil path: aPath [
+	"Why the category of a method in the file aPath, <Package>/<Class>.class.st or .extension.st, does not name that package, or nil; for a class of no package too, which no file holds. A class file says itself that the class is of its package, also where it has been moved there (git mv) and the image has the class under the old one."
+	| names package |
+	(Behavior packageOf: aBehavior) isNil ifTrue: [ ^ nil ].
+	names := PackageManager packageNames.
+	package := aPath copyFrom: 1 to: (aPath indexOf: $/) - 1.
+	^ Package
+		problemOfCategory: aCategoryOrNil
+		ofMethod: (Behavior nameOf: aBehavior) asString , ' >> ' , aSelector asString
+		in: package
+		onClassOf: ((aPath endsWith: '.class.st') ifTrue: [ package ] ifFalse: [ (Behavior packageOf: aBehavior) ])
+		known: [ :name | names anySatisfy: [ :each | each asString = name ] ]
 ]
 
 { #category : #'operations - disk' }

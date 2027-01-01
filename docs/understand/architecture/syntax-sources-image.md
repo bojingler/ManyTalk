@@ -318,6 +318,11 @@ Beside the manager, `Kernel-Shared` holds the facilities of D19's forms (ADR-021
   `mt_boot::live::define_class` follows the same rules in a running image. An abstract value class has
   no descriptor: the constraints of its fields are an Array in the class object's `DESCRIPTOR` slot,
   and `Behavior class >> fieldConstraintsOf:` reads those of any value class.
+- **A method's package** is what its category names, for the image keeps nothing else: `*Package` or `*Package-protocol`, the
+  longest name of a package that there is, and the class's package without a star. One function decides it in the builder
+  (`mt_syntax::tonel::extension_package`) and one in the image (`Package class >> nameInCategory:known:`), with one table of tests.
+  A method whose category names another package than its directory is `BootErrorKind::Category`, with the category to write.
+  Taking a file into a running image follows the same rule (`Package class >> problemOfCategory:ofMethod:in:onClassOf:known:`).
 - **Declarations** (value classes, escape schemas) are data in the Tonel class header, loaded
   through privileged primitives. An escape schema says two things for restart offers (§19.12; ADR-041):
   `#resumption`, the kind of the value that the exception is resumed with, and `#summary`, what an

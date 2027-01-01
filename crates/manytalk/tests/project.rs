@@ -786,6 +786,54 @@ fn a_package_or_a_method_two_roots_define_is_refused() {
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// A method on a class of another package names the package in whose directory it stands. `build`, `test`,
+/// `run` and `lint` say of every method that doesn't what to write, all at once, and make no image; with the
+/// categories that they say the project builds, and the test that it adds to a class of the kernel's runs.
+#[test]
+fn an_extension_names_the_package_in_whose_directory_it_stands() {
+    let Some(kernel) = kernel() else { return };
+    let project = scratch("categories");
+    let extension = |first: &str, second: &str| {
+        format!(
+            "Extension {{ #name : #Object }}\n\n{{ #category : {first} }}\nObject >> orderUp [\n\t^ 1\n]\n\n{{ #category : {second} }}\nObject >> orderDown [\n\t^ 2\n]\n"
+        )
+    };
+    let path = "src/Shop-Core/Object.extension.st";
+    write(
+        &project,
+        &[
+            (
+                "project.st",
+                "Project { #name : 'Shop', #run : '3 orderUp' }",
+            ),
+            (
+                "src/Shop-Core/package.st",
+                "\"Orders.\"\nPackage { #name : #'Shop-Core', #requires : [ #'Kernel-Objects' ] }",
+            ),
+            (path, &extension("#'*Kernel-Objects-shop'", "#accessing")),
+        ],
+    );
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+    for command in ["build", "run", "test", "lint"] {
+        let refused = run(&[command, "--project", p, "--kernel", k]);
+        assert_eq!(refused.status.code(), Some(1), "{command}");
+        let err = text(&refused.stderr);
+        for expected in [
+            "Object.extension.st:4:1: Object >> orderUp: Shop-Core adds this method to a class of Kernel-Objects, so its category has to name Shop-Core, and `*Kernel-Objects-shop` names Kernel-Objects. Write { #category : #'*Shop-Core-shop' }",
+            "Object.extension.st:9:1: Object >> orderDown: Shop-Core adds this method to a class of Kernel-Objects, so its category has to name Shop-Core, and `accessing` names none. Write { #category : #'*Shop-Core-accessing' }",
+        ] {
+            assert!(err.contains(expected), "{command}: {expected}: {err}");
+        }
+    }
+    assert!(!project.join("build/Shop.mtimage").exists());
+    let right = extension("#'*Shop-Core-shop'", "#'*Shop-Core-accessing'");
+    write(&project, &[(path, &right)]);
+    let ran = run(&["run", "--project", p, "--kernel", k]);
+    assert_eq!(ran.status.code(), Some(0), "{}", text(&ran.stderr));
+    assert!(text(&ran.stdout).contains('1'), "{}", text(&ran.stdout));
+    let _ = std::fs::remove_dir_all(&project);
+}
+
 /// ADR-035 B.7 (D119 question 5 (a)): the application's class-side `initialize` runs after the
 /// boot in an ordinary process, under ADR-011 E.3 as a run-time class's: an `initialize` that
 /// stores a fresh identity object into a class variable — which the privileged boot process

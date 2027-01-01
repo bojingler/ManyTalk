@@ -404,8 +404,9 @@ src/Shop-Tests/…                  the tests (#requires : [ #Shop, #SUnit ])
   kernel names it (`#'Kernel-Objects'`, `#'Kernel-Collections'`, `#SUnit`). Methods refer to each
   other late, so only class definitions need the order.
 - An **extension** adds methods to a class of another package. On a kernel class, it adds only a
-  selector the class does not understand, not even by inheritance, filed under the category
-  `*<YourPackage>`; an application never overrides or edits a kernel method or class, and the
+  selector the class does not understand, not even by inheritance. Every method in an extension
+  file of a class of another package is filed under `*<YourPackage>` or
+  `*<YourPackage>-<protocol>`, never under a plain protocol: the build refuses it. An application never overrides or edits a kernel method or class, and the
   tools refuse it before effect.
 - Every class has a class comment and every package a package comment (`manytalk lint` reports a
   missing one).

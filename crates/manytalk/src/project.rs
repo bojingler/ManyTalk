@@ -470,17 +470,18 @@ pub fn is_test_of(name: &str, packages: &[String]) -> bool {
     })
 }
 
-/// Whether a method category is an extension category of one of `packages`: `*Package` or
-/// `*Package-protocol` (Tonel's convention), so that an application's test added to a kernel test
-/// class runs with the application's (the review's n5).
-pub fn is_extension_of(category: Option<&str>, packages: &[String]) -> bool {
-    let Some(rest) = category.and_then(|c| c.strip_prefix('*')) else {
-        return false;
-    };
-    packages.iter().any(|package| {
-        rest.strip_prefix(package.as_str())
-            .is_some_and(|tail| tail.is_empty() || tail.starts_with('-'))
-    })
+/// Whether a method category is an extension category of one of `packages`
+/// ([`mt_syntax::tonel::extension_package`]), so that an application's test added to a kernel test
+/// class runs with the application's (the review's n5). `is_package` knows every package of the image:
+/// where the kernel has Web-Tools, `*Web-Tools` is no category of an application's Web.
+pub fn is_extension_of(
+    category: Option<&str>,
+    packages: &[String],
+    is_package: impl Fn(&str) -> bool,
+) -> bool {
+    category
+        .and_then(|category| mt_syntax::tonel::extension_package(category, is_package))
+        .is_some_and(|named| packages.iter().any(|package| package == named))
 }
 
 #[cfg(test)]
@@ -714,12 +715,19 @@ mod tests {
         assert!(is_test_of("Shapes.Probe>>testX", &packages));
         assert!(!is_test_of("ShapesExtra.ShapesTest>>testArea", &packages));
         assert!(!is_test_of("Kernel-Tests.IntegerTest>>testAdd", &packages));
-        assert!(is_extension_of(Some("*Shapes-Tests"), &packages));
-        assert!(is_extension_of(Some("*Shapes-Tests-more"), &packages));
-        assert!(is_extension_of(Some("*Shapes"), &packages));
-        assert!(!is_extension_of(Some("*ShapesExtra"), &packages));
-        assert!(!is_extension_of(Some("tests"), &packages));
-        assert!(!is_extension_of(None, &packages));
+        let known = |name: &str| ["Shapes", "Shapes-Tests", "Shapes-Extra"].contains(&name);
+        let ours = |category| is_extension_of(category, &packages, known);
+        assert!(ours(Some("*Shapes-Tests")));
+        assert!(ours(Some("*Shapes-Tests-more")));
+        assert!(ours(Some("*Shapes")));
+        assert!(ours(Some("*Shapes-more")));
+        // Another package's, whose name begins as one of ours does.
+        assert!(!ours(Some("*Shapes-Extra")));
+        assert!(!ours(Some("*Shapes-Extra-more")));
+        assert!(!ours(Some("*ShapesExtra")));
+        assert!(!ours(Some("*shapes")));
+        assert!(!ours(Some("tests")));
+        assert!(!ours(None));
     }
 
     #[test]

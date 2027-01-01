@@ -10660,3 +10660,20 @@ of now have values; its sentence names `define_class`, with all that the call ne
 `ClassUpdate` takes no values, whatever it says in `removed`, and a test run's neither: a test that wants to see values go runs in `manytalk test`. The
 system's own `Behavior primReshape:` refuses an evaluation the same, whatever its `#agreed` says: where a variable goes, it has the event count first
 (`lossesOfEvaluationIn:`). Details: ADR-021, "the tools say what happens".
+
+## Note (2027-01-01): the category names the directory's package
+
+*(B.3, B.5.)* B.5 has it that a method belongs to the kernel unless it is filed under an extension category of an application's package. The image
+holds no other trace of the directory a method came from, and the builder took any category: what an application had filed under `accessing` or
+`*Kernel-Objects-shop` was the kernel's from then on, for the browser, an export and the tools. So the boot plan refuses it (`BootErrorKind::Category`).
+In the directory of P a method on a class of another package stands in `*P` or `*P-protocol`, and a star on a method of P's own class names P as
+well, as a class moved into P from the package that P extended has it. A slot for the package in the method object was the other way; it would have needed a new layout for what
+Tonel's convention says already, and a file could still have said one thing and the image another.
+
+What a category names is the longest name of a package that there is, capitals counting. One function in the builder decides it and one in the image,
+where five places had each its own. Two of them took a prefix for the name: the export and the writer's files, and the tests that `--project` chooses.
+The interpreter's `is_kernel_code`, which chooses the frames of a report, still knows the kernel's packages by how their names begin. A package defined later can
+change what a category names, `*Shop-Core-accessing` in Shop once there is a Shop-Core; the next build says so.
+
+In a running image `PackageManager` refuses a star that names no package, and taking in a file from the disk has the builder's rule and sentence. An
+evaluation that compiles a method by itself is not asked: it has no directory.

@@ -6297,3 +6297,35 @@ ToolSessionTest >> testAnErrorWhoseTextIsNoStringSaysSo [
 	self assert: 'Error: three' equals: (textOf value: [ Error signal: #three ]).
 	self assert: 'MessageNotUnderstood: + takes a number, not a String' equals: (textOf value: [ 3 + 'a' ])
 ]
+
+{ #category : #'tests - disk' }
+ToolSessionTest >> testAMethodOnDiskInACategoryOfAnotherPackageIsNotTakenIn [
+	"code.loadFromDisk has the builder's rule: in an extension file of Web-Server a method names Web-Server. It stays out with the builder's sentence, and with the right category it is taken in."
+	| files path take var reply |
+	files := RecordingFiles new.
+	path := '/sources/Web-Server/ToolSessionEditFixture.extension.st'.
+	files at: path put: 'Extension { #name : #ToolSessionEditFixture }
+'.
+	files takeBases.
+	take := [ :category | | session listed |
+		files at: path put: 'Extension { #name : #ToolSessionEditFixture }
+
+{ #category : #''' , category , ''' }
+ToolSessionEditFixture >> toolOnDisk [
+	^ #disk
+]
+'.
+		session := ToolSession on: connection.
+		session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+		listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
+		(self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: (listed collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]); yourself)) at: 'result' ].
+	[ #('accessing' '*Web-Tools-more' '*web-server') do: [ :each |
+		reply := take value: each.
+		self assert: 1 equals: (reply at: 'refused') size.
+		self assert: ((Json render: (reply at: 'refused')) includesSubstring: 'ToolSessionEditFixture >> toolOnDisk: Web-Server adds this method to a class of Web-Tools, so its category has to name Web-Server').
+		self deny: (ToolSessionEditFixture includesSelector: #toolOnDisk) ].
+	reply := take value: '*Web-Server-more'.
+	self assert: #() asArray equals: (reply at: 'refused').
+	self assert: #disk equals: ToolSessionEditFixture new toolOnDisk ]
+		ensure: [ self removeSelector: #toolOnDisk from: ToolSessionEditFixture ]
+]

@@ -764,3 +764,49 @@ SourcesWriterTest >> testAPollHandsOverAFewFilesAndComparesTheRestLater [
 	second := writer poll.
 	self assert: #(1 1) asArray equals: (second collect: [ :entry | (entry at: 3) size ]) asArray
 ]
+
+{ #category : #tests }
+SourcesWriterTest >> testPackagesWhoseNamesBeginAlikeKeepTheirMethodsApart [
+	"*Web-Server-Near-probe is Web-Server-Near's as soon as there is such a package, and not Web-Server's protocol Near-probe: in the export and in the files that a save writes. Until then the one package took the other's methods along, and the next build found two definitions."
+	| near session serverFile nearFile |
+	near := #'Web-Server-Near'.
+	serverFile := '/sources/Web-Server/ToolSessionEditFixture.extension.st'.
+	nearFile := '/sources/Web-Server-Near/ToolSessionEditFixture.extension.st'.
+	session := ToolSession on: nil.
+	files at: self classFile put: self fixtureFile.
+	PackageManager apply: (PackageDefinition name: near requires: #() comment: 'A scratch package of SourcesWriterTest.').
+	[ self install: 'toolWriterMoved
+	^ #server' in: ToolSessionEditFixture classified: #'*Web-Server-probe'.
+	self install: 'toolWriterNear
+	^ #near' in: ToolSessionEditFixture classified: #'*Web-Server-Near-probe'.
+	self assert: 'Web-Server-Near' equals: (session extensionPackageOf: #'*Web-Server-Near-probe').
+	self assert: 'Web-Server' equals: (session extensionPackageOf: #'*Web-Server-probe').
+	self deny: ((session tonelOfExtensionsOf: ToolSessionEditFixture inPackage: 'Web-Server') includesSubstring: 'toolWriterNear').
+	self deny: ((session tonelOfExtensionsOf: ToolSessionEditFixture inPackage: 'Web-Server-Near') includesSubstring: 'toolWriterMoved').
+	writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+	writer syncMethod: #toolWriterNear side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: ((files textAt: serverFile) includesSubstring: '#server').
+	self deny: ((files textAt: serverFile) includesSubstring: 'toolWriterNear').
+	self assert: ((files textAt: nearFile) includesSubstring: '#near').
+	self deny: ((files textAt: nearFile) includesSubstring: 'toolWriterMoved') ]
+		ensure: [
+			#(#toolWriterMoved #toolWriterNear) do: [ :each | (ToolSessionEditFixture includesSelector: each) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: each ] ].
+			PackageManager apply: (PackageRemoval name: near) ifRefused: [ :each | nil ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAMethodWhoseStarNamesTheClasssOwnPackageIsInItsExtensionFile [
+	"A class moved into the package that extended it has such methods. They stay in the extension file, once, for the writer and for an export."
+	| extensionFile |
+	extensionFile := '/sources/Web-Tools/ToolSessionEditFixture.extension.st'.
+	files at: self classFile put: self fixtureFile.
+	[ | exported |
+	self install: 'toolWriterMoved
+	^ #own' in: ToolSessionEditFixture classified: #'*Web-Tools-own'.
+	self assert: #('Web-Tools/ToolSessionEditFixture.extension.st') asArray equals: ((writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #()) at: 1).
+	self assert: (files textAt: self classFile) equals: self fixtureFile.
+	self assert: ((files textAt: extensionFile) includesSubstring: '#own').
+	exported := (ToolSession on: nil) extensionFilesOfPackage: 'Web-Tools'.
+	self assert: (files textAt: extensionFile) equals: ((exported detect: [ :each | (each at: 'path') = 'Web-Tools/ToolSessionEditFixture.extension.st' ]) at: 'tonel') ]
+		ensure: [ (ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ] ]
+]

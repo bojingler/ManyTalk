@@ -260,7 +260,8 @@ SourcesWriter >> sync: aClassName categories: someCategories only: aKeyOrNil hea
 	extensions := Set new.
 	(someCategories asArray, (self extensionCategoriesOf: class)) do: [ :category |
 		(self packageOfCategory: category among: known) ifNotNil: [ :package |
-			(package = own or: [ (self mayWrite: package) not ]) ifFalse: [ extensions add: package asString ] ] ].
+			"own among them: a class moved into the package that had extended it has methods under that star, in its extension file."
+			(self mayWrite: package) ifTrue: [ extensions add: package asString ] ] ].
 	(extensions asArray sorted: [ :a :b | a <= b ]) do: [ :package |
 		self update: class kind: #extension package: package only: aKeyOrNil header: false written: written warnings: warnings ].
 	^ self answerWritten: written asArray warnings: warnings asArray
@@ -460,13 +461,8 @@ SourcesWriter >> extensionCategoriesOf: aClass [
 { #category : #methods }
 SourcesWriter >> packageOfCategory: aCategory among: somePackageNames [
 	"The package an extension category names — *Package, or *Package-protocol, the longest name of somePackageNames that fits —, or nil."
-	| var best |
-	best := nil.
-	somePackageNames do: [ :each | | name |
-		name := each asString.
-		((renderer isExtensionCategory: aCategory ofPackage: name)
-			and: [ best isNil or: [ name size > best size ] ]) ifTrue: [ best := name ] ].
-	^ best
+	^ (Package nameInCategory: aCategory known: [ :name | somePackageNames anySatisfy: [ :each | each asString = name ] ])
+		ifNotNil: [ :package | package asString ]
 ]
 
 { #category : #files }

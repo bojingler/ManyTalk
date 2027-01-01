@@ -1654,12 +1654,13 @@ PackageManager >> priorStateOfClass: aClassOrNil [
 
 { #category : #applying }
 PackageManager >> applyMethodSave: aMethodSave [
-	"ADR-021 C.2's sequence: compile, the staleness check, install (the protected selectors
+	"ADR-021 C.2's sequence: the category (categoryRefusalFor:), compile, the staleness check, install (the protected selectors
 	refused by the primitive), the notification (addSelector:withMethod:'s), the selector index
 	(one name entered: the install advances the epoch once), the reply."
 	| behavior method selector kind before epoch |
 	behavior := self behaviorNamed: aMethodSave className side: aMethodSave side.
 	behavior == nil ifTrue: [ ^ self noClassNamed: aMethodSave className ].
+	(self categoryRefusalFor: aMethodSave) ifNotNil: [ :refusal | ^ refusal ].
 	method := Compiler compile: aMethodSave source in: behavior classified: (self categorySymbolOf: aMethodSave category).
 	Checkpoint reach: #packageManagerCompiled.
 	selector := method selector.
@@ -3127,15 +3128,17 @@ PackageManager >> publishChangeOf: aClass properties: someSymbols lists: someAsp
 
 { #category : #private }
 PackageManager >> packageOfCategory: aCategoryOrNil [
-	"The package that an extension category names, *Package or *Package-protocol, the longest of my registry that fits, or nil (CodeRegistry >> packageOfCategory:)."
-	| text |
-	aCategoryOrNil isNil ifTrue: [ ^ nil ].
-	text := aCategoryOrNil asString.
-	(text notEmpty and: [ text first = $* ]) ifFalse: [ ^ nil ].
-	text size to: 2 by: -1 do: [ :end |
-		((end = text size or: [ (text at: end + 1) = $- ]) and: [ packages includesKey: (text copyFrom: 2 to: end) asSymbol ]) ifTrue: [
-			^ (text copyFrom: 2 to: end) asSymbol ] ].
-	^ nil
+	"The package that an extension category names, *Package or *Package-protocol, the longest of my registry that fits, or nil (Package class >> nameInCategory:known:)."
+	^ Package nameInCategory: aCategoryOrNil known: [ :name | packages includesKey: name asSymbol ]
+]
+
+{ #category : #private }
+PackageManager >> categoryRefusalFor: aMethodSave [
+	"The refusal of a method filed under a star that names no package, or nil: the category alone says to which package a method belongs, and the sources' writer puts one with a star into the files of the package it names, so this one would get into none. Refused before anything is compiled."
+	| category |
+	category := (aMethodSave category ifNil: [ '' ]) asString.
+	((category beginsWith: '*') not or: [ (self packageOfCategory: category) notNil ]) ifTrue: [ ^ nil ].
+	^ CodeChangeRefusal tag: #refused text: '`' , category , '` names no package that the image has (capitals count), and the method would get into no file: write *Package or *Package-protocol for a method that another package adds to the class, and a protocol without a star for one of its own'
 ]
 
 { #category : #'selector index' }

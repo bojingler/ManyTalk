@@ -84,7 +84,7 @@ With `--project`, the methods that came with ManyTalk can't be changed or remove
 classes, though. They then belong to a package of yours:
 
 1. Choose the class, for example Integer, and **Method ▾ › New method…**.
-2. Write a star and the name of your package into the protocol field: `*Bank`.
+2. Write a star and the name of your package into the protocol field: `*Bank`. Capitals count: a name that no package has is refused.
 3. Save. The method goes into the file `Integer.extension.st` of your package.
 
 A message that the class understands already, from a superclass too, is refused.
