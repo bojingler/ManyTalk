@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraHome,
 	#superclass : #IdentityObject,
-	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signers', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined', 'creditedTime', 'lastTick', 'delays', 'waiting', 'tickEpoch', 'tickOffset', 'waitProbe', 'pendingCopy', 'storedCut', 'qualified', 'restoreChecked', 'captured', 'retired', 'includedRevision', 'checkpointWaiting', 'closed', 'sessionKeys', 'markers', 'records', 'recordStats', 'furtherRanges', 'slotEntries', 'lastWasPublication', 'rangeClosures', 'coverage', 'certifier', 'retiredRanges', 'dispatcher', 'verified', 'turnKey', 'evaluating', 'underWay' ],
+	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signers', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined', 'creditedTime', 'lastTick', 'delays', 'waiting', 'tickEpoch', 'tickOffset', 'waitProbe', 'pendingCopy', 'storedCut', 'qualified', 'restoreChecked', 'captured', 'retired', 'includedRevision', 'checkpointWaiting', 'closed', 'sessionKeys', 'markers', 'records', 'recordStats', 'furtherRanges', 'slotEntries', 'lastWasPublication', 'rangeClosures', 'coverage', 'certifier', 'retiredRanges', 'dispatcher', 'verified', 'turnKey', 'evaluating', 'underWay', 'isSettled', 'readyIn' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -49,11 +49,24 @@ TesseraHome >> checkNoMutation [
 
 { #category : #applying }
 TesseraHome >> commit: someBytes type: aType [
-	"Propose the entry to the log, wait in the turn for its commit (§1.2: the next entry waits until its predecessor is committed and applied), and apply the log through its position, { index. term } (applyThrough:). A wake of the ledger's schedule that falls due while the entry waits is handed to the waiting turn, which proposes the tick (wakeWhileEntryWaits:; §1.2: a tick takes no part in the slot and may be proposed while an entry of the home is unresolved; TM5's slice 5e5a). A simulated run may crash the replica between the commit and the apply (crash point #beforeApply)."
-	| position |
-	position := log propose: aType home: configuration home payload: someBytes whileWaiting: [ :token | self wakeWhileEntryWaits: token ].
+	"Propose the entry to the log in the term that I was made ready in (ensureReady), and in no other: what it holds was read from a state that held everything committed by then, and a voter that lost the lead meanwhile and has it back leads another term, in which others may have committed what I do not know. Where I am ready in none any more the voter refuses it, as it refuses every entry that names no term. So a turn is ready first and looks at the state then, and nothing that it looked at before is committed. Then wait in the turn for its commit (§1.2: the next entry waits until its predecessor is committed and applied), and apply the log through its position, { index. term } (applyThrough:). A wake of the ledger's schedule that falls due while the entry waits is handed to the waiting turn, which proposes the tick (wakeWhileEntryWaits:; §1.2: a tick takes no part in the slot and may be proposed while an entry of the home is unresolved; TM5's slice 5e5a). A simulated run may crash the replica between the commit and the apply (crash point #beforeApply)."
+	^ self commit: someBytes type: aType term: leaderTerm
+]
+
+{ #category : #applying }
+TesseraHome >> commit: someBytes type: aType term: aTermOrNil [
+	"commit:type: in aTermOrNil. Until the entry is applied isSettled is false: where the turn ends by itself in between, as the kernel ends one that runs out of memory, the log holds an entry that I have not applied, and I am ready no more (ensureReady). A proposal without room is refused before anything was written."
+	| position was |
+	was := isSettled.
+	isSettled := false.
+	position := [ log propose: aType home: configuration home payload: someBytes term: aTermOrNil whileWaiting: [ :token | self wakeWhileEntryWaits: token ] ]
+		on: TesseraLogExhausted
+		do: [ :e |
+			isSettled := was.
+			e pass ].
 	self crashPoint: #beforeApply.
 	self applyThrough: position first.
+	isSettled := true.
 	quarantined ifNotNil: [ ^ TesseraLeadershipLost new signal: 'quarantined: ' , quarantined ].
 	^ position
 ]
@@ -168,12 +181,26 @@ TesseraHome >> lookUp: anAttempt [
 { #category : #serving }
 TesseraHome >> open [
 	"Publish the home's root object (§1.1.2), after the readiness of a term and its block (ensureReady; only a leader opens its home): the root's creation is evaluated in a transaction the turn abandons and its versions installed from the committed entry, as every turn's (ADR-T01 C). The entry is a PlacementControl transition, §2.1's type of HomeCreate (TM5's slice 5a4; an Installation, a move's transition, before). The root is looked for again after the readiness: a new leader applies every entry before its block, an earlier leader's genesis among them, and must not publish a second root (slice 3c: nodes in processes open their home on whichever node leads). A home whose classes define what the walk over a turn's objects sends to them is refused (refusedClasses; TesseraObjectCodec walkSelectors, T47): that walk runs with the turn's step limit paused, where no method of an application may run."
-	| entry refused |
-	refused := self refusedClasses.
-	refused isEmpty ifFalse: [ ^ TesseraEncodingError new signal: 'the home''s class ' , refused first first , ' defines ' , refused first last printString , ', which the home sends to the objects a turn publishes, freezes or copies with its step limit paused: a class of a home may not define it (TesseraObjectCodec walkSelectors)' ].
+	self checkClasses.
 	root ifNotNil: [ ^ TesseraEncodingError new signal: 'the home is open already' ].
 	self ensureReady ifNil: [ ^ TesseraEncodingError new signal: 'only the leader of its group opens a home' ].
 	root ifNotNil: [ ^ TesseraEncodingError new signal: 'the home is open already' ].
+	^ self openReady
+]
+
+{ #category : #serving }
+TesseraHome >> checkClasses [
+	"TesseraEncodingError where a class of the home may not be one (refusedClasses)."
+	| refused |
+	refused := self refusedClasses.
+	refused isEmpty ifFalse: [ ^ TesseraEncodingError new signal: 'the home''s class ' , refused first first , ' defines ' , refused first last printString , ', which the home sends to the objects a turn publishes, freezes or copies with its step limit paused: a class of a home may not define it (TesseraObjectCodec walkSelectors)' ].
+]
+
+{ #category : #serving }
+TesseraHome >> openReady [
+	"open where I am ready and the home has no root: nothing makes me ready anew in between, in a term in which another leader opened it."
+	| entry |
+	self checkClasses.
 	entry := [ Transaction atomic: [ self leaveWithGenesis ] ] on: TesseraTurnLeft do: [ :e | e return: e entry ].
 	self commit: entry type: #placementControl.
 	^ self rootReference
@@ -274,6 +301,7 @@ TesseraHome >> setConfiguration: aConfiguration log: aLogReference [
 	underWay := nil.
 	tickEpoch := 0.
 	waitProbe := false.
+	isSettled := true.
 	restoreChecked := false.
 	signers := { TesseraCredential fromSigned: configuration credential }.
 	floor := TesseraFloor fromSigned: configuration floor.
@@ -813,7 +841,8 @@ TesseraHome >> ensureReady [
 		leaderTerm := nil.
 		waiting := false.
 		^ nil ].
-	term = leaderTerm ifTrue: [ ^ term ].
+	(term = leaderTerm and: [ self isReadyHere ]) ifTrue: [ ^ term ].
+	readyIn := nil.
 	leaderTerm := nil.
 	waiting := false.
 	queue forgetCache.
@@ -834,7 +863,7 @@ TesseraHome >> ensureReady [
 	self askForCertificationIfDue.
 	dispatcher beginTerm.
 	self dispatchDue.
-	^ term
+	^ readyIn := term
 ]
 
 { #category : #allocating }
@@ -930,6 +959,7 @@ TesseraHome >> worldOpen: anId [
 { #category : #queue }
 TesseraHome >> alone: aRequest operation: aSelector [
 	"One delivery received and served at once, its response answered to the caller: the direct request of a home where nothing else waits, as on TM1's one-replica log, on the same path as a world's deliveries (receive:, serveNext)."
+	self worldReady.
 	answered := Dictionary new.
 	^ [ self receive: { aRequest. aSelector. #alone }.
 		[ (answered includesKey: #alone) or: [ queue hasReady not ] ] whileFalse: [ self serveNext ].
@@ -1167,7 +1197,12 @@ TesseraHome >> lineage [
 { #category : #applying }
 TesseraHome >> commitNoOp [
 	"Commit and apply a NoOp where a failed strict query's observation would stand (§2.3), in the slot, so that no state-dependent entry falls between the prefix the evaluation read and it."
-	self commit: (TesseraTce encode: TesseraHomeEntries noOp) type: #noOp
+	self commitNoOpIn: leaderTerm
+]
+
+{ #category : #turn }
+TesseraHome >> commitNoOpIn: aTermOrNil [
+	self commit: (TesseraTce encode: TesseraHomeEntries noOp) type: #noOp term: aTermOrNil
 ]
 
 { #category : #applying }
@@ -1253,7 +1288,7 @@ TesseraHome >> openIfLeading [
 	root ifNotNil: [ ^ self rootReference ].
 	^ [ self ensureReady isNil
 			ifTrue: [ nil ]
-			ifFalse: [ root isNil ifTrue: [ self open ] ifFalse: [ self rootReference ] ] ]
+			ifFalse: [ root isNil ifTrue: [ self openReady ] ifFalse: [ self rootReference ] ] ]
 		on: TesseraLeadershipLost, TesseraLogExhausted
 		do: [ :e | e return: nil ]
 ]
@@ -1588,7 +1623,7 @@ TesseraHome >> qualify: aCut [
 	best := (copies collect: [ :each | each last at: 3 ]) detect: [ :sum | (copies count: [ :each | (each last at: 3) = sum ]) >= needed ] ifNone: [ nil ].
 	best ifNotNil: [ | holders |
 		holders := ((copies select: [ :each | (each last at: 3) = best ]) collect: [ :each | each first ]) asArray asReadOnlyCopy.
-		queue noteAhead: (log proposeInclusion: { configuration home. aCut. best. holders } asReadOnlyCopy) after: appliedIndex ].
+		self noteAhead: [ log proposeInclusion: { configuration home. aCut. best. holders } asReadOnlyCopy ] ].
 	log wakeAfter: self qualifyMicros token: { #qualify. aCut } asReadOnlyCopy
 ]
 
@@ -1704,9 +1739,9 @@ TesseraHome >> records: aKeyDigest [
 TesseraHome >> retireDue [
 	"Where this replica leads, commit the retirement of the completions whose delay has passed (§1.5): T_retire credited since the baseline of the delay of a qualifying checkpoint that included them (conditions 1 to 3), in entries of at most TesseraProfile retirementBatch keys, each key with its disposition, 1 WasCommitted or 2 WasRejected (condition 4); the last entry ends the delays that passed. Each entry takes the slot of serialized admission, so an observation of publication that is due comes first (observeIfDue; §2.3). An entry the voter's store has no room for in the reclamation reserve (§2.4) stops the round; what is left waits for the next wake, and no evidence is dropped. Answers how many keys it retired."
 	| due limit candidates var count |
-	due := (delays keys select: [ :cut | creditedTime >= (((delays at: cut) at: 2) + configuration retireAfter) ]) asArray.
+	(self passedDelays isEmpty or: [ self worldReady not ]) ifTrue: [ ^ 0 ].
+	due := self passedDelays.
 	due isEmpty ifTrue: [ ^ 0 ].
-	self worldReady ifFalse: [ ^ 0 ].
 	limit := (due collect: [ :cut | (delays at: cut) first ]) inject: 0 into: [ :most :each | most max: each ].
 	candidates := ((self canonicalKeysOf: completions) collect: [ :pair | pair last ]) select: [ :digest | (completions at: digest) revision <= limit ].
 	count := 0.
@@ -1913,12 +1948,12 @@ TesseraHome >> isClosedOrRetired: aSession [
 { #category : #sessions }
 TesseraHome >> compactDue [
 	"Where this replica leads, compact the closed sessions whose conditions hold (§1.5 'Compacting a closed session'): T_retire credited since the baseline of the verified inclusion of the closure that first closed it (4, a session with no completions not exempt; hasPassedDelay:), every completion committed under it retired (2), no merge dependency (3: none in Phase 0a), the table complete (5: no session fence in Phase 0a). A session closed alone outside the certified coverage is compacted to its own marker, SessionHorizonCompact (SRT), with its disposition, HadAdmissions where a key of it completed at the home, NoAdmissions otherwise, in canonical order. Within the coverage the sessions are compacted by runs (TM6's slice 6d): each maximal run of IDs whose conditions hold, or that are retired already, that is not retired whole already, by one SessionRetiredRange (SRR; retirableRuns, admittedIn:), ascending — a run that only absorbs markers among them (§7.3 L2547: no marker may remain once the range that absorbs it is eligible). A session still open, inside its delay, with a completion not retired, or not covered pins: no range holds it (§1.5 'Pinned sessions'). Each entry takes the slot of serialized admission, so an observation of publication that is due comes first (observeIfDue; §2.3). An entry the voter's store has no room for in the reclamation reserve (§2.4) stops the round, and the rest waits for the next wake. Then, where it committed any, its voter ticks (proposeTick), so that the records' anchor — the first tick whose committed position covers the compaction — follows at once. Answers how many entries it committed."
-	| alone runs var count |
-	alone := ((self canonicalKeysOf: closed) collect: [ :pair | pair last ]) asArray select: [ :each |
-		(coverage includes: each) not and: [ (self hasPassedDelay: (closed at: each)) and: [ (self hasLiveCompletion: each) not ] ] ].
-	runs := self retirableRuns.
-	(alone isEmpty and: [ runs isEmpty ]) ifTrue: [ ^ 0 ].
-	self worldReady ifFalse: [ ^ 0 ].
+	| found alone runs var count |
+	(self compactableNow isNil or: [ self worldReady not ]) ifTrue: [ ^ 0 ].
+	found := self compactableNow.
+	found isNil ifTrue: [ ^ 0 ].
+	alone := found first.
+	runs := found last.
 	count := 0.
 	[ alone do: [ :each |
 		self observeIfDue.
@@ -1943,6 +1978,44 @@ TesseraHome >> compactDue [
 		do: [ :e | e return: nil ].
 	count > 0 ifTrue: [ self proposeTick ].
 	^ count
+]
+
+{ #category : #'elapsed time' }
+TesseraHome >> compactableNow [
+	"{ the sessions to compact alone. the runs } whose conditions hold at the applied state, or nil where there are none (compactDue)."
+	| alone runs |
+	alone := ((self canonicalKeysOf: closed) collect: [ :pair | pair last ]) asArray select: [ :each |
+		(coverage includes: each) not and: [ (self hasPassedDelay: (closed at: each)) and: [ (self hasLiveCompletion: each) not ] ] ].
+	runs := self retirableRuns.
+	^ (alone isEmpty and: [ runs isEmpty ]) ifTrue: [ nil ] ifFalse: [ { alone. runs } ]
+]
+
+{ #category : #'elapsed time' }
+TesseraHome >> passedDelays [
+	"The cuts of the checkpoints whose delay has passed at the applied state (retireDue)."
+	^ (delays keys select: [ :cut | creditedTime >= (((delays at: cut) at: 2) + configuration retireAfter) ]) asArray
+]
+
+{ #category : #turn }
+TesseraHome >> isReadyStill [
+	"Whether I lead in the term that I was made ready in, with everything applied that I proposed: what I know now is the state (ensureReady). A turn that begins with work of an earlier one asks it first."
+	^ leaderTerm notNil and: [ self isReadyHere and: [ (log leaderTermFor: leaderTerm) = leaderTerm ] ]
+]
+
+{ #category : #turn }
+TesseraHome >> isReadyHere [
+	"Whether the last readiness came to its end, and no turn ended by itself since with something of mine in the log that I have not applied or noted. The ledger's schedule, the certifier and the dispatcher begin their term after the block: a turn that ended between left them in an earlier one."
+	^ isSettled and: [ readyIn = leaderTerm ]
+]
+
+{ #category : #turn }
+TesseraHome >> noteAhead: aBlock [
+	"aBlock has my voter append an entry that does not go through commit:type:, a tick or an inclusion, and answers where: the next entry names a revision that counts it (nextRevision). Where the turn ends before that is noted, I am ready no more."
+	| was |
+	was := isSettled.
+	isSettled := false.
+	queue noteAhead: aBlock value after: appliedIndex.
+	isSettled := was
 ]
 
 { #category : #retirement }
@@ -3104,7 +3177,7 @@ TesseraHome >> observeIfDue [
 { #category : #'elapsed time' }
 TesseraHome >> proposeTick [
 	"Have the voter, as leader, append a tick of the home's ledger (§1.5), nobody waiting for its commit, and keep its position, so that the entry this leader proposes next names the revision it will be applied at (TesseraAttemptQueue noteAhead:after:, nextRevision; TM5's slice 5e5a)."
-	queue noteAhead: (log proposeTickFor: configuration home) after: appliedIndex
+	self noteAhead: [ log proposeTickFor: configuration home ]
 ]
 
 { #category : #applying }
@@ -3879,6 +3952,10 @@ TesseraHome >> dispatched: anAnswer [
 	| call reply operation ids |
 	call := dispatcher answered: anAnswer first.
 	(call isNil or: [ leaderTerm isNil ]) ifTrue: [ ^ self ].
+	self isReadyStill ifFalse: [
+		"What was asked in another term, or before a turn of mine ended by itself, is asked anew as I am ready again."
+		self worldReady.
+		^ self ].
 	reply := anAnswer last.
 	operation := call first.
 	ids := call at: 2.
@@ -3995,7 +4072,6 @@ TesseraHome >> outboxChanges: aCode of: anEffectId attempt: anInteger [
 TesseraHome >> commitOutbox: someChanges [
 	"Commit an OBC with someChanges, each [effectId, code, attempt, evidence], in the slot (§6.4.1 L1627: each home-side state change is an OutboxControl transition), an observation of publication that is due taking it first (observeIfDue; §2.3); answers whether it committed. A store with no room for it (§2.4) holds the items back for their backoff, to be taken up again."
 	someChanges isEmpty ifTrue: [ ^ false ].
-	self worldReady ifFalse: [ ^ false ].
 	^ [ self observeIfDue.
 		self commit: (TesseraTce encode: (TesseraHomeEntries outboxControlHome: configuration home changes: someChanges)) type: #outboxControl.
 		true ]

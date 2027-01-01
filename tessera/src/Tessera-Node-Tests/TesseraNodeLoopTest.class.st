@@ -86,7 +86,7 @@ TesseraNodeLoopTest >> testAStoppedLoopIsAnsweredByThePortItself [
 	self assert: port committedIndex equals: 0.
 	self assert: (port leaderTermFor: nil) equals: #notLeader.
 	self assert: (port proposeTickFor: 1) equals: nil.
-	self should: [ port propose: #noOp home: 1 payload: #[] whileWaiting: [ :token | nil ] ] raise: TesseraCrash
+	self should: [ port propose: #noOp home: 1 payload: #[] term: nil whileWaiting: [ :token | nil ] ] raise: TesseraCrash
 ]
 
 { #category : #tests }
@@ -166,7 +166,7 @@ TesseraNodeLoopTest >> sleepsInRealTime [
 { #category : #running }
 TesseraNodeLoopTest >> realTimeTests [
 	"The tests that need the loops' elections and heartbeats in real time."
-	^ #(#testRequestsOutOfMemoryHoldNobodyUp #testThreeLoopsElectCommitAndApply #testTheHomeOpensOnceOnWhicheverNodeLeads #testTheLeadersVoterTicksWhileItsHomeWaits #testWhatALeaderAnsweredLastIsAppliedOnceItIsGone)
+	^ #(#testAProposalOfAnotherTermIsLost #testRequestsOutOfMemoryHoldNobodyUp #testThreeLoopsElectCommitAndApply #testTheHomeOpensOnceOnWhicheverNodeLeads #testTheLeadersVoterTicksWhileItsHomeWaits #testWhatALeaderAnsweredLastIsAppliedOnceItIsGone)
 ]
 
 { #category : #tests }
@@ -351,4 +351,17 @@ TesseraNodeLoopTest >> testTheLogOfTwoHomesThatCheckpointInTurnIsShortened [
 		store base ].
 	self assert: store coveredCut equals: 55.
 	self assert: bases last = 55 description: 'the bases ' , bases asArray printString
+]
+
+{ #category : #tests }
+TesseraNodeLoopTest >> testAProposalOfAnotherTermIsLost [
+	"The loop hands the voter the term that a home was made ready in (TesseraHome ensureReady): a proposal of another one is answered as one whose leadership was lost, and nothing is appended."
+	| leader port term before |
+	self waitUntil: [ self leader notNil ] millis: 20000.
+	leader := self leader.
+	port := (addresses at: leader) newPort.
+	term := port leaderTermFor: nil.
+	before := port committedIndex.
+	self should: [ port propose: #noOp home: 1 payload: (TesseraTce encode: { 69. 1. nil }) term: term + 1 whileWaiting: [ :token | nil ] ] raise: TesseraLeadershipLost.
+	self assert: port committedIndex equals: before
 ]

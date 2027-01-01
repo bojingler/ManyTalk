@@ -35,12 +35,17 @@ TesseraPausedNodeLoopTest >> stepAt: aTime [
 
 { #category : #helpers }
 TesseraPausedNodeLoopTest >> proposeOf: aHome [
-	"A proposal of aHome; answers the cell of its answer."
+	"A proposal of aHome in the voter's term; answers the cell of its answer."
+	^ self proposeOf: aHome term: loop raft term
+]
+
+{ #category : #helpers }
+TesseraPausedNodeLoopTest >> proposeOf: aHome term: aTermOrNil [
 	| cell actions |
 	cell := SharedQueue new: 2.
 	cells add: cell.
 	actions := OrderedCollection new.
-	loop propose: { #mutationCompletion. aHome. #[1 2 3] } reply: cell reference into: actions.
+	loop propose: { #mutationCompletion. aHome. #[1 2 3]. aTermOrNil } reply: cell reference into: actions.
 	loop perform: actions.
 	^ cell
 ]
@@ -141,4 +146,21 @@ TesseraPausedNodeLoopTest >> testALaterTermEndsTheWaiting [
 	self stepAt: 1120.
 	self assert: loop raft store lastIndex equals: 0.
 	self assert: cell isEmpty
+]
+
+{ #category : #tests }
+TesseraPausedNodeLoopTest >> testAProposalThatWaitedCountsInItsTermAlone [
+	"What a home evaluated as leader of a term waits for the lease as any proposal does, and is appended in that term alone (§2.1): one that names another is answered #lost."
+	| own other |
+	fence live: false.
+	own := self proposeOf: 1 term: loop raft term.
+	other := self proposeOf: 2 term: loop raft term + 1.
+	self stepAt: 1060.
+	self assert: loop raft store lastIndex equals: 0.
+	fence live: true.
+	self stepAt: 1120.
+	self stepAt: 1180.
+	self assert: own next asArray equals: { 1. loop raft term }.
+	self assert: other next equals: #lost.
+	self assert: loop raft store lastIndex equals: 1
 ]

@@ -305,11 +305,11 @@ TesseraNodeLoop >> perform: someActions [
 
 { #category : #proposing }
 TesseraNodeLoop >> propose: someArguments reply: aCellReference into: someActions [
-	"The home's proposal { type. home. payload }: appended and sent by the voter as leader, answered once it resolves; #lost at once when the voter does not lead or its store refuses the entry, #exhausted at once when the store has no room left for the entry's storage class (§2.4, TesseraLogExhausted), nothing appended. A home has one unresolved entry (§1.2): one of the same home still waiting is answered #lost first; another home's waits on (TM5's slice 5i1). While a voter that leads has no live lease the proposal waits (pause:reply:)."
+	"The home's proposal { type. home. payload. the term it was made ready in, or nil }: appended and sent by the voter as leader of that term, answered once it resolves; #lost at once when the voter does not lead or its store refuses the entry, #exhausted at once when the store has no room left for the entry's storage class (§2.4, TesseraLogExhausted), nothing appended. A home has one unresolved entry (§1.2): one of the same home still waiting is answered #lost first; another home's waits on (TM5's slice 5i1). While a voter that leads has no live lease the proposal waits (pause:reply:)."
 	| owner position |
 	owner := someArguments at: 2.
 	self answerPendingOf: owner with: #lost.
-	position := [ raft propose: (someArguments at: 1) home: owner payload: (someArguments at: 3) into: someActions ]
+	position := [ raft propose: (someArguments at: 1) home: owner payload: (someArguments at: 3) term: (someArguments at: 4) into: someActions ]
 		on: TesseraStoreRefused, TesseraLogFault, TesseraLogExhausted
 		do: [ :e | e return: ((e isKindOf: TesseraLogExhausted) ifTrue: [ #exhausted ] ifFalse: [ nil ]) ].
 	position = #exhausted ifTrue: [ ^ self reply: #exhausted to: aCellReference ].
@@ -678,7 +678,7 @@ TesseraNodeLoop >> wakeAfter: someMicros token: aToken home: aHomeOrNil [
 
 { #category : #'elapsed time' }
 TesseraNodeLoop >> wakeWaitingProposal: aToken home: aHomeOrNil [
-	"Put aToken, a wake of the ledger's schedule, { epoch. offset }, on the reply cell of aHomeOrNil's waiting proposal (pendingOf:), where its waiting turn takes it, since a tick may be proposed while an entry of the home is unresolved (§1.2, §1.5; TesseraNodeLogPort propose:home:payload:whileWaiting:; TM5's slice 5e5a). Whether it went: only a schedule's wake, only while that home's proposal waits and its cell is empty, so that the answer finds room; any other goes to the replica's mailbox (fireWakes)."
+	"Put aToken, a wake of the ledger's schedule, { epoch. offset }, on the reply cell of aHomeOrNil's waiting proposal (pendingOf:), where its waiting turn takes it, since a tick may be proposed while an entry of the home is unresolved (§1.2, §1.5; TesseraNodeLogPort propose:home:payload:term:whileWaiting:; TM5's slice 5e5a). Whether it went: only a schedule's wake, only while that home's proposal waits and its cell is empty, so that the answer finds room; any other goes to the replica's mailbox (fireWakes)."
 	| waiting cell |
 	(aToken first isKindOf: Symbol) ifTrue: [ ^ false ].
 	waiting := self pendingOf: aHomeOrNil.

@@ -1,8 +1,8 @@
-"I am a home replica's port to its group's log when the log is TM1's one-replica TesseraLocalLog actor (the TESSERA session's TM2 world design: a home reaches its log through a port, so that the same home runs over the local log and over a simulated group of replicas). Each of my messages is a request to the log actor, answered at once: propose:home:payload:whileWaiting: answers { index. term } of the committed entry, and its block, which takes a wake of the ledger's schedule that falls due while an entry waits on another port, is not used, since the one replica commits at once (TM5's slice 5e5a); beginTerm, the new term; committedIndex; entriesFrom:, the committed entries from an index, verified; blocksOf:after: answers none, since the one replica commits each entry as it appends it; crashPoint: answers #continue, since a local log injects no faults. The one-replica log keeps no ledger of elapsed time and no checkpoint (TM4's slices 4a and 4b): proposeTickFor: and proposeInclusion: do nothing and answer no position (nil), wakeAfter:token: and compactThrough: do nothing, storeCheckpoint:home:cut: is #refused, holders none and storedCheckpointOf: nil."
+"I am a home replica's port to its group's log when the log is TM1's one-replica TesseraLocalLog actor (the TESSERA session's TM2 world design: a home reaches its log through a port, so that the same home runs over the local log and over a simulated group of replicas). Each of my messages is a request to the log actor, answered at once: propose:home:payload:term:whileWaiting: answers { index. term } of the committed entry, and its block, which takes a wake of the ledger's schedule that falls due while an entry waits on another port, is not used, since the one replica commits at once (TM5's slice 5e5a); beginTerm, the new term; committedIndex; entriesFrom:, the committed entries from an index, verified; blocksOf:after: answers none, since the one replica commits each entry as it appends it; crashPoint: answers #continue, since a local log injects no faults. The one-replica log keeps no ledger of elapsed time and no checkpoint (TM4's slices 4a and 4b): proposeTickFor: and proposeInclusion: do nothing and answer no position (nil), wakeAfter:token: and compactThrough: do nothing, storeCheckpoint:home:cut: is #refused, holders none and storedCheckpointOf: nil."
 Class {
 	#name : #TesseraLocalLogPort,
 	#superclass : #IdentityObject,
-	#instVars : [ 'log' ],
+	#instVars : [ 'log', 'proposer' ],
 	#category : 'Tessera-Log'
 }
 
@@ -39,8 +39,9 @@ TesseraLocalLogPort >> setLog: aLogReference [
 
 { #category : #terms }
 TesseraLocalLogPort >> leaderTermFor: aTermOrNil [
-	"The term this replica leads in: the one it began, or, when it holds none, a new one (a replica on the local log leads from its first state-dependent admission on; §2.1, §1.1.1)."
-	^ aTermOrNil ifNil: [ self beginTerm ]
+	"The term this replica leads in: the one it began, or a new one when it holds none, or when another replica of its home, in a test, took the lead since (a replica on the local log leads from its first state-dependent admission on; §2.1, §1.1.1)."
+	(aTermOrNil isNil or: [ proposer isNil ]) ifTrue: [ ^ aTermOrNil ifNil: [ self beginTerm ] ].
+	^ (log request: #leads:in: withArguments: { proposer. aTermOrNil } asReadOnlyCopy) observation value ifTrue: [ aTermOrNil ] ifFalse: [ self beginTerm ]
 ]
 
 { #category : #faults }
@@ -152,9 +153,11 @@ TesseraLocalLogPort >> lookUp: someOids token: aToken [
 ]
 
 { #category : #proposing }
-TesseraLocalLogPort >> propose: aType home: aHome payload: someBytes whileWaiting: aBlock [
-	"Propose to the one-replica log, which commits at once: no wake falls due while the entry waits, so aBlock is not used."
-	^ (log request: #propose:home:payload: withArguments: { aType. aHome. someBytes } asReadOnlyCopy) observation value
+TesseraLocalLogPort >> propose: aType home: aHome payload: someBytes term: aTermOrNil whileWaiting: aBlock [
+	"Propose to the one-replica log, which commits at once: no wake falls due while the entry waits, so aBlock is not used. TesseraLeadershipLost where another replica of the home, in a test, proposed in a later term than aTermOrNil."
+	proposer := aHome.
+	^ (log request: #propose:home:payload:term: withArguments: { aType. aHome. someBytes. aTermOrNil } asReadOnlyCopy) observation value
+		ifNil: [ TesseraLeadershipLost new signal: 'another replica leads in a later term' ]
 ]
 
 { #category : #staging }
