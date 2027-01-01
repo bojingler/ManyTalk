@@ -160,8 +160,8 @@ terms of sale. From Phase 0b these are what another home's turn may read, staged
   **Sort what a caller sees or a decision takes** (`sorted:`), or keep an `OrderedCollection`
   where the order is part of the model (profile difference 8).
 - **A key is found by what it holds**, in the turn and after it, where its equality is that of its
-  contents: an `Array`, an `OrderedCollection`, a `Dictionary`, and an object whose class defines `=` and
-  `hash`. A `Set` and a `ByteBuffer` are equal to nothing but themselves.
+  contents: an `Array`, an `OrderedCollection`, a `Set`, a `Dictionary`, a `ByteBuffer`, and an object whose
+  class defines `=` and `hash`.
 - **To change a key, take it out, change it and put it back**, or change it and send `rehash` to the
   collection, in the same request or in a later one. `at:put:` alone, without `removeKey:` before the
   change, does not put it back. A key that is only changed stays where it was

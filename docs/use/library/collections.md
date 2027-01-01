@@ -141,8 +141,19 @@ stock at: 'pen' put: 3.
 
 `Set`, `Bag` and `Dictionary` promise no order. Sort what you show: `stock keys sorted do: …`.
 
-**A key that changes is lost.** An `OrderedCollection` is equal to another by its contents. If it is a key or a member of a set and then changes,
-nobody finds it. Take values as keys: numbers, strings, symbols, or [a class of your own](../language/values.md).
+**A key that changes is lost.** An `OrderedCollection`, a `Set` or another collection is equal to one with [the same contents](#equal-the-same-a-copy). If it is
+a key or a member of a set and then changes, nobody finds it there, until the collection that holds it gets `rehash`:
+
+```smalltalk
+| teams red |
+red := Set with: 'Ann'.
+teams := Set with: red.
+red add: 'Bob'.
+{ teams includes: red. teams rehash; includes: red }
+"=> #(false true)"
+```
+
+Better take values as keys: numbers, strings, symbols, or [a class of your own](../language/values.md).
 
 ## Sorting
 
@@ -213,15 +224,23 @@ numbers
 Two lists are equal if they are of the same class and have equal elements in the same order. Two dictionaries are equal if they have equal keys
 with equal values. An `Array` and a literal array are [never equal](../language/source-text.md#arrays), nor is a list ever equal to an interval.
 
-**A `Set`, a `Bag` and a `Stack` equal only themselves,** whatever is in them. In Pharo two sets with the same elements are equal. Compare them so:
+Two sets are equal if they have equal elements, in whatever order, and two bags if each element is as often in the one as in the other. Two
+stacks are equal as two lists are.
 
 ```smalltalk
-| a b |
-a := Set withAll: #(1 2).
-b := Set withAll: #(2 1).
-{ a = b. a size = b size and: [ a includesAll: b ] }
-"=> #(false true)"
+{ (Set withAll: #(1 2)) = (Set withAll: #(2 1)).
+  'listen' asBag = 'silent' asBag.
+  (Bag withAll: #(1 1 2)) = (Bag withAll: #(1 2 2)).
+  (Set withAll: #(1 2)) = (OrderedCollection withAll: #(1 2)) }
+"=> #(true true false false)"
 ```
+
+- The class counts here too. A `Set` is never equal to an `IdentitySet` or to a subclass of `Set`, nor a `Dictionary` to an `IdentityDictionary`.
+- Two `IdentitySet`s are equal if they hold the same objects, and not only equal ones.
+- Two collections of different size cost no look at an element. As a key or as a member of a set, a `Set` is asked for all of its elements,
+  and a list for the first eight.
+- A `WeakIdentitySet`, a `WeakIdentityKeyDictionary`, a `Generator` and the shared collections, such as `SharedDictionary`, equal only themselves.
+- A collection that holds itself can't be a key: the search for it doesn't end, until the stack is full.
 
 A collection doesn't own its elements. It only knows them, and the same object may be in several. So `copy` makes a new collection with the same
 elements, and a change inside an element shows in both. `deepCopy` copies the elements too.
@@ -290,7 +309,7 @@ They take only what can be shared. A change that reads and writes needs a [trans
 |---|---|
 | `aList sort`, `aList sort: [ … ]` | `sorted`, which answers a new `Array` |
 | `(aList collect: [ … ]) = #(2 4)` is true | false: [a literal equals literals alone](../language/source-text.md#arrays). So is `(1 to: 3) = #(1 2 3)` |
-| two `Set`s or `Bag`s with the same elements are equal | [they aren't](#equal-the-same-a-copy) |
+| a `Set` and an `IdentitySet` with the same elements are equal | [they aren't](#equal-the-same-a-copy): the class counts |
 | `aSet add: nil` | an error |
 | `detect: [ … ] ifNone: nil` | `ifNone: [ nil ]`. Where an answer is computed, it takes a block |
 | `#() sum` is an error | 0 |

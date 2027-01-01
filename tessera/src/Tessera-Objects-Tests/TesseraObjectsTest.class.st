@@ -150,7 +150,9 @@ TesseraObjectsTest >> registerByContents [
 			at: { { i. nil }. OrderedCollection with: i with: i } put: 30 + i;
 			at: (Dictionary new at: i put: { i }; yourself) put: 40 + i;
 			at: { Dictionary new at: { i } put: { i. i }; yourself } put: 50 + i;
-			at: (TesseraPlaceFixture aisle: { Dictionary new at: i put: i; yourself } shelf: i) put: 60 + i ].
+			at: (TesseraPlaceFixture aisle: { Dictionary new at: i put: i; yourself } shelf: i) put: 60 + i;
+			at: (Set with: i with: 7) put: 70 + i;
+			at: { Set with: { i } with: (Set with: i) } put: 80 + i ].
 	^ register
 ]
 
@@ -183,7 +185,7 @@ TesseraObjectsTest >> assert: aDictionary holds: anExpected [
 
 { #category : #tests }
 TesseraObjectsTest >> testAKeyIsFoundByWhatItHoldsWhereverItsVersionStands [
-	"A Dictionary and a Set place a key by its hash, and an Array, an OrderedCollection, a Dictionary and a resident that defines = take theirs from what they hold: they are filled before the collection that places them, in whatever order their versions stand (TesseraHashedFill). Installed in a home, copied from another home for a turn, and copied by deeplyImmutableCopy."
+	"A Dictionary and a Set place a key by its hash, and an Array, an OrderedCollection, a Set, a Dictionary and a resident that defines = take theirs from what they hold: they are filled before the collection that places them, in whatever order their versions stand (TesseraHashedFill). Installed in a home, copied from another home for a turn, and copied by deeplyImmutableCopy."
 	| register versions root tags |
 	register := self registerByContents.
 	versions := self versionsOf: register.
@@ -210,12 +212,13 @@ TesseraObjectsTest >> testAKeyIsFoundByWhatItHoldsWhereverItsVersionStands [
 TesseraObjectsTest >> keyOfDepth: anInteger drawing: aBlock [
 	"A key drawn with aBlock, which answers a number from 0 up to and without its argument: a small number, or a collection or a place of such keys, at most anInteger deep."
 	| kind next |
-	kind := aBlock value: (anInteger = 0 ifTrue: [ 1 ] ifFalse: [ 5 ]).
+	kind := aBlock value: (anInteger = 0 ifTrue: [ 1 ] ifFalse: [ 6 ]).
 	next := [ self keyOfDepth: anInteger - 1 drawing: aBlock ].
 	kind = 0 ifTrue: [ ^ aBlock value: 3 ].
 	kind = 1 ifTrue: [ ^ { next value. next value } ].
 	kind = 2 ifTrue: [ ^ OrderedCollection with: next value with: next value ].
 	kind = 3 ifTrue: [ ^ Dictionary new at: next value put: next value; yourself ].
+	kind = 4 ifTrue: [ ^ Set with: next value with: next value ].
 	^ TesseraPlaceFixture aisle: next value shelf: (aBlock value: 3)
 ]
 
@@ -235,9 +238,10 @@ TesseraObjectsTest >> testKeysOfAnyNestingAreFound [
 { #category : #tests }
 TesseraObjectsTest >> testAKeyThatCannotBePlacedStaysInItsCollection [
 	"A turn may change a key after it has placed it: into one that holds itself, one whose equality takes 2^64 steps (each Array holds the one before it twice), one equal to another, or one whose class's hash fails. Its entry is committed, and is installed without waiting for such a hash and without losing anything: the collection has every key and value, finds those that can be found, and encodes to the same bytes."
-	| register members inner endless looping var large broken equal var versions var copy var again var table var codec |
+	| register members inner endless looping lonely var large broken equal var versions var copy var again var table var codec |
 	endless := Array new: 1.
 	looping := Dictionary new.
+	lonely := Set new.
 	large := { 1 }.
 	1 to: 64 do: [ :i | large := { large. large } ].
 	broken := TesseraPlaceFixture aisle: 'a' shelf: 1.
@@ -245,10 +249,11 @@ TesseraObjectsTest >> testAKeyThatCannotBePlacedStaysInItsCollection [
 	register := Dictionary new.
 	members := Set new.
 	inner := Array new: 1.
-	register at: endless put: #endless; at: looping put: #looping; at: broken put: #broken; at: equal put: #equal; at: { 8 } put: #eight; at: 'text' put: #text; at: inner put: #large.
-	members add: endless; add: inner; add: { 8 }; add: 9.
+	register at: endless put: #endless; at: looping put: #looping; at: lonely put: #lonely; at: broken put: #broken; at: equal put: #equal; at: { 8 } put: #eight; at: 'text' put: #text; at: inner put: #large.
+	members add: endless; add: lonely; add: inner; add: { 8 }; add: 9.
 	endless at: 1 put: endless.
 	looping at: 1 put: looping.
+	lonely add: lonely.
 	inner at: 1 put: large.
 	broken setAisle: 'a' shelf: nil.
 	equal at: 1 put: 8.
@@ -316,7 +321,7 @@ TesseraObjectsTest >> testWhatKeysShareIsHashedOnce [
 
 { #category : #tests }
 TesseraObjectsTest >> testAHashPutTogetherFromPartsIsTheKernels [
-	"TesseraHashedFill hashOf: does what SequenceableCollection and Dictionary >> hash do, but for asking a part twice: if one of the two changes, a key is placed where nobody looks for it."
+	"TesseraHashedFill hashOf: does what SequenceableCollection, Set and Dictionary >> hash do, but for asking a part twice: if one of them changes, a key is placed where nobody looks for it."
 	| part register samples fill |
 	part := { 1. 'two'. #three. 4.5. $6. nil. true. 8. 'the ninth is not read' }.
 	register := Dictionary new.
@@ -325,7 +330,8 @@ TesseraObjectsTest >> testAHashPutTogetherFromPartsIsTheKernels [
 		#() asArray. part. { part. part. { part } }.
 		OrderedCollection new. (OrderedCollection withAll: part). (OrderedCollection with: part with: register).
 		Dictionary new. register. { register. OrderedCollection with: register }.
-		17. 'text'. 3/4. Set new }.
+		Set new. (Set withAll: { part. 17. #three }). (Set with: register with: (Set with: part)). { Set with: part }.
+		17. 'text'. 3/4. ByteBuffer new }.
 	fill := TesseraHashedFill on: (TesseraObjectCodec on: (self tableOfHome: 7) classes: self classes).
 	2 timesRepeat: [ samples do: [ :each | self assert: (fill hashOf: each) equals: each hash ] ]
 ]

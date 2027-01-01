@@ -40,7 +40,7 @@ TesseraObjectCodec >> applyAll: someVersions [
 
 { #category : #applying }
 TesseraObjectCodec >> fillAll: someVersions into: aBlock [
-	"Fill the object that aBlock answers for each version, all of them made before. A Set or a Dictionary places what it holds by its hash and its equality, which an Array, an OrderedCollection, a Dictionary and a resident that defines them take from what they hold: one that places an object is filled last, with all others of its kind (TesseraHashedFill). Whatever versions a turn committed can be installed, and nothing is lost by it."
+	"Fill the object that aBlock answers for each version, all of them made before. A Set or a Dictionary places what it holds by its hash and its equality, which an Array, an OrderedCollection, a Set, a Dictionary and a resident that defines them take from what they hold: one that places an object is filled last, with all others of its kind (TesseraHashedFill). Whatever versions a turn committed can be installed, and nothing is lost by it."
 	| placing fill |
 	placing := OrderedCollection new.
 	someVersions do: [ :version | | object |
@@ -131,17 +131,21 @@ TesseraObjectCodec >> keepsFailingKeys [
 { #category : #testing }
 TesseraObjectCodec >> isHashed: anObject [
 	"Whether anObject, a persistent object, places what it holds by its hash."
-	| class |
-	class := Behavior classOf: anObject.
-	^ Set == class or: [ Dictionary == class ]
+	^ self isHashedClass: (Behavior classOf: anObject)
+]
+
+{ #category : #testing }
+TesseraObjectCodec >> isHashedClass: aClass [
+	"Whether aClass is Set or Dictionary, whose objects place what they hold by its hash, and have a hash of their own of every member or key (TesseraHashedFill hashOf:)."
+	^ Set == aClass or: [ Dictionary == aClass ]
 ]
 
 { #category : #testing }
 TesseraObjectCodec >> comparesContents: aClass [
-	"Whether the hash or the equality of aClass's objects reads what they hold: Array, OrderedCollection, Dictionary, and the class of a resident that defines = or hash, or inherits one from below RemoteObject; read without a message to the class. A value has its own, and a Set and a ByteBuffer are equal to nothing but themselves."
+	"Whether the hash or the equality of aClass's objects reads other objects that they hold: Array, OrderedCollection, Set, Dictionary, and the class of a resident that defines = or hash, or inherits one from below RemoteObject; read without a message to the class. A value has its own, and a ByteBuffer's reads its bytes alone."
 	| var class |
-	(Array == aClass or: [ OrderedCollection == aClass or: [ Dictionary == aClass ] ]) ifTrue: [ ^ true ].
-	(Set == aClass or: [ ByteBuffer == aClass or: [ Behavior isValueClass: aClass ] ]) ifTrue: [ ^ false ].
+	(Array == aClass or: [ OrderedCollection == aClass or: [ self isHashedClass: aClass ] ]) ifTrue: [ ^ true ].
+	(ByteBuffer == aClass or: [ Behavior isValueClass: aClass ]) ifTrue: [ ^ false ].
 	class := aClass.
 	[ nil == class or: [ RemoteObject == class ] ] whileFalse: [
 		((Behavior includesSelector: #= in: class) or: [ Behavior includesSelector: #hash in: class ]) ifTrue: [ ^ true ].

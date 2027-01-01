@@ -1,4 +1,4 @@
-"I place the keys of the Sets and the Dictionaries that a codec fills together. Objects that may refer to each other in any order are made empty first and filled then (TesseraObjectCodec fillAll:into:, copyGraphOf:sharing:), and a Set and a Dictionary place what they hold by its hash and its equality. An Array, an OrderedCollection and a Dictionary have those of what they hold, and so may a resident, whose class defines them. A key placed while it is empty is not found again, and is taken for every other empty one of its size, so that entries are lost.
+"I place the keys of the Sets and the Dictionaries that a codec fills together. Objects that may refer to each other in any order are made empty first and filled then (TesseraObjectCodec fillAll:into:, copyGraphOf:sharing:), and a Set and a Dictionary place what they hold by its hash and its equality. An Array, an OrderedCollection, a Set and a Dictionary have those of what they hold, and so may a resident, whose class defines them. A key placed while it is empty is not found again, and is taken for every other empty one of its size, so that entries are lost.
 
 So the codec fills everything else first. Then each collection gets what it is to hold (add:slots:keys:), whatever the hashes: whoever enumerates it or asks its size is answered from now on. Then I place the keys (fill), first where the kernel's classes alone decide, last where a resident's own hash is asked, which may read anything. I ask no key whether it equals another: two that are equal, since a turn changed one after it had placed it, stand one behind the other (TesseraKeyTable), the first is found, and nothing is lost.
 
@@ -132,15 +132,15 @@ TesseraHashedFill >> place: aSlot key: aKey in: aTable [
 
 { #category : #placing }
 TesseraHashedFill >> hashOf: anObject [
-	"The hash of anObject, a key with an end or a part of one, as it would answer it itself (SequenceableCollection, Dictionary >> hash): of what has it from its contents taken once in this fill, for whoever holds it."
+	"The hash of anObject, a key with an end or a part of one, as it would answer it itself (SequenceableCollection, Set, Dictionary >> hash): of what has it from its contents taken once in this fill, for whoever holds it."
 	| var hash class |
 	class := Behavior classOf: anObject.
-	(Array == class or: [ OrderedCollection == class or: [ Dictionary == class ] ]) ifFalse: [ ^ anObject hash ].
+	(Array == class or: [ OrderedCollection == class or: [ codec isHashedClass: class ] ]) ifFalse: [ ^ anObject hash ].
 	(hashes at: anObject ifAbsent: [ nil ]) ifNotNil: [ :known | ^ known ].
-	Dictionary == class
+	(codec isHashedClass: class)
 		ifTrue: [
 			hash := anObject size.
-			anObject keysDo: [ :each | hash := hash bitXor: (self hashOf: each) ].
+			self keysOf: anObject do: [ :each | hash := hash bitXor: (self hashOf: each) ].
 			hash := hash bitAnd: 16r3FFFFFFF ]
 		ifFalse: [
 			hash := class name hash.
@@ -151,12 +151,12 @@ TesseraHashedFill >> hashOf: anObject [
 
 { #category : #counting }
 TesseraHashedFill >> costOf: anObject [
-	"How many objects and values the hash of anObject, a key or a part of one, reads: of an Array or an OrderedCollection the first eight elements, of a Dictionary the keys; the bound for one that holds itself."
+	"How many objects and values the hash of anObject, a key or a part of one, reads: of an Array or an OrderedCollection the first eight elements, of a Set the members, of a Dictionary the keys; the bound for one that holds itself."
 	| var cost class reads |
 	class := Behavior classOf: anObject.
 	(reading at: class ifAbsentPut: [ codec comparesContents: class ]) ifFalse: [ ^ 1 ].
 	(costs at: anObject ifAbsent: [ nil ]) ifNotNil: [ :known | ^ known ].
-	(Array == class or: [ OrderedCollection == class or: [ Dictionary == class ] ]) ifFalse: [
+	(Array == class or: [ OrderedCollection == class or: [ codec isHashedClass: class ] ]) ifFalse: [
 		(codec isStandIn: anObject) ifFalse: [ asking add: anObject ].
 		costs at: anObject put: 1.
 		^ 1 ].
@@ -165,9 +165,15 @@ TesseraHashedFill >> costOf: anObject [
 	reads := [ :each |
 		cost := cost + (self costOf: each) min: self class bound.
 		(asking notEmpty and: [ asking includes: each ]) ifTrue: [ asking add: anObject ] ].
-	Dictionary == class ifTrue: [ anObject keysDo: reads ] ifFalse: [ 1 to: (anObject size min: 8) do: [ :i | reads value: (anObject at: i) ] ].
+	(codec isHashedClass: class) ifTrue: [ self keysOf: anObject do: reads ] ifFalse: [ 1 to: (anObject size min: 8) do: [ :i | reads value: (anObject at: i) ] ].
 	costs at: anObject put: cost.
 	^ cost
+]
+
+{ #category : #private }
+TesseraHashedFill >> keysOf: aCollection do: aBlock [
+	"aBlock with what the hash of aCollection reads: a Set's members, a Dictionary's keys."
+	(Behavior classOf: aCollection) == Set ifTrue: [ aCollection do: aBlock ] ifFalse: [ aCollection keysDo: aBlock ]
 ]
 
 { #category : #counting }

@@ -232,6 +232,28 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     `codePoint`, for two such texts are equal now. `3 + nil` signals `MessageNotUnderstood` as before. Its
     text is another, and so are those of `Json parse:` and of `CannotReturn`.
 
+23. **Two `Set`s with the same elements are equal, and so are two `Bag`s and two `Stack`s.** *Without an error.* In 0.11.0 each
+    equalled only itself. Now they are compared by what they hold, as lists and dictionaries are, and as in Pharo:
+
+    ```smalltalk
+    | red blue captains |
+    red := Set with: 'Ann'.
+    blue := Set with: 'Ann'.
+    captains := Dictionary new.
+    captains at: red put: 'Ann'; at: blue put: 'Eve'.
+    { red = blue. captains size. captains at: red }
+    ```
+
+    | | in 0.11.0 | now |
+    |---|---|---|
+    | the example | `#(false 2 'Ann')` | `#(true 1 'Eve')` |
+    | `{ red. blue } asSet size`, `{ red. blue } indexOf: blue` | 2, 2 | 1, 1 |
+    | `red add: 'Bob'. captains at: red` | `'Ann'` | `KeyNotFound`: a key that has changed is lost |
+
+    If you mean this one set and no other, compare with `==`, and keep it in an `IdentitySet` or an `IdentityDictionary`. For an object that is found
+    by what it is, whatever it holds, take a class of your own with the set in a variable. A class below `Set`, `Bag` or `Stack` that
+    has its own `=` and `hash` goes on with them.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -401,6 +423,11 @@ one that has the same image format and runtime layout.
 
 ### Changed
 
+- **Sets, Bags and Stacks are compared by what they hold** (the administrator's decision D278). Two are equal when they have one class and
+  the same elements, a `Bag` each as often, a `Stack` in the same order. That is the rule for lists and dictionaries, and `hash` goes with
+  it. Two of different size are compared without a look at an element. An `IdentitySet` compares the objects themselves.
+  `WeakIdentitySet` and the shared collections equal only themselves, as before. A home of TESSERA finds a `Set` that is a key by what it
+  holds too, at each replica. See "What to change in a program of 0.11".
 - **An extension of `DeepCopies` finds a place by the variable's name.** This concerns only whoever extends the walk of `deepCopy`
   (`defersCopyOf:`, `afterWalk`). A `#slot` record of `deferred` has as its fourth element the name of the instance variable, a
   Symbol, or the number of the indexed slot, counted from 1; it was one number over both. `store:inSlot:of:` of `DeepCopies` takes it

@@ -4,7 +4,9 @@ hash, as in a Set, and nil cannot be one; equal elements are occurrences of the 
 which do: supplies (1 and then 1.0 are two occurrences of 1). add:withOccurrences: adds several occurrences at once,
 remove:ifAbsent: removes one; do: supplies each element as often as it occurs, the occurrences
 of one element one after another, the elements in no particular order; collect: answers a Bag
-(ANSI), as select: and reject: do.
+(ANSI), as select: and reject: do. Two of us are equal when we have one class and each element occurs
+as often in the one as in the other (Pharo's); one that changes while it is a key or an element of
+another collection is not found there any more, as for a Set.
 
 I am an owned identity collection (D168; slice WS-L1c), whose counts live in a Dictionary from
 each distinct element to its number of occurrences, so that add:, remove: and occurrencesOf:
@@ -81,6 +83,27 @@ Bag >> occurrencesOf: anObject [
 	"How many times anObject occurs in me (ANSI), looked up by its hash."
 	anObject isNil ifTrue: [ ^ 0 ].
 	^ counts at: anObject ifAbsent: [ 0 ]
+]
+
+{ #category : #comparing }
+Bag >> = aBag [
+	"Same class, and every element as often, in whatever order (Pharo's). The sizes are compared
+	first; where they are equal and aBag has each of mine as often as I, it has nothing else."
+	self == aBag ifTrue: [ ^ true ].
+	self class == aBag class ifFalse: [ ^ false ].
+	tally = aBag size ifFalse: [ ^ false ].
+	counts keysAndValuesDo: [ :each :count | (aBag occurrencesOf: each) = count ifFalse: [ ^ false ] ].
+	^ true
+]
+
+{ #category : #comparing }
+Bag >> hash [
+	"One that no order changes, of every element and how often it occurs, the elements hashed as my
+	counts place them."
+	| var hash |
+	hash := tally.
+	counts keysAndValuesDo: [ :each :count | hash := hash bitXor: (counts hashOf: each) + count ].
+	^ hash bitAnd: 16r3FFFFFFF
 ]
 
 { #category : #testing }
