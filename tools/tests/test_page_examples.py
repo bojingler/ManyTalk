@@ -36,8 +36,10 @@ STUB = textwrap.dedent('''
         sys.exit(0)
     if args[0] in ("build", "test") and "--project" in args:
         project = Path(args[args.index("--project") + 1])
-        if any("BROKEN" in p.read_text(encoding="utf-8") for p in project.rglob("*.st")):
-            print("does not compile", file=sys.stderr)
+        broken = [p for p in project.rglob("*.st") if "BROKEN" in p.read_text(encoding="utf-8")]
+        if broken:
+            print(f"manytalk build: {broken[0]}:1: does not compile", file=sys.stderr)
+            print("1 error", file=sys.stderr)
             sys.exit(1)
         with open(table.with_name("seen.txt"), "a", encoding="utf-8") as seen:
             seen.write(args[0] + " " + project.name + " " + str(sorted(
@@ -146,6 +148,48 @@ class PageExamplesTests(ToolCase):
         self.assertIn("as the last step leaves them", self.run_tool({})[1])
         self.page("docs/learn/01-a.md", "```smalltalk method Account\nx\n\t^ 1\n```\n")
         self.assertIn("a method of Account, which no page has shown yet", self.run_tool({})[1])
+
+    def test_a_refused_class_or_method_is_saved_and_not_kept(self):
+        header = ACCOUNT.split("```")[1].removeprefix("smalltalk\n")
+        method = "```smalltalk method Account class\nnew\n\t^ 'x'\n\"=> 2:2: no …\"\n```\n"
+        again = f'```smalltalk\n{header.rstrip()}\n"=> nothing new"\n```\n'
+        self.page("docs/learn/01-a.md", ACCOUNT + method + again + again.replace("Account", "Till"))
+        pages = page_examples.read_pages(self.root)
+        self.assertEqual(pages.problems, [])
+        self.assertEqual([len(shown.project.methods) for shown in pages.shown], [1, 1, 1])
+        self.assertEqual([name for name, _ in pages.last.classes], ["Account"])
+        sources = [shown.example.source for shown in pages.shown]
+        self.assertIn("MethodSave behavior: Account class source: 'new\n\t^ ''x''' category:", sources[0])
+        self.assertIn("ClassUpdate className: #Account definition:", sources[1])
+        self.assertIn("ClassSave package: #'Bank' definition:", sources[2])
+        texts = ("2:2: no way", "nothing new", "nothing new")
+        answers = {source: [0, f"'refused: {text}'\n", ""] for source, text in zip(sources, texts)}
+        self.assertEqual(self.run_tool(answers)[0], 0)
+        # Saved after all, and refused in other words.
+        self.assertEqual(self.run_tool(answers | {sources[0]: [0, "'CodeChangeResult(#methodAdded)'\n", ""]})[0], 1)
+        self.assertEqual(self.run_tool(answers | {sources[1]: [0, "'refused: something else'\n", ""]})[0], 1)
+
+    def test_a_file_of_the_project_shown_whole(self):
+        package = "```smalltalk src/Bank/package.st\nPackage { #name : #Bank, #temporaries : #classic }\n```\n"
+        other = "```smalltalk src/Till/Integer.extension.st\nExtension { #name : #Integer }\n```\n"
+        self.page("docs/learn/01-a.md", ACCOUNT + package + other + '```smalltalk\nx\n"=> 1"\n```\n')
+        self.assertEqual(self.run_tool({"x": [0, "1\n", ""]})[0], 0)
+        written = page_examples.read_pages(self.root).last.write(self.root / "w") / "src"
+        self.assertIn("#classic", (written / "Bank" / "package.st").read_text(encoding="utf-8"))
+        self.assertIn("#requires : [ #'Kernel-Objects', #'SUnit', #'Bank' ]",
+                      (written / "Till" / "package.st").read_text(encoding="utf-8"))
+        self.assertTrue((written / "Till" / "Integer.extension.st").is_file())
+
+    def test_a_file_with_which_the_build_is_refused(self):
+        text = '```smalltalk src/Bank/package.st\nBROKEN\n"=> src/Bank/package.st:1: does …"\n```\n'
+        self.page("docs/learn/01-a.md", ACCOUNT + text)
+        status, out = self.run_tool({})
+        self.assertEqual(status, 0, out)
+        self.assertEqual(page_examples.read_pages(self.root).last.files, ())
+        self.page("docs/learn/01-a.md", ACCOUNT + text.replace("does", "has"))
+        self.assertIn("said ['src/Bank/package.st:1: does not compile']", self.run_tool({})[1])
+        self.page("docs/learn/01-a.md", ACCOUNT + text.replace("BROKEN", "Package { #name : #Bank }"))
+        self.assertIn("`manytalk build` ended with 0", self.run_tool({})[1])
 
     def test_commands_with_what_they_print(self):
         project = "```smalltalk\nProject {\n\t#name : 'Bank',\n\t#sources : 'src'\n}\n```\n"

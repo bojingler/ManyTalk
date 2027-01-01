@@ -30,8 +30,8 @@ began on the line before. The fix moves the line break (``Behavior >>`` / ``addS
 whole ``Behavior >> addSelector:`` on one line); no word changes. Fences opened by three or more
 backticks or tildes are recognised at any indentation, as list items indent them.
 
-**The pages that describe the present** (D264, D268): ``docs/learn/``, ``docs/use/language.md`` and
-``docs/use/library/`` hold no date, no decision number, no record, work slice or milestone, and no
+**The pages that describe the present** (D264, D268): ``docs/learn/``, ``docs/use/language.md``,
+``docs/use/language/`` and ``docs/use/library/`` hold no date, no decision number, no record, work slice or milestone, and no
 "since" (``PRESENT``, ``HISTORY``); the other pages of the first three layers follow as they are
 divided. A step of ``docs/learn/`` (``NN-name.md``) has at most 500 words, its examples counted, its
 first paragraph names the layer and links to the step before and the step after, and the steps are
@@ -72,7 +72,7 @@ CODE_SPAN_RE = re.compile(r"(`+)(?:(?!\1).)+\1", re.DOTALL)
 # A fence line at any indentation (list items indent theirs): its character run and the rest.
 FENCE_LINE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 # The pages that describe the present, and what belongs to the record under docs/maintain/ alone.
-PRESENT = ("docs/learn/*.md", "docs/use/language.md", "docs/use/library/*.md")
+PRESENT = ("docs/learn/*.md", "docs/use/language.md", "docs/use/language/*.md", "docs/use/library/*.md")
 HISTORY = (
     ("a date", re.compile(r"\b(?:19|20)\d\d-\d\d(?:-\d\d)?\b")),
     ("a decision number", re.compile(r"\bD\d{1,3}\b")),
