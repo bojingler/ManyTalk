@@ -669,7 +669,7 @@ lane_i_checks() {
     ./target/debug/manytalk lint corpus
 
     # Slice WS-CC1 (ADR-035 H.5): the Claude Code plugin against this build — its manifests at the
-    # workspace's version, every tool its skills and docs/use/claude-code.md name in the image's table
+    # workspace's version, every tool its skills and the pages docs/use/claude-code* name in the image's table
     # (manytalk mcp --list-tools over the fresh image), references/tools.md that table's
     # rendering, every example a skill marks evaluated, the server's instructions within E.9's
     # bound. claude plugin validate runs only under MT_PLUGIN_VALIDATE=1, the administrator's

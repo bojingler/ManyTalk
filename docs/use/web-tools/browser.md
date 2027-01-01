@@ -171,7 +171,7 @@ package needs it.
 
 ## When somebody else changes the same code
 
-Another tab, a program or [Claude](../claude-code.md#12-claude-the-browser-and-other-writers) may change what you are looking
+Another tab, a program or [Claude](../claude-code/changes-and-recovery.md) may change what you are looking
 at. The browser keeps up by itself, and the line at the bottom says who changed what, and when.
 
 If you have unsaved text, it is never overwritten. Three texts appear side by side instead: what you started from, *theirs* and

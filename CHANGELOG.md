@@ -438,6 +438,12 @@ one that has the same image format and runtime layout.
   from Pharo meets otherwise. `scripts/check.sh` runs every
   example of the steps and the references (`tools/page_examples.py`), and `tools/docs_check.py` keeps dates, decision numbers and the
   like out of them.
+- **The guide to Claude Code is divided by reader.** [Developing applications with Claude Code](docs/use/claude-code.md) is the short way: what to
+  expect, the setup, the first question, undoing. Below it are [setting it up](docs/use/claude-code/setting-up.md), [one image for you and
+  Claude](docs/use/claude-code/shared-image.md), [what Claude may do](docs/use/claude-code/permissions.md), [several writers, and going
+  back](docs/use/claude-code/changes-and-recovery.md), [the tools](docs/use/claude-code/tools.md), each with its arguments from the image, its
+  answer and the errors, and [when it doesn't work](docs/use/claude-code/troubleshooting.md). The plugin's parts, its check and its evals are [a page
+  for maintainers](docs/maintain/claude-code-plugin.md). The sections lost their numbers; the address of the guide stays.
 - **The page on the web tools is divided by reader.** [Web tools](docs/use/web-tools.md), with [the browser](docs/use/web-tools/browser.md) and
   [looking inside](docs/use/web-tools/looking-inside.md), is for whoever works with them. Whoever writes a client finds
   [the protocol](docs/understand/architecture/web-protocol.md), and [the server, its sessions and the sources](docs/understand/architecture/web-server-and-sessions.md),

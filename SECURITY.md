@@ -254,7 +254,7 @@ The baseline protections, as implemented in milestones M1 to M9:
   that never sees the page's token (D.5). Neither is a sandbox for an agent with a shell or file
   access under the user's account, which could read the page's token where it lies, start its own
   server on the project with every tool, or edit the sources: the guide's section on security
-  ([Developing applications with Claude Code](docs/use/claude-code.md#8-security-and-permissions))
+  ([Developing applications with Claude Code](docs/use/claude-code/permissions.md#an-image-that-claude-can-only-read))
   gives Claude Code's allow rules for the read-only tools, by name, and deny rules for the shells
   (`Bash` and, on Windows, `PowerShell`), for writes, for reads of the token files and for the
   plugin's own server, which serves every tool. Those rules hold back what they name, no more:
@@ -398,7 +398,7 @@ The baseline protections, as implemented in milestones M1 to M9:
   has no permissions of its own, `manytalk mcp --web-port` always writes the page's URL with its
   token to its `--token-file`, and `serve` prints it. Start the server outside Claude's shell and
   deny the session reading the token file and running a shell (`Read(<the token file>)`,
-  `Bash`, `PowerShell`; the guide's section 8); without them a model with a shell can read the
+  `Bash`, `PowerShell`; `docs/use/claude-code/permissions.md`); without them a model with a shell can read the
   token, open a tab of its own and answer there, and the page guards the approval against hooks
   answering the dialog only. An approval's number, which the page and an `approvalPending` reply show, is a name, not
   a credential; its `requestState` never leaves the protocol. **`--approve-in browser`** makes the

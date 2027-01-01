@@ -303,6 +303,14 @@ that. A cancel names the requests of its call, so that one of a later call leave
 call that is cancelled just as its evaluation begins to wait is answered with the evaluation's end
 (`McpEndpoint >> takeReply:from:`; ADR-035's table of what a cancel ends).
 
+**Workspaces and limits.** Eight workspaces are open at most; one more closes the idle one that was used longest ago, and is
+refused while all are busy. One idle for an hour is closed. A call has the client's limit or the tool's: an evaluation
+60 s, each test 10 s, at most 1 500 s over standard input and output and 240 s over HTTP
+([the tools](../../use/claude-code/tools.md#limits)). A limit is a cancel like any other, and a cleanup that has begun outlives it
+(§8.3). Then `evaluate` and `inspect` are answered 5 s after it, with the tag `timeout` and the process in
+`stillRunning`, and the evaluator stays taken until that process ends: the workspace refuses with `evaluatorBusy` what needs
+it, and answers the rest. `cancel_evaluation` of such a process asks once more and answers `cancelled: false`.
+
 ### Tests in the running image
 
 `ToolSession`'s `test.run`, the MCP tool `run_tests`, runs SUnit tests in a turn of the session's
@@ -319,12 +327,11 @@ WS-MC2).
   a cancelled test has a grace of 2 s; the runner then leaves it, records an error naming its
   process, lists it in `stillRunning` and goes on (WS-LIM).
 - **Hygiene.** Between tests the runner keeps `manytalk test`'s hygiene in the image: Level 0's predictor starts afresh
-  before each test, and the `Transcript` service is drained after it. The scheduler's script and the fault governor are the runtime's, so a script the test installed —
-  known by the install's number and the installer token the test's processes inherit — is
-  uninstalled (`scheduleInstalled`, `scheduleUninstall`), the governor cleared (`faultClear`) and
-  the change journal's recorder the test found put back. Its cleanup cancels the test's task and
-  waits for it and the watchdog on every exit, a cancel's included, so that no process of the run
-  outlives it but a test left as above.
+  before each test, and the `Transcript` service is drained after it. The scheduler's script and the fault governor are the
+  runtime's, so a script the test installed — known by the install's number and the installer token the test's processes
+  inherit — is uninstalled (`scheduleInstalled`, `scheduleUninstall`), the governor cleared (`faultClear`) and the change
+  journal's recorder the test found put back. Its cleanup cancels the test's task and waits for it and the watchdog on every
+  exit, a cancel's included, so that no process of the run outlives it but a test left as above.
 - **Progress.** A workspace's evaluator writes the run's progress into the control cell it shares
   with the endpoint: the count of tests done last, after the name of the test that runs next; the
   endpoint reads the count first (WS-K31). Each test's end extends the call's deadline, up to a cap
@@ -442,6 +449,26 @@ record passes one seam, `ChangeJournal record:` (ADR-035 J.9; WS-MC1a):
   missed;
 - every reply waits for its entries.
 
+**The files**, under the project's `build/journal/`, for the session and the four before it (`previous/1` to `previous/4`):
+
+| File | What it holds |
+|---|---|
+| `journal.jsonl` | a JSON object a line, in the order of `seq`, each with its `kind`, `time`, `session`, `unit`, `epoch`, `workspace`, `writer` and, if the workspace has one, `client` |
+| `units/<n>.json` | the manifest of a closed unit: each Tonel file of the sources root with its SHA-256 and its size |
+| `store/<hash>` | the content of each such file and of every file that was replaced, once |
+
+| `kind` | One line for |
+|---|---|
+| `codeChange`, then `filesWritten` | a change made with the tools: the `change` with its source, and `prior`, the state that it found; the files that it wrote, with their hashes |
+| `installed` | a change that an evaluation made, in no file |
+| `evaluation`, `choice`, `testRun` | the source, the outcome and the first 1 000 characters of the result; an answer to an error that waited; the selection and the counts |
+| `gap` | changes that no record announced |
+| `unitClosed`, `stop`, `journalClosed` | a unit's end with its `label` and `intents`; the clean stop, whose absence makes the next start recover; the cap of 256 MiB, after which the session goes on without a journal |
+
+The directory is its owner's alone (0700, files 0600; on Windows the access of a directory in the profile, or no journal). A
+reader takes it as untrusted data and stops at the first line that it does not know, so an older version recovers nothing
+behind a newer one's kind of line.
+
 **Primitives announce themselves** (ADR-035 K.2; WS-MV1). What an evaluation changes through a
 code-modification primitive's own selector (`primAt:put:`, `primRemoveKey:`,
 `primAddSelector:withMethod:`, `primRemoveSelector:`, `primDefine:`, `primBind`, `primUpdate:`,
@@ -518,6 +545,10 @@ The page's browser is a view of the code (ADR-035 K.3; WS-MV2):
 
 See: ADR-035 K.4; D140; WS-MV3.
 
+- **What registers.** A read that names a workspace: `method_source` the method, `describe_class` the class's header, comment
+  and protocols, `list_classes` the package's classes, `list_packages` the packages, `implementors`, `senders` and
+  `class_references` their lists, `export_tonel` the whole class or package. A write registers its target, `watch` what it is
+  given. An evaluation, a test run and an inspection register nothing.
 - **Notices.** Each MCP workspace is a `CodeDependent` whose queue the endpoint drains into its
   pending notices. A read naming the workspace registers what it read from the stream's `seq`
   before it, a write its target.
@@ -529,23 +560,33 @@ See: ADR-035 K.4; D140; WS-MV3.
 - **Watching.** The watch task, an `McpTask` too, completes when the workspace has a notice, its
   result delivering nothing; `notices` counts a client's workspaces' notices for the plugin's
   prompt hook.
-- **Low space** (ADR-032 E.11.10; D200; WS-LS4). The endpoint registers its process with the heap's
-  low-space level changes (`RuntimeDiagnostics watchLowSpace`, in `serveInbox:`); each round
-  compares their count (`lowSpaceChanges`, allocation-free, which `probe:` reads too) with the one
-  it handled last and tells every open workspace the present state: its undelivered `lowSpace`
-  notice gives way to one of the present state, none where the state is the one it was last
-  delivered (`McpWorkspace >> lowSpaceTold`, set by `deliver:`); it is kept beyond the
-  workspace's notice limit, one at most. Such a notice never holds a call (`hasGatingNotices`), completes a watch task and is counted; a workspace opened in low space is
-  told with its first reply; `image_info` carries `lowSpace`. A browser tab's pump pushes
-  `system.lowSpace` at each change and `session.attached` carries a state that is not normal
-  (`ToolSession >> pushLowSpaceIfChanged`, `lowSpaceAtAttach`); the page shows a banner
-  (`#low-space-notice`). Both read the heap through a seam the tests stub (`stubLowSpace:`).
+- **Low space** (ADR-032 E.11.10; D200; WS-LS4). The endpoint registers its process with the heap's low-space level changes
+  (`RuntimeDiagnostics watchLowSpace`, in `serveInbox:`); each round compares their count (`lowSpaceChanges`,
+  allocation-free, which `probe:` reads too) with the one it handled last and tells every open workspace the present state:
+  its undelivered `lowSpace` notice gives way to one of the present state, none where the state is the one it was last
+  delivered (`McpWorkspace >> lowSpaceTold`, set by `deliver:`); it is kept beyond the workspace's notice limit, one at most.
+  Such a notice never holds a call (`hasGatingNotices`), completes a watch task and is counted; a workspace opened in low
+  space is told with its first reply; `image_info` carries `lowSpace`. A browser tab's pump pushes `system.lowSpace` at each
+  change and `session.attached` carries a state that is not normal (`ToolSession >> pushLowSpaceIfChanged`,
+  `lowSpaceAtAttach`); the page shows a banner (`#low-space-notice`). Both read the heap through a seam the tests stub
+  (`stubLowSpace:`).
 
-**Other writers' code.** A workspace's evaluation cannot install or remove another writer's method:
-the install point refuses it (`CodeChangeConflict`, from the notifier's record of each method's
-last writer). Nor can it rebind the change journal's writer or origin to pose as another
-(`ChangeJournalBinding`). The class-level and global changes of a workspace's evaluation are
-checked as its method installs are (the notifier keeps each name's last writer).
+A notice has the method's new source up to 2 000 characters, or the class's or package's definition. What does not fit
+into a reply waits for the next one, and a hundred wait at most; then one says to read everything again.
+
+**Who is one writer** (D144, D146). All tabs of the page are the writer `browser`; what changed on disk is `disk`. An MCP
+workspace's writer is, in this order: the name that the server was started with (`--writer`, the plugin's option, `ClaudeMCP`
+by default), if its opener gave a session of Claude Code; that session (`client`, a UUID); the workspace itself. `client` is
+an argument, so the agent could pass another's. Over standard input and output the endpoint binds a workspace to the session
+that the plugin's prompt hook reports, which Claude Code fills in itself: a forked session that passes its parent's is told
+`clientRefused` and is a writer of its own. This guards against mistakes and not against intent. The journal keeps the name,
+so a change stays its writer's across a restart. What stays the workspace's alone are its notices, the gate and its bases.
+
+**Other writers' code.** A workspace's evaluation cannot install or remove another writer's method: the install point refuses
+it (`CodeChangeConflict`, from the notifier's record of each method's last writer; what the build loaded and nobody has
+changed is the image's own, and refused as well). Nor can it rebind the change journal's writer or origin to pose as another
+(`ChangeJournalBinding`). The class-level and global changes of a workspace's evaluation are checked as its method installs
+are (the notifier keeps each name's last writer).
 
 **Bases.** Every write carries a base: the target's kind, the epoch it was read at and the image's
 hash of its text. It is checked against the target now and against the endpoint's record of each
@@ -567,6 +608,11 @@ in the form the client's era supports:
 - the legacy era's `elicitation/create` request on the call's stream;
 - an approval task (`McpTask`, the tasks extension's `tasks/get`, `tasks/update`,
   `tasks/cancel`).
+
+**The grant.** For a workspace whose opener gave a session, the question has a third choice: replace, and don't ask again
+(D145). It holds for the writer until its last workspace closes, until **Revoke** in the page, or until the image starts
+anew, for a grant is never restored. It opens neither the gate nor the image's own code. `--approval task` answers a write as
+an MCP task instead of asking on the call, and the workspace's other writes are refused `awaitingApproval` meanwhile.
 
 Every answer is settled by one path, and the same dialog guards a unit closed over files that
 differ, bound to their digest. The dialog holds only where no Claude Code hook answers it. Every
@@ -602,10 +648,10 @@ with six skills and the evals, shipped in the release archive.
 
 - **Held to the release** by `tools/plugin_check.py` in `scripts/check.sh`: the manifests at the
   workspace's version; the tools the skills and the guide name in the image's table
-  (`manytalk mcp --list-tools`); the tables rendered from it (the workflow skill's
-  `references/tools.md` and, since WS-CC2, the guide's); the skills' examples evaluated, those made of tool calls against a server; the
-  server's instructions within their bound ([Claude Code](../../use/claude-code.md), the guide to
-  developing applications with Claude Code).
+  (`manytalk mcp --list-tools`); what is rendered from it (the workflow skill's
+  `references/tools.md`, and each tool's arguments in [the reference for people](../../use/claude-code/tools.md), whose errors are
+  compared with those that the sources send); the skills' examples evaluated, those made of tool calls against a server; the
+  server's instructions within their bound ([the plugin's parts and its check](../../maintain/claude-code-plugin.md)).
 - **Options** — the binary, the watch task and `browser` (WS-CC3) — reach the binary as flags its
   `.mcp.json` always passes, a placeholder left unexpanded read as off.
 - **Checkouts.** A checkout's binary finds the checkout's corpus for a project

@@ -10,8 +10,8 @@ now. The last one is the project's memory: it is dated, and what it says was tru
 | [Understand](#understand) | Why does it work like that? |
 | [Maintain](#maintain) | How was this decided, built and measured? |
 
-The layers are new, and the pages have only just moved into them. Some long ones still mix two or three kinds: *Developing with
-Claude Code* and *Conformance* are divided next ([roadmap](maintain/roadmap.md)). A short page at each old
+The layers are new, and the pages have only just moved into them. Some long ones still mix two or three kinds: *Conformance* is
+divided next ([roadmap](maintain/roadmap.md)). A short page at each old
 address says where to go, until ManyTalk 1.0.
 
 ## Learn
@@ -45,8 +45,10 @@ Eleven steps of 15 to 35 minutes, each building on the one before. You should kn
 - [The command line](use/cli.md) — every `manytalk` command, option and environment variable, with its default
 - [Web tools](use/web-tools.md) — starting them, the workspace, the changes and the approvals, and what to do when something goes
   wrong; [the browser](use/web-tools/browser.md); [looking inside](use/web-tools/looking-inside.md): processes, regions, objects, memory
-- [Developing applications with Claude Code](use/claude-code.md) — Claude Code in a live image of your project: setup, workflow, tools,
-  permissions, recovery
+- [Developing applications with Claude Code](use/claude-code.md) — Claude Code in a running image of your project;
+  [setting it up](use/claude-code/setting-up.md), [one image for you and Claude](use/claude-code/shared-image.md),
+  [what Claude may do](use/claude-code/permissions.md), [several writers, and going back](use/claude-code/changes-and-recovery.md),
+  [the tools](use/claude-code/tools.md), [when it doesn't work](use/claude-code/troubleshooting.md)
 - [Compatibility plan](use/compatibility-plan.md) — what classic Smalltalk code finds missing, on purpose or for now
 - [Glossary](use/glossary.md) — the words of the specification and ManyTalk's own
 - [Releases](use/releases.md) — a line for each
@@ -79,6 +81,7 @@ These pages name work slices, decisions by number (D37) and design records (ADR-
 - [Roadmap](maintain/roadmap.md) — where things stand, what comes next and in which order, what is done
 - [Decisions](maintain/decisions.md) — the administrator's decisions, which the records cite by number
 - [Design records](maintain/adr/README.md) (ADRs)
+- [The web tools](maintain/web-tools.md) and [the Claude Code plugin](maintain/claude-code-plugin.md) — changing and verifying them
 - [Conformance](maintain/conformance.md) — how the specification becomes tests, the statement of what is left out, and the release gate
 - [Coverage](maintain/coverage.md) — every requirement of the specification with its tests, generated
 - [Changelog](../CHANGELOG.md) · [Credits](../CREDITS.md) · [Third-party notices](../THIRD-PARTY-NOTICES.txt), the licences of what the

@@ -38,8 +38,8 @@ What becomes of your changes depends on how you start:
 
 ### The address is a key
 
-Whoever has the address can run any code on your computer, so treat it like a password. It works on this computer alone.
-Each start makes a new one, and the old one then opens nothing. [Security](../../SECURITY.md) says more.
+Whoever has the address can run any code in the image and change your project, so treat it like a password. It works on this
+computer alone. Each start makes a new one, and the old one then opens nothing. [Security](../../SECURITY.md) says more.
 
 ## Stop them
 
@@ -261,9 +261,9 @@ The view shows the last 300 changes.
 ## The Approvals view
 
 This tab matters when Claude works on the same image ([Developing with Claude
-Code](claude-code.md#12-claude-the-browser-and-other-writers)). Before Claude replaces something that you or somebody else
-changed last, it has to ask you. You may answer in Claude Code, or here: while a question waits, the tab reads *Approvals
-(1)* and a bar leads to it. The first answer counts.
+Code](claude-code/permissions.md#the-questions-that-the-image-asks-you)). Before Claude replaces something that you or
+somebody else changed last, it has to ask you. You may answer in Claude Code, or here: while a question waits, the tab reads
+*Approvals (1)* and a bar leads to it. The first answer counts.
 
 Each question shows who asks, what is to be replaced, who changed it last, and the difference from their version (`-`) to
 Claude's (`+`):

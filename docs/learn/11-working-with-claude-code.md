@@ -35,7 +35,7 @@ claude plugin install manytalk@manytalk --scope project --config manytalk="$MT" 
 ```
 
 In a checkout, `MT` is `$PWD/target/release/manytalk`. The first line is needed once on each computer, the last one once for
-each project. `browser=on` opens ManyTalk's tools beside Claude; the [guide](../use/claude-code.md#2-the-plugin) explains
+each project. `browser=on` opens ManyTalk's tools beside Claude; the [guide](../use/claude-code/setting-up.md#the-four-options) explains
 `watch` and `writer`. Leave the unpacked folder where it is: Claude Code uses the plugin and the program from there.
 
 ## Ask for something
@@ -61,7 +61,7 @@ Read what Claude wrote in `bank/src`, too. It is your program.
 
 ## If it doesn't work
 
-`/mcp` says why the image didn't start. The [guide](../use/claude-code.md#9-troubleshooting) has the causes and what to do.
+`/mcp` says why the image didn't start. The [guide](../use/claude-code/troubleshooting.md) has the causes and what to do.
 
 ## Where to go from here
 

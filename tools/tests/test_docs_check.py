@@ -236,6 +236,13 @@ class PresentPagesTests(ToolCase):
         self.assertEqual([problem.split(": ")[1].split(" (")[0] for problem in self.problems()],
                          ["a decision number", "a work slice"])
 
+    def test_what_the_plugins_check_writes_into_a_page_is_not_judged(self):
+        self.write("docs/use/claude-code/tools.md", "# T\n\n<!-- tool: save_method -->\nchanged since, as ADR-035 says\n"
+                                                    "<!-- /tool -->\n\nIt is so since 2026-12-31.\n")
+        found = self.problems()
+        self.assertEqual(len(found), 2, found)
+        self.assertTrue(all(problem.startswith("docs/use/claude-code/tools.md:7: ") for problem in found), found)
+
     def test_a_long_step_a_missing_neighbour_and_a_gap_are_reported(self):
         self.step("01-a.md", "*Learn, for whoever begins.*", "word " * 500)
         self.step("02-b.md", "*For whoever begins. You need: [1](01-a.md).*")

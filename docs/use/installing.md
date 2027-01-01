@@ -92,6 +92,6 @@ a symlink into your `PATH`, and a checkout's `build/kernel.mtimage` still wins i
 repository. The archive also carries `claude-code/`, the marketplace of the Claude Code
 plugin `manytalk`, which the guide installs from the unpacked directory, kept in a
 stable place with `manytalk` linked into your `PATH`
-([Developing applications with Claude Code](claude-code.md#31-manytalk-in-a-stable-place)).
+([Developing applications with Claude Code](claude-code/setting-up.md#a-fixed-place-for-manytalk)).
 An image is code — see [SECURITY.md](../../SECURITY.md) before running `manytalk` in a directory you do
 not trust.

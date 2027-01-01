@@ -48,7 +48,7 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 - **So are the pages for readers:** `README.md`, `SECURITY.md`, `docs/understand/what-is-different.md`,
   the steps in `docs/learn/`, `docs/use/installing.md`, `docs/use/language.md`, `docs/use/language/`, `docs/use/library.md`, `docs/use/library/`,
   `docs/use/glossary.md`, `docs/use/web-tools.md` and `docs/use/web-tools/`,
-  `docs/use/claude-code.md`, `docs/use/compatibility-plan.md`, `docs/understand/programming-model/`, `corpus/README.md` and the
+  `docs/use/claude-code.md` and `docs/use/claude-code/`, `docs/use/compatibility-plan.md`, `docs/understand/programming-model/`, `corpus/README.md` and the
   skills in `claude-code/`. Checks run the examples of the skills, of the steps and of the references of the language and the library
   (`tools/page_examples.py`), and refuse dates, decision numbers and the like there (`tools/docs_check.py`); nothing reads what
   the pages say. Whoever writes an entry under the CHANGELOG's

@@ -454,7 +454,7 @@ order seen, and synchronise on values (`value`, `join`, a checkpoint). An order 
 image is no evidence for the user's `manytalk run`; reproduce a failure of theirs with
 `manytalk run --reference --seed N` or `manytalk test --seeds 1..100`. When the user asks for more workers or the JIT, an entry of the project's own serves it
 ([references/own-entry.md](references/own-entry.md) has the entry, the hooks and where each value
-comes from; the guide's section 5.2 the whole procedure):
+comes from; the guide's `docs/use/claude-code/shared-image.md` the whole procedure):
 
 1. Ask the user to commit first, or show them `git status`: the new server builds a fresh image
    from the files, and what only this image holds is gone.

@@ -10562,3 +10562,19 @@ keeps the numbers of the workspaces that the endpoint announces, closed ones too
 journal keep the handle. The dialog tells the time of the other writer's change as a span, for the image knows no time zone; texts that
 an agent reads keep UTC. The process that writes a project goes on describing itself for both readers, and the page has words of its own
 for each of these descriptions (`writerInWords`), which a test holds against the command's source.
+
+## Note (2027-01-01): the guide divided, and what the check holds of it
+
+*(G item 6, H.5; D264, D268.)* The guide is a page with six below it, `docs/use/claude-code/`, for people; its sections 13 and 14, the plugin's parts
+and what was read in Claude Code's documentation are `docs/maintain/claude-code-plugin.md`; part 10 of the architecture took the journal's files,
+who is one writer and what registers. The notes above name the old sections by their numbers.
+
+The one generated table became a page, `tools.md`. `tools/plugin_check.py` writes each tool's hints and arguments into it from the image, under a
+heading that a person has written with what the tool is for and what it answers. The descriptions that the image gives an agent are not
+repeated there: they are instructions, and stand in the skill's reference. New is that the page's table of errors is compared with the tags
+that the endpoint's sources send, both ways, and the list of tools to allow with the read-only hints.
+
+One statement of the guide did not hold and is corrected: attached, a restart of the server after a checkout does not recover "the same
+way". After a clean stop the image is built from the files, and nothing is offered. Two were incomplete. A class that was removed is defined again
+on the base that `describe_class` answers for the removed one, and `absent` is refused as `stale`. And a grant may end earlier than an hour
+after the last use of a workspace, because a ninth workspace closes the idle one that was used longest ago.

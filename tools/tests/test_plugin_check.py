@@ -156,8 +156,10 @@ class Fixture:
             self.write(f"{plugin_check.SKILLS_DIR.as_posix()}/{name}/SKILL.md", text)
             self.write(f"{plugin_check.SKILLS_DIR.as_posix()}/{name}/references/details.md",
                        f"# Details\n\nThe `export_tonel` tool.\n")
-        self.write("docs/use/claude-code.md", "# The plugin\n\nCall `image_info` first.\n\n"
-                   f"{plugin_check.TOOLS_BEGIN}\n{plugin_check.TOOLS_END}\n\nThe end.\n")
+        self.write("docs/use/claude-code.md", "# The plugin\n\nCall `image_info` first.\n")
+        self.write("docs/use/claude-code/tools.md", REFERENCE)
+        self.write("docs/use/claude-code/permissions.md", PERMISSIONS)
+        self.write(plugin_check.ERROR_SOURCES[0], SENDS)
         evals = plugin_check.EVALS_DIR.as_posix()
         self.write(f"{evals}/first-case/prompt.md", "---\ntags: [mock]\nmax_turns: 10\n---\n\n"
                                                     "Add a method.\n")
@@ -201,6 +203,19 @@ class Fixture:
     def generate(self) -> None:
         status, out = self.check("--write")
         assert "generated: written" in out, out
+
+
+# A reference for people (docs/use/claude-code/tools.md) as its writer leaves it: the regions are empty.
+REFERENCE = ("# The tools\n\n### `image_info`\n\nWhat runs here.\n\n<!-- tool: image_info -->\n<!-- /tool -->\n\n"
+             "**It answers** `release`.\n\n### `save_method`\n\n<!-- tool: save_method -->\n<!-- /tool -->\n\n"
+             "### `export_tonel`\n\n<!-- tool: export_tonel -->\n<!-- /tool -->\n\n## Resources\n\n"
+             "<!-- resources -->\n<!-- /resources -->\n\n## Errors\n\n| Word | Meaning |\n|---|---|\n"
+             "| `stale` | changed |\n| `conflict`, `filesChanged` | on disk |\n\nThe end.\n")
+PERMISSIONS = ("# Permissions\n\n<!-- allow: what only reads -->\n\n```json\n" + PREFIX + "image_info\n" + PREFIX
+               + "export_tonel\n```\n\n<!-- /allow -->\n")
+SENDS = ("McpEndpoint >> a [\n\t^ self fail: aCall tag: 'stale' text: 'x'\n]\n\n"
+         "McpEndpoint >> b [\n\t^ Dictionary new at: 'tag' put: 'filesChanged'; yourself\n]\n\n"
+         "McpEndpoint >> c [\n\tself replyError: id tag: 'conflict' text: 'x'.\n\tself fail: aCall tag: aTag text: 'x'\n]\n")
 
 
 class RepeatedExampleTest(unittest.TestCase):
@@ -285,12 +300,15 @@ class PluginCheckTest(unittest.TestCase):
                       tools_md)
         self.assertIn("- Its result may hold up to 200000 characters", tools_md)
         self.assertIn("| `manytalk://class/{name}` | class | A class's text |", tools_md)
-        guide = (self.tmp / plugin_check.GUIDE).read_text(encoding="utf-8")
-        self.assertIn("| `save_method` | `class`, `source`, `epoch`? | destructive, idempotent | "
-                      "Save a method |", guide)
-        self.assertIn("| `manytalk://class/{name}` | class | A class's text |", guide)
-        self.assertTrue(guide.startswith("# The plugin\n\nCall `image_info` first.\n\n"))
-        self.assertTrue(guide.endswith(f"{plugin_check.TOOLS_END}\n\nThe end.\n"))
+        page = (self.tmp / plugin_check.REFERENCE).read_text(encoding="utf-8")
+        self.assertIn("### `save_method`\n\n<!-- tool: save_method -->\n*destructive, idempotent*\n\n"
+                      "- `class` (string, required): The class.\n- `source` (string, required): The source.\n"
+                      "- `epoch` (integer): The epoch.\n\n<!-- /tool -->", page)
+        self.assertIn("<!-- tool: image_info -->\n*read-only, idempotent*\n\n<!-- /tool -->", page)
+        self.assertIn("- The answer may have up to 200000 characters.", page)
+        self.assertIn("| `manytalk://class/{name}` | A class's text |", page)
+        self.assertIn("<!-- /tool -->\n\n**It answers** `release`.", page)
+        self.assertTrue(page.endswith("on disk |\n\nThe end.\n"))
         tools = json.loads((self.tmp / plugin_check.TOOLS_JSON).read_text(encoding="utf-8"))
         self.assertEqual([d["name"] for d in tools["tools"]], ["image_info", "save_method",
                                                                 "export_tonel"])
@@ -478,27 +496,54 @@ class PluginCheckTest(unittest.TestCase):
         self.fixture.save_config()
         out = self.assertFails("tools.md: not the rendering of the image's table")
         self.assertIn("_tools.json: not the rendering", out)
-        self.assertIn("docs/use/claude-code.md: its tools region is not the rendering", out)
+        self.assertNotIn("claude-code/tools.md: a region", out)  # a title and a description are the skill's alone
+        changed[1]["inputSchema"]["properties"]["epoch"]["description"] = "The last epoch."
+        self.fixture.config["listing"] = changed
+        self.fixture.save_config()
+        self.assertFails("docs/use/claude-code/tools.md: a region is not the rendering")
         self.fixture.generate()
         status, out = self.fixture.check()
         self.assertEqual(status, 0, out)
 
-    def test_a_guide_without_its_tools_region_fails(self):
+    def test_a_reference_that_lacks_a_tool_or_names_another_fails(self):
         self.fixture.generate()
-        self.fixture.write("docs/use/claude-code.md", "# The plugin\n\nCall `image_info` first.\n")
-        self.assertFails("docs/use/claude-code.md: the comments of its tools region are missing")
+        page = (self.tmp / plugin_check.REFERENCE).read_text(encoding="utf-8")
+        name = plugin_check.REFERENCE.as_posix()
+        self.fixture.write(name, page.replace("tool: save_method", "tool: save_all"))
+        out = self.assertFails(f"{name}: the tool 'save_method' has no region")
+        self.assertIn(f"{name}: a region names 'save_all', which the image's table lacks", out)
+        self.fixture.write(name, page.replace("### `export_tonel`", "### `export`"))
+        self.assertFails(f"{name}: the region of 'export_tonel' does not stand under its heading")
+        self.fixture.write(name, page.replace("<!-- resources -->", ""))
+        self.assertFails(f"{name}: the comments of its resources are missing")
         status, out = self.fixture.check("--write")
         self.assertEqual(status, 1, out)
-        (self.tmp / plugin_check.GUIDE).unlink()
-        out = self.assertFails("docs/use/claude-code.md: missing: the guide holds the generated table")
+        (self.tmp / plugin_check.REFERENCE).unlink()
+        out = self.assertFails(f"{name}: missing: the page for people that lists the tools")
         self.assertNotIn("generated: ok", out)
+
+    def test_the_reference_names_every_error_that_the_endpoint_sends(self):
+        self.fixture.generate()
+        self.fixture.write(plugin_check.ERROR_SOURCES[0], SENDS.replace("'stale'", "'refused'"))
+        out = self.assertFails("docs/use/claude-code/tools.md: the error 'refused' is not in its table")
+        self.assertIn("docs/use/claude-code/tools.md: nothing sends the error 'stale'", out)
+
+    def test_the_list_to_allow_is_what_only_reads(self):
+        self.fixture.generate()
+        name = plugin_check.PERMISSIONS.as_posix()
+        self.fixture.write(name, PERMISSIONS.replace("export_tonel", "save_method"))
+        out = self.assertFails(f"{name}: its list of allowed tools lacks ['export_tonel']")
+        self.assertIn(f"{name}: its list of allowed tools has beside the reading ones ['save_method']", out)
+        self.fixture.write(name, "# Permissions\n")
+        self.assertFails(f"{name}: missing, or without its list of allowed tools")
 
     def test_a_tool_removed_from_the_image_fails_the_skills_that_name_it(self):
         self.fixture.generate()
         self.fixture.config["listing"] = LISTING[:2]
         self.fixture.save_config()
-        self.fixture.generate()
+        self.fixture.check("--write")  # writes what it can: the reference's section is a person's to remove
         out = self.assertFails("names the tool 'export_tonel', which the image's table lacks")
+        self.assertIn("docs/use/claude-code/tools.md: a region names 'export_tonel'", out)
         self.assertIn("allowed-tools must be the image's read-only tools", out)
 
     def test_an_example_that_prints_something_else_fails(self):

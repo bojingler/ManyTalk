@@ -277,7 +277,7 @@ stops reading the journal at such a line, and recovers nothing after it.
 
 The page counts the time down by itself. While it has no connection it shows no time, and after `graceMillis` it says that
 the evaluation has given up. Over MCP an agent asks for such an evaluation with `evaluate` and answers with
-`answer_evaluation` ([Claude Code](../../use/claude-code.md#7-the-tools-and-resources)). It belongs to the agent's workspace:
+`answer_evaluation` ([Claude Code](../../use/claude-code/tools.md#answer_evaluation)). It belongs to the agent's workspace:
 the page shows it among the processes and can cancel it, and cannot choose for it.
 
 ## Tests
