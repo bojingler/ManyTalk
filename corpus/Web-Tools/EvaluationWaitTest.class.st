@@ -37,8 +37,10 @@ EvaluationWaitTest class >> undone: aSharedReference [
 
 { #category : #fixtures }
 EvaluationWaitTest class >> lendingWhileItFails [
-	"Two invocations wait for an answer with a slot lent to each, and the handler that is to give it fails."
-	| slots |
+	"Two invocations wait for an answer with a slot lent to each, and the handler that is to give it fails. Before it
+	fails for the second, the first has ended and returned its slot."
+	| slots var answered |
+	answered := 0.
 	slots := (SharedStorage managedSize: 2 initial: 0) registerDisjointRanges: #( #(1 1) #(2 1) ).
 	^ [ #(1 2)
 		parallelDo: [ :index | [ Error signal: 'in an invocation' ] withRestart: #skip offering: #() do: [ 0 ] ]
@@ -46,7 +48,9 @@ EvaluationWaitTest class >> lendingWhileItFails [
 	#done ]
 		on: RestartOffered
 		do: [ :offered |
+			[ RuntimeDiagnostics leasesIssued > (2 - answered) ] whileTrue: [ Processor yield ].
 			1 / 0.
+			answered := answered + 1.
 			offered answer: #skip ]
 ]
 

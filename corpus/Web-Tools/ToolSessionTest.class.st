@@ -4585,6 +4585,8 @@ ToolSessionTest >> testClosesABusyActorWhoseTurnThenSettles [
 		self waitUntil: [
 			record := self actorRecordNamed: 'toolKeptBusy'.
 			(record at: 3) notNil and: [ (record at: 4) = 0 ] ].
+		"The future may still have its first step before it, and a future that is cancelled there never reaches its checkpoint."
+		self waitUntil: [ (script remaining includes: #toolBusyActorHeld) not ].
 		turn := record at: 3.
 		row := self actorRowNamed: 'toolKeptBusy' in: ((self ask: session op: 'lifecycle.actors' args: Dictionary new) at: 'result').
 		closed := (self ask: session op: 'lifecycle.closeActor' args: (self args: { 'ref'. row at: 'ref' })) at: 'result'.
