@@ -153,7 +153,9 @@ one load and one compare without a meter —, dropping those whose activations a
 `has_live_meter` asks for one, paused or not. A handler search that moves below the activation of
 a pause ends it there (`Process::end_pauses_above`), as an unwinding through it would, so that
 nothing outside the pause runs uncounted. The meters and pauses are the record's
-([part 6](transactions.md#conflicts-and-retry)).
+([part 6](transactions.md#conflicts-and-retry)). A meter may count the words that the process allocates
+in place of its steps (`StepMeter::of_words`). Nothing ends such a one with its activation but
+`Process::end_word_meters`, which `allocationLimit:during:` asks for where its block ends.
 `Process.kept` holds what the attempt that a limit ended last had kept (`Attempt.kept`, `mt_process::Kept`: a
 key, traced, and a number or bytes outside the heap), until the key's holder asks for it.
 
@@ -353,9 +355,9 @@ The admission ledger (§27.6) holds slabs of `ChildRecord` (in sixteen shards), 
 - **Fault injection.** Every allocation carries an `AllocationClass` (Application, Admission,
   Settlement, Reporting).
 - **Reasons.** The minimal failure's reason codes (§27.6.4, a minimum) are `mt_ledger::Reason`'s
-  seven, `VmFault` the runtime's own; for TESSERA an eighth, `StepLimit` (7), is the
-  failure a transaction's attempt is delivered when its step limit is reached (ADR-019 B.12 and
-  L.7 as amended for ADR-T01 H3).
+  seven, `VmFault` the runtime's own; for TESSERA an eighth and a ninth, `StepLimit` (7) and
+  `AllocationLimit` (8), are the failures a transaction's attempt is delivered when it ends at one of its
+  limits (ADR-019 B.12 and L.7 as amended for ADR-T01 H3).
 
 **Records as holders** (§4.12.4). A transfer that asks everybody what he holds goes through the parked processes
 (`Scheduler::each_parked`), the actors by their receiver, reporter, declared environment and messages (`Ledger::each_actor`), and the

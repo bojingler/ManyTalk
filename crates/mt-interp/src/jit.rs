@@ -588,13 +588,10 @@ impl Interpreter {
         };
         let array = mt_core::layout::well_known_classes::ARRAY;
         let table = self.require_class(array).and_then(|array| {
-            self.alloc(
-                heap,
-                process,
-                mt_heap::AllocRequest::new(array, mt_core::Format::Weak, wanted)
-                    .with_tag(mt_core::Tag::RUNTIME)
-                    .outside_attempt(),
-            )
+            let request = mt_heap::AllocRequest::new(array, mt_core::Format::Weak, wanted)
+                .with_tag(mt_core::Tag::RUNTIME)
+                .outside_attempt();
+            heap.outside_run_limit(|heap| self.alloc(heap, process, request))
         });
         let Ok(table) = table else {
             return false;

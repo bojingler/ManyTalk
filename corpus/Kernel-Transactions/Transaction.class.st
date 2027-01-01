@@ -180,6 +180,18 @@ lift it without a reference to the key — reflection on the owner's activations
 find one, a recorded limit (ADR-019 B.12) —, and inside uncounted:key: the owner runs nothing an
 application's class can override.
 
+Limits on what is allocated (ADR-019 B.12, 'a limit on what a run allocates'). allocationLimit: aByteCount
+during: aBlock bounds the objects that aBlock allocates as stepLimit:during: bounds its steps, for a primitive is one
+step however much it allocates. Past the limit the transaction ends in the same way, with the reason #allocationLimit
+and the tag #AllocationLimitExceeded: no handler, no ensure: and no ifCurtailed: inside, everything rolled back.
+Everything that the process allocates counts, its headers and the activations' contexts included, whether it is still
+referenced or not. One request that is larger than what is left, such as Array new: 1000000000, is refused before
+it is served. Smaller ones are counted in chunks: the transaction may be up to 1 MiB past the limit when it ends, but
+aBlock never answers once it has passed it. Both limits may be in force at once, the one message inside the
+other's block; allocationLimit: aByteCount key: aKey during: aBlock has its limit paused by uncounted:key:, as that of the
+steps is, and keeps what privateKeep:key: kept. Collections and reductions are refused inside it too. What a
+transaction keeps outside the heap, such as its log of writes, does not count.
+
 Shared state (ADR-019 D, J). SharedStorage cells, a shared region's objects and region 0's var
 slots — a var class variable, a class-side var slot, a slot of an object the boot process
 allocated — follow the shared-memory protocol inside a transaction: a read sees the transaction's
@@ -441,9 +453,40 @@ Transaction class >> stepLimit: aCount key: aKey during: aBlock [
 ]
 
 { #category : #running }
+Transaction class >> allocationLimit: aByteCount during: aBlock [
+	"Evaluate aBlock, a block of no argument, and answer its value; in all, its process may allocate at most aByteCount
+	bytes meanwhile (ADR-019 B.12, 'a limit on what a run allocates'; a corpus choice). Only inside a transaction: past
+	the limit the whole transaction ends as at a step limit — no handler, ensure: or ifCurtailed: block inside
+	runs, everything is rolled back, no retry follows —, and the handlers outside atomic: receive a
+	TransactionFailure whose reason is #allocationLimit (isAllocationLimit).
+
+		Transaction atomic: [
+			Transaction allocationLimit: 64 * 1024 * 1024 during: [
+				Transaction stepLimit: 1000000 during: [ ledger apply: request ] ] ].
+
+	Every object counts with its header, whether it is still referenced or not, and so does what the runtime allocates
+	for the process, such as the contexts of activations; eight bytes are a word, and a part of one counts for nothing.
+	A request larger than what is left is refused before it is served. The transaction may be up to 1 MiB past the
+	limit when it ends, but aBlock never answers after it has passed it. An inner limit only lowers an
+	outer one. A transaction-compatible collection or reduction inside is refused with TransactionEffectError, since
+	what its members allocate would not count, and so is this message inside such a member."
+	^ [ self privateAllocationLimit: aByteCount key: nil during: aBlock ] ensure: [ self privateLimitsRead ]
+]
+
+{ #category : #running }
+Transaction class >> allocationLimit: aByteCount key: aKey during: aBlock [
+	"As allocationLimit:during:, the limit carrying aKey, as stepLimit:key:during: has it: what is allocated inside
+	uncounted:key: with this key does not count, and what privateKeep:key: kept under it outlives the
+	transaction's end at the limit. The same keys are refused."
+	aKey isNil ifTrue: [
+		^ InvalidArgument signal: 'Transaction allocationLimit:key:during: takes a key nobody else can name: a fresh identity object' ].
+	^ [ self privateAllocationLimit: aByteCount key: aKey during: aBlock ] ensure: [ self privateLimitsRead ]
+]
+
+{ #category : #running }
 Transaction class >> uncounted: aBlock key: aKey [
-	"Evaluate aBlock, a block of no argument, and answer its value; while it runs, the live step
-	limits carrying aKey count none of its steps and none of them ends the transaction, and when
+	"Evaluate aBlock, a block of no argument, and answer its value; while it runs, the live
+	limits carrying aKey count none of its steps and nothing it allocates, none of them ends the transaction, and when
 	it ends — by a return, a non-local return or an unwinding — they count again from where they
 	stood (ADR-019 B.12 as amended again for ADR-T01 H3, T47). Limits without the key — one the
 	code inside opened itself, one of another key — count as before, and pauses nest. A handler
@@ -467,6 +510,29 @@ Transaction class >> uncounted: aBlock key: aKey [
 	pause := self privatePauseSteps: aKey.
 	pause isNil ifTrue: [ ^ aBlock value ].
 	^ aBlock ensure: [ self privateResumeSteps: pause ]
+]
+
+{ #category : #private }
+Transaction class >> privateAllocationLimit: aByteCount key: aKey during: aBlock [
+	"The transactionAllocationLimit primitive (ADR-019 B.12, 'a limit on what a run allocates'): evaluates aBlock under
+	the limit, which carries aKey unless it is nil. It fails into this body for a count that is not a positive
+	SmallInteger, a block with arguments, and outside a transaction, and signals InvalidArgument itself for a
+	refused key. Whoever sends it sends privateLimitsRead afterwards, on every way out of aBlock."
+	<primitive: #transactionAllocationLimit>
+	((aByteCount isKindOf: SmallInteger) and: [ aByteCount > 0 ])
+		ifFalse: [ ^ InvalidArgument signal: 'Transaction allocationLimit:during: takes a positive SmallInteger count of bytes' ].
+	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
+		ifFalse: [ ^ InvalidArgument signal: 'Transaction allocationLimit:during: takes a block of no argument' ].
+	^ TransactionEffectError signal: 'Transaction allocationLimit:during: outside a transaction: the limit ends a transaction''s attempt, so it is only available inside one'
+]
+
+{ #category : #private }
+Transaction class >> privateLimitsRead [
+	"The transactionLimitsRead primitive (ADR-019 B.12, 'a limit on what a run allocates'): has the limits whose
+	blocks have ended dropped, and the transaction ended if it passed one of them. It lifts no limit whose block still
+	runs. Outside a transaction nil."
+	<primitive: #transactionLimitsRead>
+	^ nil
 ]
 
 { #category : #private }

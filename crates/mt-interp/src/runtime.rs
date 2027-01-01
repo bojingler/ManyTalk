@@ -1120,7 +1120,7 @@ impl Interpreter {
         let request = AllocRequest::pointers(class, slots)
             .with_tag(Tag::RUNTIME)
             .outside_attempt();
-        self.alloc(heap, process, request)
+        heap.outside_run_limit(|heap| self.alloc(heap, process, request))
     }
 
     /// The interned Symbol spelled `name` (under the heap's symbol lock, as every lookup).

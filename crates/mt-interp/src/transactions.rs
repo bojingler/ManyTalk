@@ -2182,9 +2182,118 @@ pub fn prim_transaction_step_limit(
     // The dead meters go first, so that the live ones stay a prefix (B.12 as amended again).
     process.prune_step_records();
     let limit = process.steps.saturating_add(count);
-    // As a flattened `atomic:` evaluates its block (B.2): the block's activation replaces the
-    // send's receiver slot, and its value answers the send. The key is rooted in the scratch
-    // holder across the activation, which may allocate.
+    let (step, frame, key) = limited_block(interp, heap, process, call, block, key);
+    if let (Some(frame), Some(attempt)) = (frame, process.attempt.as_deref_mut()) {
+        attempt.push_meter(mt_process::StepMeter::new(frame, limit, key));
+    }
+    Ok(PrimResult::Control(switched(step)))
+}
+
+/// `Transaction class >> privateAllocationLimit: aByteCount key: aKey during: aBlock`
+/// (`transactionAllocationLimit`; ADR-019 B.12's amendment "a limit on what a run allocates"), the inner half of
+/// `allocationLimit:during:` and `allocationLimit:key:during:`: evaluates `aBlock` with a meter of words over its
+/// activation (`mt_process::StepMeter::of_words`), which carries `aKey` unless it is nil, and answers its value. As
+/// [`prim_transaction_step_limit`] does for steps, and through the same door: the least limit in force applies, the
+/// answer comes through `Step::ModeSwitch`, and past the limit `Interpreter::abort_allocation_limit` ends the attempt.
+///
+/// The limit is a number of bytes, of which whole words of eight count. The heap compares
+/// (`mt_heap::Heap::limit_allocation`) where a chunk has no room left, so a large request is refused before it is
+/// served, and the attempt may be up to `mt_heap::RUN_LIMIT_OVERSHOOT_WORDS` words past its limit when it ends. Since
+/// it does not ask at each allocation, whose block has ended has to be seen in time: the sender's `ensure:` block asks
+/// for that ([`prim_transaction_limits_read`]), and until then the meter stands.
+///
+/// Fails into the method body for a count that is not a positive SmallInteger, a block with arguments, and outside
+/// a transaction's attempt, which the body signals. `InvalidArgument` before effect for a refused key
+/// ([`step_key_refused`]), `TransactionEffectError` inside a family member. Process state, transactional.
+pub fn prim_transaction_allocation_limit(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    if call.arity != 3 {
+        return Ok(PrimResult::Fail);
+    }
+    let (key, block) = (call.arg(process, 1), call.arg(process, 2));
+    let Some(bytes) = call
+        .arg(process, 0)
+        .small_integer_value()
+        .and_then(|count| u64::try_from(count).ok())
+        .filter(|&count| count > 0)
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    if interp.block_arity(heap, block) != Some(0) {
+        return Ok(PrimResult::Fail);
+    }
+    let key = if key == interp.nil { Oop::NULL } else { key };
+    if !key.is_null() && step_key_refused(interp, heap, key) {
+        return refuse_step_key(interp, heap, process, call, "allocationLimit:key:during:");
+    }
+    if !in_transaction_attempt(process) {
+        return Ok(PrimResult::Fail);
+    }
+    if in_family_member(process) {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "Transaction allocationLimit:during: inside a member of a transaction-compatible operation: what a member allocates is not counted",
+        );
+    }
+    process.prune_step_records();
+    process.count_allocated(heap);
+    let taken = process
+        .attempt
+        .as_deref()
+        .map_or(0, |attempt| attempt.words);
+    let words = taken.saturating_add(bytes / 8);
+    let (step, frame, key) = limited_block(interp, heap, process, call, block, key);
+    if let (Some(frame), Some(attempt)) = (frame, process.attempt.as_deref_mut()) {
+        attempt.push_meter(mt_process::StepMeter::of_words(frame, words, key));
+    }
+    Ok(PrimResult::Control(switched(step)))
+}
+
+/// `Transaction class >> privateLimitsRead` (`transactionLimitsRead`; ADR-019 B.12's amendment "a limit on what a run
+/// allocates"): drops the limits of words whose blocks have ended (`Process::end_word_meters`) and answers `nil`
+/// through `Step::ModeSwitch`, so that the limits in force are read again. An attempt that has passed one of those it
+/// drops ends here. The `ensure:` block of `allocationLimit:key:during:` sends it on every way out. It lifts
+/// nothing from a block that still runs, so whoever sends it gains nothing. Process state, transactional.
+pub fn prim_transaction_limits_read(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    if call.arity != 0 {
+        return Ok(PrimResult::Fail);
+    }
+    let nil = interp.nil;
+    if !in_transaction_attempt(process) {
+        return Ok(PrimResult::Return(nil));
+    }
+    process.count_allocated(heap);
+    if process.end_word_meters() {
+        return Ok(PrimResult::Control(
+            interp.abort_allocation_limit(heap, process),
+        ));
+    }
+    Ok(answer_switched(process, call, nil))
+}
+
+/// Evaluates `block` in place of the send `call`, as a flattened `atomic:` does (B.2): the block's activation
+/// replaces the send's receiver slot, and its value answers the send. `key` is rooted across the activation, which may
+/// allocate. Answers the step, the activation, unless there is none, and `key`.
+fn limited_block(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    block: Oop,
+    key: Oop,
+) -> (Step, Option<FrameRef>, Oop) {
     let mark = interp.scratch.len();
     interp.scratch.push(key);
     process.stack.truncate(call.base - 1);
@@ -2192,13 +2301,16 @@ pub fn prim_transaction_step_limit(
     let step = interp.invoke_block(heap, process, block, &[]);
     let key = interp.scratch[mark];
     interp.scratch.truncate(mark);
-    if process.frames.len() > depth {
-        let frame = process.frame_ref(depth);
-        if let Some(attempt) = process.attempt.as_deref_mut() {
-            attempt.push_meter(mt_process::StepMeter::new(frame, limit, key));
-        }
-    }
-    Ok(PrimResult::Control(switched(step)))
+    let frame = (process.frames.len() > depth).then(|| process.frame_ref(depth));
+    (step, frame, key)
+}
+
+/// Whether the attempt of `process` is a family member's.
+fn in_family_member(process: &Process) -> bool {
+    process
+        .attempt
+        .as_deref()
+        .is_some_and(|attempt| attempt.member.is_some())
 }
 
 /// Whether `key` cannot carry a step limit (ADR-019 B.12 as amended again for ADR-T01 H3, T47,
@@ -2299,6 +2411,7 @@ pub fn prim_transaction_step_pause(
         return Ok(PrimResult::Return(nil));
     };
     process.prune_step_records();
+    process.count_allocated(heap);
     let steps = process.steps;
     let paused = process
         .attempt
@@ -2321,7 +2434,7 @@ pub fn prim_transaction_step_pause(
 /// again. Never fails for its argument. Process state, transactional.
 pub fn prim_transaction_step_resume(
     interp: &mut Interpreter,
-    _: &mut Heap,
+    heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Result<PrimResult, VmError> {
@@ -2329,6 +2442,7 @@ pub fn prim_transaction_step_resume(
         return Ok(PrimResult::Fail);
     }
     let nil = interp.nil;
+    process.count_allocated(heap);
     let ended = call
         .arg(process, 0)
         .small_integer_value()
@@ -4023,6 +4137,37 @@ impl Interpreter {
     /// boundary. A call outside an outer attempt is a fatal layout error: a member never records a
     /// meter (the primitive refuses).
     pub(crate) fn abort_step_limit(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
+        self.abort_at_limit(
+            heap,
+            process,
+            mt_ledger::Reason::StepLimit,
+            "StepLimitExceeded",
+        )
+    }
+
+    /// The end of an attempt that would allocate more than its limit (`Transaction
+    /// allocationLimit:during:`; B.12's amendment "a limit on what a run allocates"): that of
+    /// [`abort_step_limit`](Self::abort_step_limit) in everything but its reason, `#allocationLimit`, and
+    /// its tag, `#AllocationLimitExceeded`. It may come in the middle of a step, whose request the heap
+    /// has refused; what the step had begun goes with the frames and the attempt.
+    #[cold]
+    pub(crate) fn abort_allocation_limit(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+    ) -> Step {
+        let reason = mt_ledger::Reason::AllocationLimit;
+        self.abort_at_limit(heap, process, reason, "AllocationLimitExceeded")
+    }
+
+    /// The door of both limits: the attempt ends for `reason`, its failure tagged `tag`.
+    fn abort_at_limit(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        reason: mt_ledger::Reason,
+        tag: &str,
+    ) -> Step {
         let Some(hooks) = self.tx_hooks else {
             return Step::Error(VmError::Layout(
                 "an abort boundary without transaction hooks (ADR-019 A.6: mt_tx::install)",
@@ -4038,7 +4183,7 @@ impl Interpreter {
             })
         else {
             return Step::Error(VmError::Layout(
-                "a step limit outside an outer attempt (ADR-019 B.12)",
+                "a limit outside an outer attempt (ADR-019 B.12)",
             ));
         };
         process.drop_frames_above(index);
@@ -4059,8 +4204,8 @@ impl Interpreter {
         process.kept = kept.map(Box::new);
         self.end_precedence(age);
         pop_frame(process);
-        let minimal = MinimalFailure::new(mt_ledger::Reason::StepLimit, process.pid);
-        self.deliver_reserved_minimal(heap, process, hooks, minimal, "StepLimitExceeded")
+        let minimal = MinimalFailure::new(reason, process.pid);
+        self.deliver_reserved_minimal(heap, process, hooks, minimal, tag)
     }
 
     /// B.10's comparison at the commit (§28.3; WS-T1.3): whether the code-modification epoch is

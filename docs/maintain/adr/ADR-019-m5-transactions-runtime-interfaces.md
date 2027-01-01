@@ -820,6 +820,57 @@ paused and charges a count, so that the meter's owner counts its own work by suc
   `stepLimit:during:`. `uncounted:key:` and `chargeSteps:key:` outside an attempt evaluate their
   block or do nothing, since a pause and a charge have nothing to end there.
 
+*Amended 2027-01-01, **a limit on what a run allocates** (for TESSERA's T88):* a primitive is one step whatever its
+length, so a limit on steps says nothing about memory: 1,000,000 steps can copy an Array of 100 slots 909,085 times, and
+one `Array new: 10 ** 9` ended the whole process (D199). `Transaction allocationLimit: aByteCount during: aBlock`, and
+with `key: aKey`, is a second bound beside the one on steps, with no default. The two nest in either order.
+
+- **What counts.** The words that the process allocates while the block runs, header included, alive or not: what
+  `Heap::alloc_stats` counts for the worker at each allocation anyway. So the runtime's objects for the process count too
+  (contexts, an interned Symbol), and so do those of an `atomicNested:` layer that is discarded. What the session's tables take
+  when one of them grows just then, those of the Symbols and of compiled code, is nobody's
+  (`Heap::outside_run_limit`). The limit is a number of bytes, as `--heap-limit` is, of which whole words of eight count. Memory
+  outside the heap does not: the logs, the stacks, the working memory of large Integers, what `privateKeep:key:` keeps.
+- **Where it is compared.** Never at an allocation that finds room in its chunk, in the runtime or from compiled code, whose
+  sequences are as they were. `Interpreter::run_within_allocation` gives the heap the words left before a dispatch
+  (`Heap::limit_allocation`) and takes the count back after it. In between the heap compares where `reserve` has to open a
+  chunk, which is where every large object goes, before a chunk is taken and before a collection is led. Without a limit
+  that is one compare for a chunk, and a dispatch of an attempt without meters is as before.
+- **A large request is refused before it is served**: by `reserve`; for a length beyond any object's by `alloc_with`; for the
+  product of two large Integers by `Heap::could_hold_bytes`, which is asked before anything is computed; for a shift by the
+  allocation that precedes it. A primitive that builds many objects is refused at the chunk that it may not open.
+- **How far a run can be past it** when it ends: the next dispatch begins with a compare of the exact count, and within one
+  dispatch there is only what was left of the attempt's chunk and of the committed one below it, each at most
+  `CHUNK_WORDS`: 131,072 words, 1 MiB (`RUN_LIMIT_OVERSHOOT_WORDS`). A block that has passed its limit never answers, for
+  its end is compared too. So *whether* a run ends at its limit depends on what it allocates alone, and not on chunks,
+  quanta, workers or collections; only *when* does.
+- **The refusal** is `AllocError::RunLimit`, and in the interpreter an error of its own, `VmError::AllocationLimit`: the places
+  that answer a want of room themselves (a failure's export, the delivery of a minimal failure, a lease's
+  `ResourceExhausted`) match `VmError::Allocation` and pass this one on. The dispatch turns it into the end, cuts the scratch
+  holder back to its length before the steps, and nothing of the step is signalled. As a guard the heap notes that it refused,
+  and an attempt whose refusal was answered by something else ends where its next dispatch would begin.
+- **The end** is the step limit's, through the same function (`abort_at_limit`): frames dropped without their cleanups, the
+  attempt rolled back with its layers, no retry, the reserved failure at the `atomic:` send, the kept value moved to the
+  process, a cancellation already unwinding wins. Its reason is `#allocationLimit`, its tag `#AllocationLimitExceeded`,
+  and `TransactionFailure` answers `isAllocationLimit`. New is that it can come within a step. What the step had begun lies in
+  the frames and the attempt. That a process goes on after it as before was tried with a refusal in every allocating step of
+  some thirty kinds of run (`tests/transactions.rs`).
+- **The meter** is a `StepMeter` with a limit in words, on a clock of its own (`Attempt.words`), which moves while a
+  meter of words counts. It shares the key, `uncounted:key:`, `privateKeep:key:` and the floors. What the key's holder
+  allocates in a pause does not count, and there is no charge for it. Unlike a meter of steps it does not end
+  with its block's activation: the heap does not see that, and would refuse what follows the block in the same dispatch. So
+  the message sends `privateLimitsRead` (row `transactionLimitsRead`) in an `ensure:` block, on every way out; that drops the meters
+  whose blocks have ended and answers `Step::ModeSwitch`. It is no way out of a limit whose block still runs, so it takes no
+  token and everybody may send it.
+- **A write-once rule** (§4.9.5) that the block's code is the first to need runs in this process and attempt, so both limits
+  hold in it. Until this amendment the one on steps was not read while a rule ran (`run_unusual`), and an endless rule
+  went past it. At the end the rule's frame takes the evaluation back, and the next read evaluates it anew.
+- **Children.** None is started inside the limit: a family's members are refused as under a step limit, with
+  `TransactionEffectError`, and futures, tasks and task scopes as in every transaction. Inside a member the message is refused.
+- **Misuse** is that of `stepLimit:during:` and `stepLimit:key:during:`.
+- **Left out.** A limit in the chunk in hand (its end moved down to the limit) would make the refusal exact at every allocation.
+  It would have cost a second end in every allocation frame, for its resumption to compare, and the run's end is exact without it.
+
 ### C. Rollback coverage (§16.2, §17, §3.4.1)
 
 §3.4.1 sorts storage by who can hold access authority: immutable storage is untracked, owner-only
@@ -2008,7 +2059,8 @@ carries, not its protocol: the accessors `description`, `tag`, `reason`, `minima
 *Amended 2026-12-03 (ADR-T01 H3, TESSERA):* `reason` may also be `#stepLimit` — an attempt's step
 limit was reached (B.12); such a failure carries the packed minimal record, no description, the
 tag `#StepLimitExceeded` and the origin `#error`. `TransactionFailure` answers `isStepLimit`, and
-`TransactionFailure class >> reasons` lists `#stepLimit`; `isExhaustion` stays false for it.
+`TransactionFailure class >> reasons` lists `#stepLimit`; `isExhaustion` stays false for it. *Since 2027-01-01* the
+same holds of `#allocationLimit`, with the tag `#AllocationLimitExceeded` and `isAllocationLimit` (B.12).
 
 *Amended 2026-12-27:* at a further boundary the new `TransactionFailure` has the tag and the origin of the one
 that crosses, each as the interned Symbol of the same characters (`Interpreter::interned_symbol`), whoever made
@@ -2075,7 +2127,8 @@ X-27.6.10-03, F-34.3-184).
   checked: the one match is `Reason::symbol`; `from_u8` reads `ALL`; `mt-ledger`'s tests iterate
   `ALL` and `mt-facilities`' failure test lists every reason (`StepLimit` added); `mt-interp`'s
   `actors.rs` and `mt-ledger`'s `scopes.rs` construct reasons and match over none, and `leases.rs`
-  and `mt-ledger`'s `actors.rs` name none.
+  and `mt-ledger`'s `actors.rs` name none. *Amended 2027-01-01:* `AllocationLimit = 8` (`allocationLimit`) joins it
+  in the same way, for the other limit of B.12; `Reason::ALL` holds nine.
 - Causal depth: the schema's `causalLimit`, by default `Limits::causal_depth` (16), as built; the
   boundary encodes the escaping exception's `cause` chain as the futures' encoder does, cut by
   identity and marked truncated (F-34.3-183's mechanism).
@@ -2187,6 +2240,13 @@ activations it moves below (B.12).
 |---|---|---|---|---|---|
 | `transactionKeep` | `Transaction class >> privateKeep: aValue key: aKey` | B.12 | `InvalidArgument` (in the body: neither a SmallInteger nor a `ByteArray`; at the send: a refused key) | processState | Transactional |
 | `transactionKept` | `Transaction class >> privateKeptKey: aKey` | B.12 | `InvalidArgument` (at the send: a refused key) | processState | Transactional |
+
+*Amended 2027-01-01 (B.12, a limit on what a run allocates):* two rows after `transactionStepCharge`:
+
+| Name | Corpus | Semantics | Signals | Effect | `TxClass` |
+|---|---|---|---|---|---|
+| `transactionAllocationLimit` | `Transaction class >> privateAllocationLimit: aByteCount key: aKey during: aBlock` (the inner half of `allocationLimit:during:` and `allocationLimit:key:during:`) | B.12 | as `transactionStepLimit` | processState | Transactional |
+| `transactionLimitsRead` | `Transaction class >> privateLimitsRead` (their end, in an `ensure:` block) | B.12 | never | processState | Transactional |
 
 And to "Changed:": `collectionRun` and `reductionRun` refuse with `TransactionEffectError` before
 effect inside an attempt that records its owned reads (C.12); `byteBufferReplaceFrom` tells the

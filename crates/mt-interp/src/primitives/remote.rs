@@ -247,5 +247,5 @@ fn alloc_integer(
     let mut both = BothRoots(&mut roots);
     values
         .alloc_integer(heap, worker, &mut both, value)
-        .map_err(VmError::Allocation)
+        .map_err(VmError::from)
 }

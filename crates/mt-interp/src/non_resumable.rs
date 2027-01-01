@@ -374,7 +374,7 @@ impl Interpreter {
                     let request = AllocRequest::new(array, Format::Weak, places)
                         .with_tag(Tag::RUNTIME)
                         .outside_attempt();
-                    self.alloc(heap, process, request)
+                    heap.outside_run_limit(|heap| self.alloc(heap, process, request))
                 });
             object = self.scratch[mark];
             self.scratch.truncate(mark);

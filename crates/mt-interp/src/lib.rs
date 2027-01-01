@@ -331,6 +331,10 @@ pub enum VmError {
     Decode(mt_bytecode::DecodeError),
     /// The heap refused an allocation.
     Allocation(AllocError),
+    /// The run may not allocate that much (`Transaction allocationLimit:during:`; `mt_heap`'s
+    /// `AllocError::RunLimit`). No want of room, which some callers answer themselves: whoever gets this
+    /// one passes it on, and the dispatch ends the attempt (`run_within_allocation`).
+    AllocationLimit,
     /// A runtime structure did not have the expected layout (which slot or object).
     Layout(&'static str),
     /// A selector the runtime needs is not in the symbol table.
@@ -410,7 +414,10 @@ impl VmError {
 
 impl From<AllocError> for VmError {
     fn from(e: AllocError) -> VmError {
-        VmError::Allocation(e)
+        match e {
+            AllocError::RunLimit => VmError::AllocationLimit,
+            e => VmError::Allocation(e),
+        }
     }
 }
 
@@ -425,6 +432,7 @@ impl std::fmt::Display for VmError {
         match self {
             VmError::Decode(e) => write!(f, "bytecode decoding failed: {e}"),
             VmError::Allocation(e) => write!(f, "allocation failed: {e}"),
+            VmError::AllocationLimit => write!(f, "allocation failed: {}", AllocError::RunLimit),
             VmError::Layout(what) => write!(f, "unexpected object layout: {what}"),
             VmError::MissingSelector(s) => write!(f, "selector #{s} is not in the symbol table"),
             VmError::MissingClass(c) => write!(f, "well-known class {c} is missing"),
@@ -1956,6 +1964,78 @@ impl Interpreter {
         if remaining == 0 {
             return self.abort_step_limit(heap, process);
         }
+        let words = process
+            .attempt
+            .as_deref()
+            .map_or(mt_process::StepMeter::NONE, |attempt| attempt.words_floor());
+        if words == mt_process::StepMeter::NONE {
+            return self.run_clamped(heap, process, left, limit);
+        }
+        self.run_within_allocation(heap, process, left, limit, words)
+    }
+
+    /// The steps of an attempt that may allocate no more than `words` words on its clock
+    /// (`mt_process::Attempt::words`; ADR-019 B.12's amendment "a limit on what a run allocates"). The
+    /// heap counts what these steps allocate and refuses what would pass the limit
+    /// (`Heap::limit_allocation`). An attempt beyond its limit ends here, before its next step, as at a
+    /// step limit. A refusal comes back as the step's error: what the step had begun goes with the
+    /// attempt, and nothing of it is signalled. So does one that somebody took for an
+    /// answer, at the end of these steps.
+    #[inline(never)]
+    fn run_within_allocation(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        left: &mut u32,
+        limit: u64,
+        words: u64,
+    ) -> Step {
+        let taken = process
+            .attempt
+            .as_deref()
+            .map_or(0, |attempt| attempt.words);
+        let Some(rest) = words.checked_sub(taken) else {
+            return self.abort_allocation_limit(heap, process);
+        };
+        let mark = self.scratch.len();
+        heap.limit_allocation(rest);
+        let step = self.run_clamped(heap, process, left, limit);
+        self.after_limited_allocation(heap, process, mark, step)
+    }
+
+    /// Takes the heap's limit away after steps that ended in `step`, and counts for the attempt what they
+    /// have allocated. `mark` is the scratch's length before them, which a refused step leaves behind it.
+    fn after_limited_allocation(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        mark: usize,
+        step: Step,
+    ) -> Step {
+        let (words, refused) = heap.end_allocation_limit();
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            attempt.count_words(words);
+            if refused {
+                attempt.refused_words();
+            }
+        }
+        if step != Step::Error(VmError::AllocationLimit) {
+            return step;
+        }
+        self.scratch.truncate(mark);
+        Step::ModeSwitch
+    }
+
+    /// [`run_metered`](Self::run_metered)'s steps, at most up to `limit`, which is not reached yet.
+    #[inline(always)]
+    fn run_clamped(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        left: &mut u32,
+        limit: u64,
+    ) -> Step {
+        let remaining = limit - process.steps;
         let Ok(part) = u32::try_from(remaining) else {
             return self.run_in_attempt(heap, process, left);
         };
@@ -2276,12 +2356,7 @@ impl Interpreter {
             {
                 self.abort_step_limit(heap, process)
             } else {
-                // ADR-037 D.3 (slice WS-Y3): the freeze at an attempt's entry, as
-                // `run_in_attempt`'s.
-                if heap.low_latency() {
-                    self.local_attempt_entry(heap, process);
-                }
-                exec::step::<transactions::InAttempt>(self, heap, process)
+                self.step_in_attempt(heap, process)
             }
         } else if process.kind == ProcessKind::Rule {
             if heap.low_latency() {
@@ -2314,6 +2389,32 @@ impl Interpreter {
             Step::ModeSwitch => Step::Continue,
             other => other,
         }
+    }
+
+    /// One step of an attempt below its step limit, as [`run_within_allocation`](Self::run_within_allocation)
+    /// runs many.
+    fn step_in_attempt(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
+        let limits = process
+            .attempt
+            .as_deref()
+            .map(|attempt| (attempt.words_floor(), attempt.words))
+            .filter(|&(floor, _)| floor != mt_process::StepMeter::NONE);
+        if let Some((floor, taken)) = limits {
+            let Some(rest) = floor.checked_sub(taken) else {
+                return self.abort_allocation_limit(heap, process);
+            };
+            heap.limit_allocation(rest);
+        }
+        let mark = self.scratch.len();
+        // ADR-037 D.3 (slice WS-Y3): the freeze at an attempt's entry, as `run_in_attempt`'s.
+        if heap.low_latency() {
+            self.local_attempt_entry(heap, process);
+        }
+        let step = exec::step::<transactions::InAttempt>(self, heap, process);
+        if limits.is_none() {
+            return step;
+        }
+        self.after_limited_allocation(heap, process, mark, step)
     }
 
     /// Allocates with the process and the interpreter as roots (a GC point). An allocation the

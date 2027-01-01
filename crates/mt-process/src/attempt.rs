@@ -81,6 +81,10 @@
 //! lowers them ([`Attempt::charge_meters`]). Each meter keeps the least limit of the counting
 //! meters at or below it (`StepMeter::floor`), so the least limit in force is still one load.
 //!
+//! **A limit on what a run allocates** (B.12's amendment of that name): a meter may count words in place of
+//! steps ([`StepMeter::of_words`]), with the same key, pauses and floor. The heap counts ([`Attempt::words`] is
+//! what it has counted), and refuses what would pass the limit (`mt_heap::Heap::limit_allocation`).
+//!
 //! **TESSERA's slice tessera-hood-readset** (ADR-T01 F row H14; ADR-019 B.3 and C.12 as amended)
 //! adds [`Attempt::owned_reads`] ([`OwnedReads`]): once `Transaction recordReads` asked, the
 //! distinct objects of owner-only storage the attempt reads, in the order of their first read,
@@ -132,9 +136,20 @@ pub struct StepMeter {
     /// The least `limit` of this meter and the meters before it that count, `None` when none
     /// does: what `crate::Process::step_limit` answers while this meter is the innermost live one.
     pub floor: Option<u64>,
+    /// The value of [`Attempt::words`] past which the attempt ends while the meter counts
+    /// (`Transaction allocationLimit:during:`), or [`StepMeter::NONE`] for a meter of steps. A
+    /// meter of words has `NONE` for its `limit`.
+    pub words: u64,
+    /// [`Attempt::words`] when the first pause in force over the meter began.
+    pub words_paused_at: u64,
+    /// The least `words` of this meter and the meters before it that count, or `NONE`.
+    pub words_floor: u64,
 }
 
 impl StepMeter {
+    /// No limit, of steps or of words: a count that nothing reaches.
+    pub const NONE: u64 = u64::MAX;
+
     /// A counting meter over `frame` that ends the attempt at `limit`, carrying `key`
     /// (`Oop::NULL` for none); [`Attempt::push_meter`] sets its `floor`.
     pub fn new(frame: FrameRef, limit: u64, key: Oop) -> StepMeter {
@@ -145,7 +160,27 @@ impl StepMeter {
             paused: 0,
             paused_at: 0,
             floor: Some(limit),
+            words: Self::NONE,
+            words_paused_at: 0,
+            words_floor: Self::NONE,
         }
+    }
+
+    /// A counting meter over `frame` that ends the attempt once it has allocated more than `words`
+    /// ([`Attempt::words`]), carrying `key` as [`new`](Self::new)'s does. It stands until
+    /// [`crate::Process::end_word_meters`] is asked with the frame gone: its block's wrapper does so
+    /// (`allocationLimit:during:`), and where a run has passed the limit in its last steps
+    /// it still ends there.
+    pub fn of_words(frame: FrameRef, words: u64, key: Oop) -> StepMeter {
+        StepMeter {
+            words: words.min(Self::NONE - 1),
+            ..StepMeter::new(frame, Self::NONE, key)
+        }
+    }
+
+    /// Whether it limits words, and not steps.
+    pub fn limits_words(&self) -> bool {
+        self.words != Self::NONE
     }
 
     /// Whether the meter counts the steps taken now (no pause in force over it).
@@ -1706,6 +1741,11 @@ pub struct Attempt {
     /// The pauses in force over the meters, innermost last (B.3 and B.12 as amended again for
     /// H3, T47; `Transaction uncounted:key:`): dropped with the record as the meters are.
     pub pauses: Vec<StepPause>,
+    /// The words the process has allocated in the attempt while a meter of words counted
+    /// ([`StepMeter::of_words`]): the clock of those meters, as `Process.steps` is the others'. It
+    /// moves when a stretch of steps ends and before a meter or a pause is recorded
+    /// ([`count_words`](Self::count_words)).
+    pub words: u64,
     /// The owned reads (B.3 and C.12 as amended for ADR-T01 H14, TESSERA; `Transaction
     /// recordReads`, `Transaction readObjects`): the distinct objects of owner-only storage the
     /// attempt read since its code asked, in the order of their first read; dropped with the
@@ -1766,6 +1806,7 @@ impl Attempt {
             chain: ChainMarks::default(),
             meters: Vec::new(),
             pauses: Vec::new(),
+            words: 0,
             owned_reads: OwnedReads::default(),
             kept: None,
         }
@@ -1787,7 +1828,30 @@ impl Attempt {
     pub fn push_meter(&mut self, mut meter: StepMeter) {
         let below = self.meters.last().and_then(|m| m.floor);
         meter.floor = Some(below.map_or(meter.limit, |floor| floor.min(meter.limit)));
+        meter.words_floor = meter.words.min(self.words_floor());
         self.meters.push(meter);
+    }
+
+    /// The least limit of words in force, or [`StepMeter::NONE`]: read where a stretch of steps
+    /// begins, after `crate::Process::step_limit` has dropped the meters that are gone.
+    pub fn words_floor(&self) -> u64 {
+        self.meters
+            .last()
+            .map_or(StepMeter::NONE, |meter| meter.words_floor)
+    }
+
+    /// Counts `words` more words, which the heap counted under the limit in force.
+    pub fn count_words(&mut self, words: u64) {
+        self.words = self.words.saturating_add(words);
+    }
+
+    /// The heap has refused the attempt a request, so that it ends where its next stretch of steps
+    /// would begin, whatever became of the refusal. Nothing for an attempt without a limit: the one that
+    /// was refused is gone.
+    pub fn refused_words(&mut self) {
+        if self.words_floor() != StepMeter::NONE {
+            self.words = u64::MAX;
+        }
     }
 
     /// Begins a pause of the live meters carrying `key` at step `steps` (B.12 as amended again
@@ -1802,6 +1866,7 @@ impl Attempt {
         for meter in self.meters.iter_mut().filter(|m| m.carries(key)) {
             if meter.paused == 0 {
                 meter.paused_at = steps;
+                meter.words_paused_at = self.words;
             }
             meter.paused += 1;
         }
@@ -1836,6 +1901,10 @@ impl Attempt {
                 if meter.paused == 0 {
                     let took = steps.saturating_sub(meter.paused_at);
                     meter.limit = meter.limit.saturating_add(took);
+                    if meter.limits_words() {
+                        let took = self.words.saturating_sub(meter.words_paused_at);
+                        meter.words = meter.words.saturating_add(took).min(StepMeter::NONE - 1);
+                    }
                 }
             }
         }
@@ -1854,7 +1923,11 @@ impl Attempt {
         }
         let mut reached = false;
         let mut charged = false;
-        for meter in self.meters.iter_mut().filter(|m| m.carries(key)) {
+        for meter in self
+            .meters
+            .iter_mut()
+            .filter(|m| m.carries(key) && !m.limits_words())
+        {
             meter.limit = meter.limit.saturating_sub(count);
             let now = if meter.counts() {
                 steps
@@ -1870,15 +1943,18 @@ impl Attempt {
         reached
     }
 
-    /// Recomputes every meter's `floor`, the least limit of the counting meters at or below it,
+    /// Recomputes every meter's `floor` and `words_floor`, the least limits of the counting meters at or below it,
     /// over the record's few meters: after a pause began or ended and after a charge.
     fn refloor(&mut self) {
         let mut floor: Option<u64> = None;
+        let mut words_floor = StepMeter::NONE;
         for meter in &mut self.meters {
             if meter.counts() {
                 floor = Some(floor.map_or(meter.limit, |f| f.min(meter.limit)));
+                words_floor = words_floor.min(meter.words);
             }
             meter.floor = floor;
+            meter.words_floor = words_floor;
         }
     }
 

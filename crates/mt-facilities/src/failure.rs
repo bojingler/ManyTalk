@@ -2224,6 +2224,7 @@ mod tests {
             Reason::CleanupFailureNoDetail,
             Reason::VmFault,
             Reason::StepLimit,
+            Reason::AllocationLimit,
         ] {
             assert_eq!(Reason::from_u8(reason as u8), Some(reason));
             assert!(!reason.symbol().is_empty());

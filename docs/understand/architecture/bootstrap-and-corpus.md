@@ -257,6 +257,10 @@ to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so o
   (`PrimitiveEntry::placeholder`), never its function's address, which a linker may fold with
   another's (WS-K61); `corpus/PRIMITIVES.md` marks such rows. ADR-021's rows of B.2, C.3, D.3, E.1
   and E.4 (h) began as sixteen placeholders for WS-B6 and WS-A11 (M7.0; ADR-021 K).
+- **A row without room for its answer.** Where the length of an answer follows from the arguments, the row asks the heap for it
+  first (`Heap::could_hold_bytes` for the product of two large Integers) and computes afterwards. For want of room it fails into its
+  method, which signals. Where the limit of the run refuses (ADR-019 B.12, "a limit on what a run allocates"), no row
+  fails: it ends with `VmError::AllocationLimit`, and its method does not run.
 - **The young space's column** (ADR-037 B.2, ADR-030 D.2; slice WS-Y1, D193, D195). Each row
   carries an `EscapeClass` beside its transaction and Level 0 classes, one byte in the row's padding
   (the row stays 48 bytes): `Freeze`, the default of every constructor — the allocation domain

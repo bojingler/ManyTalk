@@ -282,11 +282,12 @@ pub fn prim_reduction_run_in_attempt(
     crate::structured::reduction_run(interp, heap, process, call, true)
 }
 
-/// The refusal of a family's start inside a step limit (ADR-019 B.12 as amended for ADR-T01 H3,
-/// TESSERA; slice tessera-hood-steplimit): while a `Transaction stepLimit:during:` limit is live,
+/// The refusal of a family's start inside a limit, of steps or of words (ADR-019 B.12 as amended for
+/// ADR-T01 H3, TESSERA; slice tessera-hood-steplimit): while a `Transaction stepLimit:during:` or
+/// `allocationLimit:during:` limit is live,
 /// `collectionRun` and `reductionRun` — the two rows whose attempt functions admit a family
 /// (H.1) — signal `TransactionEffectError` before effect, as `scopeRun` and `scopeFork` refuse a
-/// task scope inside a transaction: a member runs in a process of its own, whose steps the limit
+/// task scope inside a transaction: a member runs in a process of its own, whose steps and allocations the limit
 /// does not count (the recorded gap, ADR-T01 G item 3). Members started earlier in the attempt,
 /// outside the region, ran uncounted; their operation's join returned before the region's send
 /// ran.
@@ -297,8 +298,18 @@ fn refuse_family_under_step_limit(
     call: &PrimCall,
     what: &str,
 ) -> Out {
+    let words = process
+        .attempt
+        .as_deref()
+        .and_then(|attempt| attempt.meters.last())
+        .is_some_and(mt_process::StepMeter::limits_words);
+    let (limit, counted) = if words {
+        ("allocationLimit:during:", "allocations")
+    } else {
+        ("stepLimit:during:", "steps")
+    };
     let message = format!(
-        "{what} inside Transaction stepLimit:during: would start family members, whose steps the limit does not count"
+        "{what} inside Transaction {limit} would start family members, whose {counted} the limit does not count"
     );
     interp.signal_from_primitive(
         heap,

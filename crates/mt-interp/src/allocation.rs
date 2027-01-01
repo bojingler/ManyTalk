@@ -1224,11 +1224,15 @@ impl Interpreter {
             Err(mt_heap::AllocError::NoSuchClass(class)) => {
                 return Err(mt_heap::AllocError::NoSuchClass(class).into());
             }
-            Err(_) => {
+            Err(error) => {
                 if let Some(root) = selection.quota {
                     self.ledger.refund_quota(root, words);
                 }
-                return Err(AllocFault::HeapExhausted.into());
+                // Nothing in the attempt may handle that the run is at its limit.
+                return Err(match error {
+                    mt_heap::AllocError::RunLimit => error.into(),
+                    _ => AllocFault::HeapExhausted.into(),
+                });
             }
         };
         // ADR-019 C.6: inside an attempt the charge is tentative too — the record keeps it, and a

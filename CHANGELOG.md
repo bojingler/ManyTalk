@@ -425,6 +425,14 @@ them now: rename yours.
 - **A `SharedCache` with a limit:** `SharedCache new: 64 keeping: 1000` keeps about 1000 results, and a new one drops the oldest of its part. What
   goes is what was filled first, not what was used least. `limit` answers 1000, and `nil` for a cache of `new:`, which keeps everything as
   before. [When to take it](docs/use/library/shared-collections.md#sharedcache-what-can-be-computed-again).
+- **A limit on what a transaction allocates,** beside the one on its steps (ADR-019 B.12). `Transaction allocationLimit: 64 *
+  1024 * 1024 during: [ … ]` ends the transaction when the block's process allocates more: a primitive is one step however
+  much it allocates, so a limit on steps does not bound that. One request that is larger than what is left, `Array new:
+  1000000000` or the product of two long Integers, is refused before it is served, where the process ended for want
+  of memory. The end is that of a step limit: no handler, `ensure:` or `ifCurtailed:` inside, everything rolled back, and a
+  `TransactionFailure` outside that answers `true` to `isAllocationLimit`. The two limits nest, and `allocationLimit:key:during:`
+  shares `uncounted:key:` with `stepLimit:key:during:`. A transaction may be up to 1 MiB past the limit when it ends, and a block that
+  has passed it never answers. Nothing has such a limit unless a program sets it.
 - **A project says what it runs** (D273; ADR-035's amendment). With `#run : 'Account demo'` in its `project.st`, `manytalk run
   --project ../bank` needs no `--eval`. The image that `build` makes of it runs it too, `manytalk run
   bank/build/Bank.mtimage`, in the image format as it was. An expression that cannot run is said with its line and column by

@@ -45,8 +45,9 @@ use mt_core::{AttemptId, Oop, Pid, WorkerId};
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::transactions::backoff_yields;
 use mt_interp::{
-    CompileRequest, CompletionFailure, Executor, Host, HostError, Interpreter, Level0Form,
-    PrimitiveRegistry, Run, Step, ValueSemantics, VmError,
+    AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Executor, Host,
+    HostError, IntegerOp, Interpreter, Level0Form, PrimitiveRegistry, Run, Step, ValueSemantics,
+    VmError,
 };
 use mt_process::{
     AtomicPhase, ExitTransfer, FrameKind, Marker, NativeKind, Pending, Process, RetryWait,
@@ -2742,6 +2743,435 @@ fn a_cancellation_already_unwinding_wins_over_a_step_limit() {
         assert_eq!(s.heap.open_attempt(), None);
         assert_eq!(s.collect(), 0);
     }
+}
+
+// -------------------------------------------------------------------------------------------------
+// A limit on what a run allocates (ADR-019 B.12's amendment of that name)
+// -------------------------------------------------------------------------------------------------
+
+/// Every word that the session's worker has allocated.
+fn words_allocated(s: &Session) -> u64 {
+    s.heap.alloc_stats().words.iter().sum()
+}
+
+/// Whether an attempt with a limit of words runs.
+fn limited(p: &Process) -> bool {
+    p.attempt
+        .as_ref()
+        .is_some_and(|a| a.words_floor() != mt_process::StepMeter::NONE)
+}
+
+#[test]
+fn a_run_ends_within_two_chunks_past_its_allocation_limit() {
+    // How far a run may go: what was left of the attempt's chunk and of the committed one when its
+    // last steps began. Before the limit the attempt allocates enough for chunks of the largest size, which have most
+    // of themselves left; then the limit, of `limit` words, and objects that fit in there.
+    let mut most = 0;
+    for (before, limit, size) in [(0, 1_000, 3), (200_000, 1, 6_000), (200_000, 30_000, 300)] {
+        for quantum in [1, 7, 997, 1_024] {
+            let mut s = Session::open(1);
+            let bytes = limit * 8;
+            let mut process = s.spawn(&format!(
+                "[ Transaction atomic: [ \
+                     {before} // 100 timesRepeat: [ Array new: 98 ]. \
+                     Transaction allocationLimit: {bytes} during: [ [ true ] whileTrue: [ Array new: {size} ] ] ] ] \
+                   on: TransactionFailure do: [ :e | e return: e isAllocationLimit ]"
+            ));
+            step_until(&mut s, &mut process, limited);
+            let (from, mut ended) = (words_allocated(&s), None);
+            let answer = loop {
+                let step = s.interp.run_for(&mut s.heap, &mut process, quantum);
+                if ended.is_none() && process.attempt.is_none() {
+                    ended = Some(words_allocated(&s));
+                }
+                match step {
+                    Step::Yield => {}
+                    Step::Done(answer) => break answer,
+                    other => panic!("{other:?}"),
+                }
+            };
+            assert_eq!(answer, s.interp.true_object());
+            let past = (ended.expect("the attempt ended") - from).saturating_sub(limit);
+            assert!(
+                past <= mt_heap::RUN_LIMIT_OVERSHOOT_WORDS,
+                "{past} words past {limit}"
+            );
+            most = most.max(past);
+        }
+    }
+    assert!(
+        most > 30_000,
+        "the bound is not far from what happens: {most}"
+    );
+}
+
+#[test]
+fn whether_a_run_passes_its_allocation_limit_does_not_depend_on_chunks_or_quanta() {
+    // The heap asks only where a chunk has no room left, but a block that has allocated more than its limit never
+    // answers. So the least limit that lets it answer is one number, whatever room its chunk has at the
+    // start and however its steps are divided; also where every allocation collects first.
+    let least = |s: &mut Session, before: u32, quantum: u32, stress: u32| {
+        let answers = |s: &mut Session, words: u64| {
+            let bytes = words * 8;
+            let mut process = s.spawn(&format!(
+                "[ Transaction atomic: [ \
+                     {before} timesRepeat: [ Array new: 98 ]. \
+                     Transaction allocationLimit: {bytes} during: [ \
+                       (1 to: 30) collect: [ :i | (Array new: i) size + 1.0e300 ] ]. \
+                     1 ] ] \
+                   on: TransactionFailure do: [ :e | e isAllocationLimit ifTrue: [ 0 ] ifFalse: [ 2 ] ]"
+            ));
+            s.heap.set_gc_stress_every(stress);
+            let answer = loop {
+                match s.interp.run_for(&mut s.heap, &mut process, quantum) {
+                    Step::Yield => {}
+                    Step::Done(answer) => break answer,
+                    other => panic!("{other:?}"),
+                }
+            };
+            s.heap.set_gc_stress_every(0);
+            assert_eq!(s.heap.open_attempt(), None);
+            answer.small_integer_value()
+        };
+        let (mut refused, mut answered) = (1, 1 << 14);
+        assert_eq!(answers(s, refused), Some(0));
+        assert_eq!(answers(s, answered), Some(1));
+        while answered - refused > 1 {
+            let words = refused.midpoint(answered);
+            match answers(s, words) {
+                Some(0) => refused = words,
+                Some(1) => answered = words,
+                other => panic!("{other:?}"),
+            }
+        }
+        answered
+    };
+    let mut s = Session::open(1);
+    let want = least(&mut s, 0, 1_024, 0);
+    assert!((30 * 31 / 2 + 60 + 90..2_000).contains(&want), "{want}");
+    for (before, quantum, stress) in [(0, 1, 0), (9, 13, 0), (700, 1_024, 0), (0, 1_024, 1)] {
+        let got = least(&mut s, before, quantum, stress);
+        assert_eq!(
+            got, want,
+            "{before} before, quanta of {quantum}, stress {stress}"
+        );
+    }
+}
+
+/// `BigIntegerOps` over `mt_values`.
+struct BigInts(Arc<Values>);
+
+fn map_op(op: IntegerOp) -> mt_values::IntegerOp {
+    use mt_values::IntegerOp as V;
+    match op {
+        IntegerOp::Add => V::Add,
+        IntegerOp::Sub => V::Sub,
+        IntegerOp::Mul => V::Mul,
+        IntegerOp::FloorDiv => V::FloorDiv,
+        IntegerOp::FloorMod => V::FloorMod,
+        IntegerOp::Quo => V::Quo,
+        IntegerOp::Rem => V::Rem,
+        IntegerOp::BitAnd => V::BitAnd,
+        IntegerOp::BitOr => V::BitOr,
+        IntegerOp::BitXor => V::BitXor,
+        IntegerOp::BitShift => V::BitShift,
+    }
+}
+
+impl BigIntegerOps for BigInts {
+    fn arithmetic(
+        &self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        alloc: AllocContext,
+        op: IntegerOp,
+        a: Oop,
+        b: Oop,
+    ) -> Option<Oop> {
+        let (x, y) = (self.0.integer_of(heap, a)?, self.0.integer_of(heap, b)?);
+        let r = mt_values::integer_arithmetic(map_op(op), &x, &y).ok()?;
+        self.0.alloc_integer(heap, alloc.worker, roots, &r).ok()
+    }
+
+    fn compare(&self, heap: &Heap, op: CompareOp, a: Oop, b: Oop) -> Option<bool> {
+        let (x, y) = (self.0.integer_of(heap, a)?, self.0.integer_of(heap, b)?);
+        let ordering = mt_values::integer_compare(&x, &y);
+        Some(match op {
+            CompareOp::Less => ordering.is_lt(),
+            CompareOp::Greater => ordering.is_gt(),
+            CompareOp::LessOrEqual => ordering.is_le(),
+            CompareOp::GreaterOrEqual => ordering.is_ge(),
+        })
+    }
+}
+
+#[test]
+fn a_run_refused_at_any_of_its_allocations_ends_and_leaves_nothing_behind() {
+    // A refusal comes in the middle of a step, unlike a step limit, and the process goes on after it. Each of these runs
+    // is refused in each of its steps that allocate, at the step's first allocation and at its last: a collection
+    // takes the chunk away before, so that the limit is exact there. The transaction ends with the limit's failure, no
+    // handler inside having run, and the same session goes on, with everything as it was.
+    let runs = [
+        "(Array new: 3) copy , #(1 2)",
+        "'abc' , 'def' , 7 printString",
+        "'abc' reversed asSymbol",
+        "(1 bitShift: 90) * (1 bitShift: 80) + 1 - (1 bitShift: 170)",
+        "(2 raisedTo: 100) printString",
+        "1.0e300 * 2.25 + 1.0e290 / 3",
+        "(1/3) + (1/7)",
+        "3.25s2 * 2",
+        "#(3 1 2) asArray asSortedCollection asArray",
+        "#(1 2 3) asReadOnlyCopy",
+        "| d | d := Dictionary new. 1 to: 6 do: [ :i | d at: i printString put: i ]. d keys size",
+        "| o | o := OrderedCollection new. 1 to: 11 do: [ :i | o add: i -> i ]. o asArray",
+        "String streamContents: [ :s | 1 to: 5 do: [ :i | s print: i; space ] ]",
+        "#(1 2 3) inject: 0 into: [ :a :b | | c | c := [ :x | x + a + b ]. c value: 1 ]",
+        "| var n | n := 0. [ :x | n := n + x. [ n ] ] value: 3",
+        "[ 1/0 ] on: ZeroDivide do: [ :e | e messageText ]",
+        "[ nil foo ] on: MessageNotUnderstood do: [ :e | e return: e message selector ]",
+        "[ [ Error signal: 'a' ] ensure: [ Array new: 2 ] ] on: Error do: [ :e | e return: e class name ]",
+        "[ Error new signal: 'b' ] on: Error do: [ :e | e signalerContext. e description ]",
+        "[ [ Error signal ] on: Error do: [ :e | e pass ] ] on: Error do: [ :e | e retryUsing: [ Array new: 1 ] ]",
+        "[ Transaction atomicNested: [ owned at: 1 put: 2. Error signal: 'c' ] ] on: Error do: [ :e | e messageText ]",
+        "Transaction atomicNested: [ owned at: 1 put: (Array new: 2). #ok ]",
+        "Transaction atomicNested: [ [ :x | x ] value: (Array new: 2). Transaction atomicNested: [ Array new: 3 ] ]",
+        "[ Transaction atomicNested: [ Array with: IdentityObject new with: (1/0) ] ] on: Error do: [ :e | e description ]",
+        "cell at: 1 put: (Array new: 2) asReadOnlyCopy. cell at: 1",
+        "thisContext sender. [ :x | thisContext sender ] value: 1",
+        "(Array new: 2) perform: #at:put: withArguments: { 1. 'x' , 'y' }",
+        "#[1 2 3] copyFrom: 1 to: 2",
+        "'gr\u{fc}n' asByteArray utf8Decoded",
+        "[ :a :b | a ] valueWithArguments: { IdentityObject new. IdentityObject new }",
+        "Transaction uncounted: [ Array new: 4 ] key: key",
+        "Transaction allocationLimit: 1000000 key: key during: [ Array new: 4. Transaction stepLimit: 900 during: [ 1/2 ] ]",
+        "Transaction afterCommit: [ Array new: 1 ]. Array new: 2",
+        "(Set withAll: #(1 2 3)) add: 4; yourself",
+    ];
+    let mut s = Session::open(1);
+    let values = Arc::clone(&s.values);
+    s.interp.set_big_integers(Box::new(BigInts(values)));
+    let source = |run: &str, bytes: u64| {
+        format!(
+            "| owned cell key handled answer | owned := Array with: 1. cell := SharedStorage size: 1 initial: 0. \
+             key := IdentityObject new. handled := SharedStorage size: 1 initial: 0. \
+             answer := [ Transaction atomic: [ | var value | \
+                 owned at: 1 put: 9. \
+                 [ value := Transaction allocationLimit: {bytes} during: [ \
+                     [ [ {run} ] value ] on: Error, ResourceExhausted do: [ :e | \
+                       cell at: 1 put: 7. Checkpoint reach: #tmHandled ] ] ] \
+                   ensure: [ owned at: 1 put: 8 ]. \
+                 value ]. 0 ] \
+               on: TransactionFailure do: [ :e | \
+                 (e isAllocationLimit and: [ (owned at: 1) = 1 and: [ (cell at: 1) = 0 ] ]) \
+                   ifTrue: [ 1 ] ifFalse: [ 2 ] ]. \
+             (RuntimeDiagnostics checkpointTrace includes: #tmHandled) ifTrue: [ 3 ] ifFalse: [ answer ]"
+        )
+    };
+    // Runs `run` within `words` words. A collection takes the chunk away before the step that begins with `from` words
+    // taken. From there on it runs in one go, so that whatever would handle a refusal has the steps for it; or, if `each`, that
+    // step runs alone and collects at each of its allocations. Answers what the run says and the words taken after each step.
+    // How many references the interpreter holds of its own: what a step that was broken off has left there stays for good.
+    let held = |s: &mut Session| {
+        let mut held = 0;
+        s.interp.trace(mt_heap::Visit::Read, &mut |oop| {
+            held += u32::from(!oop.is_null())
+        });
+        held
+    };
+    let drive = |s: &mut Session, run: &str, words: u64, from: u64, each: bool| {
+        let mut process = s.spawn(&source(run, words * 8));
+        step_until(s, &mut process, limited);
+        let (mut taken, mut quantum) = (vec![0], 1);
+        let answer = loop {
+            let now = process.attempt.as_ref().map(|attempt| attempt.words);
+            if let Some(now) = now.filter(|now| !taken.ends_with(&[*now])) {
+                taken.push(now);
+            }
+            let there = now.is_some_and(|now| now >= from) && quantum == 1;
+            if there && !each {
+                let mut roots: [&mut dyn Roots; 2] = [&mut process, &mut s.interp];
+                s.heap.collect(&mut roots);
+                quantum = u32::MAX;
+            }
+            s.heap.set_gc_stress_every(u32::from(there && each));
+            match s.interp.run_for(&mut s.heap, &mut process, quantum) {
+                Step::Yield => {}
+                Step::Done(answer) => break answer,
+                other => panic!(
+                    "{run}, {words} words: {other:?}\n{}",
+                    s.transcript.lock().unwrap()
+                ),
+            }
+        };
+        s.heap.set_gc_stress_every(0);
+        assert_eq!(s.heap.open_attempt(), None, "{run}");
+        (answer.small_integer_value().unwrap_or(-1), taken)
+    };
+    let mut refusals = 0;
+    for run in runs {
+        // The first time interns Symbols.
+        drive(&mut s, run, 1 << 20, u64::MAX, false);
+        let (answer, taken) = drive(&mut s, run, 1 << 20, u64::MAX, false);
+        assert_eq!(answer, 0, "{run}");
+        for step in taken.windows(2) {
+            for (words, each) in [(step[0], false), (step[1] - 1, true)] {
+                let before = held(&mut s);
+                let (answer, _) = drive(&mut s, run, words.max(1), step[0], each);
+                assert_eq!(answer, 1, "{run}, {words} words of {taken:?}");
+                assert_eq!(held(&mut s), before, "{run}, {words} words of {taken:?}");
+                refusals += 1;
+            }
+        }
+        // What it took is enough, unless a collection has just taken away a Symbol that it interns.
+        let most = taken.last().copied().unwrap_or(0).max(1);
+        let answers = (0..3).any(|_| drive(&mut s, run, most, u64::MAX, false).0 == 0);
+        assert!(answers, "{run}, {most} words");
+    }
+    assert!(refusals > 500, "{refusals}");
+    assert_eq!(s.collect(), 0);
+    // The interpreter's own state is whole: large Integers, Floats, exceptions, a transaction.
+    assert_eq!(
+        s.int(
+            "| var a | a := (1 bitShift: 90) * 3 // (1 bitShift: 90). \
+             a := a + ([ 1/0 ] on: ZeroDivide do: [ :e | e return: 4 ]). \
+             a + (Transaction atomic: [ (Array new: 5) size ]) + 1.5 truncated"
+        ),
+        13
+    );
+}
+
+#[test]
+fn no_handler_inside_takes_a_large_refusal_however_many_steps_it_has() {
+    // The limit leaves room for an exception and its handler, and the quanta are so long that the handler would run
+    // before the attempt's next dispatch. So whoever answers the refusal with a signal is found out: large arithmetic,
+    // whose methods signal a want of room, and an allocation under a lease, which signals one itself.
+    let scheduler = Scheduler::new(Mode::Reference { seed: 1 }).with_quantum(1 << 20);
+    let mut s = Session::over(scheduler);
+    let values = Arc::clone(&s.values);
+    s.interp.set_big_integers(Box::new(BigInts(values)));
+    for request in [
+        "large * large",
+        "large + 1",
+        "large negated",
+        "1 bitShift: (1 bitShift: 40)",
+        "large asFloat. large / (large + 1)",
+        "Array new: 1000000000",
+        "ByteArray new: (1 bitShift: 50)",
+        "growth allocateDuring: [ Array new: 500000 ]",
+    ] {
+        let source = format!(
+            "| large cell | large := 1 bitShift: 16000000. cell := SharedStorage size: 1 initial: 0. \
+             TaskScope run: [ :scope | \
+               scope fork: [ :authority | | growth | growth := authority allocationNamed: #growth. \
+                 cell at: 1 put: ([ Transaction atomic: [ \
+                     Transaction allocationLimit: 1000000 during: [ \
+                       [ {request}. 1 ] on: Error, ResourceExhausted do: [ :e | \
+                         Checkpoint reach: #tmTaken. e return: 2 ] ] ] ] \
+                   on: TransactionFailure do: [ :e | e isAllocationLimit ifTrue: [ 3 ] ifFalse: [ 4 ] ]) ] \
+                 under: ((AllocationRequest into: OwnedRegion create named: #growth) withQuota: 1000000). \
+               scope join ]. \
+             (RuntimeDiagnostics checkpointTrace includes: #tmTaken) ifTrue: [ 5 ] ifFalse: [ cell at: 1 ]"
+        );
+        assert_eq!(s.int(&source), 3, "{request}");
+    }
+}
+
+/// Large arithmetic that asks the heap for more than any run may have, and answers nevertheless.
+struct Careless(BigInts);
+
+impl BigIntegerOps for Careless {
+    fn arithmetic(
+        &self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        alloc: AllocContext,
+        op: IntegerOp,
+        a: Oop,
+        b: Oop,
+    ) -> Option<Oop> {
+        let _ = heap.could_hold_bytes(1 << 50);
+        self.0.arithmetic(heap, roots, alloc, op, a, b)
+    }
+
+    fn compare(&self, heap: &Heap, op: CompareOp, a: Oop, b: Oop) -> Option<bool> {
+        self.0.compare(heap, op, a, b)
+    }
+}
+
+#[test]
+fn a_refusal_that_somebody_took_for_an_answer_ends_the_run_too() {
+    // No primitive does that today. The heap has noted the refusal, and the attempt ends after the steps in which it
+    // came, or where its block ends.
+    let mut s = Session::open(1);
+    let values = Arc::clone(&s.values);
+    s.interp
+        .set_big_integers(Box::new(Careless(BigInts(values))));
+    for rest in ["", "[ true ] whileTrue: [ ]"] {
+        for quantum in [1, 1_024] {
+            let mut process = s.spawn(&format!(
+                "| large | large := 1 bitShift: 90. \
+                 [ Transaction atomic: [ \
+                     Transaction allocationLimit: 100000 during: [ large + 1. {rest} ]. 1 ] ] \
+                   on: TransactionFailure do: [ :e | e isAllocationLimit ifTrue: [ 0 ] ifFalse: [ 2 ] ]"
+            ));
+            let answer = loop {
+                match s.interp.run_for(&mut s.heap, &mut process, quantum) {
+                    Step::Yield => assert!(process.steps < 100_000, "{rest}: never ended"),
+                    Step::Done(answer) => break answer,
+                    other => panic!("{other:?}"),
+                }
+            };
+            assert_eq!(answer, int(0), "{rest}, quanta of {quantum}");
+        }
+    }
+    // Without a limit it is an answer like any other.
+    assert_eq!(
+        s.int("Transaction atomic: [ (1 bitShift: 90) + 1 - (1 bitShift: 90) ]"),
+        1
+    );
+}
+
+/// A run that passes its limit in a loop that yields, so that the workers of a pool take the process in turn: what it
+/// has allocated goes with it, and what others allocate does not count.
+fn allocation_limit_rolls_back(s: &mut Session) {
+    let run = |most: u32| {
+        format!(
+            "((1 to: 4) collect: [ :k | Task execute: [ | owned | owned := Array with: #entry. \
+               [ Transaction atomic: [ owned at: 1 put: #tentative. \
+                   Transaction allocationLimit: 800000 during: [ \
+                     {most} timesRepeat: [ owned at: 1 put: (Array new: 98). Processor yield ] ] ]. \
+                   #answered ] \
+                 on: TransactionFailure do: [ :e | \
+                   (owned at: 1) == #entry ifTrue: [ e return: e reason ] ifFalse: [ e return: #kept ] ] ] ])"
+        )
+    };
+    let (within, beyond) = (run(900), run(5_000));
+    assert_eq!(
+        s.int(&format!(
+            "| noise within beyond | \
+             noise := (1 to: 3) collect: [ :k | \
+               Task execute: [ 300 timesRepeat: [ Array new: 2000. Processor yield ]. 1 ] ]. \
+             within := {within}. beyond := {beyond}. \
+             ((within allSatisfy: [ :task | task value == #answered ]) \
+               and: [ (beyond allSatisfy: [ :task | task value == #allocationLimit ]) \
+               and: [ noise allSatisfy: [ :task | task value = 1 ] ] ]) ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        )),
+        1,
+        "{}",
+        s.transcript.lock().unwrap()
+    );
+    assert_eq!(s.heap.open_attempt(), None);
+}
+
+#[test]
+fn an_allocation_limit_goes_with_its_process_between_workers() {
+    let mut s = Session::open(1);
+    allocation_limit_rolls_back(&mut s);
+    assert_eq!(s.collect(), 0);
+    let (mut s, pool) = open_parallel(4);
+    allocation_limit_rolls_back(&mut s);
+    drop(pool);
+    assert_eq!(s.collect(), 0);
 }
 
 /// Inside one transaction, `refused` — an operation that starts family members, whose callback

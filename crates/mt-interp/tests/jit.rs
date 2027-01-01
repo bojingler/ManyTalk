@@ -1752,6 +1752,51 @@ fn a_step_limit_ends_an_attempt_that_runs_compiled_code() {
     mt_interp::jit::collect_stats(false);
 }
 
+/// `Transaction allocationLimit:during:` (ADR-019 B.12's amendment "a limit on what a run allocates") beside compiled
+/// code, which allocates through the runtime: a request that the heap refuses there ends the attempt as one
+/// from the interpreter does.
+#[test]
+fn an_allocation_limit_ends_an_attempt_that_runs_compiled_code() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let run = |body: &str| {
+        format!(
+            "| owned var n result | owned := Array with: #entry. n := 0. \
+             result := [ Transaction atomic: [ owned at: 1 put: #tentative. \
+                 Transaction allocationLimit: 9000000 during: [ {body} ] ] ] \
+               on: TransactionFailure do: [ :e | e return: e reason ]. \
+             {{ result. owned at: 1. n }}"
+        )
+    };
+    let doits = [
+        run("[ true ] whileTrue: [ n := n + 1. owned at: 1 put: [ :x | x + n ] ]"),
+        // A Float that no reference holds itself.
+        run("| var sum | sum := 1.0e300. [ true ] whileTrue: [ sum := sum + 1.0e290 ]"),
+        run("1 to: 3000 do: [ :i | n := n + (Array new: 4) size ]. Array new: 2000000"),
+        run("1 to: 3000 do: [ :i | n := n + (Array new: 4) size ]. 5"),
+    ];
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_OFF);
+    let off: Vec<String> = doits.iter().map(|d| session.eval(d)).collect();
+    for ended in &off[..3] {
+        assert_eq!(ended, "#(#allocationLimit #entry 0)");
+    }
+    assert_eq!(off[3], "#(5 #tentative 12000)");
+    mt_interp::jit::collect_stats(true);
+    let _ = mt_interp::jit::take_totals();
+    for setting in [JIT_ON, JIT_STRESS] {
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        for (doit, want) in doits.iter().zip(&off) {
+            assert_eq!(&session.eval(doit), want, "setting {setting}: {doit}");
+        }
+        assert_eq!(session.heap.open_attempt(), None, "setting {setting}");
+        let t = mt_interp::jit::take_totals();
+        assert!(t.attempt_entries > 0, "setting {setting}: {t:?}");
+    }
+    mt_interp::jit::collect_stats(false);
+}
+
 /// ADR-T01 F row H14 (ADR-019 C.12 as amended; TESSERA's slice tessera-hood-readset): compiled
 /// `InAttempt` code loads an owned slot inline, past the mode's `read_owned` hook, so an attempt
 /// that records its owned reads runs interpreted from `Transaction recordReads` on — the row

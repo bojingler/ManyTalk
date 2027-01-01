@@ -238,7 +238,9 @@ Code inside a transaction's attempt is compiled too (D.3; WS-J3b1 on arm64, WS-J
   steps left under it, keeping the rest of the quantum (`run_metered`); compiled code given that
   budget ends at its first poll past it. Every change that can lower the limit, a handler search
   that ends a pause among them (`mt_interp::unwind`), answers `Step::ModeSwitch`, so that the
-  dispatch reads it again. An attempt that records its owned reads runs interpreted:
+  dispatch reads it again. Under a limit on what is allocated, the dispatch also gives the worker's heap the words left and
+  takes the count back after its steps (`run_within_allocation`); compiled code allocates through the runtime, so the
+  heap's refusal reaches it like any error of a call. An attempt that records its owned reads runs interpreted:
   `run_in_attempt` enters no compiled code while the record is on, since compiled code loads owned
   slots inline, past the mode's hook
   ([part 6](transactions.md#private-storage-and-the-attempts-chunks)).

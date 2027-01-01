@@ -204,9 +204,10 @@ See: ADR-019 A and its "Implementation notes (M5.0)".
   key, its pauses and the least counting limit at or below it), their pauses (`StepPause`) and its
   owned reads (`OwnedReads`), whose keys and objects are its only new oops, traced with it, and one
   value copied out of the heap (`Kept`), which goes to `Process.kept` where a limit ends the attempt.
-  `mt_tx::PRIMITIVES` gains nine process-state rows, all transactional:
+  `mt_tx::PRIMITIVES` gains eleven process-state rows, all transactional:
   `transactionWrittenObjects`, `transactionStepLimit`, `transactionStepPause`,
-  `transactionStepResume`, `transactionStepCharge`, `transactionRecordReads`,
+  `transactionStepResume`, `transactionStepCharge`, `transactionAllocationLimit`,
+  `transactionLimitsRead`, `transactionRecordReads`,
   `transactionReadObjects`, `transactionKeep` and `transactionKept`. No heap or image layout
   changes.
 
@@ -301,9 +302,9 @@ instantiation, so ordinary execution pays nothing (ADR-019 H, L.1, B.10, N; WS-T
   export, each a retry.
 - The diagnostics read the records and retry points of the processes in their scheduler slots.
 - For TESSERA `collectionRun` and `reductionRun` refuse with `TransactionEffectError`
-  before effect while a step limit is live or the attempt records its owned reads
+  before effect while a limit on steps or on allocation is live or the attempt records its owned reads
   (`mt_interp::families`; ADR-019 B.12 and C.12 as amended): a member runs in a process of its
-  own, whose steps the limit does not count and whose reads the record does not see.
+  own, whose steps and allocations the limit does not count and whose reads the record does not see.
 
 ### Conflicts and retry
 
@@ -388,6 +389,15 @@ charge when that reaches it. A key anyone can name is refused. A retry's record 
 meter. What `privateKeep:key:` has kept outlives the end at a limit, and nothing else of the attempt does:
 `privateKeptKey:` answers it once at the `atomic:` send, so that the key's holder ends a transaction with a
 result of its own and no code of the program runs on the way.
+
+**A limit on what is allocated** (ADR-019 B.12, "a limit on what a run allocates"), `Transaction
+allocationLimit: aByteCount during: aBlock`, ends an attempt in the same way, with the reason `#allocationLimit`
+(`Reason::AllocationLimit`) and the tag `#AllocationLimitExceeded`. Its meter counts words on a clock of the attempt's
+(`Attempt::words`) and shares everything else with the other kind: the nesting, the key and its pauses, the kept value,
+the refusal of families. The heap counts and refuses ([part 5](heap-and-collector.md#semispaces-handles-and-the-store-site)), and the
+dispatch takes a refused step for the end of the attempt. When it ends, the attempt may have allocated up to 131,072
+words (1 MiB) more than its limit, the rest of the two chunks in hand. A block that has passed its limit never
+answers: `allocationLimit:during:` has the limits read again where its block ends, and the exact count decides there.
 
 ## Grants, suspension and waiting
 

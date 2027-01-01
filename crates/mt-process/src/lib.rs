@@ -1082,12 +1082,37 @@ impl Process {
                 .frames
                 .get(meter.frame.index as usize)
                 .is_some_and(|f| f.generation == meter.frame.generation);
-            if live {
+            // A meter of words stands until its wrapper has asked for its end.
+            if live || meter.limits_words() {
                 return meter.floor;
             }
             attempt.meters.pop();
         }
         None
+    }
+
+    /// Drops the meters of words whose block has ended (ADR-019 B.12's amendment "a limit on what a run
+    /// allocates"), innermost first, with the dead ones of steps above them. Answers `true` at the first
+    /// one that the attempt has passed, which then ends there: a run that goes on has never allocated
+    /// more than its limit. The caller has counted the words up to now ([`Attempt::count_words`]).
+    pub fn end_word_meters(&mut self) -> bool {
+        let Some(attempt) = self.attempt.as_deref_mut() else {
+            return false;
+        };
+        while let Some(meter) = attempt.meters.last() {
+            let live = self
+                .frames
+                .get(meter.frame.index as usize)
+                .is_some_and(|f| f.generation == meter.frame.generation);
+            if live {
+                return false;
+            }
+            if meter.limits_words() && attempt.words > meter.words {
+                return true;
+            }
+            attempt.meters.pop();
+        }
+        false
     }
 
     /// Whether a meter of the attempt's record is live, paused or not (ADR-019 B.12 as amended;
@@ -1123,7 +1148,11 @@ impl Process {
             .rposition(|p| live(p.frame))
             .map_or(0, |i| i + 1);
         attempt.resume_pauses(dead_pauses, steps);
-        while attempt.meters.last().is_some_and(|m| !live(m.frame)) {
+        while attempt
+            .meters
+            .last()
+            .is_some_and(|m| !live(m.frame) && !m.limits_words())
+        {
             attempt.meters.pop();
         }
     }
@@ -1134,8 +1163,9 @@ impl Process {
     /// a boundary or the bottom of the stack — ends it as an unwinding through it would, so that
     /// no handler, predicate or default action outside the pause runs uncounted. Answers whether
     /// one ended (the caller then answers `Step::ModeSwitch`, so that the clamp is read again).
-    /// One load without a pause.
-    pub fn end_pauses_above(&mut self, index: usize) -> bool {
+    /// `allocated` is asked for the words allocated and not yet counted, if one ends. One load
+    /// without a pause.
+    pub fn end_pauses_above(&mut self, index: usize, allocated: impl FnOnce() -> u64) -> bool {
         let steps = self.steps;
         let Some(attempt) = self.attempt.as_deref_mut() else {
             return false;
@@ -1147,7 +1177,20 @@ impl Process {
         else {
             return false;
         };
+        attempt.count_words(allocated());
         attempt.resume_pauses(first, steps)
+    }
+
+    /// Counts for the attempt's meters of words what `heap` has allocated under their limit since it was
+    /// asked last, and whether it has refused anything: before a meter or a pause begins or ends within
+    /// a stretch of steps.
+    pub fn count_allocated(&mut self, heap: &mut mt_heap::Heap) {
+        if let Some(attempt) = self.attempt.as_deref_mut() {
+            attempt.count_words(heap.take_allocated());
+            if heap.refused_by_run_limit() {
+                attempt.refused_words();
+            }
+        }
     }
 
     /// Ends the pause of the attempt's record whose activation's generation is `token`, and every
@@ -4642,7 +4685,7 @@ mod tests {
         p.return_value(int(0));
         p.return_value(int(0));
         p.return_value(int(0));
-        assert!(p.end_pauses_above(f[0].index as usize));
+        assert!(p.end_pauses_above(f[0].index as usize, || 0));
         assert_eq!(p.step_limit(), Some(1_060), "moved by 70 - 10");
         // An outer pause's end ends an inner one still in force.
         let (mut p, f) = metered_process(3);
@@ -4701,6 +4744,52 @@ mod tests {
         p.steps = 9_000;
         assert!(p.resume_pause(f[1].generation));
         assert_eq!(p.attempt.as_ref().unwrap().meters[0].limit, 9_000);
+    }
+
+    #[test]
+    fn a_meter_of_words_has_a_clock_of_its_own_and_stands_until_it_is_ended() {
+        let key = Oop::from_address(0x4_0000);
+        let (mut p, f) = metered_process(3);
+        let record = p.attempt.as_deref_mut().unwrap();
+        record.push_meter(StepMeter::new(f[0], 500, key));
+        record.push_meter(StepMeter::of_words(f[1], 1_000, key));
+        assert_eq!((p.step_limit(), p.has_live_meter()), (Some(500), true));
+        let record = p.attempt.as_deref_mut().unwrap();
+        assert_eq!(record.words_floor(), 1_000);
+        // A charge of steps and the passing of steps leave it alone.
+        record.charge_meters(key, 100, 0);
+        record.count_words(300);
+        assert_eq!((record.words_floor(), record.meters[0].limit), (1_000, 400));
+        // In a pause neither counts; a meter of another key does, and moves the clock.
+        assert!(record.pause_meters(key, f[2], 40));
+        assert_eq!(record.words_floor(), StepMeter::NONE);
+        record.push_meter(StepMeter::of_words(f[2], record.words + 50, Oop::NULL));
+        assert_eq!(record.words_floor(), 350);
+        record.count_words(20);
+        p.steps = 60;
+        p.return_value(int(0));
+        assert!(!p.end_word_meters(), "320 of 350");
+        assert!(p.resume_pause(f[2].generation) || p.attempt.as_ref().unwrap().pauses.is_empty());
+        p.prune_step_records();
+        let record = p.attempt.as_deref_mut().unwrap();
+        assert_eq!((record.words, record.words_floor()), (320, 1_020));
+        // Its block has returned: it stands, for the steps that are still to come, until it is ended.
+        record.count_words(701);
+        p.return_value(int(0));
+        p.prune_step_records();
+        assert_eq!(p.step_limit(), Some(420));
+        assert_eq!(p.attempt.as_ref().unwrap().words_floor(), 1_020);
+        assert!(p.end_word_meters(), "1,021 of 1,020");
+        p.attempt.as_deref_mut().unwrap().words = 1_020;
+        assert!(!p.end_word_meters());
+        assert_eq!(p.attempt.as_ref().unwrap().words_floor(), StepMeter::NONE);
+        // What the heap refused ends an attempt with a limit, and no other.
+        let record = p.attempt.as_deref_mut().unwrap();
+        record.refused_words();
+        assert_eq!(record.words, 1_020);
+        record.push_meter(StepMeter::of_words(f[0], u64::MAX, key));
+        record.refused_words();
+        assert!(record.words > record.words_floor());
     }
 
     #[test]

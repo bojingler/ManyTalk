@@ -23,7 +23,8 @@ rejected payload. I am an Error, and not resumable: resuming me signals Transact
   #reconstructionExhaustion (reporting could not allocate, or a fault was injected), #stepLimit
   (the transaction reached a step limit of Transaction stepLimit:during:, ADR-019 B.12 as
   amended for ADR-T01 H3: no exception crossed; the tag is #StepLimitExceeded, a Symbol that
-  names no class, the origin #error);
+  names no class, the origin #error) or #allocationLimit (the same at a limit of Transaction
+  allocationLimit:during:, with the tag #AllocationLimitExceeded);
 - minimal: the packed minimal record of §27.6.4 under exhaustion (a SmallInteger), or nil;
 - origin: #error when the exception that crossed was an Error, #nonError otherwise — decided by
   a class test, since extraction runs no method of the exception, isResumable included.
@@ -49,7 +50,8 @@ its own tentative writes first, a reference into its discarded allocations makin
 descriptive, and a read that cannot be made consistent retrying the transaction instead of
 delivering me. For TESSERA, slice tessera-hood-steplimit (ADR-T01 F row H3) delivers
 the reserved instance when a step limit ends a transaction: reason #stepLimit, the packed minimal
-record of reason code 7, no description (isStepLimit)."
+record of reason code 7, no description (isStepLimit). A limit on what is allocated does the same with reason code 8
+(isAllocationLimit)."
 Class {
 	#name : #TransactionFailure,
 	#superclass : #Error,
@@ -62,7 +64,7 @@ Class {
 TransactionFailure class >> reasons [
 	"The reasons a TransactionFailure carries (ADR-019 L.6); the runtime names them by these
 	Symbols, so it finds them interned and fills the reserved instance without allocating."
-	^ #(#descriptive #unsupported #encodingExhaustion #reconstructionExhaustion #defaultActionReturned #stepLimit)
+	^ #(#descriptive #unsupported #encodingExhaustion #reconstructionExhaustion #defaultActionReturned #stepLimit #allocationLimit)
 ]
 
 { #category : #constants }
@@ -71,6 +73,13 @@ TransactionFailure class >> stepLimitTag [
 	H3): a Symbol only, which names no class — unlike #ResourceExhausted, no typed
 	reconstruction is expected for it —, named here so that the runtime finds it interned."
 	^ #StepLimitExceeded
+]
+
+{ #category : #constants }
+TransactionFailure class >> allocationLimitTag [
+	"The tag of the failure that a limit on what is allocated delivers (ADR-019 B.12, 'a limit on what a run
+	allocates'): a Symbol only, as stepLimitTag."
+	^ #AllocationLimitExceeded
 ]
 
 { #category : #constants }
@@ -94,7 +103,7 @@ TransactionFailure >> tag [
 
 { #category : #accessing }
 TransactionFailure >> reason [
-	"#descriptive, #unsupported, #defaultActionReturned, #encodingExhaustion, #reconstructionExhaustion or #stepLimit."
+	"#descriptive, #unsupported, #defaultActionReturned, #encodingExhaustion, #reconstructionExhaustion, #stepLimit or #allocationLimit."
 	^ reason
 ]
 
@@ -129,6 +138,13 @@ TransactionFailure >> isDescriptive [
 TransactionFailure >> isExhaustion [
 	"Whether reporting was exhausted, so that only the minimal record and the tag survive."
 	^ reason == #encodingExhaustion or: [ reason == #reconstructionExhaustion ]
+]
+
+{ #category : #testing }
+TransactionFailure >> isAllocationLimit [
+	"Whether the transaction ended at a limit of Transaction allocationLimit:during: (ADR-019 B.12, 'a limit on what a
+	run allocates'): nothing crossed, everything was rolled back."
+	^ reason == #allocationLimit
 ]
 
 { #category : #testing }

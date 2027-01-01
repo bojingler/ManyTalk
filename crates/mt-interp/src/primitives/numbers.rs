@@ -175,7 +175,13 @@ pub fn integer_arithmetic(
 /// signals. Beside a live attempt, whose rewind point may hold the room, the signal would stand; so it
 /// counts as an error there and goes back to the send (ADR-022 C.8 as amended). Met again without
 /// one, it is the failure it always was.
+///
+/// Where the limit of the run refused the answer (`Transaction allocationLimit:during:`), the body does not
+/// run: nothing in the attempt may handle that.
 fn without_room(heap: &Heap, process: &Process) -> Out {
+    if heap.refused_by_run_limit() {
+        return Err(VmError::AllocationLimit);
+    }
     if Interpreter::level0_error_goes_back(process) {
         return Err(no_room(heap));
     }
@@ -364,7 +370,7 @@ pub(super) fn alloc_float(
     let mut both = BothRoots(&mut roots);
     values
         .alloc_float(heap, worker, &mut both, value)
-        .map_err(VmError::Allocation)
+        .map_err(VmError::from)
 }
 
 /// Allocates an Integer (a SmallInteger when it fits).
@@ -382,7 +388,7 @@ pub(super) fn alloc_integer(
     let mut both = BothRoots(&mut roots);
     values
         .alloc_integer(heap, worker, &mut both, value)
-        .map_err(VmError::Allocation)
+        .map_err(VmError::from)
 }
 
 /// `Integer >> asFloat`: the nearest binary64 (round to nearest even), ±infinity out of range.

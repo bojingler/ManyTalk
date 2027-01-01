@@ -942,7 +942,7 @@ impl Interpreter {
             if crate::transactions::boundary_above(process, cursor) {
                 let handler = process.frame_ref(cursor);
                 let forwarder = Some(Forwarder { handler, pass });
-                let ended = process.end_pauses_above(cursor);
+                let ended = process.end_pauses_above(cursor, || heap.take_allocated());
                 let step = self.abort_boundary_crossing(heap, process, exception, forwarder);
                 return paused_end(ended, step);
             }
@@ -965,7 +965,7 @@ impl Interpreter {
                 found = found.max(stop.or_else(crossed));
             }
             let Some(i) = found else {
-                let ended = process.end_pauses_above(0);
+                let ended = process.end_pauses_above(0, || heap.take_allocated());
                 let step = self.run_default_action(heap, process, index, exception, signal);
                 return paused_end(ended, step);
             };
@@ -1006,7 +1006,7 @@ impl Interpreter {
         {
             return step;
         }
-        let ended = process.end_pauses_above(i);
+        let ended = process.end_pauses_above(i, || heap.take_allocated());
         match process.frames[i].marker {
             // ADR-019 L.1 (§18.1): a `Warning` or `Notification` that `signal` signals ends its
             // search here unhandled, its default action running at the signal point inside the
@@ -1097,7 +1097,7 @@ impl Interpreter {
         });
         match next {
             Some((handler, true)) => {
-                let ended = process.end_pauses_above(handler);
+                let ended = process.end_pauses_above(handler, || heap.take_allocated());
                 let step = self.ask_handler::<M>(heap, process, index, exception, handler);
                 paused_end(ended, step)
             }

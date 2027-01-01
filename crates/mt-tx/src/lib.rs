@@ -78,6 +78,10 @@
 //! aKey`: a count of further steps, which ends the attempt at the charge when it reaches a limit),
 //! process state and transactional (ADR-019 B.12 as amended again).
 //!
+//! `transactionAllocationLimit` and `transactionLimitsRead` (`allocationLimit: aByteCount during: aBlock`
+//! and its form with a key) are the same for what the process allocates (B.12's amendment "a limit on
+//! what a run allocates"), ending with the reason `#allocationLimit`.
+//!
 //! # TESSERA's slice tessera-hood-readset (ADR-T01 F row H14; ADR-019 B.3 and C.12 as amended)
 //!
 //! [`PRIMITIVES`] registers `transactionRecordReads` (`Transaction class >> recordReads`: from
@@ -194,6 +198,19 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         transactions::prim_transaction_step_charge,
     ),
+    // ADR-019 B.12's amendment "a limit on what a run allocates": a limit of words inside the running
+    // attempt, and the look at the limits in force where its block has ended; process state, so
+    // transactional and guards inside a speculative attempt.
+    PrimitiveEntry::new(
+        "transactionAllocationLimit",
+        E::ProcessState,
+        transactions::prim_transaction_allocation_limit,
+    ),
+    PrimitiveEntry::new(
+        "transactionLimitsRead",
+        E::ProcessState,
+        transactions::prim_transaction_limits_read,
+    ),
     // ADR-T01 F row H14, ADR-019 B.3 and C.12 as amended (slice tessera-hood-readset): the
     // attempt's owned reads, begun and answered; process state, so transactional and guards
     // inside a speculative attempt. Outside a transaction's attempt `recordReads` answers nil and
@@ -284,6 +301,7 @@ mod tests {
                 "transactionStepPause",
                 "transactionStepResume",
                 "transactionStepCharge",
+                "transactionAllocationLimit",
                 "transactionKeep",
                 "transactionKept",
             ]
@@ -496,13 +514,15 @@ mod tests {
         // who owns a region, are transactional; so are `transferArgumentCreate` and `transferArgumentPart`
         // (§15.11.2). `transferArgumentIsAccepted`, a lifecycle observation, is forbidden,
         // and so are the two creations of §15.12.1, `actorCreateWith` and `actorCreateFrom`.
+        // `transactionAllocationLimit` and `transactionLimitsRead`, the limit on what an attempt
+        // allocates (ADR-019 B.12), are process state (transactional).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
         // ADR-011's amendment "who else holds an object of a unit": `transferStopStats`, the stops that transfers
         // have taken, a diagnostic.
-        assert_eq!(entries.len(), 414);
+        assert_eq!(entries.len(), 416);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -512,7 +532,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 54),
                 ("forbidden", 138),
-                ("transactional", 222),
+                ("transactional", 224),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -585,6 +605,8 @@ mod tests {
             "transactionStepPause",
             "transactionStepResume",
             "transactionStepCharge",
+            "transactionAllocationLimit",
+            "transactionLimitsRead",
             "transactionRecordReads",
             "transactionReadObjects",
             "transactionKeep",
