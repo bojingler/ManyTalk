@@ -109,13 +109,15 @@ client value
 | `NetListener on: 7400` | listens at this port of this computer, for programs on it alone. Port 0 takes a free one, and `port` says which |
 | `aListener accept`, `acceptTimeout: 500` | waits for a connection, and answers a `NetSocket`; after the time without one `nil` |
 | `NetSocket connectToPort: 7400 timeoutMillis: 1000` | connects, or answers `nil` if nobody listens there |
-| `aSocket write: bytes` | sends all of them |
+| `aSocket write: bytes` | sends all of them. If the other side takes nothing for 30 seconds, that is an error |
 | `aSocket next: 4 timeout: 1000` | exactly so many bytes, as a `ByteArray`. `nil` in place of the time waits as long as it takes |
 | `aSocket poll: 100` | whether something has come, or the other side has closed |
 | `aSocket hasClosedWithin: 0` | whether the other side has closed. What has come until then is thrown away |
 | `close` | always needed: put it into an `ensure:` |
 
 - If the time runs out, or the other side closes too early, the error is `NetError`.
+- Both sides have to take part. If one process holds both ends, as in a small test, a `write:` may wait for an end that nobody reads. A connection with `secureAs:` needs
+  both ends already for its first byte. Give each end a process of its own, as above.
 - The process that has made or accepted a connection is the only one that can use it. Waiting stops only this process.
 - Without `--connect` a program connects only to its own listeners.
 - Beyond this computer nothing goes out unprotected: `aSocket secureAs:` comes first. It keeps strangers from reading, and doesn't say who the other side is.
