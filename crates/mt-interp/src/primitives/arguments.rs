@@ -343,6 +343,7 @@ pub static ARGUMENTS: &[(&str, u8)] = &[
     ("sharedControlReference", 0),
     ("sharedMode", 0),
     ("sharedReadOnly", 0),
+    ("sharedRegionAwaitAccess", 1),
     ("sharedRegionControl", 0),
     ("sharedRegionCreate", 0),
     ("sharedSize", 0),

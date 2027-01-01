@@ -3728,8 +3728,8 @@ executor, in parallel and with `--low-latency`.
 - **direct shared allocation by children** (§4.21.2): 8 rows — a structured child whose invoker
   allocates in a shared region allocates there itself; until then a callback that answers a mutable
   object for a result collection of the region selects the region itself
-- **waiting-access selection** (§4.14.5): 15 rows — an extent in which accesses to the objects of a
-  shared region wait for a grant
+- **waiting-access selection** (§4.14.5): 9 rows — inside the extent the accesses to the slots of a shared region's objects wait for a
+  grant, and an allocation into the region doesn't yet, with what follows for a field-for-field copy (§28.2)
 
 ### Stricter than §28.3's table
 

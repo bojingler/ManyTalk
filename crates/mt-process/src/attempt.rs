@@ -1090,6 +1090,8 @@ pub struct EntryCheckpoint {
     pub alloc_stack: Vec<Selection>,
     /// `Process.alloc_authorities`, parallel to [`alloc_stack`](Self::alloc_stack).
     pub alloc_authorities: Vec<Oop>,
+    /// `Process.authority.awaits`: the waiting-access selection (§4.14.5, §17.3).
+    pub awaits: Option<std::sync::Arc<[mt_core::Pid]>>,
     /// `Process.reserved_exhaustion` (ADR-018 C.6).
     pub reserved_exhaustion: Oop,
     /// `Process.cancel.mask_depth` (§8.4).
@@ -1111,6 +1113,7 @@ impl EntryCheckpoint {
             proc_local: process.proc_local.clone(),
             alloc_stack: process.authority.alloc_stack.clone(),
             alloc_authorities: process.alloc_authorities.clone(),
+            awaits: process.authority.awaits.clone(),
             reserved_exhaustion: process.reserved_exhaustion,
             mask_depth: process.cancel.mask_depth,
             handlers: process.handlers.len(),
@@ -1128,6 +1131,7 @@ impl EntryCheckpoint {
         std::mem::swap(&mut process.proc_local, &mut self.proc_local);
         std::mem::swap(&mut process.authority.alloc_stack, &mut self.alloc_stack);
         std::mem::swap(&mut process.alloc_authorities, &mut self.alloc_authorities);
+        std::mem::swap(&mut process.authority.awaits, &mut self.awaits);
         process.reserved_exhaustion = self.reserved_exhaustion;
         process.cancel.mask_depth = self.mask_depth;
         process.handlers.truncate(self.handlers);
@@ -2309,6 +2313,7 @@ mod tests {
             proc_local: vec![(int(3), int(4))],
             alloc_stack: Vec::new(),
             alloc_authorities: vec![int(5)],
+            awaits: None,
             reserved_exhaustion: int(6),
             mask_depth: 0,
             handlers: 1,
@@ -3112,6 +3117,7 @@ mod tests {
         process.alloc_authorities.push(int(40));
         process.reserved_exhaustion = int(50);
         process.cancel.mask_depth = 0;
+        process.authority.awaits = Some([mt_core::Pid(1)].into());
         let mut checkpoint = EntryCheckpoint::capture(&process, 7);
         assert_eq!(checkpoint.operand_height, 7);
         assert_eq!(checkpoint.dyn_bindings, [(int(20), int(21))]);
@@ -3123,6 +3129,7 @@ mod tests {
         process.alloc_authorities.clear();
         process.reserved_exhaustion = Oop::NULL;
         process.cancel.mask_depth = 2;
+        process.authority.awaits = None;
         process.handlers.push(crate::HandlerActivation {
             exception: int(70),
             handler: FrameRef {
@@ -3145,6 +3152,7 @@ mod tests {
         assert_eq!(process.alloc_authorities, [int(40)]);
         assert_eq!(process.reserved_exhaustion, int(50));
         assert_eq!(process.cancel.mask_depth, 0);
+        assert!(process.authority.awaits.is_some());
         assert!(process.handlers.is_empty());
         // The checkpoint now holds the tentative vectors, which go with the record.
         assert_eq!(checkpoint.dyn_bindings.len(), 2);

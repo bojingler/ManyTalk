@@ -59,9 +59,9 @@ use mt_core::{Format, Oop, Tag};
 use mt_heap::{ByFlag, Heap, StoreForm, TrustedSlot};
 
 use crate::boundary::{self, Mode, Recipient, Violation};
-use crate::context::{Access, AuthorityContext};
+use crate::context::{Access, AuthorityContext, SuspendedAccess};
 use crate::grant_versions::Ground;
-use crate::grants::{SlotProbe, Verdict};
+use crate::grants::{Awaited, SlotProbe, Verdict};
 use crate::mode::{AccessMode, ModeFault};
 use crate::precedence::Mark;
 use crate::shared_tables::SharedTables;
@@ -178,6 +178,10 @@ pub enum AccessFault {
     /// object — so the classification never turns a `Coordinate` into `OwnershipError`,
     /// `AccessSuspended` or `BorrowConflict` (§4.16.6: "must not misclassify a temporary
     /// transaction-local exclusion").
+    ///
+    /// Inside a waiting-access selection (§4.14.5) it is also the verdict of an access to an object of a shared
+    /// region that the ordinary grant `lease` suspends: that waits for the grant in the same way, in the order
+    /// of its slot.
     Coordinate(mt_core::LeaseIdx),
     /// A candidate's access meets a grant of a position that precedes it in its transaction's
     /// logical order (ADR-020 J.3, D.3; D35, question 10; slice WS-F4.2): the verdict — whatever
@@ -213,7 +217,9 @@ pub enum Denied {
     Retry,
     /// The access is refused.
     Fault(AccessFault),
-    /// Only another attempt's transaction-local grant `lease` excludes the access (ADR-019 F.3,
+    /// The access waits for the return of the grant `lease`. Inside a waiting-access selection that is an
+    /// ordinary one over an object of a shared region (§4.14.5; [`AuthorityContext::suspended`] says what
+    /// waits). Otherwise only another attempt's transaction-local grant excludes the access (ADR-019 F.3,
     /// A.5; §4.16.6; slice WS-A9.3): the verdict [`AccessFault::Coordinate`] of the slow path. The
     /// bytecode loop parks the instruction — its `pc` left at it — under a `NativeKind::ReExecute`
     /// frame on the lease's wait (`WaitReason::Access`, a managed wait and a cancellation point),
@@ -244,6 +250,123 @@ fn byte_ok(heap: &Heap, oop: Oop, index: usize) -> bool {
 #[inline]
 fn word_ok(heap: &Heap, oop: Oop, index: usize) -> bool {
     oop.is_reference() && heap.format(oop) == Format::Words && index < heap.len(oop)
+}
+
+/// What `ask` answers, which asks for an access and waits for nothing: to an object in order to describe it (§19.11.5:
+/// "access is judged when the failure is described"), or to an exception of the process, which no loan covers (§4.14.5
+/// "Execution-bound objects"). Builds with debug assertions have nothing of it begin again.
+#[inline]
+pub fn judged_at_once<T>(ask: impl FnOnce() -> T) -> T {
+    #[cfg(debug_assertions)]
+    return asked_again::judged_at_once(ask);
+    #[cfg(not(debug_assertions))]
+    ask()
+}
+
+/// **Accesses that are made to begin again** (builds with debug assertions; `MANYTALK_ACCESS_ASKS=N`): about one in `N`,
+/// outside transactions, is told to wait for a grant that has returned already. So whoever made it, a bytecode or a
+/// primitive, makes it again from its start, at every place where a wait for a grant may begin, and nothing may come of it.
+/// What a primitive has stored before is judged as it asks (`mt_heap::issued_again`).
+///
+/// No more than what can happen: a loan appears where the workers stop, so an object that was admitted stays so until this
+/// one may have stopped. A range can be lent, so each indexed slot is asked about by itself.
+///
+/// What is [`judged_at_once`] never begins again.
+#[cfg(debug_assertions)]
+mod asked_again {
+    use std::cell::{Cell, RefCell};
+    use std::sync::OnceLock;
+
+    use mt_core::{LeaseIdx, Oop};
+
+    use super::At;
+    use crate::context::Access;
+
+    /// What this thread has asked about.
+    struct Asked {
+        /// The state of its random numbers.
+        random: u64,
+        /// How many accesses it lets pass before the next one begins again.
+        pass: u64,
+        /// [`mt_heap::Heap::possible_stops`] when it began to note what was admitted.
+        stops: u64,
+        /// The objects admitted since, each with the slot that was asked about, if it was an indexed one.
+        admitted: Vec<(Oop, Option<u32>, Access)>,
+    }
+
+    thread_local! {
+        static ASKED: RefCell<Asked> = const {
+            RefCell::new(Asked {
+                random: 0x9e37_79b9_7f4a_7c15,
+                pass: 0,
+                stops: 0,
+                admitted: Vec::new(),
+            })
+        };
+    }
+
+    thread_local! {
+        static AT_ONCE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// What `read` answers, of which nothing begins again.
+    pub(super) fn judged_at_once<T>(read: impl FnOnce() -> T) -> T {
+        let before = AT_ONCE.replace(true);
+        let answer = read();
+        AT_ONCE.set(before);
+        answer
+    }
+
+    /// Nobody's grant.
+    const RETURNED: LeaseIdx = LeaseIdx::new(u32::MAX, u32::MAX);
+
+    /// The grant that the access waits for, if it is one of those.
+    pub(super) fn now(at: At<'_>, op: Access) -> Option<LeaseIdx> {
+        static ONE_IN: OnceLock<u64> = OnceLock::new();
+        let one_in = *ONE_IN.get_or_init(|| {
+            (std::env::var("MANYTALK_ACCESS_ASKS").ok())
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0)
+        });
+        if one_in == 0 || !at.oop.is_reference() || AT_ONCE.get() {
+            return None;
+        }
+        ASKED.with_borrow_mut(|asked| {
+            let stops = at.heap.possible_stops();
+            if std::mem::replace(&mut asked.stops, stops) != stops {
+                asked.admitted.clear();
+                if !mt_core::no_alloc::is_active() {
+                    asked.admitted.reserve(64);
+                }
+            }
+            let indexed = at.index.is_some() && at.probe().first < crate::fresh::NAMED_SLOTS;
+            let slot = indexed.then(|| at.probe().first);
+            let passed = (asked.admitted.iter()).any(|&(oop, of, for_op)| {
+                oop == at.oop
+                    && (of.is_none() || of == slot)
+                    && (for_op == op || for_op == Access::Write)
+            });
+            if passed {
+                return None;
+            }
+            asked.random ^= asked.random << 13;
+            asked.random ^= asked.random >> 7;
+            asked.random ^= asked.random << 17;
+            if asked.pass > 0 {
+                asked.pass -= 1;
+                if asked.admitted.len() < asked.admitted.capacity() {
+                    asked.admitted.push((at.oop, slot, op));
+                }
+                return None;
+            }
+            // A primitive of many accesses has to come to its end, so now and then many pass.
+            asked.pass = match asked.random % 8 {
+                0 => 2_000_000,
+                _ => (asked.random >> 8) % (2 * one_in),
+            };
+            Some(RETURNED)
+        })
+    }
 }
 
 /// What the slow path may need of an access besides its tag (ADR-018 B.4 steps 4–5): the object
@@ -350,6 +473,12 @@ fn dispatch<M: AccessMode>(
 ) -> Result<Admit, Denied> {
     if M::GUARDED {
         return dispatch_guarded(mode, tag, op, at);
+    }
+    #[cfg(debug_assertions)]
+    if !mode.places_refusals()
+        && let Some(lease) = at.and_then(|at| asked_again::now(at, op))
+    {
+        return Err(Denied::Wait(lease));
     }
     if tag == Tag::VALUE {
         stat!(count(pick(op, Counter::ValueRead, Counter::ValueWrite)));
@@ -581,8 +710,41 @@ type Placed<'h> = (
 /// ([`AccessMode::places_refusals`]: a transaction's attempt) what it rests on, taken under one lock
 /// of the tables. A check by tag alone holds no heap and answers none: no primitive of an attempt
 /// makes one ([`resolve_in`]).
+///
+/// Inside a waiting-access selection (§4.14.5) an access to an object of a shared region that an ordinary
+/// grant suspends waits for that grant as it waits for another transaction's anywhere
+/// ([`AccessFault::Coordinate`]). So everybody who reads or writes a slot has it wait already, and makes it
+/// again from its start. It is refused all the same where the process or a structured ancestor holds the
+/// grant, and where a check by tag alone names no object.
 #[inline(always)]
 fn decide<'h, M: AccessMode>(
+    mode: &M,
+    tables: &SharedTables,
+    ctx: &mut AuthorityContext,
+    tag: Tag,
+    op: Access,
+    at: Option<At<'h>>,
+) -> Placed<'h> {
+    loop {
+        let placed = decide_now(mode, tables, ctx, tag, op, at);
+        if ctx.awaits.is_none() || placed.0.verdict != Err(AccessFault::Suspended) {
+            return placed;
+        }
+        match at.map(|at| awaited_grant(tables, ctx, tag, op, at.probe())) {
+            Some(Awaited::Grant { lease, .. }) => {
+                let waits = Err(AccessFault::Coordinate(lease));
+                return (Decided::new(waits, crate::tm::Decider::External), None);
+            }
+            // What suspended the access has returned since: it is decided anew.
+            Some(Awaited::Nothing) => {}
+            Some(Awaited::AtOnce) | None => return placed,
+        }
+    }
+}
+
+/// [`decide`] by the live grants alone.
+#[inline(always)]
+fn decide_now<'h, M: AccessMode>(
     mode: &M,
     tables: &SharedTables,
     ctx: &AuthorityContext,
@@ -600,6 +762,35 @@ fn decide<'h, M: AccessMode>(
     }
     let decided = tables.verdict_at(ctx, tag, op, || at.map(At::probe));
     (decided, None)
+}
+
+/// The grant for which an access to the slots `probe`, which one suspends, waits inside the process's
+/// waiting-access selection ([`AuthorityTables::awaited`](crate::AuthorityTables::awaited)). The context keeps
+/// what the wait is for, until the access is made to wait.
+#[cold]
+#[inline(never)]
+fn awaited_grant(
+    tables: &SharedTables,
+    ctx: &mut AuthorityContext,
+    tag: Tag,
+    op: Access,
+    probe: SlotProbe,
+) -> Awaited {
+    let Some(ancestry) = ctx.awaits.clone() else {
+        return Awaited::AtOnce;
+    };
+    let awaited = tables.read().awaited(ctx, tag, op, &probe, &ancestry);
+    if let Awaited::Grant { lease, slot } = awaited {
+        ctx.suspended = Some(SuspendedAccess {
+            lease,
+            object: probe.target,
+            hash: probe.hash,
+            tag,
+            slot,
+            op,
+        });
+    }
+    awaited
 }
 
 /// The slow path: one cold out-of-line call that refills the per-operation set and reports
@@ -800,6 +991,18 @@ pub fn resolve_object_in<M: AccessMode>(
         Access::Read => bound_read(heap, tables, ctx, oop),
         Access::Write => bound_write(heap, tables, ctx, oop),
     });
+    #[cfg(debug_assertions)]
+    if !mode.places_refusals() {
+        let whole = At {
+            heap,
+            oop,
+            index: None,
+            value: None,
+        };
+        if let Some(lease) = asked_again::now(whole, op) {
+            return Err(AccessFault::Coordinate(lease));
+        }
+    }
     if !is_dynamic(tag) || ctx.permits(tag, op) {
         return match dispatch(mode, tables, ctx, tag, op, None) {
             // TESSERA, ADR-T01 H14 (ADR-019 C.12 as amended): a whole-object read of owned

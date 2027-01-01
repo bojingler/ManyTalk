@@ -2020,6 +2020,11 @@ impl<'vm> Executor<'vm> {
         // (ADR-019 I.2): settlement does not unwind it, so its access frames' hooks run here and
         // the turn passes to the next one. Nothing while no access of the process ever queued.
         process.leave_access_waits();
+        debug_assert!(
+            !(self.interp.authority.read().access_queues()).has_ticket(pid),
+            "process {} has ended and left a ticket behind, which holds up everybody after it",
+            pid.0
+        );
         self.interp.discard_offer_wait(&process);
         self.settle_from(pid, process, raw, SettlePhase::Assemble);
     }

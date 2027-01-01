@@ -129,9 +129,9 @@ use std::hash::BuildHasherDefault;
 use std::sync::Arc;
 
 use mt_core::layout::shared_storage_object as so;
-use mt_core::{AccessWaitIdx, AttemptId, AttemptIds, LeaseIdx, Oop, Pid};
+use mt_core::{AccessWaitIdx, AttemptId, AttemptIds, LeaseIdx, Oop, Pid, Tag};
 use mt_heap::SharedHeap;
-use mt_ledger::WaitList;
+use mt_ledger::{GrantClass, WaitList};
 
 use super::{Coverage, Grant, SharedCell, for_each_part};
 use crate::context::Access;
@@ -324,6 +324,46 @@ pub struct AccessTicket {
     /// (ADR-020 I.5), which stops transaction-local (re-)grants over the storage until the ticket
     /// leaves or waits on for an ordinary grant ([`AuthorityTables::set_access_local`]).
     pub local: bool,
+    /// For an access to an object of a region (§4.14.5), what it waits for: one grant that suspends it.
+    /// `None` for an access to a shared storage, whose wait the grants over its cell decide.
+    pub awaits: Option<AwaitedGrant>,
+}
+
+/// The grant that a waiting access to an object of a shared region waits for (§4.14.5 "The waiting
+/// access"). While it lives the access can't proceed; once it has returned the access looks again, and
+/// finds another one or proceeds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AwaitedGrant {
+    /// The grant's lease.
+    pub lease: LeaseIdx,
+    /// The tag of the object, by which the grants over it are found.
+    pub tag: Tag,
+}
+
+/// What an access that a grant suspends finds when it is about to wait
+/// ([`AuthorityTables::await_grant`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AwaitGrant {
+    /// It waits under this ticket. `next` is an access to wake: the turn has passed on.
+    Waits {
+        /// The queue and the ticket.
+        ticket: (AccessWaitIdx, u64),
+        /// Who has the turn now.
+        next: Option<Pid>,
+    },
+    /// The grant has returned meanwhile: the access is made again at once.
+    Returned {
+        /// The ticket under which the access has waited so far, which it keeps with its place until it is
+        /// made: whoever is behind it lets it go first.
+        ticket: Option<(AccessWaitIdx, u64)>,
+        /// Who has the turn now.
+        next: Option<Pid>,
+    },
+    /// The room for its ticket is denied, and nothing is queued.
+    NoRoom {
+        /// Who has the turn now.
+        next: Option<Pid>,
+    },
 }
 
 /// One transaction waiting at its retry point (ADR-019 I.3): what its waiting access was to.
@@ -717,6 +757,7 @@ impl AccessQueues {
             held: false,
             since,
             local,
+            awaits: None,
         });
         let index = AccessWaitIdx::new(index as u32, entry.generation);
         if local {
@@ -732,6 +773,20 @@ impl AccessQueues {
             );
         }
         Some((index, ticket))
+    }
+
+    /// Has the queued access of `pid` wait for `grant` and leave the queue of the one it waited for.
+    fn set_awaited(&mut self, (queue, ticket): (AccessWaitIdx, u64), grant: AwaitedGrant) {
+        let Some(t) =
+            (self.get_mut(queue)).and_then(|q| q.tickets.iter_mut().find(|t| t.ticket == ticket))
+        else {
+            return;
+        };
+        let (pid, before) = (t.pid, t.awaits.replace(grant));
+        if let Some(before) = before.filter(|before| before.lease != grant.lease) {
+            self.leave_lease(before.lease, pid);
+        }
+        self.register_lease(grant.lease, pid);
     }
 
     /// The entry of `storage`'s queue with room for one more ticket and, for a `local` one, room
@@ -1210,6 +1265,12 @@ impl AccessQueues {
             .and_then(|q| q.tickets.iter().find(|t| t.ticket == ticket).copied())
     }
 
+    /// Whether `pid` has a ticket anywhere: nobody has one any more at its end. For builds with debug assertions.
+    pub fn has_ticket(&self, pid: Pid) -> bool {
+        (self.entries.iter().filter_map(|entry| entry.queue.as_ref()))
+            .any(|queue| queue.tickets.iter().any(|ticket| ticket.pid == pid))
+    }
+
     /// The ticket of `pid` in `queue` (diagnostics: a waiting process knows its queue only).
     pub fn ticket_of(&self, queue: AccessWaitIdx, pid: Pid) -> Option<AccessTicket> {
         self.get(queue)
@@ -1351,6 +1412,9 @@ impl AuthorityTables {
         else {
             return Left::default();
         };
+        if let Some(awaited) = left.awaits {
+            self.access_queues.leave_lease(awaited.lease, left.pid);
+        }
         let released = match left.local {
             true => self
                 .access_queues
@@ -1442,14 +1506,85 @@ impl AuthorityTables {
         lease: LeaseIdx,
         pid: Pid,
         waiter: PendingWaiter,
-    ) -> Option<(AccessWaitIdx, PendingKey)> {
+    ) -> Option<(AccessWaitIdx, Option<PendingKey>)> {
         let grant = self.grants.get(lease)?;
-        let key = grant.pending_key();
+        let key = (grant.class != GrantClass::Ordinary).then(|| grant.pending_key());
         let coverage = grant.coverage.clone();
         let queue = self.access_queues.register_lease(lease, pid);
-        self.access_queues
-            .register_count(key, &coverage, pid, waiter);
+        if let Some(key) = key {
+            self.access_queues
+                .register_count(key, &coverage, pid, waiter);
+        }
         Some((queue, key))
+    }
+
+    /// The access `op` of `pid` to the slot `cell` of an object of a shared region, which `grant`
+    /// suspends, waits for it in the order of its slot (§4.14.5, §4.14.2), under the write lock that a
+    /// return takes: it finds the grant gone, or the return finds the process in the grant's queue
+    /// ([`take_local_waiters`](Self::take_local_waiters)), so no wake is lost.
+    ///
+    /// `queued` is the ticket under which the process has waited so far. It keeps its place if it waited for
+    /// this very access, and passes the turn of the slot on, since it can't proceed now. Otherwise that
+    /// access has been made, or won't be: its ticket leaves.
+    pub fn await_grant(
+        &mut self,
+        queued: Option<(AccessWaitIdx, u64)>,
+        cell: SharedCell,
+        pid: Pid,
+        op: Access,
+        grant: AwaitedGrant,
+    ) -> AwaitGrant {
+        let same = queued.filter(|&(queue, ticket)| {
+            self.access_queues.object(queue) == Some(cell.storage)
+                && (self.access_queues.ticket(queue, ticket))
+                    .is_some_and(|t| t.slot == cell.slot && t.op == op)
+        });
+        let next = match (queued, same) {
+            (Some((queue, ticket)), None) => self.leave_access_queue(queue, ticket).next,
+            _ => None,
+        };
+        if self.grants.get(grant.lease).is_none() {
+            return AwaitGrant::Returned { ticket: same, next };
+        }
+        let ticket = match same {
+            Some(ticket) => ticket,
+            None => match self.access_queues.enqueue(cell, pid, op, false) {
+                Some(ticket) => ticket,
+                None => return AwaitGrant::NoRoom { next },
+            },
+        };
+        self.access_queues.set_awaited(ticket, grant);
+        let next = match same {
+            Some(_) => self.next_access_to_wake(cell).map(|t| t.pid),
+            None => next,
+        };
+        AwaitGrant::Waits { ticket, next }
+    }
+
+    /// The queued access `ticket`, which waits for a grant over an object of a shared region, waits for
+    /// `lease` from now on, a transaction-local grant (§4.16.6): it keeps its place and passes the turn
+    /// on. Answers who has it.
+    pub fn await_local_grant(
+        &mut self,
+        ticket: (AccessWaitIdx, u64),
+        lease: LeaseIdx,
+    ) -> Option<Pid> {
+        let waiting = self.access_queues.ticket(ticket.0, ticket.1)?;
+        let tag = waiting.awaits?.tag;
+        let cell = self.access_queues.cell(ticket.0, waiting.slot)?;
+        self.access_queues
+            .set_awaited(ticket, AwaitedGrant { lease, tag });
+        self.next_access_to_wake(cell).map(|t| t.pid)
+    }
+
+    /// Whether the woken access `ticket` has to let another one go first (§4.14.2 "Waiting order"): the grant
+    /// it waited for has returned, and so has that of an access to the same slot that began to wait
+    /// earlier and hasn't proceeded.
+    pub fn lets_another_go_first(&self, (queue, ticket): (AccessWaitIdx, u64)) -> bool {
+        let returned = (self.access_queues.ticket(queue, ticket))
+            .and_then(|t| t.awaits)
+            .is_some_and(|awaited| self.grants.get(awaited.lease).is_none());
+        returned && self.waits_its_turn(queue, ticket)
     }
 
     /// Leaves the registration of `pid` in `lease`'s queue, if one is left (ADR-019 F.3; the

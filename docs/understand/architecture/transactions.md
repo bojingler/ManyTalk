@@ -446,6 +446,14 @@ The waiting forms queue where the grants live (ADR-019 I.2, I.4; WS-A9.2):
   return, by a ticket that left, or by an access that was woken and waits on under a grant accepted
   meanwhile. ADR-019's amendments on the waiting accesses' turn and on a turn for each slot list what can
   end a wait.
+- **The objects of a shared region** (§4.14.5). Inside `SharedRegion awaitAccessDuring:` the context of the process holds its structured
+  ancestry (`AuthorityContext::awaits`), and the barrier answers an access that an ordinary grant suspends with `AccessFault::Coordinate`, as
+  for a transaction-local one ([below](#transaction-local-grants)): `barrier::decide` asks `AuthorityTables::awaited`. So whoever reads or writes a
+  slot has it wait already and makes it again from its start, a bytecode under `ReExecute`, a primitive under `Resend`. The wait differs in its
+  order. The access takes a ticket for its slot in the queue of its object (`Process::access_ticket`), which names the grant it waits for
+  (`AccessTicket::awaits`), and registers in that grant's lease queue (`AuthorityTables::await_grant`). The return wakes everybody registered
+  there. Each looks again, and goes on unless an access to the same slot that began to wait earlier can go on as well
+  (`lets_another_go_first`). The ticket leaves once the access has its verdict, and passes the turn on.
 - **The at-once rule** compares the suspending grants with the waiter's structured ancestry
   (`Ledger::structured_ancestry`: scope memberships climbed to their owners), asked before the
   tables' lock is taken.

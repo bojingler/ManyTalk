@@ -275,13 +275,13 @@ pub mod watch;
 pub use barrier::stats as barrier_stats;
 pub use barrier::{
     AccessFault, Denied, Resolution, Trusted, bytes_in_trusted, bytes_trusted, check_admitted,
-    publish_slot_once_trusted, read_binding, read_binding_trusted, read_byte, read_byte_trusted,
-    read_bytes, read_owned_trusted, read_shared_location_trusted, read_shared_slot_trusted,
-    read_slot, read_slot_resolving, read_slot_trusted, read_unit_trusted, read_word,
-    read_word_trusted, resolve, resolve_in, resolve_object, resolve_object_in, shared_store_check,
-    shared_writes_admitted, shares, validate_store, write_binding, write_binding_as,
-    write_bookkeeping_slot_trusted, write_bookkeeping_slot_trusted_as, write_byte,
-    write_byte_trusted, write_owned_byte_trusted, write_owned_bytes_trusted,
+    judged_at_once, publish_slot_once_trusted, read_binding, read_binding_trusted, read_byte,
+    read_byte_trusted, read_bytes, read_owned_trusted, read_shared_location_trusted,
+    read_shared_slot_trusted, read_slot, read_slot_resolving, read_slot_trusted, read_unit_trusted,
+    read_word, read_word_trusted, resolve, resolve_in, resolve_object, resolve_object_in,
+    shared_store_check, shared_writes_admitted, shares, validate_store, write_binding,
+    write_binding_as, write_bookkeeping_slot_trusted, write_bookkeeping_slot_trusted_as,
+    write_byte, write_byte_trusted, write_owned_byte_trusted, write_owned_bytes_trusted,
     write_owned_slot_trusted, write_owned_slot_trusted_as, write_shared_byte_trusted,
     write_shared_slot_trusted, write_slot, write_slot_as, write_slot_resolving,
     write_slot_resolving_as, write_slot_trusted, write_slot_trusted_as, write_word,
@@ -292,7 +292,7 @@ pub use boundary::{
     BoundaryKinds, Carried, LentStorage, MessageWalk, Mode, Recipient, Violation, validate_message,
     validate_receiver, validate_result, validate_store_into, validate_structured,
 };
-pub use context::{Access, AuthorityContext, CACHE_WAYS, DefaultLease, Selection};
+pub use context::{Access, AuthorityContext, CACHE_WAYS, DefaultLease, Selection, SuspendedAccess};
 pub use fresh::{
     AllocationGrantRequest, AllocationLeaseRecord, AllocationRefusal, AllocationRefusalKind,
     DefaultLeaseRecord, FreshHolder, NAMED_SLOTS, NO_FOOTPRINT,
@@ -302,10 +302,10 @@ pub use grant_versions::{GrantSubject, Ground};
 #[doc(hidden)]
 pub use grants::deny_access_room;
 pub use grants::{
-    AccessDependency, AccessQueues, AccessTicket, Coverage, Delegation, Grant, GrantRefusal,
-    GrantRequest, Left, Lent, LocalConflict, Locality, PendingKey, PendingRegistration,
-    PendingRegrant, PendingWaiter, Released, RetryWaiter, RetryWaiters, SharedCell, SharedVerdict,
-    SlotProbe, Turns, Verdict, mark_pending_external,
+    AccessDependency, AccessQueues, AccessTicket, AwaitGrant, Awaited, AwaitedGrant, Coverage,
+    Delegation, Grant, GrantRefusal, GrantRequest, Left, Lent, LocalConflict, Locality, PendingKey,
+    PendingRegistration, PendingRegrant, PendingWaiter, Released, RetryWaiter, RetryWaiters,
+    SharedCell, SharedVerdict, SlotProbe, Turns, Verdict, mark_pending_external,
 };
 pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;

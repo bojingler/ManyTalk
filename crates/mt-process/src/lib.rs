@@ -769,6 +769,11 @@ pub struct Process {
     /// the process's); a local ticket of a storage's queue registers with its ticket instead. A
     /// root while it names a storage.
     pub pending: Option<PendingKey>,
+    /// The ticket of the process's access to a slot of an object of a shared region that waits inside a
+    /// waiting-access selection (§4.14.5, §4.14.2 "Waiting order"): its queue and its number. Set when
+    /// the access begins to wait, and kept until it has its verdict, so that nobody who began to wait
+    /// later goes first. It leaves as [`pending`](Self::pending) does.
+    pub access_ticket: Option<(AccessWaitIdx, u64)>,
     /// The process's attempt table of restricted Level 0 (ADR-022 C.2; [`level0::Level0Table`]):
     /// allocated at its first candidate send (slice WS-L1.1), `None` before and in every process
     /// of a session without `--level0`. An `Arc`, not C.2's `Box`: the helpers running its
@@ -833,6 +838,7 @@ impl Process {
             tag_credit: false,
             access_exit: None,
             pending: None,
+            access_ticket: None,
             level0: None,
             level0_off: 0,
             level0_spare: None,
@@ -888,6 +894,7 @@ impl Process {
             tag_credit,
             access_exit,
             pending,
+            access_ticket,
             level0,
             level0_off,
             // ADR-028 B.3: a cleared chain record holds no oop and is kept for the next life.
@@ -921,6 +928,7 @@ impl Process {
         *tag_credit = false;
         *access_exit = None;
         *pending = None;
+        *access_ticket = None;
         *level0 = None;
         *level0_off = 0;
     }
@@ -1375,6 +1383,9 @@ impl Process {
         };
         if self.pending.take().is_some() {
             exit.leave_pending(Pid(self.pid));
+        }
+        if let Some((queue, ticket)) = self.access_ticket.take() {
+            exit.leave(queue, ticket);
         }
         for frame in self.frames.iter().rev() {
             match frame.kind {
@@ -2539,6 +2550,9 @@ impl Process {
         // ADR-020 I.5: a storage's pending count registration names its storage.
         if let Some(pending) = &mut self.pending {
             pending.trace(visitor);
+        }
+        if let Some(suspended) = &mut self.authority.suspended {
+            visitor(&mut suspended.object);
         }
         // ADR-022 D.7: the attempt table's snapshots, results and the shells in its slots; a
         // shell a helper runs is that worker's root. A running shell holds its owner's table only

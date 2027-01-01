@@ -1872,3 +1872,57 @@ fn an_access_whose_wait_cannot_be_recorded_is_resource_exhausted_and_leaves_noth
     }
     assert_eq!(denied, 3, "each allocation was denied once");
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn an_access_to_a_shared_regions_object_whose_wait_cannot_be_recorded_leaves_nothing() {
+    // §27.6.2, §4.14.5: an access inside a waiting-access selection, by a method's instruction and by a
+    // primitive, a write and a read, its ticket denied at each allocation it takes. The program gets
+    // `ResourceExhausted`, and everything goes on as if the access had not been made.
+    let mut s = Session::open(6);
+    for (access, left) in [
+        ("slots a: 5", 5),
+        ("slots a", 3),
+        ("slots instVarAt: 1 put: 5", 5),
+        ("slots instVarAt: 1", 3),
+    ] {
+        let source = format!(
+            "| shared slots flag answer | \
+             shared := SharedRegion create. \
+             slots := shared allocateDuring: [ ConformanceRegionSlots a: 3 b: 4 ]. \
+             flag := SharedStorage size: 2 initial: false. \
+             answer := SharedStorage size: 1 initial: 0. \
+             TaskScope run: [ :scope | \
+                scope \
+                    fork: [ flag at: 2 put: true. \
+                        [ flag at: 1 ] whileFalse: [ Processor yield ]. #held ] \
+                    under: (BorrowRequest exclusive: shared control wholeRegionFootprint). \
+                [ flag at: 2 ] whileFalse: [ Processor yield ]. \
+                Task execute: [ Processor activeProcess name: 'denied'. \
+                    answer at: 1 put: ([ SharedRegion awaitAccessDuring: [ {access} ]. 1 ] \
+                        on: ResourceExhausted do: [ :e | e return: 2 ]) ]. \
+                [ (answer at: 1) = 2 or: [ RuntimeDiagnostics processes anySatisfy: [ :row | \
+                    (row at: 2) = 'denied' and: [ (row at: 5) == #access ] ] ] ] \
+                        whileFalse: [ Processor yield ]. \
+                flag at: 1 put: true. \
+                scope join. \
+                [ (answer at: 1) = 0 ] whileTrue: [ Processor yield ] ]. \
+             (answer at: 1) * 100 + ((SharedRegion awaitAccessDuring: [ slots a ]) * 10) \
+                + (slots a: 7; a)"
+        );
+        let mut denied = 0;
+        loop {
+            mt_authority::deny_access_room(Some(denied));
+            let answer = s.int(&source);
+            mt_authority::deny_access_room(None);
+            let queues = s.interp.authority.read().access_queues().queue_count();
+            assert_eq!(queues, 0, "{access}, allocation {denied}");
+            if answer == 107 + left * 10 {
+                break;
+            }
+            assert_eq!(answer, 237, "{access}, allocation {denied}");
+            denied += 1;
+        }
+        assert_eq!(denied, 3, "{access}: each allocation was denied once");
+    }
+}

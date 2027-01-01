@@ -227,7 +227,9 @@ impl Interpreter {
             return;
         }
         let access = mt_authority::Access::Write;
-        let writable = local_grants::resolve_object_of(self, heap, process, exception, access);
+        let writable = mt_authority::judged_at_once(|| {
+            local_grants::resolve_object_of(self, heap, process, exception, access)
+        });
         if matches!(
             writable,
             Ok(Resolution::Plain | Resolution::ValidateStores(_))

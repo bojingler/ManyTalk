@@ -6600,3 +6600,49 @@ slot numbers. After a changed layout these may be others.
 - **The redo log and the read set stay as they are**: nobody reads them after this.
 - **A bound holds** (§16.8.2): such a discard is counted as one by a change of code, and a transaction that conflicts
   keep discarding holds the next change back.
+
+## Amendment (I: the waiting-access selection, 2027-01-01)
+
+§4.14.5 "Waiting accesses to the objects of a shared region": inside `SharedRegion awaitAccessDuring:` a slot access that an ordinary grant suspends waits
+for the grant. F-34.3-436 to F-34.3-441. The allocation that a grant excludes (F-34.3-442 to -445, and the copies of F-34.3-610 to -614) is a slice of its own.
+
+**The wait is the one of F.3.** Every place that reads or writes a slot can already wait for another transaction's grant and make its access again from
+its start: a bytecode, a primitive that reports its faults through `primitives::fault`, an attempt at its retry point. So nothing of the kind is built a
+second time. The slow path of the barrier (`barrier::decide`) answers `Coordinate(lease)` where it would answer `Suspended`, if
+
+- the process has the selection (`AuthorityContext::awaits`),
+- the object lies in a shared region of ordinary objects, and
+- neither the process nor a structured ancestor holds a grant that suspends the access (`AuthorityTables::awaited`). The selection holds the ancestry, which
+  never changes, so that the barrier needn't ask the ledger.
+
+While a grant covers a shared region's object no verdict on it is cached (J.6), so every access comes there. Without a selection a refusal pays one test of a
+pointer, and an admitted access nothing. Of several grants that suspend it the access waits for the outermost, which returns last. The holder of an exclusive
+grant waits for what it has lent on, and not for the grants around its own.
+
+**The order of each slot** (§4.14.2). A transaction-local grant is waited for in no order; here the order is kept for each slot. The access takes a ticket in the
+queue of its object, as one to a `SharedStorage` does (I.2), which names the one grant it waits for (`AwaitedGrant`), and registers in the queue of that
+grant. So its wait has ended exactly when that grant is gone, which a return and a leaving ticket can judge without the contexts and without an
+allocation. A return wakes everybody who waits for the grant; each looks again. It lets another go first whose ticket for the same slot is older and whose grant
+is gone as well. If a grant accepted meanwhile suspends it, it waits on for that one and passes the turn on. The ticket stays until the access has its
+verdict (`Process::access_ticket`, released beside the pending counts of ADR-020 I.5), so nobody passes between the wake and the access.
+
+A return wakes more processes than can go on where many wait for one slot: each is woken once more by the one before it. The alternative, a return that
+finds the first of each slot, would have to search the queues of all objects beneath its footprint while it may allocate nothing.
+
+**In a transaction** the attempt retries and waits at its retry point for the grant (`RetryWait::Lease`), holding nothing (I.3). An ordinary grant has no pending
+count there, and the transaction leaves those it is registered in: whoever holds the grant may need a transaction-local one before it returns it.
+
+**The selection** is a field of the context and no frame. `awaitAccessDuring:` restores it through `ensure:`, and a retry and an abort through the entry
+checkpoint (C.4). A fork takes it from its owner as it is accepted, and the positions of a collection from their operation's record.
+
+**What doesn't wait.** A description of a failure: it judges access at the moment at which it is made (§19.11.5), and takes what it may not read for
+unreadable, here as under a transaction-local grant. The text leaves the case open, and the question is with the administrator.
+
+**What makes an access again must not have stored before.** Builds with debug assertions judge it: `mt_heap::issued_again` notes the first store of a primitive
+into an object that was there before it, and a primitive that then parks stops the program. `MANYTALK_ACCESS_ASKS=N` has about one access in `N` begin
+again, at any place at which a wait for a grant may begin. The whole suite passes so with one in two and one in five, under the reference executor, and with one in
+four on three workers, and no primitive stores before it asks.
+
+**Rejected:** a list of waiting accesses for each grant, in the order of their slots, which a return would walk: an access that waits on for another grant would
+lose its place. And a frame beneath the re-executed instruction, as I.2's for a `SharedStorage`: the frames of a bytecode's own activation would have to lie
+above it.

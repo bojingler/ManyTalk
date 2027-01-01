@@ -1426,6 +1426,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         TxClass::Transactional,
         ownership::allocation_domain_select,
     ),
+    // The waiting-access selection (§4.14.5): execution state of the process (§4.11.5), and a barrier of
+    // broader Level 0 as the selection of a region is (ADR-028 I.1).
+    entry_tx(
+        "sharedRegionAwaitAccess",
+        E::Authority,
+        TxClass::Transactional,
+        ownership::shared_region_await_access,
+    ),
     entry(
         "allocationDomainDefaultLease",
         E::ProcessState,
@@ -2253,6 +2261,9 @@ pub fn lookup(name: &[u8]) -> Option<u16> {
 /// re-issued from its start (`Interpreter::park_on_local_grant`; inside an attempt, the attempt
 /// retries). Every primitive that reports its barrier faults here therefore waits transparently.
 ///
+/// Inside a waiting-access selection an ordinary grant over an object of a shared region is waited for in
+/// the same way (§4.14.5; `Interpreter::park_access`).
+///
 /// `AccessFault::Turn` is no fault either (ADR-020 J.3; slice WS-F4.2): a candidate's access met
 /// a grant of a position preceding it, so the primitive parks for the candidate's turn, its
 /// receiver and arguments in place, and is issued again after its promotion
@@ -2269,7 +2280,12 @@ pub(crate) fn fault(
     fault: AccessFault,
 ) -> PrimResult {
     if let AccessFault::Coordinate(lease) = fault {
-        return interp.park_on_local_grant(heap, process, lease);
+        if let Some(parked) = interp.park_access(heap, process, lease) {
+            return parked;
+        }
+        process.stack.truncate(call.base - 1);
+        let step = interp.no_room_to_wait(heap, process, FaultCompletion::PushValue);
+        return PrimResult::Control(step);
     }
     if fault == AccessFault::Turn {
         return interp.park_for_turn(process);
@@ -3030,6 +3046,8 @@ mod tests {
         // unit").
         // `ownedRegionContaining` and `regionUnit`, the region of an object of mine and its unit (§4.17.5).
         const TRANSFER_ROWS: usize = 3;
+        // `sharedRegionAwaitAccess`, the waiting-access selection (§4.14.5).
+        const WAITING_ROWS: usize = 1;
         assert_eq!(
             PRIMITIVES.len(),
             MAIN_ROWS
@@ -3045,6 +3063,7 @@ mod tests {
                 + TRUST_ROWS
                 + CARRIER_ROWS
                 + TRANSFER_ROWS
+                + WAITING_ROWS
                 + 2
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
@@ -3146,6 +3165,7 @@ mod tests {
                 ("processYield", TxClass::Transactional),
                 ("footprintUnion", TxClass::Forbidden),
                 ("allocationDomainSelect", TxClass::Transactional),
+                ("sharedRegionAwaitAccess", TxClass::Transactional),
                 ("checkpointReach", TxClass::Diagnostic),
                 ("checkpointAwait", TxClass::Diagnostic),
                 ("taskCancel", TxClass::Forbidden),

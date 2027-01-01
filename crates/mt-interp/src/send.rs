@@ -1745,7 +1745,21 @@ impl Interpreter {
                 // ADR-029 A.3 (`level0-bound`): the timed run's flag around the function.
                 #[cfg(feature = "level0-bound")]
                 crate::level0_bound::prim_begin();
+                #[cfg(debug_assertions)]
+                let watched = mt_heap::issued_again::watch(heap.shared());
                 let result = fun(self, heap, process, &call);
+                #[cfg(debug_assertions)]
+                if let Some(object) = watched.stored()
+                    && let Ok(PrimResult::Park(reason)) = &result
+                    && process.attempt.is_none()
+                {
+                    let said = format!(
+                        "{} is to be issued again ({reason:?}) and has stored into {}",
+                        entry.name,
+                        self.class_name_of(heap, object)
+                    );
+                    panic!("{said}");
+                }
                 #[cfg(feature = "level0-bound")]
                 crate::level0_bound::prim_end();
                 if M::LOW_LATENCY && blocked {

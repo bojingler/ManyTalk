@@ -772,6 +772,8 @@ impl Heap {
         }
         let object = space.address(start);
         self.note_admitted(object, true);
+        #[cfg(debug_assertions)]
+        crate::issued_again::made(object);
         Ok(object)
     }
 

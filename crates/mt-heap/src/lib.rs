@@ -187,6 +187,8 @@ mod hash;
 mod idle;
 mod ids;
 mod image;
+#[cfg(debug_assertions)]
+pub mod issued_again;
 // ADR-037 C.3, F.3 (the administrator's decisions D193, D195; slice WS-Y2): the process-local
 // young space's store-side half — the store forms, the predicate, the running domain.
 #[cfg(feature = "interp-stats")]
@@ -2597,6 +2599,8 @@ impl SharedHeap {
         value: Oop,
         domain: DomainId,
     ) {
+        #[cfg(debug_assertions)]
+        issued_again::stores(self, oop);
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
         #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
@@ -2631,6 +2635,8 @@ impl SharedHeap {
     /// Writes oop slot `index` with sequentially consistent ordering.
     #[inline]
     pub fn set_slot_seqcst(&self, oop: Oop, index: usize, value: Oop) {
+        #[cfg(debug_assertions)]
+        issued_again::stores(self, oop);
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
         #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
@@ -2660,6 +2666,8 @@ impl SharedHeap {
         expected: Oop,
         new: Oop,
     ) -> Result<Oop, Oop> {
+        #[cfg(debug_assertions)]
+        issued_again::stores(self, oop);
         debug_assert!(!new.is_deferred());
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
         #[cfg(feature = "frozen-verify")]
@@ -2739,6 +2747,8 @@ impl SharedHeap {
     /// Writes raw word `index` of a word object.
     #[inline]
     pub fn set_word(&self, oop: Oop, index: usize, value: u64) {
+        #[cfg(debug_assertions)]
+        issued_again::stores(self, oop);
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
         #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
@@ -2765,6 +2775,8 @@ impl SharedHeap {
     /// ASCII kind (ADR-021 E.4 b) and `String >> at:`'s positions (slice WS-K54) rely on it —,
     /// which debug builds check.
     pub fn set_byte(&self, oop: Oop, index: usize, value: u8) {
+        #[cfg(debug_assertions)]
+        issued_again::stores(self, oop);
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
         #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);
@@ -2988,6 +3000,8 @@ impl SharedHeap {
     ///
     /// Panics on a length mismatch or a wrong format.
     pub fn set_bytes(&self, oop: Oop, data: &[u8]) {
+        #[cfg(debug_assertions)]
+        issued_again::stores(self, oop);
         // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
         #[cfg(feature = "frozen-verify")]
         self.guard_region(oop);

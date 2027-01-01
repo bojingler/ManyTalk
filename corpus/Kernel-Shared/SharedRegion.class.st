@@ -36,6 +36,9 @@ Who may do what:
   and suspends every other execution's access, a read-only one admits every read and suspends
   every write, the borrower's own included — AccessSuspended, an OwnershipError. A borrower's
   writes stay ordinary shared writes. grants lists the ordinary grants I lend, for my manager.
+- wait: SharedRegion awaitAccessDuring: has the accesses that a borrow suspends wait for its return
+  instead, for everything the process does meanwhile (§4.14.5 'Waiting accesses'). An allocation into
+  me that a borrow of the whole region excludes signals there as well.
 
 My objects never become a transfer unit or owned storage (TransferUnit define: refuses me), and
 an image keeps no shared region but the boot one, region 0: saving an image while one of me lives
@@ -70,6 +73,36 @@ SharedRegion class >> create [
 	ResourceExhausted when no region can be established."
 	<primitive: #sharedRegionCreate>
 	^ ResourceExhausted signal: 'cannot create a shared region'
+]
+
+{ #category : #waiting }
+SharedRegion class >> awaitAccessDuring: aBlock [
+	"The value of aBlock. While it runs, an access to an object of a shared region that a borrow suspends waits until the
+	borrow is returned, where it would signal AccessSuspended otherwise (§4.14.5): each read and each write of a slot, in
+	whatever method, by reflection or a primitive as well.
+
+		SharedRegion awaitAccessDuring: [ counter increment ]
+
+	The wait can be cancelled, and then the slot hasn't been touched. It can last forever, and it makes nothing atomic: a
+	method that touches two slots may wait before each. Accesses to one slot go on in the order in which they began to
+	wait. AccessSuspended all the same where the process itself or one of its structured ancestors holds the borrow, which
+	can't be returned before the access has ended. at: and at:put: on a SharedStorage don't wait: awaitAt: and
+	awaitAt:put: do.
+
+	The selection belongs to the process and to the time: a structured child forked meanwhile begins with it, a future
+	doesn't, and a block made meanwhile and run later isn't covered. Inside a transaction the attempt begins again once
+	the borrow is returned."
+	| previous |
+	previous := self privateAwaitAccess: nil.
+	^ [ self privateAwaitAccess: true. aBlock ensure: [ ] ] ensure: [ self privateAwaitAccess: previous ]
+]
+
+{ #category : #private }
+SharedRegion class >> privateAwaitAccess: aBooleanOrNil [
+	"Whether the running process waits for borrows over the objects of shared regions. aBooleanOrNil is what it does from now
+	on, or nil to leave it. Answers what it did before."
+	<primitive: #sharedRegionAwaitAccess>
+	^ self primitiveFailed
 ]
 
 { #category : #accessing }

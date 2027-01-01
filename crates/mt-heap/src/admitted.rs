@@ -27,7 +27,7 @@ use crate::Heap;
 /// The objects, each with whether it may be written too.
 #[cfg(debug_assertions)]
 #[derive(Debug, Default)]
-pub(crate) struct Admitted(RefCell<HashMap<Oop, bool>>);
+pub(crate) struct Admitted(RefCell<HashMap<Oop, bool>>, u64);
 
 #[cfg(debug_assertions)]
 thread_local! {
@@ -100,6 +100,13 @@ impl Heap {
                 "a point to stop at under a lock (Heap::no_stop)"
             );
             self.admitted.0.get_mut().clear();
+            self.admitted.1 += 1;
         }
+    }
+
+    /// How often this worker might have stopped so far. Between two stops no loan appears.
+    #[cfg(debug_assertions)]
+    pub fn possible_stops(&self) -> u64 {
+        self.admitted.1
     }
 }

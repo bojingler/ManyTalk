@@ -150,6 +150,25 @@ workers do: [ :each | each value ].
 "=> #(400 -400)"
 ```
 
+While such an object is [lent](plans.md#lending), whoever else uses it gets `AccessSuspended`. Who would rather wait says so for a stretch of
+code. Inside it each access to a variable waits until the loan is back, in whatever method:
+
+```smalltalk
+| region point |
+region := SharedRegion create.
+point := region allocateDuring: [ Array with: 0 with: 0 ].
+TaskScope run: [ :scope |
+    scope fork: [ point at: 1 put: 3; at: 2 put: 4 ]
+        under: (BorrowRequest exclusive: region control wholeRegionFootprint).
+    SharedRegion awaitAccessDuring: [ (point at: 1) + (point at: 2) ] ]
+"=> 7"
+```
+
+The children you fork there wait too, a future doesn't. Accesses to one variable go on in the order in which they began to wait. Nothing becomes atomic by
+it: a method that uses two variables may wait before each, so take a transaction as well where they belong together. A process never waits for
+its own loan, or for one of the processes that wait for it: that is `AccessSuspended` all the same. And the wait lasts as long as the loan does.
+Making a new object in a region that is lent as a whole doesn't wait yet.
+
 The class comments of `Transaction` and `SharedRegion` say the rest.
 
 **See also:** [Which one do I take?](which-one.md), [Shared collections](shared-collections.md), [Actors](actors.md), [Futures](futures.md), [Exceptions](exceptions.md)

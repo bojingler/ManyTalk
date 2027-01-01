@@ -568,6 +568,31 @@ pub fn allocation_domain_select(
     Ok(PrimResult::Return(call.receiver(process)))
 }
 
+/// `SharedRegion class >> privateAwaitAccess: aBooleanOrNil` (`sharedRegionAwaitAccess`; §4.14.5): whether the
+/// current process waits for the ordinary grants that suspend its accesses to the objects of shared
+/// regions. Answers it as it has been, and with a Boolean sets it. Execution state of the process, which a
+/// transaction's retry and its abort restore (§4.11.5, §17.3). It confers nothing: who waits may make the
+/// access in any case. A process that its host steps outside the scheduler can't wait, and selects nothing.
+pub fn shared_region_await_access(
+    interp: &mut Interpreter,
+    _heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let selected = call.arg(process, 0);
+    let before = process.authority.awaits.is_some();
+    if selected == interp.boolean(true) {
+        if !before && interp.sched.slot(Pid(process.pid)).is_some() {
+            interp.select_awaiting(process, true);
+        }
+    } else if selected == interp.boolean(false) {
+        interp.select_awaiting(process, false);
+    } else if selected != interp.nil {
+        return Ok(PrimResult::Fail);
+    }
+    Ok(PrimResult::Return(interp.boolean(before)))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Registration (§4.13)
 // ---------------------------------------------------------------------------------------------

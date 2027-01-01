@@ -266,7 +266,7 @@ It belongs to this child alone, and can't go anywhere. A `readOnly:` loan that a
 |---|---|
 | `InvalidFootprint` | a part lies outside or overlaps another, its registration has ended, or it is a range of something else than an `Array`. Or one `exclusive:` was for several children |
 | `BorrowConflict` | the same thing is lent already |
-| `AccessSuspended` | you, or somebody else, used what is lent |
+| `AccessSuspended` | you, or somebody else, used what is lent. For the objects of a `SharedRegion`, `SharedRegion awaitAccessDuring:` [waits instead](transactions.md#what-can-be-shared) |
 | `OwnershipError` | you lend what isn't yours, or the child uses what it has given back |
 | `ResourceExhausted` | the `withQuota:` of an allocation lease is used up |
 | `BoundaryViolation` | the block takes along an object that the plan doesn't name |

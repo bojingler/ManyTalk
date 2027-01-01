@@ -1326,6 +1326,9 @@ impl Interpreter {
         child.child = Some(idx);
         child.priority = band;
         child.authority.default = default;
+        if owner.authority.awaits.is_some() {
+            self.select_awaiting(&mut child, true);
+        }
         child
             .authority
             .leases
@@ -3823,6 +3826,9 @@ fn admit_positions(
         // ADR-020 D.3 (slice WS-A10.2): each per-position grant knows its position.
         plans::hold_for_positions(interp, scope, &requests, &lease_indices);
     }
+    if process.authority.awaits.is_some() {
+        ledger.with_scope_mut(scope, |r| r.awaits_access = true);
+    }
     if let Some(lease) = child_default.lease() {
         interp.begin_default_group(lease, 1, transactional);
         ledger.with_scope_mut(scope, |r| {
@@ -4140,6 +4146,9 @@ impl Interpreter {
             Some(op) => {
                 child.cancel.rearm_sticky(&op.view.cancel);
                 child.authority.default = op.view.default_allocation.map(crate::defaults::from_raw);
+                if op.view.awaits_access {
+                    self.select_awaiting(&mut child, true);
+                }
             }
             None => {
                 self.recycle_process(child);

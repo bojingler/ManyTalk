@@ -3948,10 +3948,9 @@ group = "Transaction-local grants, waiting accesses, and shared storage"
 text = "a slot access to an object of a shared region that an ordinary grant suspends signaling `AccessSuspended` outside a waiting-access selection and, inside one, waiting and then proceeding, revalidated, once the grant returns: for an access by a method, by reflection, and by a primitive on an indexed object"
 source = "spec/foundation_specification.md:15152"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testAWaitForOneSlotIsFollowedByAWaitForTheNext", "Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testAWriteWaitsForAReadOnlyBorrowAndAReadDoesNot", "Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testAnAccessWaitsForTheBorrowAndSeesWhatItLeft"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-437"
@@ -3959,10 +3958,9 @@ group = "Transaction-local grants, waiting accesses, and shared storage"
 text = "the waiting-access selection restored on normal return, exception, non-local return, and cancellation, and a block created inside the extent and evaluated after it signaling `AccessSuspended` again"
 source = "spec/foundation_specification.md:15153"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testARetryRestoresTheSelectionOfTheTransactionsEntry", "Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testEveryExitRestoresTheSelection"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-438"
@@ -3970,10 +3968,9 @@ group = "Transaction-local grants, waiting accesses, and shared storage"
 text = "a callback of a parallel collection accepted inside a waiting-access selection waiting as its invoker does, and an independent child created there signaling `AccessSuspended`"
 source = "spec/foundation_specification.md:15154"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testACallbackWaitsAsItsInvokerDoesAndAFutureDoesNot", "Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testAForkWaitsAsItsOwnerDoes"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-439"
@@ -3981,10 +3978,9 @@ group = "Transaction-local grants, waiting accesses, and shared storage"
 text = "inside a waiting-access selection: an access whose suspending grant is held by a structured ancestor signaling `AccessSuspended` at once, `at:` on borrowed shared storage still signaling it, and a store of an inadmissible value still signaling `BoundaryViolation`"
 source = "spec/foundation_specification.md:15155"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testWhatTheSelectionDoesNotChange"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-440"
@@ -3992,10 +3988,9 @@ group = "Transaction-local grants, waiting accesses, and shared storage"
 text = "cancellation delivered to a process that waits in a covered slot access: the access unperformed, the slot unchanged, and the previous selection restored as the method unwinds"
 source = "spec/foundation_specification.md:15156"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testACancelledWaitLeavesTheSlotAlone"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-441"
@@ -4003,10 +3998,9 @@ group = "Transaction-local grants, waiting accesses, and shared storage"
 text = "two processes that each increment a counter of a shared region inside a transaction and a waiting-access selection while the counter is borrowed: both waiting without `TransactionEffectError`, and both increments published once the borrow has returned"
 source = "spec/foundation_specification.md:15157"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testTwoTransactionsWaitAndBothIncrementsArePublished"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-442"

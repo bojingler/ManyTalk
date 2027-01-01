@@ -3,7 +3,9 @@
 //! M5.0 declares (`cache_sh`, ADR-019 J.3) and the family that slice M6.0 declares
 //! ([`AuthorityContext::family`], ADR-020 I.1).
 
-use mt_core::{ActorId, AttemptId, LeaseIdx, Tag};
+use std::sync::Arc;
+
+use mt_core::{ActorId, AttemptId, LeaseIdx, Oop, Pid, Tag};
 
 use crate::tables::{RegionId, SubdivisionId};
 
@@ -155,12 +157,37 @@ pub struct AuthorityContext {
     /// attempts. Declared by slice M6.0; set since WS-A10.1. A change needs no cache flush: the
     /// family classifies refusals only, and the caches hold admissions (ADR-020 D.3).
     pub family: Option<AttemptId>,
+    /// The waiting-access selection (`SharedRegion awaitAccessDuring:`, §4.14.5): `None` without one;
+    /// inside it the process and its structured ancestors, nearest first. An access to an object of a shared
+    /// region that an ordinary grant suspends waits for the grant then, unless one of them holds it. The
+    /// ancestors of a process never change, so they are asked for once.
+    pub awaits: Option<Arc<[Pid]>>,
+    /// The access that the barrier told to wait last ([`AccessFault::Coordinate`](crate::AccessFault)),
+    /// for whoever has it wait next, in the same step. Its object is a root.
+    pub suspended: Option<SuspendedAccess>,
     /// What the `barrier-stats` measuring build remembers to classify a miss (ADR-021 E.4 a,
     /// slice WS-P1.2): the tags each way of the read and write sets admitted since the last
     /// flush, and whether the context was ever flushed ([`crate::barrier_stats::CacheHistory`]).
     /// Never compiled into a shipped build; it takes no part in the context's equality.
     #[cfg(feature = "barrier-stats")]
     pub stats: crate::barrier_stats::CacheHistory,
+}
+
+/// An access to an object of a shared region that waits for an ordinary grant (§4.14.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SuspendedAccess {
+    /// The grant that it waits for.
+    pub lease: LeaseIdx,
+    /// The object.
+    pub object: Oop,
+    /// Its identity hash.
+    pub hash: u32,
+    /// Its tag.
+    pub tag: Tag,
+    /// The slot, numbered as [`crate::SlotProbe::first`] is.
+    pub slot: u32,
+    /// A read or a write.
+    pub op: Access,
 }
 
 /// The value of an empty cache entry: no subdivision ever carries it (the table would need
@@ -183,6 +210,8 @@ impl AuthorityContext {
             cache_sh: [EMPTY; CACHE_WAYS],
             sh_epoch: 0,
             family: None,
+            awaits: None,
+            suspended: None,
             #[cfg(feature = "barrier-stats")]
             stats: crate::barrier_stats::CacheHistory::default(),
         }

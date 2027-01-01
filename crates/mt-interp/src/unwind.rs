@@ -666,6 +666,11 @@ impl Interpreter {
                 if let Some(step) = crate::exec::safepoint_at_wait(self, heap, process) {
                     return step;
                 }
+                // §4.14.2 "Waiting order": an access to the same slot that began to wait earlier goes
+                // first.
+                if let Some(reason) = self.lets_another_go_first(process) {
+                    return Step::Parked(reason);
+                }
                 if process.pop_frame().is_none() {
                     return Step::Error(VmError::NotRunnable);
                 }
@@ -676,7 +681,7 @@ impl Interpreter {
                 // ADR-020 I.5: a re-issued operation that waited registered in a pending count
                 // releases its registration once it has its verdict (`local_grants`); any other
                 // re-issues its send as before.
-                let step = if process.pending.is_some() {
+                let step = if process.pending.is_some() || process.access_ticket.is_some() {
                     self.reissue::<M>(heap, process, selector, arity as usize, lookup)
                 } else {
                     self.send_in::<M>(heap, process, selector, arity as usize, lookup)
@@ -2126,7 +2131,9 @@ impl Interpreter {
     ) -> Option<String> {
         let mut readable = |oop: Oop| {
             let read = mt_authority::Access::Read;
-            crate::local_grants::resolve_object_of(self, heap, process, oop, read).is_ok()
+            mt_authority::judged_at_once(|| {
+                crate::local_grants::resolve_object_of(self, heap, process, oop, read).is_ok()
+            })
         };
         if !exception.is_reference() || !readable(exception) || !heap.format(exception).holds_oops()
         {

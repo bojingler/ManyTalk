@@ -81,8 +81,9 @@ use std::sync::Arc;
 
 use mt_authority::tm::{VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 use mt_authority::{
-    AuthorityContext, GrantRefusal, GrantRequest, LocalConflict, PendingKey, PendingRegrant,
-    PendingWaiter, Released, SharedTables, mark_pending_external,
+    AuthorityContext, AwaitGrant, AwaitedGrant, GrantRefusal, GrantRequest, LocalConflict,
+    PendingKey, PendingRegrant, PendingWaiter, Released, SharedCell, SharedTables, SuspendedAccess,
+    mark_pending_external,
 };
 use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, Oop, Pid};
 use mt_heap::{Heap, SharedHeap};
@@ -767,6 +768,11 @@ impl Interpreter {
         waiter: PendingWaiter,
     ) -> Option<AccessWaitIdx> {
         let pid = Pid(process.pid);
+        if self.is_ordinary(lease) {
+            // Whoever holds an ordinary grant may need, before it returns it, a transaction-local one over a
+            // footprint that the process waited for before (ADR-020 I.5).
+            self.release_counts(process);
+        }
         #[cfg(debug_assertions)]
         if let Some(mut between) = BEFORE_LOCAL_WAITS.take() {
             between(self, lease);
@@ -782,7 +788,7 @@ impl Interpreter {
                 _ => WaitList::new(),
             };
             if waiter == PendingWaiter::Ordinary
-                && let PendingKey::Storage(storage) = registered.1
+                && let Some(PendingKey::Storage(storage)) = registered.1
             {
                 mark_pending_external(heap.shared(), storage, true);
             }
@@ -790,9 +796,118 @@ impl Interpreter {
         };
         self.sched.wake_all(&mut behind);
         SessionQueues::install(self, heap, process);
-        process.pending = Some(key);
+        if key.is_some() {
+            process.pending = key;
+        }
+        if let Some(ticket) = process.access_ticket {
+            let next = self.authority.write().await_local_grant(ticket, lease);
+            self.wake_next(next);
+        }
         self.pending_renewed = true;
         Some(queue)
+    }
+
+    /// Selects that `process` waits for the ordinary grants that suspend its accesses to the objects of
+    /// shared regions (§4.14.5), or that it doesn't. Asks the ledger, so the caller holds no lock of it.
+    pub(crate) fn select_awaiting(&self, process: &mut Process, selected: bool) {
+        let ancestry = || self.ledger.structured_ancestry(Pid(process.pid)).into();
+        process.authority.awaits = selected.then(ancestry);
+        process.authority.suspended = None;
+    }
+
+    /// Whether `lease` is a live ordinary grant.
+    fn is_ordinary(&self, lease: LeaseIdx) -> bool {
+        (self.authority.read().grant(lease)).is_some_and(|g| g.class == GrantClass::Ordinary)
+    }
+
+    /// Wakes the access that has the turn of a slot now, if there is one.
+    fn wake_next(&self, next: Option<Pid>) {
+        if let Some(pid) = next {
+            self.sched.wake(pid);
+        }
+    }
+
+    /// Has `process`, outside an attempt, wait for the ordinary grant `lease` that suspends its access
+    /// `access` to an object of a shared region, inside a waiting-access selection (§4.14.5): with a ticket in
+    /// the order of the slot (§4.14.2), and in the queue of the grant, whose return wakes everybody who waits
+    /// for it. Each looks again then, and the first for each slot goes on
+    /// ([`AuthorityTables::await_grant`](mt_authority::AuthorityTables::await_grant)).
+    fn register_ordinary_wait(
+        &mut self,
+        heap: &Heap,
+        process: &mut Process,
+        access: SuspendedAccess,
+    ) -> OrdinaryWait {
+        self.release_counts(process);
+        let cell = SharedCell {
+            storage: access.object,
+            hash: access.hash,
+            slot: access.slot,
+        };
+        let grant = AwaitedGrant {
+            lease: access.lease,
+            tag: access.tag,
+        };
+        let queued = process.access_ticket.take();
+        #[cfg(debug_assertions)]
+        if let Some(mut between) = BEFORE_LOCAL_WAITS.take() {
+            between(self, access.lease);
+            BEFORE_LOCAL_WAITS.set(Some(between));
+        }
+        let pid = Pid(process.pid);
+        let waits = (self.authority.write()).await_grant(queued, cell, pid, access.op, grant);
+        match waits {
+            AwaitGrant::Waits { ticket, next } => {
+                self.wake_next(next);
+                SessionQueues::install(self, heap, process);
+                process.access_ticket = Some(ticket);
+                self.pending_renewed = true;
+                OrdinaryWait::Queued(ticket.0)
+            }
+            AwaitGrant::Returned { ticket, next } => {
+                self.wake_next(next);
+                process.access_ticket = ticket;
+                OrdinaryWait::Returned
+            }
+            AwaitGrant::NoRoom { next } => {
+                self.wake_next(next);
+                OrdinaryWait::NoRoom
+            }
+        }
+    }
+
+    /// The access that the barrier told to wait for `lease` just now, if it is one that waits for an ordinary
+    /// grant ([`mt_authority::AuthorityContext::suspended`]).
+    fn take_suspended(process: &mut Process, lease: LeaseIdx) -> Option<SuspendedAccess> {
+        (process.authority.suspended.take()).filter(|access| access.lease == lease)
+    }
+
+    /// The signal of an access that would have to wait and for whose ticket there is no room: before any
+    /// effect, as where a shared storage's has none (§27.6).
+    #[cold]
+    pub(crate) fn no_room_to_wait(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        completion: mt_process::FaultCompletion,
+    ) -> Step {
+        self.signal_well_known(
+            heap,
+            process,
+            mt_core::layout::well_known_classes::RESOURCE_EXHAUSTED,
+            "the wait for this access to an object of a shared region could not be recorded",
+            completion,
+        )
+    }
+
+    /// The queue in which `process`, woken to make its access again, waits on for its turn: an access to the
+    /// same slot that began to wait earlier can go on as well and hasn't yet (§4.14.2 "Waiting order"). That
+    /// one wakes it as it leaves. Nothing for a process without a ticket.
+    pub(crate) fn lets_another_go_first(&self, process: &Process) -> Option<WaitReason> {
+        let ticket = process.access_ticket?;
+        (self.authority.read())
+            .lets_another_go_first(ticket)
+            .then_some(WaitReason::Access(ticket.0))
     }
 
     /// Releases every registration of `process` in the pending counts (ADR-020 I.5): one count at
@@ -801,6 +916,22 @@ impl Interpreter {
     /// the count at its retry point. Allocation-free (a cancellation's unwind and a settlement run
     /// it). Nothing while the process registered nowhere.
     pub(crate) fn release_pending(&self, process: &mut Process) {
+        self.release_ticket(process);
+        self.release_counts(process);
+    }
+
+    /// Ends the wait of `process`'s access to a slot of an object of a shared region: its ticket leaves, and the
+    /// turn of the slot passes on (§4.14.2).
+    fn release_ticket(&self, process: &mut Process) {
+        if let Some((queue, ticket)) = process.access_ticket.take() {
+            let _zone = mt_core::NoAllocZone::enter();
+            let left = self.authority.write().leave_access_queue(queue, ticket);
+            self.wake_next(left.next);
+        }
+    }
+
+    /// [`release_pending`](Self::release_pending) of the registrations in the pending counts alone.
+    fn release_counts(&self, process: &mut Process) {
         if process.pending.take().is_none() {
             return;
         }
@@ -821,12 +952,13 @@ impl Interpreter {
     /// nowhere.
     pub(crate) fn after_reissue(&mut self, process: &mut Process) {
         let renewed = std::mem::take(&mut self.pending_renewed);
-        let Some(key) = process.pending else {
-            return;
-        };
         if renewed {
             return;
         }
+        self.release_ticket(process);
+        let Some(key) = process.pending else {
+            return;
+        };
         let waiter = self
             .authority
             .read()
@@ -836,7 +968,7 @@ impl Interpreter {
             .find(|r| r.pid.0 == process.pid)
             .map(|r| r.waiter);
         match waiter {
-            Some(PendingWaiter::Ordinary) => self.release_pending(process),
+            Some(PendingWaiter::Ordinary) => self.release_counts(process),
             Some(PendingWaiter::Transaction { .. }) => {}
             // Released already (the process ended a wait some other way): forget the key.
             None => process.pending = None,
@@ -847,7 +979,7 @@ impl Interpreter {
     /// (ADR-020 I.5): one of an ordinary waiter needs the frame that issues its operation again on
     /// top, a transaction's its boundary frame. For the debug assertion of the run loops.
     pub(crate) fn keeps_no_registration(process: &Process) -> bool {
-        process.pending.is_none()
+        (process.pending.is_none() && process.access_ticket.is_none())
             || matches!(
                 process.frames.last().map(|f| f.kind),
                 Some(FrameKind::Native(
@@ -901,13 +1033,21 @@ impl Interpreter {
         heap: &mut Heap,
         process: &mut Process,
         lease: LeaseIdx,
-    ) -> Step {
+    ) -> Option<Step> {
+        let suspended = Self::take_suspended(process, lease);
         if M::IN_ATTEMPT && process.attempt.is_some() {
-            return self.retry_attempt(heap, process, RetryWait::Lease { lease });
+            return Some(self.retry_attempt(heap, process, RetryWait::Lease { lease }));
         }
-        let Some(queue) = self.register_local_wait(heap, process, lease, PendingWaiter::Ordinary)
-        else {
-            return Step::Continue;
+        let registered = match suspended {
+            Some(access) => match self.register_ordinary_wait(heap, process, access) {
+                OrdinaryWait::Queued(queue) => Some(queue),
+                OrdinaryWait::Returned => None,
+                OrdinaryWait::NoRoom => return None,
+            },
+            None => self.register_local_wait(heap, process, lease, PendingWaiter::Ordinary),
+        };
+        let Some(queue) = registered else {
+            return Some(Step::Continue);
         };
         let nil = self.nil;
         process.push_native_fresh(
@@ -917,7 +1057,7 @@ impl Interpreter {
             Marker::RuntimeCleanup,
             nil,
         );
-        Step::Parked(WaitReason::Access(queue))
+        Some(Step::Parked(WaitReason::Access(queue)))
     }
 
     /// The step of a `ReExecute` frame at `index`, on top (ADR-019 F.3, A.4; ADR-020 I.5): the
@@ -949,6 +1089,9 @@ impl Interpreter {
         if let Some(step) = crate::exec::safepoint_at_wait(self, heap, process) {
             return step;
         }
+        if let Some(reason) = self.lets_another_go_first(process) {
+            return Step::Parked(reason);
+        }
         let frame = process.frames[index];
         if process.pop_frame().is_none() {
             return Step::Error(VmError::NotRunnable);
@@ -957,7 +1100,7 @@ impl Interpreter {
         // §16.8.2: a write that a transaction's pause held back passes now, so it executes in this
         // step too.
         let pass = Self::pass_once(process);
-        if process.pending.is_none() && pass.is_none() {
+        if process.pending.is_none() && process.access_ticket.is_none() && pass.is_none() {
             return Step::Continue;
         }
         self.pending_renewed = false;
@@ -1014,14 +1157,43 @@ impl Interpreter {
                 RetryWait::Lease { lease },
             ));
         }
-        let queue = self
-            .register_local_wait(heap, process, lease, PendingWaiter::Ordinary)
-            .unwrap_or_else(|| {
-                self.pending_renewed = true;
-                self.sched.wake(Pid(process.pid));
-                NO_QUEUE
-            });
-        PrimResult::Park(WaitReason::Access(queue))
+        let queue = self.register_local_wait(heap, process, lease, PendingWaiter::Ordinary);
+        self.park_registered(process, queue)
+    }
+
+    /// Parks the send of a primitive in `queue`, or has it issued again at once where the grant returned
+    /// before the process could register.
+    fn park_registered(&mut self, process: &Process, queue: Option<AccessWaitIdx>) -> PrimResult {
+        PrimResult::Park(WaitReason::Access(queue.unwrap_or_else(|| {
+            self.pending_renewed = true;
+            self.sched.wake(Pid(process.pid));
+            NO_QUEUE
+        })))
+    }
+
+    /// The access of a primitive that `lease` excludes and that is otherwise authorized, its receiver and
+    /// arguments in place ([`AccessFault::Coordinate`](mt_authority::AccessFault)): it waits for a
+    /// transaction-local grant as [`park_on_local_grant`](Self::park_on_local_grant) says, and for an ordinary
+    /// one, inside a waiting-access selection, in the order of its slot (§4.14.5,
+    /// [`register_ordinary_wait`](Self::register_ordinary_wait)). `None` when there is no room to record
+    /// the wait: the primitive signals it.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn park_access(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        lease: LeaseIdx,
+    ) -> Option<PrimResult> {
+        let suspended = Self::take_suspended(process, lease);
+        let Some(access) = suspended.filter(|_| process.attempt.is_none()) else {
+            return Some(self.park_on_local_grant(heap, process, lease));
+        };
+        match self.register_ordinary_wait(heap, process, access) {
+            OrdinaryWait::Queued(queue) => Some(self.park_registered(process, Some(queue))),
+            OrdinaryWait::Returned => Some(self.park_registered(process, None)),
+            OrdinaryWait::NoRoom => None,
+        }
     }
 
     /// The retry point's wait of the transaction aged `age` that met a transaction-local grant or
@@ -1058,6 +1230,17 @@ impl Interpreter {
         SessionQueues::install(self, heap, process);
         Some(WaitReason::Access(queue))
     }
+}
+
+/// How an access that is to wait for an ordinary grant fares
+/// ([`Interpreter::register_ordinary_wait`]).
+enum OrdinaryWait {
+    /// It waits in this queue.
+    Queued(AccessWaitIdx),
+    /// The grant has returned meanwhile.
+    Returned,
+    /// There is no room for its ticket.
+    NoRoom,
 }
 
 /// What a test runs between a waiter's look at a grant and its registration.

@@ -113,6 +113,8 @@ mod lent_cells;
 mod lent_unions;
 pub(crate) mod range_index;
 #[cfg(test)]
+mod region_waits;
+#[cfg(test)]
 mod waiting_order;
 
 use std::cmp::Reverse;
@@ -128,8 +130,9 @@ use mt_ledger::{GrantClass, LeaseKind};
 #[doc(hidden)]
 pub use access_queues::deny_access_room;
 pub use access_queues::{
-    AccessQueues, AccessTicket, Left, PendingKey, PendingRegistration, PendingRegrant,
-    PendingWaiter, Released, RetryWaiter, RetryWaiters, Turns, mark_pending_external,
+    AccessQueues, AccessTicket, AwaitGrant, AwaitedGrant, Left, PendingKey, PendingRegistration,
+    PendingRegrant, PendingWaiter, Released, RetryWaiter, RetryWaiters, Turns,
+    mark_pending_external,
 };
 use range_index::{RangeIndex, RangeNode};
 
@@ -1075,6 +1078,38 @@ pub struct SlotProbe {
     pub len: u32,
     /// Whether named slots are touched.
     pub named: bool,
+}
+
+impl SlotProbe {
+    /// The probe of the one slot `slot` of `target`, numbered as [`first`](Self::first) is.
+    pub const fn of_slot(target: Oop, hash: u32, slot: u32) -> SlotProbe {
+        SlotProbe {
+            target,
+            hash,
+            first: slot,
+            len: 1,
+            named: false,
+        }
+    }
+}
+
+/// What an access to an object of a shared region waits for inside a waiting-access selection
+/// ([`AuthorityTables::awaited`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Awaited {
+    /// The return of a grant.
+    Grant {
+        /// Its lease.
+        lease: LeaseIdx,
+        /// The slot at which the access waits, numbered as [`SlotProbe::first`] is.
+        slot: u32,
+    },
+    /// Nothing: the accessing execution or a structured ancestor holds a grant that suspends the access,
+    /// which cannot return before the access has ended; or its object is in no shared region. The access
+    /// signals `AccessSuspended` at once.
+    AtOnce,
+    /// Nothing: no ordinary grant suspends the access any more.
+    Nothing,
 }
 
 /// The [`SlotProbe`] of one access, computed at most once: the decision and, for a refusal, its
@@ -3070,6 +3105,9 @@ impl AuthorityTables {
     ) -> bool {
         #[cfg(test)]
         JUDGED.set(JUDGED.get() + 1);
+        if let Some(awaited) = waiting.awaits {
+            return self.grants.get(awaited.lease).is_some();
+        }
         let pid = waiting.pid.0;
         let held = |g: &Grant| g.holds(pid);
         self.visit_suspending(
@@ -3291,6 +3329,15 @@ impl AuthorityTables {
         let Some(cell) = queues.cell(queue, slot) else {
             return AccessDependency::Unknown;
         };
+        if let Some(awaited) = queues.ticket_of(queue, pid).and_then(|t| t.awaits) {
+            return match self.grants.get(awaited.lease) {
+                Some(_) => AccessDependency::Holders(self.holders_awaited(pid, cell, op, awaited)),
+                None => match self.next_admitted_access(cell) {
+                    Some(first) if first.pid != pid => AccessDependency::Behind(first.pid),
+                    _ => AccessDependency::Unknown,
+                },
+            };
+        }
         let mut ctx = AuthorityContext::unbound(pid.0);
         ctx.leases = self
             .grants_held_by(pid.0)
@@ -3320,6 +3367,139 @@ impl AuthorityTables {
             Some(first) if first.pid != pid => AccessDependency::Behind(first.pid),
             _ => AccessDependency::Unknown,
         }
+    }
+
+    /// The holders of the grants for which `pid` waits with its access `op` to the slot `cell` of an
+    /// object of a shared region (§31): of every ordinary one that suspends it, and of the one it waits
+    /// for now, which may be transaction-local. Diagnostics only: allocates.
+    fn holders_awaited(
+        &self,
+        pid: Pid,
+        cell: SharedCell,
+        op: Access,
+        awaited: AwaitedGrant,
+    ) -> Vec<Pid> {
+        let mut ctx = AuthorityContext::unbound(pid.0);
+        ctx.leases = self.grants_held_by(pid.0).map(|g| g.lease).collect();
+        let mut holders: Vec<Pid> = Vec::new();
+        let now = self.grants.get(awaited.lease).map(|g| g.holder);
+        let probe = SlotProbe::of_slot(cell.storage, cell.hash, cell.slot);
+        self.visit_region_suspending(&ctx, awaited.tag, op, &probe, &mut |g| {
+            if !holders.contains(&g.holder) {
+                holders.push(g.holder);
+            }
+        });
+        holders.extend(now.filter(|now| !holders.contains(now)));
+        holders
+    }
+
+    /// Which grant an access `op` by `ctx` to an object of a shared region waits for inside a waiting-access
+    /// selection (§4.14.5 "The waiting access"). `ancestry` is the accessing execution and its structured
+    /// ancestors. The grants are looked at anew under one lock: what refused the access a moment ago may
+    /// have returned.
+    pub fn awaited(
+        &self,
+        ctx: &AuthorityContext,
+        tag: mt_core::Tag,
+        op: Access,
+        probe: &SlotProbe,
+        ancestry: &[Pid],
+    ) -> Awaited {
+        let verdict = self.verdict_at(ctx, tag, op, || Some(*probe)).verdict;
+        if verdict != Err(crate::AccessFault::Suspended) {
+            return Awaited::Nothing;
+        }
+        let mut at_once = false;
+        let mut found: Option<&Grant> = None;
+        self.visit_region_suspending(ctx, tag, op, probe, &mut |g| {
+            at_once |= ancestry.iter().any(|a| g.holds(a.0));
+            // The outermost returns last, so whoever waits for it is not woken for nothing.
+            if found.is_none() || g.parent.is_none() {
+                found = Some(g);
+            }
+        });
+        match found {
+            Some(g) if !at_once => Awaited::Grant {
+                lease: g.lease,
+                slot: self.first_lent_slot(g, SubdivisionId(tag.0), probe),
+            },
+            _ => Awaited::AtOnce,
+        }
+    }
+
+    /// Visits the ordinary grants that suspend `op` by `ctx` on the slots `probe` of an object of the
+    /// shared region whose subdivision `tag` names; none for an object of another region. A grant may be
+    /// visited twice. One from which a lease of `ctx` over the object was lent on suspends nothing for it
+    /// (§4.15.4).
+    fn visit_region_suspending<'a>(
+        &'a self,
+        ctx: &AuthorityContext,
+        tag: mt_core::Tag,
+        op: Access,
+        probe: &SlotProbe,
+        f: &mut impl FnMut(&'a Grant),
+    ) {
+        let sub = SubdivisionId(tag.0);
+        let Some(region) = (self.subdivision(tag).map(|s| s.region))
+            .filter(|&region| self.is_shared_region(region))
+        else {
+            return;
+        };
+        let over =
+            |g: &Grant| self.covers_sub(&g.coverage, sub) || range_overlaps(&g.coverage, probe);
+        let encloses_mine = |g: &Grant| {
+            (ctx.leases.iter().filter_map(|&l| self.grants.get(l)))
+                .filter(|mine| mine.holds(ctx.pid) && mode_permits(mine.kind, op) && over(mine))
+                .any(|mine| self.was_lent_on_from(mine, g.lease))
+        };
+        let mut visit = |g: &'a Grant| {
+            let suspending = g.class == GrantClass::Ordinary && suspends(g, ctx.pid, op);
+            if suspending && over(g) && !encloses_mine(g) {
+                f(g);
+            }
+        };
+        for &lease in self.grants.subtrees_of(region) {
+            if let Some(g) = self.grants.get(lease) {
+                visit(g);
+            }
+        }
+        let _ = (self.grants).visit_ranges_over(probe, &mut |g: &'a Grant| {
+            visit(g);
+            ControlFlow::<()>::Continue(())
+        });
+    }
+
+    /// Whether `grant` was lent on from the grant `outer`, directly or through others (§4.15.2).
+    fn was_lent_on_from(&self, grant: &Grant, outer: LeaseIdx) -> bool {
+        let mut at = grant.parent;
+        while let Some(lease) = at {
+            if lease == outer {
+                return true;
+            }
+            at = self.grants.get(lease).and_then(|g| g.parent);
+        }
+        false
+    }
+
+    /// The first of the slots `probe` that `grant` covers: the one at which an access that touches them in
+    /// their order waits.
+    fn first_lent_slot(&self, grant: &Grant, sub: SubdivisionId, probe: &SlotProbe) -> u32 {
+        let first = match probe.len {
+            0 if probe.named => crate::fresh::NAMED_SLOTS,
+            _ => probe.first,
+        };
+        if self.covers_sub(&grant.coverage, sub) {
+            return first;
+        }
+        let mut lent = u32::MAX;
+        for_each_range(&grant.coverage, &mut |part| {
+            if range_overlaps(part, probe)
+                && let Coverage::Range { first: begins, .. } = part
+            {
+                lent = lent.min((*begins).max(first));
+            }
+        });
+        lent
     }
 
     /// The live grants `pid` holds (ADR-018 B.4: the borrow coverage of `validate_result`),
@@ -6507,9 +6687,12 @@ mod tests {
         );
         // An ordinary waiter registers in the footprint's pending count (I.5): another
         // transaction's read-only request is held back, an ordinary one is not.
-        let (_, key) =
+        let (_, Some(key)) =
             w.t.register_local_wait(ro, Pid(1), PendingWaiter::Ordinary)
-                .expect("the grant lives");
+                .expect("the grant lives")
+        else {
+            panic!("a transaction-local grant has a count");
+        };
         assert_eq!(key, PendingKey::Footprint(w.b.1));
         let refused = |w: &World| {
             w.t.validate_grants(&owner, &mut [local(w, LeaseKind::ReadOnly, w.b, 12, 33)])
@@ -6568,6 +6751,7 @@ mod tests {
             w.t.register_local_wait(g, Pid(pid), waiter)
                 .expect("the grant lives")
                 .1
+                .expect("a transaction-local grant has a count")
         };
         let returned = |w: &mut World, g| {
             w.t.take_local_waiters(g);
@@ -6662,7 +6846,7 @@ mod tests {
         let g = w
             .install(&owner, vec![local(&w, LeaseKind::Exclusive, w.a, 7, 50)], 0)
             .unwrap()[0];
-        let (_, key) =
+        let (_, Some(key)) =
             w.t.register_local_wait(
                 g,
                 Pid(20),
@@ -6670,7 +6854,10 @@ mod tests {
                     age: mt_core::AttemptId(40),
                 },
             )
-            .expect("the grant lives");
+            .expect("the grant lives")
+        else {
+            panic!("a transaction-local grant has a count");
+        };
         {
             let _zone = mt_core::NoAllocZone::enter();
             assert_eq!(w.t.take_local_waiters(g).as_slice(), [Pid(20)]);
@@ -6734,9 +6921,12 @@ mod tests {
         let g = w
             .install(&owner, vec![local(&w, LeaseKind::Exclusive, w.a, 7, 50)], 1)
             .unwrap()[0];
-        let (_, key) =
+        let (_, Some(key)) =
             w.t.register_local_wait(g, Pid(23), PendingWaiter::Ordinary)
-                .expect("the grant lives");
+                .expect("the grant lives")
+        else {
+            panic!("a transaction-local grant has a count");
+        };
         let regrant = |w: &World| w.t.pending_regrant(&a, mt_core::AttemptId(1));
         assert_eq!(regrant(&w), PendingRegrant::Proceed);
         w.t.take_local_waiters(g);
@@ -6765,7 +6955,9 @@ mod tests {
         w.t.register_local_wait(foreign, Pid(20), ordinary).unwrap();
         w.t.release_pending_of(Pid(20)).unwrap();
         assert!(w.t.release_pending_of(Pid(20)).is_none());
-        let (_, key) = w.t.register_local_wait(passed, Pid(20), ordinary).unwrap();
+        let (_, Some(key)) = w.t.register_local_wait(passed, Pid(20), ordinary).unwrap() else {
+            panic!("a transaction-local grant has a count");
+        };
         assert_eq!(w.t.take_local_waiters(passed).as_slice(), [Pid(20)]);
         w.t.remove_grant(passed).unwrap();
         let a = Coverage::Subtree(w.a.0);
@@ -6799,9 +6991,12 @@ mod tests {
             panic!("three grants");
         };
         let wait = |w: &mut World, g| {
-            let (_, key) =
+            let (_, Some(key)) =
                 w.t.register_local_wait(g, Pid(20), PendingWaiter::Ordinary)
-                    .expect("the grant lives");
+                    .expect("the grant lives")
+            else {
+                panic!("a transaction-local grant has a count");
+            };
             key
         };
         let key = wait(&mut w, passed);

@@ -515,14 +515,15 @@ mod tests {
         // (§15.11.2). `transferArgumentIsAccepted`, a lifecycle observation, is forbidden,
         // and so are the two creations of §15.12.1, `actorCreateWith` and `actorCreateFrom`.
         // `transactionAllocationLimit` and `transactionLimitsRead`, the limit on what an attempt
-        // allocates (ADR-019 B.12), are process state (transactional).
+        // allocates (ADR-019 B.12), are process state (transactional), and so is
+        // `sharedRegionAwaitAccess`, whether the process waits for borrows (§4.14.5, §4.11.5).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
         // ADR-011's amendment "who else holds an object of a unit": `transferStopStats`, the stops that transfers
         // have taken, a diagnostic.
-        assert_eq!(entries.len(), 416);
+        assert_eq!(entries.len(), 417);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -532,7 +533,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 54),
                 ("forbidden", 138),
-                ("transactional", 224),
+                ("transactional", 225),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -575,6 +576,7 @@ mod tests {
                 ("scopedResultState", F),
                 ("sharedAwaitAt", T),
                 ("sharedAwaitAtPut", T),
+                ("sharedRegionAwaitAccess", T),
                 ("sharedStorageCreate", F),
                 ("sharedUnwatchCell", F),
                 ("sharedWatchCell", F),

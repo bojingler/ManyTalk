@@ -189,7 +189,20 @@ pub(crate) fn step<M: Mode>(
         Exec::Retry => process.frames[fi].pc = pc as u32,
         Exec::Wait(lease) => {
             process.frames[fi].pc = pc as u32;
-            return interp.wait_for_local_grant::<M>(heap, process, lease);
+            if let Some(step) = interp.wait_for_local_grant::<M>(heap, process, lease) {
+                return step;
+            }
+            // No room to record the wait: the instruction is refused instead.
+            process.frames[fi].pc = next as u32;
+            let completion = match instruction {
+                Instruction::StoreReceiverVariable(_) => FaultCompletion::Discard,
+                Instruction::PopStoreReceiverVariable(_) => {
+                    process.stack.pop();
+                    FaultCompletion::Discard
+                }
+                _ => FaultCompletion::PushValue,
+            };
+            return interp.no_room_to_wait(heap, process, completion);
         }
         Exec::Turn => {
             process.frames[fi].pc = pc as u32;
