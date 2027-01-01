@@ -281,3 +281,36 @@ ByteCopyTest >> testABufferTheProcessMayNotWriteOrReadIsRefused [
 		self assert: #[1 2 3 4] equals: own asByteArray.
 		self assert: #[9 0 0 0] equals: (keeper request: #keptBytes) value ]
 ]
+
+{ #category : #tests }
+ByteCopyTest >> testAByteArrayIsCompleteWhenSomebodyHasIt [
+	"new: and withAll: store into the ByteArray itself before it is complete. The collection that is enumerated keeps the block here and evaluates it again later: a store then would change a value, and is refused."
+	| var kept source bytes |
+	source := ByteArrayFillFixture new.
+	bytes := ByteArray withAll: source.
+	self assert: #[7 8 0] equals: bytes.
+	self should: [ source again: 9 ] raise: ImmutableError.
+	self assert: #[7 8 0] equals: bytes.
+	self assert: #[7 8 0] hash equals: bytes hash.
+	kept := ByteArray new: 3.
+	self assert: kept == #[0 0 0].
+	self assert: (Set withAll: { kept. #[0 0 0] }) size = 1.
+	self should: [ kept basicAt: 1 put: 1 ] raise: ImmutableError.
+	self assert: #[] == (ByteArray new: 0).
+	self should: [ ByteArray new: -1 ] raise: Error.
+	self should: [ ByteArray withAll: #(1 256) ] raise: Error.
+	self should: [ ByteArray withAll: #(1 nil) ] raise: Error
+]
+
+{ #category : #tests }
+ByteCopyTest >> testByteArraysAreMadeWhereverTheProgramAllocates [
+	"In a transaction, in a region of its own and in a shared one, and they leave each as values."
+	| make region shared |
+	make := [ { ByteArray new: 2. ByteArray withAll: #(1 2). #[1] , #[2 3] } ].
+	self assert: { #[0 0]. #[1 2]. #[1 2 3] } equals: (Transaction atomic: make).
+	region := OwnedRegion create.
+	self assert: { #[0 0]. #[1 2]. #[1 2 3] } equals: (region allocateDuring: [ make value ]) asArray.
+	shared := SharedRegion create.
+	self assert: #[1 2] equals: (shared allocateDuring: [ ByteArray withAll: #(1 2) ]).
+	self assert: #[0 0] equals: [ ByteArray new: 2 ] future value
+]

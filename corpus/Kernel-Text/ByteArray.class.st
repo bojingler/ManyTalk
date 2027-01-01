@@ -20,8 +20,8 @@ ByteArray class >> new [
 
 { #category : #'instance creation' }
 ByteArray class >> new: size [
-	"size zero bytes."
-	^ (ByteBuffer new: size) asByteArray
+	"size zero bytes, in one allocation: a new ByteArray holds zeros, and is completed here."
+	^ (ByteArray basicNew: size) complete
 ]
 
 { #category : #'instance creation' }
@@ -46,11 +46,14 @@ ByteArray class >> with: firstByte with: secondByte with: thirdByte with: fourth
 
 { #category : #'instance creation' }
 ByteArray class >> withAll: aCollection [
-	| buffer var index |
-	buffer := ByteBuffer new: aCollection size.
+	"The elements of aCollection, Integers from 0 to 255, in one allocation: they are stored into the
+	ByteArray under construction (§1.9.1). Nobody but this method has it before it is complete, and a
+	store afterwards, by an enumeration that is entered again, is an ImmutableError."
+	| bytes var index |
+	bytes := ByteArray basicNew: aCollection size.
 	index := 0.
-	aCollection do: [ :each | buffer at: (index := index + 1) put: each ].
-	^ buffer asByteArray
+	aCollection do: [ :each | bytes basicAt: (index := index + 1) put: each ].
+	^ bytes complete
 ]
 
 { #category : #accessing }
@@ -73,19 +76,16 @@ ByteArray >> species [
 { #category : #copying }
 ByteArray >> , aSequence [
 	"A ByteArray of my bytes followed by aSequence's. Two ByteArrays are joined into a ByteBuffer
-	of the joint size, byte by byte through the indexed-slot primitives, and an empty side answers
-	the other (slice WS-K68 in WS-L1c: 16 interpreter steps a byte, where ValueSequence's , took
-	118; ByteBuffer's replaceFrom:to:with:startingAt:, one primitive since TESSERA's slice
-	tessera-hood-bytes, would make the cost constant). Any other sequence of bytes joins as
-	ValueSequence joins it."
+	of the joint size, each side copied in one primitive (replaceFrom:to:with:startingAt:), and an empty
+	side answers the other. Any other sequence of bytes joins as ValueSequence joins it."
 	| size buffer |
 	aSequence class == ByteArray ifFalse: [ ^ super , aSequence ].
 	aSequence isEmpty ifTrue: [ ^ self ].
 	self isEmpty ifTrue: [ ^ aSequence ].
 	size := self size.
 	buffer := ByteBuffer new: size + aSequence size.
-	1 to: size do: [ :index | buffer basicAt: index put: (self basicAt: index) ].
-	1 to: aSequence size do: [ :index | buffer basicAt: size + index put: (aSequence basicAt: index) ].
+	buffer replaceFrom: 1 to: size with: self startingAt: 1.
+	buffer replaceFrom: size + 1 to: size + aSequence size with: aSequence startingAt: 1.
 	^ buffer asByteArray
 ]
 

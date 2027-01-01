@@ -1,4 +1,4 @@
-"A growable accumulator of bytes. It relies only on the fixed-size protocol of ByteBuffer (new:, at:, at:put:, size, asByteArray) and freezes what it holds into a ByteArray value on request. Web-Server builds every HTTP response, WebSocket frame, digest and JSON text with it."
+"A growable accumulator of bytes. It fills a ByteBuffer, which it replaces by one of twice the size when it is full, and answers a ByteArray of what it holds on request, in one copy. The buffer stays mine, so a later byte changes no answer. Web-Server builds every HTTP response, WebSocket frame, digest and JSON text with it."
 Class {
 	#name : #ByteWriter,
 	#superclass : #IdentityObject,
@@ -30,10 +30,7 @@ ByteWriter >> isEmpty [
 { #category : #accessing }
 ByteWriter >> contents [
 	"A ByteArray value holding exactly the bytes written so far."
-	| exact |
-	exact := ByteBuffer new: count.
-	1 to: count do: [:index | exact at: index put: (buffer at: index)].
-	^ exact asByteArray
+	^ buffer byteArrayFrom: 1 to: count
 ]
 
 { #category : #writing }
@@ -45,7 +42,12 @@ ByteWriter >> nextPut: aByte [
 
 { #category : #writing }
 ByteWriter >> nextPutAll: aByteArray [
-	1 to: aByteArray size do: [:index | self nextPut: (aByteArray at: index)]
+	"Append the bytes of aByteArray, or of another sequence, in one copy."
+	| size |
+	size := aByteArray size.
+	[ count + size > buffer size ] whileTrue: [ self grow ].
+	buffer replaceFrom: count + 1 to: count + size with: aByteArray startingAt: 1.
+	count := count + size
 ]
 
 { #category : #writing }
@@ -93,6 +95,6 @@ ByteWriter >> nextPutUint64: anInteger [
 ByteWriter >> grow [
 	| bigger |
 	bigger := ByteBuffer new: (buffer size * 2 max: 16).
-	1 to: count do: [:index | bigger at: index put: (buffer at: index)].
+	bigger replaceFrom: 1 to: count with: buffer startingAt: 1.
 	buffer := bigger
 ]

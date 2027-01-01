@@ -349,6 +349,10 @@ them now: rename yours.
 
 ### Performance
 
+- **A `ByteArray` is made in one allocation where its bytes are known.** `ByteArray new:`, `withAll:` and with it `asByteArray` of a collection
+  filled a `ByteBuffer` and copied it: `ByteArray new: 1300` takes half the memory. The writer behind `Json render:`, `Base64 encode:`, `Hex`
+  and every answer of the web server copies once instead of twice, and many bytes at a time: a JSON text of 1,000 characters takes half the
+  time. Two ByteArrays of 1,300 bytes are joined with `,` in about 5 µs instead of 260.
 - **An element of an Array takes one send instead of two** (D276): `Permute`, `Queens` and `Sieve` run 0.93 to 0.94 of the instructions compiled, 0.72 to 0.75 interpreted.
 - **A send that meets objects of several classes remembers four of them** (D276): compiled, `Richards` runs 0.61 and `List` 0.68 of the instructions.
 - **Two Floats are added without an object and without a send** (D276), and so are their other operations and those with an integer beside

@@ -43,3 +43,21 @@ ByteWriterTest >> testNextPutAllAndUtf8 [
 	writer nextPutAll: #[1 2]; nextPutUtf8: 'ab'.
 	self assert: writer contents equals: #[1 2 97 98]
 ]
+
+{ #category : #tests }
+ByteWriterTest >> testContentsStayWhatTheyWere [
+	"contents copies once, out of a buffer that goes on being written; and many bytes at once are one copy, past several times the buffer's size too."
+	| writer first many |
+	writer := ByteWriter new.
+	self assert: #[] equals: writer contents.
+	writer nextPut: 1; nextPutAll: #[2 3]; nextPutAll: #(4 5); nextPutAll: #[].
+	first := writer contents.
+	self assert: #[1 2 3 4 5] equals: first.
+	many := (1 to: 3000) asArray collect: [ :i | i \\ 256 ].
+	writer nextPutAll: many asByteArray.
+	self assert: #[1 2 3 4 5] equals: first.
+	self assert: first , many asByteArray equals: writer contents.
+	self assert: 3005 equals: writer size.
+	self should: [ writer nextPutAll: #(6 700) ] raise: Error.
+	self assert: 3005 equals: writer contents size
+]
