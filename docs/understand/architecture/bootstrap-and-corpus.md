@@ -453,8 +453,9 @@ One change may carry several classes, methods compiled for the new layout, and h
    and the grants over named variables ([part 3](ownership-and-authority.md)) take their new numbers.
    Temporary footprints over named variables follow them.
 5. **The copy** gives the instances their new shape and counts them.
-6. Every cached verdict on authority goes, and the code epoch advances. It is the **layout epoch** from now on
-   (`Interpreter::layout_epoch`): an attempt that began before it runs no further instruction.
+6. The code epoch advances. It is the **layout epoch** from now on (`Interpreter::layout_epoch`): an attempt that
+   began before it runs no further instruction. Cached verdicts on authority stay: a process keeps one about a tag alone,
+   and never while a range is lent in it, whose numbers are all that the event changes there.
 
 **A change is made up from what the classes were.** So it names the layout epoch under which its author read them.
 If another change came in between, it is refused with `CodeChangeConflict`, and the author reads again.

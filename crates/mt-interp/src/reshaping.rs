@@ -27,8 +27,12 @@
 //!    the new bytecodes of its code. All machine code is dropped.
 //! 5. **The collection whose copy reshapes the instances.** It is left out where the walk found
 //!    none, but never under `--low-latency`, where no walk sees the process-local young space.
-//! 6. Every cached verdict on authority goes stale, and the code epoch advances, which discards every
-//!    attempt before its next instruction (`Interpreter::poll_layout`).
+//! 6. The code epoch advances, which discards every attempt before its next instruction
+//!    (`Interpreter::poll_layout`).
+//!
+//! The cached verdicts on authority stay. A process keeps one about a tag alone, and only while no range is
+//! lent in it (`AuthorityTables::verdict_at`; the test `range_grants_are_checked_per_slot_and_never_cached`).
+//! The event gives parts of lent ranges other numbers. It lends nothing, returns nothing and changes no tag.
 //!
 //! # Which change it takes
 //!
@@ -866,7 +870,6 @@ impl Interpreter {
             for group in groups.iter_mut() {
                 group.prepare(self, heap, process)?;
             }
-            process.authority.flush();
             let mut stop = self.stop_world_clean(heap, process);
             if self.layout_epoch() != layouts {
                 // Another event came between: what was prepared has the numbers from before it. Whether
@@ -1052,7 +1055,6 @@ impl Interpreter {
                 #[cfg(feature = "reshape-stress")]
                 stop.verify_slots();
             }
-            self.flush_every_cache_in_round();
             self.bump_code_epoch();
             #[cfg(feature = "reshape-stress")]
             let asked = !(request.classes.is_empty() && groups.is_empty() && updates.is_empty());
@@ -1084,7 +1086,6 @@ impl Interpreter {
                 }
             }
             drop(stop);
-            process.authority.flush();
             return Ok(Ok(answer(&plan, instances, &renumbered, counts, answers)));
         }
     }
