@@ -251,6 +251,20 @@ ConformanceAnswerPlanTest >> testAGovernedChildRunsAsAnyOther [
 ]
 
 { #category : #'tests - children' }
+ConformanceAnswerPlanTest >> testATestBeginsWhenNothingElseRuns [
+	"The harness, on which every comparison of the ledger's counts rests: a child that goes on when the test before has
+	ended is gone, and with it its record, once setUp has returned."
+	| alone straggler |
+	TestCase isServed ifTrue: [ self skip: 'in a served image others work beside the tests' ].
+	alone := self childrenOf: self ledgerFootprint.
+	straggler := [ 1 to: 300 do: [ :i | Processor yield ]. #ended ] future.
+	self assert: alone + 1 equals: (self childrenOf: self ledgerFootprint).
+	self setUp.
+	self deny: straggler isPending.
+	self assert: alone equals: (self childrenOf: self ledgerFootprint)
+]
+
+{ #category : #'tests - children' }
 ConformanceAnswerPlanTest >> testWhoTakesNoPlan [
 	"§19.12.6 names the operations that take a plan. A safe callable and a generator are none of them
 	(ADR-041 G), and answering: takes nothing but a plan, an imitation as little (§28.2)."

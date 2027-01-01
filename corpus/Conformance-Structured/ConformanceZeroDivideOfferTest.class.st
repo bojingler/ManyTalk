@@ -153,10 +153,13 @@ ConformanceZeroDivideOfferTest >> testWhereASupervisedChildDoesNotWait [
 ConformanceZeroDivideOfferTest >> testAHandlerForEveryExceptionAroundTheWaitSeesTheOffer [
 	"RestartOffered is an Exception and no Error. A handler for Exception around the creator's wait gets it in the place of
 	the child's failure, and one for Error does not: there the child fails, as before."
-	| seen |
-	seen := [ :type | [ [ 1 / 0 ] futureSupervised value ] on: type do: [ :e | e return: e class ] ].
-	self assert: RestartOffered equals: (seen value: Exception).
-	self assert: ZeroDivide equals: (seen value: Error)
+	| child |
+	child := [ 1 / 0 ] futureSupervised.
+	self assert: RestartOffered equals: ([ child value ] on: Exception do: [ :e | e return: e class ]).
+	"The child still waits for an answer. At the next wait nobody takes the offer, and the child fails."
+	self assert: ZeroDivide equals: ([ child value ] on: Error do: [ :e | e return: e class ]).
+	self assert: child isFailed.
+	self assert: ZeroDivide equals: ([ [ 1 / 0 ] futureSupervised value ] on: Error do: [ :e | e return: e class ])
 ]
 
 { #category : #'tests - an offer' }
