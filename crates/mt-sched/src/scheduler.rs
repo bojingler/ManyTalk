@@ -5169,9 +5169,14 @@ impl Scheduler {
     /// (§28.3) parks through several rounds, and a leader after a collecting one reads them too.
     pub fn trace_roots(&self, visit: mt_heap::Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         for run in &self.runs {
-            let mut object = Oop::from_raw(run.object.load(Ordering::Relaxed));
+            let was = Oop::from_raw(run.object.load(Ordering::Relaxed));
+            let mut object = was;
             if object.is_reference() {
                 visitor(&mut object);
+            }
+            // Only what has moved: the checks of the local space look at the roots beside workers that
+            // run, and would undo what one of these publishes or withdraws meanwhile.
+            if object != was {
                 run.object.store(object.raw(), Ordering::Relaxed);
             }
         }
