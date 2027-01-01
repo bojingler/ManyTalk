@@ -305,6 +305,31 @@ TesseraCopyTest >> testASharedGraphsStandInsAreCopiedOnceInEveryPlace [
 ]
 
 { #category : #tests }
+TesseraCopyTest >> testAStandInInSeveralVariablesIsCopiedOnceInEachOfThem [
+	"D180 with ADR-T01 D.11, for the variables of an ordinary object, inherited ones too, and for a chain of such objects: a stand-in that two variables hold is copied in once and is in both, one beside it in its own, and what was no remote object stays; in a shared region, where the walk defers each, and outside one. The original keeps its stand-ins."
+	| other first second region graph |
+	other := self openShop.
+	first := self on: other request: 'o1' send: #publishNew:count: with: { 'catalog'. 3 }.
+	second := self on: other request: 'o2' send: #publishNew:count: with: { 'spare'. 5 }.
+	region := SharedRegion create.
+	graph := [ | inner | inner := TesseraPocketsFixture new left: second middle: nil right: second next: nil; yourself. TesseraPocketsFixture new left: first middle: second right: first next: inner; yourself ].
+	{ region allocateDuring: graph. graph value } do: [ :pockets | | copy inner |
+		copy := pockets deepCopy.
+		inner := copy next.
+		{ copy left. copy middle. copy right. inner left. inner right } do: [ :each | self deny: (self isLeftover: each) ].
+		self assert: copy left count equals: 3.
+		self assert: copy middle count equals: 5.
+		self assert: copy left == copy right.
+		self assert: inner left == copy middle.
+		self assert: inner right == copy middle.
+		self assert: inner middle isNil.
+		self assert: inner next isNil.
+		self assert: pockets left == first.
+		self assert: pockets middle == second.
+		self assert: pockets right == first ]
+]
+
+{ #category : #tests }
 TesseraCopyTest >> testInsideATurnAGraphsStandInIsAskedAfterTheWalk [
 	"D180 with ADR-T01 D.11 and §1.2 rule 7: inside a turn a deep copy walks in place in the turn's transaction, defers the stand-ins it meets — here a member of an equality Set, which the turn builds without asking the home (a stand-in answers hash itself: the control turn), and a slot — and asks their routes in the turn once the walk is complete; an undeclared object of another home is then the turn's Rejected(UndeclaredRead), R7 reason 9, as a send to it is."
 	| other control reason |

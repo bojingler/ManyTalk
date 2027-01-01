@@ -433,3 +433,28 @@ TesseraObjectsTest >> testWhyAStoredClassKeepsItsVariablesIsSaid [
 	self assert: (pragmas collect: [ :each | each key ]) asArray equals: { #layoutAdvice: }.
 	self assert: (pragmas first value first beginsWith: 'may be stored by a TESSERA home')
 ]
+
+{ #category : #tests }
+TesseraObjectsTest >> testAStoredClassIsRefusedOtherVariables [
+	"Foundation §28.3: an ordinary class gets, loses, moves and renames variables while its objects exist. A class of a home's objects does not, whatever the change, and the answer is the text of TesseraObject class >> layoutAdvice. The class stays as it was."
+	| names header changes |
+	names := Behavior allInstanceVariableNamesOf: TesseraStockFixture.
+	header := [ :variables |
+		'Class { #name : #TesseraStockFixture, #superclass : #TesseraObject, #instVars : [ ' , (', ' join: (variables collect: [ :each | each asString printString ])) , ' ], #category : ''Tessera-Objects-Tests'' }' ].
+	changes := {
+		{ #(#count #label #history #prices #tags #supplier #elsewhere #weight). nil }.
+		{ #(#count #label #history #prices #tags #supplier). nil }.
+		{ #(#label #count #history #prices #tags #supplier #elsewhere). nil }.
+		{ #(#amount #label #history #prices #tags #supplier #elsewhere). { #count -> #amount } } }.
+	changes do: [ :each | | definition classification refusal |
+		definition := header value: each first.
+		classification := PackageManager classify: (ClassDefinitionReader read: definition) against: TesseraStockFixture.
+		self deny: classification newVersionPossible.
+		self assert: (classification reason beginsWith: 'the objects of TesseraStockFixture may be stored by a TESSERA home') description: classification reason printString.
+		refusal := PackageManager
+			apply: (ClassUpdate className: 'TesseraStockFixture' definition: definition comment: nil methods: #() renamed: each last)
+			ifRefused: [ :its | its ].
+		self assert: refusal tag equals: #refused.
+		self assert: (refusal text includesSubstring: 'may be stored by a TESSERA home') description: refusal text.
+		self assert: (Behavior allInstanceVariableNamesOf: TesseraStockFixture) equals: names ]
+]
