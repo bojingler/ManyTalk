@@ -23,7 +23,7 @@ TesseraHeldObjects class >> of: aValue [
 
 { #category : #walking }
 TesseraHeldObjects class >> slotsOf: aValue [
-	"What the fields of aValue hold, and its indexed slots if it has any."
+	"What the fields of aValue hold, and its indexed slots if it has any. Read by number: only values come here (of:), and a value class gets other fields as a new version alone, which leaves the values that exist as they are (Foundation §28.3)."
 	| named indexed |
 	named := (1 to: (Behavior allInstanceVariableNamesOf: (Behavior classOf: aValue)) size) collect: [ :i | aValue instVarAt: i ].
 	indexed := (1 to: aValue basicSize) collect: [ :i | aValue basicAt: i ].

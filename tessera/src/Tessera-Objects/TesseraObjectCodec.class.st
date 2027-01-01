@@ -461,7 +461,7 @@ TesseraObjectCodec >> storageOf: aCollection [
 
 { #category : #storage }
 TesseraObjectCodec >> slotsOf: anObject [
-	"What anObject holds in its named and its indexed slots; nothing for a byte object, whose slots hold bytes."
+	"What anObject holds in its named and its indexed slots; nothing for a byte object, whose slots hold bytes. Read by number: what comes here is a kernel collection of the home or its storage, and no kernel class changes its variables while its objects exist (Foundation §28.3; PackageManager refuses it). An object of an ordinary class, which can, is never persisted (fieldStructureOf:)."
 	| named |
 	(self is: anObject kindOf: ByteBuffer) ifTrue: [ ^ #() ].
 	named := (1 to: (Behavior allInstanceVariableNamesOf: (Behavior classOf: anObject)) size) collect: [ :i | anObject instVarAt: i ].

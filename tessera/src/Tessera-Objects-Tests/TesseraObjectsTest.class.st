@@ -121,6 +121,22 @@ TesseraObjectsTest >> testWhatCannotBePersistedIsRefused [
 	self should: [ codec versionOf: TesseraSupplierFixture new ] raise: TesseraEncodingError
 ]
 
+{ #category : #tests }
+TesseraObjectsTest >> testAnOrdinaryObjectIsNotPersisted [
+	"An object of an ordinary class, neither a resident nor one of the five kernel collections, has no place in a home: not in a resident's field, not in a collection, not as an object of its own. The loops over an object's slots count on it (TesseraObjectCodec slotsOf:): an ordinary class can get, lose and move variables while its objects exist (Foundation §28.3), the classes a home stores cannot."
+	| table codec stock ordinary kept |
+	table := self tableOfHome: 7.
+	ordinary := TesseraHomeTable new.
+	self deny: ordinary isValue.
+	stock := TesseraStockFixture new setCount: 1 supplier: ordinary elsewhere: nil; yourself.
+	kept := OrderedCollection with: 1 with: ordinary.
+	codec := self publish: { stock. kept } in: table.
+	self deny: (codec isPersistent: ordinary).
+	self assert: (codec isPersistent: kept).
+	self assert: (codec reachableUnpublishedFrom: { stock. kept }) isEmpty.
+	{ stock. kept. ordinary } do: [ :each | self should: [ codec versionOf: each ] raise: TesseraEncodingError ]
+]
+
 { #category : #helpers }
 TesseraObjectsTest >> registerByContents [
 	"A Dictionary whose keys are equal by what they hold, three of each kind that look the same while they are empty; made anew by each call."
