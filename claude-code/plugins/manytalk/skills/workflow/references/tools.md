@@ -24,11 +24,11 @@ annotations; none reaches beyond the image (`openWorldHint` false everywhere).
 | `senders` | `selector`, `from`?, `limit`?, `workspace`? | read-only, idempotent | Senders |
 | `class_references` | `class`, `from`?, `limit`?, `workspace`? | read-only, idempotent | Class references |
 | `export_tonel` | `class`?, `package`?, `workspace`? | read-only, idempotent | Export Tonel |
-| `classify_class` | `definition`, `class`?, `package`?, `workspace`? | read-only, idempotent | Classify a class header |
+| `classify_class` | `definition`, `class`?, `package`?, `renamed`?, `workspace`? | read-only, idempotent | Classify a class header |
 | `save_method` | `workspace`, `class`, `side`, `source`, `base`, `category`? | destructive, idempotent | Save a method |
 | `remove_method` | `workspace`, `class`, `side`, `selector`, `base` | destructive, idempotent | Remove a method |
 | `remove_protocol` | `workspace`, `class`, `side`, `protocol`, `bases` | destructive, idempotent | Remove a protocol |
-| `define_class` | `workspace`, `package`, `definition`, `base`, `comment`?, `methods`?, `newVersion`? | destructive | Define a class |
+| `define_class` | `workspace`, `package`, `definition`, `base`, `comment`?, `methods`?, `newVersion`?, `renamed`? | destructive | Define a class |
 | `remove_class` | `workspace`, `class`, `base` | destructive, idempotent | Remove a class |
 | `define_package` | `workspace`, `name`, `base`, `comment`?, `requires`? | destructive | Define a package |
 | `remove_package` | `workspace`, `name`, `base` | destructive | Remove a package |
@@ -189,11 +189,12 @@ The Tonel text of a class or of a package, as its files hold it.
 
 ### `classify_class`
 
-The dry run of a class header edit: whether it changes nothing (noChange), is ordinary, gives the class and the objects that exist new instance variables (layoutChanging, with objects, about how many), changes the descriptor (a new version) or is refused, with the deciding properties and, as reason, what to write instead. Changes nothing. A layoutChanging one counts the objects in a short stop of the image.
+The dry run of a class header edit: whether it changes nothing (noChange), is ordinary, changes the instance variables of the class and of the objects that exist (layoutChanging, with objects, about how many, and the methods that have to come along), changes the descriptor (a new version) or is refused, with the deciding properties and, as reason, what to write instead. Changes nothing. A layoutChanging one counts the objects in a short stop of the image.
 
 - `definition` (string; required): The Tonel class header.
 - `class` (string; optional): Optional: the class the header edits.
 - `package` (string; optional): Optional: the package the class would be in.
+- `renamed` (object; optional): Optional: the instance variables that only get another name, as define_class takes them.
 - `workspace` (string; optional): Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).
 
 ### `save_method`
@@ -229,15 +230,16 @@ Remove every method of a protocol and rewrite the files. bases names each method
 
 ### `define_class`
 
-Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. New instance variables behind those that the class has reach every object that exists at once, holding nil, together with the methods that come along: all of it or nothing, in one stop as long as a collection of the whole memory; objects in the answer says how many. base is the class's base describe_class answered, or the string "absent" for a new class (never left out); a method of methods that exists carries the base method_source answered, a new one none. Answers the class's new base.
+Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. Other instance variables reach every object that exists at once: a new one holds nil, one that is gone takes its contents along, and what the others hold stays, in whatever order. A variable that goes while another comes may be the same under another name: renamed says so. The methods that use a variable which goes, or is called something else, come along changed. All of it or nothing, in one stop as long as a collection of the whole memory; objects in the answer says how many. base is the class's base describe_class answered, or the string "absent" for a new class (never left out); a method of methods that exists carries the base method_source answered, a new one none. Answers the class's new base.
 
 - `workspace` (string; required): The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.
 - `package` (string; required): The package.
 - `definition` (string; required): The Tonel class header.
 - `base` (string; required): The base describe_class answered, or the string "absent" for a new class.
 - `comment` (string; optional): Optional: the class comment.
-- `methods` (array of object; optional): Optional: the methods of a new class, a new version or new instance variables (any other header change takes none: save_method), each { side, source, category, base }, base for a method that exists.
+- `methods` (array of object; optional): Optional: the methods of a new class, a new version or other instance variables (any other header change takes none: save_method), each { side, source, category, base }, base for a method that exists.
 - `newVersion` (boolean; optional): Optional: true for a new version of an existing class, whose objects keep the old one.
+- `renamed` (object; optional): Optional: the instance variables that only get another name, { "old": "new" }, whose contents stay; {} says that none does. Needed where one goes and another comes.
 
 ### `remove_class`
 
