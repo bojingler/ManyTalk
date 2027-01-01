@@ -1816,3 +1816,12 @@ interpreter and the JIT with `MANYTALK_LOCAL_VERIFY`, the reference executor at
 `MANYTALK_LOCAL_STRESS=7` with poisoned lines, and the three executors at
 `MANYTALK_LOCAL_STRESS=1000` with poisoned lines, `MANYTALK_LOCAL_VERIFY` and
 `MANYTALK_LOCAL_RETAIN=97` — 17 234 outcomes the oracle's, no violation, `foreign=0`.
+
+## Note (a changed class layout and space 3, 2027-01-01)
+
+The walk of a change's stop (ADR-032's amendment of the same day) can't see space 3: its chunks are in
+the domains' hands, and only they can parse them. So under `--low-latency` a change that gives
+instances another shape collects even where the walk finds none. The stop's copy takes space 3 as
+always (E.3 (a)) and reshapes its instances on the way. The room counts space 3 as if every object in it grew by the
+proportion of the class that grows most. Compiled code would be missed by that walk as well; the local
+route refuses it, and the test builds assert that none is allocated there.

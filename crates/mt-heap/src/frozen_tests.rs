@@ -681,3 +681,83 @@ fn a_slide_cut_into_shadows_leaves_the_references_into_the_region_as_they_are() 
         }
     }
 }
+
+/// §28.3 (slice WS-LY1): instances of a changed class that only the region's outward slots name are
+/// reshaped, and those slots follow them; the region's own objects stay, and the walk finds them.
+#[cfg(not(feature = "frozen-verify"))]
+#[test]
+fn a_changed_layout_reaches_the_instances_that_the_region_names() {
+    use mt_core::reshape::{LayoutChange, ReshapePlan, SlotMap, Var};
+    let image = image();
+    for threads in std::iter::once(ORACLE).chain(counts()) {
+        let (mut heap, mut roots) = load(&image, config(threads));
+        let record = ClassRecord {
+            name_symbol: Oop::NULL,
+            class_object: Oop::NULL,
+            format: Format::Pointers,
+            branch: Branch::Identity,
+            instance_size: 1,
+            superclass: None,
+            descriptor: None,
+        };
+        let class = heap.classes_mut().define(record).unwrap();
+        let (a, b) = (Var::new(class, "a"), Var::new(class, "b"));
+        let map = SlotMap::of(LayoutChange {
+            class,
+            superclass: None,
+            ephemeron: false,
+            old: vec![a.clone()],
+            new: vec![b, a],
+            renamed: Vec::new(),
+        });
+        let plan = ReshapePlan::new(vec![map.unwrap()], heap.classes().len(), 0).unwrap();
+        let method = |heap: &Heap, roots: &RootSet, i: usize| {
+            heap.slot(heap.slot(roots[HOLDER], AT_METHODS), i)
+        };
+        for i in 1..METHODS {
+            let request = AllocRequest::pointers(class, 1);
+            let instance = heap.alloc(heap.worker(), &mut roots, request).unwrap();
+            heap.set_slot(instance, 0, Oop::small_integer(i as i64).unwrap());
+            // An outward slot already (`image`), so the list has it.
+            heap.set_slot(method(&heap, &roots, i), 12, instance);
+        }
+        let code = heap.class_index(method(&heap, &roots, 1));
+        let before = region_words(&heap);
+        let mut stop = heap.stop_world_clean(&mut [&mut roots]);
+        let of_code = |heap: &crate::SharedHeap, o: Oop| heap.class_index(o) == code;
+        let found = stop.walk_region(&of_code);
+        assert_eq!(found.len(), METHODS, "the region's methods");
+        assert!(found.iter().all(|&o| stop.in_region(o)));
+        let walked = stop.walk(&plan, &|_, _| false);
+        assert_eq!(walked.instances, [(class, METHODS as u64 - 1)]);
+        let room = stop.room_for(&plan, &walked).unwrap();
+        let record = ClassRecord {
+            instance_size: 2,
+            ..record
+        };
+        stop.classes_mut().set(class, record).unwrap();
+        stop.collect_with(&mut [&mut roots], &plan, room);
+        drop(stop);
+        for i in 1..METHODS {
+            let instance = heap.slot(method(&heap, &roots, i), 12);
+            let value = Oop::small_integer(i as i64).unwrap();
+            assert_eq!(
+                [heap.slot(instance, 0), heap.slot(instance, 1)],
+                [heap.nil(), value]
+            );
+        }
+        // Nothing of the region changed but the slots that name what moved.
+        let after = region_words(&heap);
+        let changed = before.iter().zip(&after).filter(|(b, a)| b != a);
+        assert!(after.len() == before.len() && changed.count() >= METHODS - 1);
+        assert!(!heap.region_code_was_replaced());
+        heap.note_code_replaced(roots[HOLDER]);
+        assert!(!heap.region_code_was_replaced(), "no object of the region");
+        heap.note_code_replaced(method(&heap, &roots, 1));
+        assert!(heap.region_code_was_replaced());
+        heap.collect_code_garbage(&mut [&mut roots]);
+        assert!(heap.region_code_was_replaced(), "a re-form keeps it");
+        let mut stop = heap.stop_world_clean(&mut [&mut roots]);
+        assert_eq!(stop.walk_region(&of_code).len(), METHODS, "after a re-form");
+    }
+}

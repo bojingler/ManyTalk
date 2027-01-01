@@ -3988,7 +3988,7 @@ impl SharedHeap {
                 self.compaction() == Compaction::Always
             }
             Cause::Compacting => self.compaction() != Compaction::Never,
-            Cause::Save | Cause::CountUp(_) => false,
+            Cause::Save | Cause::CountUp(_) | Cause::Reshape => false,
         }
     }
 

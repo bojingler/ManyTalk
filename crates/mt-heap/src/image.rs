@@ -668,6 +668,7 @@ impl Heap {
                 &mut crate::census::TagCensus::new(),
                 crate::gc::WeakPolicySource::Load,
                 1,
+                None,
                 #[cfg(feature = "gc-log")]
                 std::time::Instant::now(),
             );

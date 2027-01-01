@@ -43,7 +43,8 @@ use crate::gc::{
 };
 use crate::handshake::WorkerSlot;
 use crate::ids::IdTable;
-use crate::space::{Chunk, Shape, Space, View, chunk_of, copy_chunk_words_for};
+use crate::reshape::{NewShape, Reshaping};
+use crate::space::{Chunk, HEADER_WORDS, Shape, Space, View, chunk_of, copy_chunk_words_for};
 use crate::weak::{self, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment};
 
 /// The copier: from-space and to-space are two spaces at disjoint virtual bases, each read through a
@@ -60,6 +61,10 @@ pub(crate) struct Copier<'a> {
     /// A re-form's map through the region's slide (ADR-033 G.7; slices WS-FC3, the review of the
     /// batch WS-FC3 and WS-FC4, M1), `None` in every other copy: as the parallel copy's.
     region_map: Option<&'a crate::reform::RegionMap>,
+    /// The plan of a copy that reshapes (§28.3; slice WS-LY1; `crate::reshape`), and `nil` as the
+    /// from-space names it.
+    reshaping: Option<Reshaping<'a>>,
+    old_nil: u64,
     has_attempts: bool,
     chunk_words: usize,
     /// Under a heap limit (ADR-031 J.2) the words of chunk tails this copy may still leave, `None`
@@ -243,7 +248,11 @@ impl Copier<'_> {
             .from
             .shape_at(i)
             .expect("heap invariant: every object has a valid header");
-        let n = shape.total_words();
+        let map = self.reshaping.and_then(|reshaping| reshaping.map(h0));
+        let new = map.map(|map| (map, NewShape::of(h0, shape.len, map)));
+        let n = new
+            .as_ref()
+            .map_or(shape.total_words(), |(_, new)| new.total_words());
         let attempt = if self.has_attempts {
             self.from_chunks[chunk_of(self.from_chunks, i).expect("every object lies in a chunk")]
                 .attempt
@@ -261,20 +270,28 @@ impl Copier<'_> {
         };
         self.to.store(dst + 1, h1);
         self.census.note((h1 >> 32) as u32);
-        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
-        for k in 2..n {
-            self.to.store(dst + k, self.from.load(i + k));
-        }
-        // ADR-027 B.1 (ii): on the reservation's arm the object's words one subslice of each view,
-        // checked once, so that the copy indexes nothing.
-        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-        for (to, from) in self.to.words[dst + 2..dst + n]
-            .iter()
-            .zip(&self.from.words[i + 2..i + n])
-        {
-            to.store(from.load(Ordering::Relaxed), Ordering::Relaxed);
-        }
-        self.to.store(dst, h0.without_gc_bits().raw());
+        let header = match &new {
+            Some((map, new)) => {
+                if new.body_offset > HEADER_WORDS {
+                    self.to.store(dst + HEADER_WORDS, new.len as u64);
+                }
+                let (from, to) = (i + shape.body_offset, dst + new.body_offset);
+                crate::reshape::fill(
+                    map,
+                    shape.len,
+                    h0.resized(),
+                    self.old_nil,
+                    |k| self.from.load(from + k),
+                    |k, word| self.to.store(to + k, word),
+                );
+                new.header
+            }
+            None => {
+                self.copy_words(dst, i, n);
+                h0.without_gc_bits()
+            }
+        };
+        self.to.store(dst, header.raw());
         let nref = self.to.address(dst);
         self.from.store(i, Header0::forwarding(nref.raw()).raw());
         self.objects += 1;
@@ -289,6 +306,24 @@ impl Copier<'_> {
             self.weak.push(dst);
         }
         nref
+    }
+
+    /// The words after the two headers of the object of `n` words at from-space index `i`, copied
+    /// to `dst`.
+    fn copy_words(&self, dst: usize, i: usize, n: usize) {
+        #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
+        for k in 2..n {
+            self.to.store(dst + k, self.from.load(i + k));
+        }
+        // ADR-027 B.1 (ii): on the reservation's arm the object's words one subslice of each view,
+        // checked once, so that the copy indexes nothing.
+        #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+        for (to, from) in self.to.words[dst + 2..dst + n]
+            .iter()
+            .zip(&self.from.words[i + 2..i + n])
+        {
+            to.store(from.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
     }
 
     /// Cheney scan over every to-space chunk until no chunk has unscanned objects (copying into
@@ -572,6 +607,7 @@ impl SharedHeap {
         lent: &[&WorkerSlot],
         census: &mut TagCensus,
         weak_policy: WeakPolicySource<'_>,
+        reshaping: Option<Reshaping<'_>>,
     ) -> Collected {
         to.reset();
         // ADR-031 J.2, ADR-032 E.8: under a fixed heap or a ceiling, the tails this copy may leave
@@ -580,6 +616,7 @@ impl SharedHeap {
             .config
             .held()
             .then(|| self.config.max_words.saturating_sub(from.top()));
+        let tail_budget = reshaping.map(|r| r.tails).or(tail_budget);
         // ADR-024 B.6: on Windows the to-space is committed up to the bound `Copier::open`'s
         // expectation states before anything moves, a refusal being the process's out-of-memory
         // report; a copy past the bound still commits on demand.
@@ -637,6 +674,8 @@ impl SharedHeap {
             from,
             to,
             region_map: region_map.as_ref(),
+            reshaping,
+            old_nil: self.nil().raw(),
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
             to_space,
             has_attempts: from_chunks

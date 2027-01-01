@@ -18,6 +18,10 @@ mt-core = { path = "../mt-core" }
 # as fresh anonymous mappings on macOS and Linux (`mt_platform::Mapping`).
 mt-platform = { path = "../mt-platform" }
 
+[dev-dependencies]
+# Seeded hierarchies and changes of their layouts (`mt_core::reshape::testing`; slice WS-LY1).
+mt-core = { path = "../mt-core", features = ["testing"] }
+
 [features]
 # A measuring build (ADR-029 A.2, slice WS-P7.1; never shipped): the census's allocation mark
 # (`Heap::level0_bound_mark`) and word index (`Heap::level0_bound_index`). The default build

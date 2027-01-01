@@ -371,7 +371,8 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
   for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`.
   `leasesIssued` counts the leases that the running process has issued. Since
   WS-E11 `collectionStats` appends the collections by trigger and by pause bucket after its first
-  five elements (`mt_heap::SharedHeap::collection_counts`).
+  five elements (`mt_heap::SharedHeap::collection_counts`). A collection
+  that changes the shape of instances (§28.3) counts as a requested one there.
 - WS-E11's two diagnostics (the System view's group D): `transactionStats` (`RuntimeDiagnostics
   transactions`) answers the session's transaction totals, every worker's `TxCounters` summed (the
   retries and the aborts their parts' sums, so that a reading's sums hold), and `jitStats`

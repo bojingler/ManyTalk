@@ -8,7 +8,8 @@
 //! [`SharedHeap::verify_heap`] checks the active semispace: the chunk table a sorted partition of
 //! the carved words with no discarded chunk left; every header valid — an assigned format kind,
 //! neither GC bit, the object within its chunk's top, `REMOTE` (ADR-T01 D.1) on a stand-in's shape
-//! alone —; every reference slot of every object that
+//! alone, an instance with at least the named slots that its class's record tells (§28.3; slice
+//! WS-LY1: what a change of a class's layout that misses an instance breaks) —; every reference slot of every object that
 //! holds oops at an object's first word below the active semispace's top; the heap's own roots
 //! (`nil`, the image root, the class table) so too; and the `IdTable` naming exactly the objects
 //! whose header says they have an ID.
@@ -333,6 +334,20 @@ pub(crate) fn verify_marked(
 }
 
 impl SharedHeap {
+    /// Whether the instance of shape `shape` has fewer slots than its class's record names. More
+    /// are no fault: a class has an indexed part or none, and no record tells which. A stand-in
+    /// carries the class of its remote object, a compiled method or block has slots of its own.
+    fn lacks_named_slots(&self, shape: &crate::space::Shape) -> bool {
+        matches!(
+            shape.format,
+            mt_core::Format::Pointers | mt_core::Format::Weak | mt_core::Format::Ephemeron
+        ) && !shape.header.remote()
+            && self
+                .classes
+                .get(shape.header.class_index())
+                .is_some_and(|record| shape.len < record.instance_size as usize)
+    }
+
     /// The heap verifier (ADR-034 E.4; ADR-033 D.4; see the module documentation) over the active
     /// semispace, with the world stopped or no other handle running: the first fault it finds, or
     /// what it walked.
@@ -411,6 +426,9 @@ impl SharedHeap {
                 {
                     return Err(fault("carries REMOTE on an object that is not a stand-in"));
                 }
+                if self.lacks_named_slots(&shape) {
+                    return Err(fault("has fewer slots than its class's record names"));
+                }
                 starts.set(at);
                 done.objects += 1;
                 with_id += usize::from(header.has_id());
@@ -442,6 +460,11 @@ impl SharedHeap {
                 // collection's threads, reads no word past it.
                 if at.saturating_add(shape.total_words()) > region_top {
                     return Err(fault("in the frozen region ends past its top"));
+                }
+                if self.lacks_named_slots(&shape) {
+                    return Err(fault(
+                        "in the frozen region has fewer slots than its class's record names",
+                    ));
                 }
                 region_starts.set(at);
                 with_id += usize::from(header.has_id());

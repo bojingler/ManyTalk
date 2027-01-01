@@ -505,13 +505,19 @@ impl ReshapePlan {
     /// The map of `class`, `None` where the change leaves it as it is.
     #[inline]
     pub fn map(&self, class: ClassIndex) -> Option<&SlotMap> {
+        self.maps.get(self.position(class)?)
+    }
+
+    /// The place of the map of `class` in [`maps`](Self::maps).
+    #[inline]
+    pub fn position(&self, class: ClassIndex) -> Option<usize> {
         let (word, bit) = ((class.get() / 64) as usize, class.get() % 64);
         let bits = *self.bits.get(word)?;
         if bits >> bit & 1 == 0 {
             return None;
         }
         let before = (bits & ((1 << bit) - 1)).count_ones();
-        self.maps.get((self.ranks[word] + before) as usize)
+        Some((self.ranks[word] + before) as usize)
     }
 
     /// The maps, by class.

@@ -2616,6 +2616,14 @@ impl Heap {
         total: usize,
         request: &AllocRequest,
     ) -> Oop {
+        // Nothing but its own domain walks this space, so a change of a class's layout would miss a
+        // method or a block here (§28.3; slice WS-LY1): the callers send them past it.
+        #[cfg(any(test, feature = "heap-verify"))]
+        assert_ne!(
+            request.format,
+            Format::CompiledCode,
+            "compiled code in the process-local young space"
+        );
         let hash = state.next_hash();
         let h0 = if header > crate::space::HEADER_WORDS {
             Header0::new(request.class, request.format, request.branch, 0).with_overflow_length()

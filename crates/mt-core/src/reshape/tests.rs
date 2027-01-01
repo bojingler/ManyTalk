@@ -364,6 +364,8 @@ fn a_hierarchys_change_sends_every_variable_where_it_went() {
         for (k, map) in maps.iter().enumerate() {
             let expected = (map.old_vars() != map.new_vars() || map.reshapes()).then_some(map);
             assert_eq!(plan.map(class(k as u32)), expected, "seed {seed}");
+            let at = plan.position(class(k as u32)).map(|at| &plan.maps()[at]);
+            assert_eq!(at, expected, "seed {seed}");
         }
         assert_eq!(plan.map(class(classes as u32)), None);
         assert_eq!(plan.map(class(ClassIndex::MAX)), None);

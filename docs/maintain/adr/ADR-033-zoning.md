@@ -5593,3 +5593,17 @@ log a quarter full now asks its interval's end: the heap's threshold is lowered,
 chunk a mutator opens collects, and the local space's next refill refuses, which leads a global
 stop at once (a log held at most 1.6 M of its 4.2 M records in the suite since). The verifying
 build alone collects more often; no outcome changes.
+
+## Amendment (stage C: the region and a changed class layout, 2027-01-01)
+
+A change of a class's instance variables (§28.3; ADR-032's amendment of the same day) gives instances
+their new shape in the copy, which doesn't touch the region. That is enough: G.1's rule takes code,
+Symbols, values and read-only literals, and no instance of a class whose layout can change. The heap
+verifier of the test builds holds the region's objects to their class's record too.
+
+- **Code in the region** is found from its class's method dictionary, but for a method that was
+  replaced. So `SharedHeap::region_code_was_replaced` says whether that ever happened in the session.
+  It is a flag beside H.9's estimate of garbage, which a re-form starts again. `WorldStop::walk_region`
+  then goes through the region's objects by `Region::starts`, which a re-form remakes. No list of
+  addresses is kept, for a re-form moves them.
+- **No re-form inside it.** `Cause::Reshape` never begins one, and a stop that reshapes collects once.

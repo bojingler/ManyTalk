@@ -3235,7 +3235,13 @@ pub fn collection_stats(
         small(i64::try_from(stats.last_live_words).unwrap_or(i64::MAX)),
         small(i64::try_from(stats.last_roots).unwrap_or(i64::MAX)),
     ];
-    values.extend(counts.by_trigger.iter().map(|&n| tally(n)));
+    // The record names six triggers. A change of a class's layout (§28.3) is one that the program
+    // requested, until the record names it too.
+    let mut by_trigger = counts.by_trigger;
+    by_trigger[mt_heap::Trigger::Requested as usize] +=
+        by_trigger[mt_heap::Trigger::Reshape as usize];
+    let named = &by_trigger[..mt_heap::Trigger::Reshape as usize];
+    values.extend(named.iter().map(|&n| tally(n)));
     values.extend(counts.pause_buckets.iter().map(|&n| tally(n)));
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))

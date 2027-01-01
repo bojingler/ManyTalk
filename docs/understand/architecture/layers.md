@@ -36,13 +36,13 @@ mt-values         descriptors, equality domains, completion, semantic =/hash,
                   for TESSERA a Float's eight IEEE 754 bytes (ADR-T01 E.2, F row H9)
 mt-heap           shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake,
                   IdTable, image I/O; the hashed method dictionaries (`method_dictionary`,
-                  ADR-039); the parallel copy and its copy threads, the heap rule,
+                  ADR-039); the parallel copy and its copy threads, the copy that gives the
+                  instances of a changed class their new shape (`reshape`), the heap rule,
                   the count-up (ADR-032); the tag census; the weak policy, the ephemeron
                   fixpoint and the ephemeron roots' interface, the hashed, weak symbol table
                   and the Symbols' hash (`symbols`, `hash`; ADR-022 J row 5, ADR-023, ADR-038)
 mt-core           Oop tagging, header layout, IDs, error categories; the stacks' type; the plan of a
-                  changed class layout (`reshape`, §28.3), which slot of an instance goes where,
-                  which nothing uses yet
+                  changed class layout (`reshape`, §28.3), which slot of an instance goes where
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
 mt-trust          for TESSERA the trust suite TS-1: composite and root signatures,
                   enrollment codes, keys by name in two directories, TLS's one configuration;

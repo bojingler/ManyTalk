@@ -756,6 +756,9 @@ pub(crate) mod region {
         /// `crate::reform`): `None` at every other time, so that every other copy leaves a
         /// reference into the region as it is (the address test).
         pub(crate) map: Mutex<Option<crate::reform::RegionMap>>,
+        /// Whether a method of the region was ever taken out of its dictionary
+        /// (`SharedHeap::region_code_was_replaced`; slice WS-LY1).
+        pub(crate) was_replaced: std::sync::atomic::AtomicBool,
         /// The ceiling's trigger's back-off (H.9; slice WS-FC3's judgement): after a declined
         /// attempt the collection count before which the next is not made.
         pub(crate) retry_at: std::sync::atomic::AtomicU64,

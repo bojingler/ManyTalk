@@ -285,7 +285,8 @@ An allocation that finds the space above the threshold leads a round of the safe
   (`Heap::collect_idle`), the young space's stop when space 3 is carved out
   (`Heap::collect_for_local_space`, the local route's `LocalRefused::Full`) —, every other leader
   its cause's (`Trigger::of`: a full space the threshold, a save the save, every request a request).
-  `RuntimeDiagnostics collections` appends both sets after its first five elements.
+  `RuntimeDiagnostics collections` appends both sets after its first five elements, a change of a
+  class's layout (`Trigger::Reshape`) among the requested ones.
 
 ## The parallel copy
 
@@ -536,6 +537,45 @@ removed at an install since — covers the copy's shortfall in B.2's test (G.7, 
   (`MANYTALK_SLIDE_ORACLE`) leave it in place and take its outward list among the roots, and after a
   re-form `Copier` maps its references through the slide as the parallel copy does, so the release
   gate's aligned comparisons and determinism tests run at both settings.
+
+## The copy that reshapes instances
+
+When the instance variables of a class change, its instances have to follow (§28.3). An object can't
+grow in place, for its size is in its header and the next object lies behind it; but a collection's
+copy gives each object another place anyway, and here it gives the instances their new shape on the
+way (`mt_heap::reshape`; WS-LY1; ADR-032 and ADR-033 as amended). The heap has this; nothing asks it
+to yet. All of it happens in one clean stop ([above](#collection-rounds)), by a plan
+(`mt_core::reshape`) that says for each affected class which old slot each new one takes:
+
+1. **The walk** (`WorldStop::walk`) goes through the semispace's chunks, whose objects lie back to
+   back, on the stop's threads: the instances by class, the words that all would take afterwards, and
+   the objects that the asker looks for. `walk_region` finds objects in the frozen region by its list
+   of first words. The process-local young space can be walked by its domains alone, so under
+   `--low-latency` a change always collects.
+2. **The room** (`room_for`) is tested before anything changes, for a copy can't stop half way:
+   - the objects and the chunks of the copy fit the reservation;
+   - what stays fits the heap's bound, or the next allocation would fail;
+   - a ceiling that the user gave holds both semispaces during the stop. One that is only the default
+     (`HeapConfig::ceiling_is_default`) may be passed for that long; a heap that large compacts from
+     there on, and gives the idle semispace back in the same stop;
+   - on Windows the system commits the memory now.
+
+   Otherwise the answer says which limit and how much is missing. The walk counts dead instances
+   too, so the asker then collects and asks once more.
+3. **The asker's stores**: class records, names, code.
+4. **The visit** (`visit_with`): every root once with the plan open on the leader's thread
+   (`mt_heap::open_plan`), for a holder that keeps a slot number beside an object.
+5. **The collection** (`collect_with`; `Cause::Reshape`) is always a copy, never a compaction or a
+   re-form. Named slots follow the plan, an added one holds `nil`, the indexed ones follow behind;
+   identity, hash, ID, tag and attempt label stay. A resized object keeps its dropped tail, a
+   stand-in of a remote object its body.
+
+The copy is compiled in two forms, with a plan and without, so an ordinary collection asks nothing
+more. It pays its chunks' tails from the room that was tested and gets back what a full chunk was
+filled with, so no interleaving of its threads carves beyond it, which the collection asserts in the
+debug builds. The serial copy knows the plan too and is the oracle of its tests. The heap verifier
+holds every instance to the number of named slots that its class's record tells; a class doesn't
+record whether it has an indexed part, so more slots are no fault.
 
 ## The heap rule and the ceiling
 

@@ -1034,7 +1034,12 @@ impl RuntimeOptions {
     fn heap_config_under(&self, ceiling: usize) -> mt_heap::HeapConfig {
         let config = match self.heap_fixed_words {
             Some(fixed) => mt_heap::HeapConfig::fixed(fixed),
-            None => mt_heap::HeapConfig::with_ceiling(ceiling),
+            None => mt_heap::HeapConfig {
+                // §28.3: a change of a class's layout may pass the default for its stop, a limit
+                // that the user gave never.
+                ceiling_is_default: self.heap_limit_words.is_none(),
+                ..mt_heap::HeapConfig::with_ceiling(ceiling)
+            },
         };
         // ADR-032 E.2, E.7: counts for time under the reference executor, so that its collection
         // points depend on the program and the seed alone; the wall clock under the parallel one.

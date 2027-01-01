@@ -46,6 +46,7 @@ use crate::ephemeron::EphemeronRootTable;
 use crate::gc_par::MAX_COPY_THREADS;
 use crate::handshake::WorkerSlot;
 use crate::ids::IdTable;
+use crate::reshape::Reshaping;
 use crate::rule::{Decision, Kind, Method, Reading, Rule, RuleClock};
 use crate::space::{Chunk, Space, View};
 use crate::{HeapConfig, SettingRefused, SharedHeap, lock};
@@ -204,6 +205,11 @@ pub(crate) enum Cause {
     /// folded in — before the stop's copy; without a region, or where B.2's test declines the
     /// re-form under a ceiling, a requested collection.
     CodeGarbage,
+    /// A change of a class's instance variables (§28.3; slice WS-LY1;
+    /// [`crate::WorldStop::collect_with`]): requested, and always the copy, which gives the
+    /// instances their new shape, whatever the setting and the ceiling say — the room was tested
+    /// before ([`crate::WorldStop::room_for`]) —, without a re-form.
+    Reshape,
 }
 
 impl Cause {
@@ -215,7 +221,8 @@ impl Cause {
             | Cause::Save
             | Cause::CountUp(_)
             | Cause::Compacting
-            | Cause::CodeGarbage => Kind::Requested,
+            | Cause::CodeGarbage
+            | Cause::Reshape => Kind::Requested,
         }
     }
 
@@ -229,6 +236,7 @@ impl Cause {
             Cause::Full => "full",
             Cause::Compacting => "compacting",
             Cause::CodeGarbage => "code-garbage",
+            Cause::Reshape => "reshape",
             Cause::Requested | Cause::Save | Cause::CountUp(_) => crate::gc_log::cause("requested"),
         }
     }
@@ -238,9 +246,11 @@ impl Cause {
     pub(crate) fn census_kind(self) -> crate::gc_census::GcKind {
         match self {
             Cause::Full => crate::gc_census::GcKind::Threshold,
-            Cause::Requested | Cause::Save | Cause::Compacting | Cause::CodeGarbage => {
-                crate::gc_census::GcKind::Requested
-            }
+            Cause::Requested
+            | Cause::Save
+            | Cause::Compacting
+            | Cause::CodeGarbage
+            | Cause::Reshape => crate::gc_census::GcKind::Requested,
             Cause::CountUp(_) => crate::gc_census::GcKind::Scratch,
         }
     }
@@ -274,10 +284,12 @@ pub enum Trigger {
     /// a global stop, which empties the space, before it tries the local route again
     /// ([`crate::Heap::collect_for_local_space`]). Only under `--low-latency`.
     LocalSpaceFull = 5,
+    /// A change of a class's instance variables (`Cause::Reshape`; §28.3; slice WS-LY1).
+    Reshape = 6,
 }
 
 /// How many [`Trigger`]s there are: [`CollectionCounts::by_trigger`]'s length.
-pub const TRIGGERS: usize = 6;
+pub const TRIGGERS: usize = 7;
 
 /// The pause buckets' upper bounds, exclusive (slice WS-E11; the counters' plan's group C): below 1
 /// ms, 1 to 10, 10 to 50, 50 to 100, and 100 ms or more — 50 ms and more the holds' measure of a
@@ -303,6 +315,7 @@ impl Trigger {
             Cause::Requested | Cause::CountUp(_) | Cause::Compacting | Cause::CodeGarbage => {
                 Trigger::Requested
             }
+            Cause::Reshape => Trigger::Reshape,
         }
     }
 
@@ -1719,6 +1732,7 @@ impl SharedHeap {
         census: &mut TagCensus,
         weak_policy: WeakPolicySource<'_>,
         threads: usize,
+        reshaping: Option<Reshaping<'_>>,
         #[cfg(feature = "gc-log")] started: Instant,
     ) -> Collected {
         // ADR-033 stage C (slice WS-FC4, H.3): the serial oracle knows the frozen region — the
@@ -1737,6 +1751,7 @@ impl SharedHeap {
                 lent,
                 census,
                 weak_policy,
+                reshaping,
             );
         }
         let live = usize::try_from(lock(&self.stats).last_live_words).unwrap_or(usize::MAX);
@@ -1751,6 +1766,7 @@ impl SharedHeap {
             weak_policy,
             threads,
             live,
+            reshaping,
             #[cfg(feature = "gc-log")]
             started,
         )
@@ -1853,7 +1869,7 @@ impl SharedHeap {
         // ADR-037 H (slice WS-Y4): under `--low-latency` too — a compaction marks space 3 and
         // evacuates it to the semispace's tail (`crate::compact`), as a copy takes it (E.3 (a)).
         match cause {
-            Cause::Save | Cause::CountUp(_) => Method::Copy,
+            Cause::Save | Cause::CountUp(_) | Cause::Reshape => Method::Copy,
             Cause::Compacting if self.compaction() == Compaction::Never => Method::Copy,
             Cause::Compacting => Method::Compact,
             Cause::Full | Cause::Requested | Cause::CodeGarbage => match self.compaction() {
@@ -1961,6 +1977,85 @@ impl SharedHeap {
             .saturating_add(idle.max(worst))
             .saturating_add(side)
             <= ceiling
+    }
+
+    /// The words of the chunks that a copy has open at once: one for each thread and one for each
+    /// attempt label (ADR-032 A.4), what a copy that reshapes needs beside its objects
+    /// ([`crate::WorldStop::room_for`]).
+    pub(crate) fn chunk_tails(&self) -> usize {
+        let serial = crate::space::copy_chunk_words_for(self.config.max_words);
+        let live = usize::try_from(lock(&self.stats).last_live_words).unwrap_or(usize::MAX);
+        // At every count of threads up to the most: the copy may find fewer helpers, and fewer
+        // threads have larger chunks.
+        let lanes = (1..=self.collection_threads(Cause::Reshape))
+            .map(|threads| threads * crate::gc_par::lane_chunk_words(serial, threads, live))
+            .max()
+            .unwrap_or(serial);
+        let labels = lock(&self.chunks).label_count();
+        lanes.saturating_add(labels.saturating_mul(serial))
+    }
+
+    /// The words that count against `ceiling` beside a to-space of `words` words while a copy runs
+    /// (§28.3; slice WS-LY1), in B.2's unit, touched pages: the active semispace's, the side
+    /// tables' and the frozen region's, and what the idle semispace has touched above `words`.
+    /// Where they pass the ceiling together, the pages above the active semispace's top and above
+    /// `words` are given back first, inside a stop whose leader joined the work between rounds.
+    pub(crate) fn held_beside_a_copy(&self, words: usize, ceiling: usize) -> usize {
+        let mut state = lock(&self.rule.state);
+        self.fold_done(&mut state);
+        let a = self.active.load(Ordering::Acquire);
+        let carved = self.spaces[a].top();
+        let beside = |state: &RuleState| {
+            let active = state.touched[a].max(state.touch_planned[a]).max(carved);
+            let idle = state.touched[1 - a].max(state.touch_planned[1 - a]);
+            active
+                .saturating_add(idle.saturating_sub(words))
+                .saturating_add(side_table_words(&self.config, state.side_touched))
+                .saturating_add(self.region_words())
+        };
+        if beside(&state).saturating_add(words) > ceiling {
+            self.give_back_now(&mut state, a, carved);
+            self.give_back_now(&mut state, 1 - a, words);
+        }
+        beside(&state)
+    }
+
+    /// Commits the idle semispace up to `words`, at least up to `needed`, for a copy that reshapes
+    /// (§28.3; slice WS-LY1), on Windows' reservation arm, before anything changes, and answers how
+    /// far: the copy carves nothing beyond. What the charge holds past the ceiling is given back
+    /// first (ADR-034 C.6); `held` whether the ceiling is one that the user gave, which the charge
+    /// then has to keep.
+    #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
+    pub(crate) fn commit_for_reshape(
+        &self,
+        needed: usize,
+        words: usize,
+        held: bool,
+    ) -> Result<usize, crate::reshape::Short> {
+        use crate::reshape::{Limit, Short};
+        let cap = self.fit_copy_commit(words);
+        let words = if held { words.min(cap) } else { words };
+        if words < needed {
+            return Err(Short {
+                limit: Limit::Ceiling,
+                needed_words: needed,
+                limit_words: cap,
+            });
+        }
+        let to = &self.spaces[1 - self.active.load(Ordering::Acquire)];
+        let words = if to.try_commit_for_copy(words) {
+            words
+        } else {
+            needed
+        };
+        if !to.try_commit_for_copy(words) {
+            return Err(Short {
+                limit: Limit::Commit,
+                needed_words: words,
+                limit_words: to.committed_words(),
+            });
+        }
+        Ok(words)
     }
 
     /// Commits the idle semispace ahead of a copy by `threads` threads, up to the bound the copy
@@ -2975,7 +3070,11 @@ impl SharedHeap {
         match cause {
             Cause::Save => 1,
             Cause::CountUp(threads) => threads.clamp(1, MAX_COPY_THREADS as usize),
-            Cause::Full | Cause::Requested | Cause::Compacting | Cause::CodeGarbage => {
+            Cause::Full
+            | Cause::Requested
+            | Cause::Compacting
+            | Cause::CodeGarbage
+            | Cause::Reshape => {
                 // ADR-034 A.8, question 7 (slice WS-RC1): where every copy runs at one thread (the
                 // reference executor with a Level 0 form), a compaction still takes the
                 // collection's threads, its layout the same at any count.
@@ -3139,7 +3238,9 @@ impl SharedHeap {
         cause: Cause,
         threads: usize,
         request: usize,
+        reshaping: Option<Reshaping<'_>>,
     ) {
+        debug_assert_eq!(reshaping.is_some(), cause == Cause::Reshape);
         // ADR-034 E.4 (the test builds): the layout oracle's compaction in place of the copy, when
         // asked for (`crate::slide_oracle::compacts`: oracle mode copies under `never`, the setting
         // in force since slice WS-E10.2), the heap verifier after it.
@@ -3243,8 +3344,11 @@ impl SharedHeap {
         // reservation arm the copy commits ahead within the room under the ceiling, what passes
         // it given back first; the copy reads the cap (`RuleCell::copy_cap`). Before the chunks
         // are taken, whose labels the bound counts.
+        // A copy that reshapes has its words committed since its room was tested (slice WS-LY1).
         #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-        self.fit_copy_commit(self.copy_commit_bound(threads));
+        if reshaping.is_none() {
+            self.fit_copy_commit(self.copy_commit_bound(threads));
+        }
         // ADR-032 E.1 (and ADR-031 I.1's `gc-log`): the words carved when the collection starts.
         let used_words_before = from.top();
         let from_chunks = lock(&self.chunks).take_chunks();
@@ -3322,6 +3426,7 @@ impl SharedHeap {
             census,
             policy,
             threads,
+            reshaping,
             #[cfg(feature = "gc-log")]
             started,
         );

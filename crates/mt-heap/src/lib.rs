@@ -152,6 +152,10 @@ mod frozen;
 // re-form, its dead objects reclaimed and surviving new code folded in; its map compiled on every
 // platform for the copy's signatures, the rest where the region is.
 mod reform;
+pub mod reshape;
+// A change of layouts against its plan and against the serial copy (slice WS-LY1).
+#[cfg(test)]
+mod reshape_tests;
 // ADR-033 stage C, H.3 (slice WS-FC4): the region under the serial oracles — `Copier` against the
 // parallel copy, the layout oracle against `Copier` and the compaction against the layout oracle.
 #[cfg(test)]
@@ -260,6 +264,7 @@ pub use low_space::{
     CRITICAL_FREE, CRITICAL_LEAVE, CRITICAL_ROW, LOW_ENTER, LOW_LEAVE, LowSpaceMark,
     LowSpaceReading, LowSpaceState,
 };
+pub use reshape::{Limit, Room, Short, Walked};
 pub use roots::{
     RecordDifference, RootRecord, TEST_BUILD, VisitRecords, VisitsDiffer, check_visits,
 };
@@ -647,6 +652,11 @@ pub struct HeapConfig {
     /// WS-Y2 it engaged the store's predicate alone; since slice WS-Y3 it reserves space 3 and
     /// the processes of the on twin allocate there (ADR-037 A.4, B.1).
     pub low_latency: bool,
+    /// Whether [`ceiling_words`](Self::ceiling_words) is the default that the program chose and not
+    /// a limit that its user set (§28.3; slice WS-LY1): `false` by default. A change of a class's
+    /// layout may pass a default ceiling for the length of its stop, a given one never
+    /// ([`WorldStop::room_for`]); nothing else reads it.
+    pub ceiling_is_default: bool,
 }
 
 impl HeapConfig {
@@ -805,6 +815,7 @@ impl Default for HeapConfig {
             frozen: false,
             region_words: 0,
             low_latency: false,
+            ceiling_is_default: false,
         }
     }
 }
@@ -1888,7 +1899,15 @@ impl SharedHeap {
             self.frozen
                 .replaced_words
                 .fetch_add(words, Ordering::Relaxed);
+            self.frozen.was_replaced.store(true, Ordering::Release);
         }
+    }
+
+    /// Whether a method of the frozen region was ever taken out of its dictionary in this session
+    /// ([`note_code_replaced`](Self::note_code_replaced), whose count a re-form starts again): then
+    /// the region may hold code that no dictionary leads to ([`WorldStop::walk_region`]).
+    pub fn region_code_was_replaced(&self) -> bool {
+        self.frozen.was_replaced.load(Ordering::Acquire)
     }
 
     /// The estimate [`note_code_replaced`](Self::note_code_replaced) adds to, in words, for the
@@ -3333,7 +3352,7 @@ impl Heap {
         let slots = self.shared.slots();
         // Slice WS-PF7 (`gc-log`): the round's whole stop, from its open to its close's end.
         #[cfg(feature = "gc-log")]
-        let (opened, last) = (std::time::Instant::now(), crate::gc_log::last());
+        let log = StopLog::begin();
         let (epoch, others) = self.shared.handshake.open(me, kind, &slots);
         let stopped = others.len();
         // Slice WS-K88: from the open to the close the other workers wait for this leader, so a
@@ -3342,56 +3361,16 @@ impl Heap {
         let posted = handshake::or_abort_in_stop(me, kind, stopped, || {
             // ADR-032 B.4: a collection wakes the copy threads its seats need beyond the stopped
             // workers before it waits for them, so that the wake overlaps the stop.
-            let round = if kind == RoundKind::Collect {
-                self.shared
-                    .copiers
-                    .wake(self.shared.copy_threads_wanted(cause, others.len()))
+            let wanted = if kind == RoundKind::Collect {
+                self.shared.copy_threads_wanted(cause, others.len())
             } else {
-                self.shared.copiers.wake(0)
+                0
             };
+            let round = self.shared.copiers.wake(wanted);
             self.shared.handshake.wait_parked(&others);
             self.publish_tlab();
-            // ADR-032 E.11.7's F1 (slice WS-LS1): the young space's stop is allocation-driven
-            // where it was needed — its leader finds space 3 carved out at the round's start.
-            let driven = match trigger {
-                Trigger::Threshold => true,
-                Trigger::LocalSpaceFull => self.shared.local_carved_out(),
-                _ => false,
-            };
             if kind == RoundKind::Collect {
-                // At most the leader, the stopped workers and the woken copy threads (the
-                // review's finding m2): a leader that copies alone lays the heap out at one
-                // thread's chunk.
-                let threads = self
-                    .shared
-                    .collection_threads(cause)
-                    .min(1 + others.len() + round.woken);
-                self.shared
-                    .collect_world(roots, &others, cause, threads, request);
-                // Slice WS-E11: the collection's trigger and its pause's bucket, at its end.
-                let (pause, collections) = {
-                    let stats = lock(&self.shared.stats);
-                    (stats.last_pause, stats.collections)
-                };
-                self.shared.rule.counts.note(trigger, pause);
-                // ADR-032 E.11 (slice WS-LS1): the low-space levels' step, inside the round.
-                if !matches!(cause, Cause::CountUp(_)) {
-                    let _mark = self.shared.rule.low.step(
-                        self.shared.live.load(Ordering::Acquire),
-                        self.shared.rule.low.bound(),
-                        driven,
-                        collections,
-                        {
-                            let now = std::time::Instant::now();
-                            now.checked_sub(pause).unwrap_or(now)
-                        },
-                        pause,
-                    );
-                    #[cfg(feature = "gc-log")]
-                    if let Some(mark) = _mark {
-                        gc_log::amend_low_space(mark.name());
-                    }
-                }
+                self.collect_in_round(roots, &others, cause, trigger, request, round.woken, None);
             }
             // The copy threads woken for the round park again (also on a panic's unwinding).
             drop(round);
@@ -3403,40 +3382,91 @@ impl Heap {
             kind == RoundKind::Collect && self.shared.post_pages()
         });
         self.shared.handshake.close(epoch, &others);
-        #[cfg(feature = "gc-log")]
         if kind == RoundKind::Collect {
-            crate::gc_log::amend_stop(
-                last,
-                opened.elapsed(),
-                self.shared.stop_sleeps().timeout_wakes,
-            );
+            #[cfg(feature = "gc-log")]
+            log.amend(&self.shared);
+            self.after_collecting(stopped, posted);
         }
+        true
+    }
+
+    /// The collection of a round this worker leads, every worker in `others` stopped and this
+    /// one's TLAB published ([`lead_as`](Self::lead_as); [`WorldStop::collect_with`], with a plan
+    /// that gives objects another shape): `woken` copy threads wait for its seats.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn collect_in_round(
+        &self,
+        roots: &mut [&mut dyn Roots],
+        others: &[&WorkerSlot],
+        cause: Cause,
+        trigger: Trigger,
+        request: usize,
+        woken: usize,
+        reshaping: Option<reshape::Reshaping<'_>>,
+    ) {
+        // ADR-032 E.11.7's F1 (slice WS-LS1): the young space's stop is allocation-driven
+        // where it was needed — its leader finds space 3 carved out at the round's start.
+        let driven = match trigger {
+            Trigger::Threshold => true,
+            Trigger::LocalSpaceFull => self.shared.local_carved_out(),
+            _ => false,
+        };
+        // At most the leader, the stopped workers and the woken copy threads (the review's
+        // finding m2): a leader that copies alone lays the heap out at one thread's chunk.
+        let threads = self
+            .shared
+            .collection_threads(cause)
+            .min(1 + others.len() + woken);
+        self.shared
+            .collect_world(roots, others, cause, threads, request, reshaping);
+        // Slice WS-E11: the collection's trigger and its pause's bucket, at its end.
+        let (pause, collections) = {
+            let stats = lock(&self.shared.stats);
+            (stats.last_pause, stats.collections)
+        };
+        self.shared.rule.counts.note(trigger, pause);
+        // ADR-032 E.11 (slice WS-LS1): the low-space levels' step, inside the round.
+        if !matches!(cause, Cause::CountUp(_)) {
+            let _mark = self.shared.rule.low.step(
+                self.shared.live.load(Ordering::Acquire),
+                self.shared.rule.low.bound(),
+                driven,
+                collections,
+                {
+                    let now = std::time::Instant::now();
+                    now.checked_sub(pause).unwrap_or(now)
+                },
+                pause,
+            );
+            #[cfg(feature = "gc-log")]
+            if let Some(mark) = _mark {
+                gc_log::amend_low_space(mark.name());
+            }
+        }
+    }
+
+    /// What a collection's leader does once its round, with `stopped` other workers, is closed;
+    /// `posted` whether the collection left work between rounds.
+    pub(crate) fn after_collecting(&self, stopped: usize, posted: bool) {
         // ADR-032 E.11.4 part 1 (slice WS-LS1): the reporter's lines, after the release, never
         // inside the stop.
-        if kind == RoundKind::Collect {
-            for line in self.shared.rule.low.take_lines() {
-                eprintln!("{line}");
-            }
+        for line in self.shared.rule.low.take_lines() {
+            eprintln!("{line}");
         }
         // ADR-032 B.4: once a collection's live words pass the mark, the copy threads are created,
         // after the round, never inside one.
-        if kind == RoundKind::Collect
-            && self.shared.live.load(Ordering::Acquire)
-                >= self.shared.config.copy_threads_at_live_words
+        if self.shared.live.load(Ordering::Acquire) >= self.shared.config.copy_threads_at_live_words
         {
             self.shared.ensure_copy_threads(stopped);
         }
         // D108 (measuring build `count-up-knobs`): the threads of a probe armed by this round's
         // collection, made after the round as B.4 makes every copy thread.
         #[cfg(feature = "count-up-knobs")]
-        if kind == RoundKind::Collect {
-            self.shared.ensure_probe_threads(stopped);
-        }
+        self.shared.ensure_probe_threads(stopped);
         // Copy thread 0 runs it after the release, created now when none exists (B.4).
         if posted {
             self.shared.copiers.start_background();
         }
-        true
     }
 
     /// Runs `f` with the world stopped and nothing moved (authority quiescence, ADR-002; image
@@ -3658,6 +3688,37 @@ pub struct WorldStop<'h> {
     /// The rounds opened until every other worker stood between two instructions, this one
     /// included; 0 where the stop did not ask ([`Heap::stop_world`]).
     clean: u32,
+    /// The collection this stop ran ([`WorldStop::collect_with`]): whether it left work between
+    /// rounds.
+    collected: Option<bool>,
+    #[cfg(feature = "gc-log")]
+    log: StopLog,
+}
+
+/// A stop's entry in the measuring build's log (slice WS-PF7): the stop from its open to its
+/// close's end, amended to the record of the collection that ran inside it.
+#[cfg(feature = "gc-log")]
+struct StopLog {
+    opened: std::time::Instant,
+    last: Option<usize>,
+}
+
+#[cfg(feature = "gc-log")]
+impl StopLog {
+    fn begin() -> StopLog {
+        StopLog {
+            opened: std::time::Instant::now(),
+            last: crate::gc_log::last(),
+        }
+    }
+
+    fn amend(&self, shared: &SharedHeap) {
+        crate::gc_log::amend_stop(
+            self.last,
+            self.opened.elapsed(),
+            shared.stop_sleeps().timeout_wakes,
+        );
+    }
 }
 
 impl Deref for WorldStop<'_> {
@@ -3691,6 +3752,9 @@ impl<'h> WorldStop<'h> {
             others,
             unwinding: std::thread::panicking(),
             clean,
+            collected: None,
+            #[cfg(feature = "gc-log")]
+            log: StopLog::begin(),
         }
     }
 }
@@ -3837,6 +3901,11 @@ impl Drop for WorldStop<'_> {
             .filter(|s| self.others.contains(&s.id()))
             .collect();
         self.heap.shared.handshake.close(self.epoch, &others);
+        if let Some(posted) = self.collected {
+            #[cfg(feature = "gc-log")]
+            self.log.amend(&self.heap.shared);
+            self.heap.after_collecting(others.len(), posted);
+        }
     }
 }
 

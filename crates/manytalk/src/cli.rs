@@ -4093,10 +4093,17 @@ mod tests {
                 clock: mt_heap::RuleClock::Steps,
                 pages: true,
                 frozen: crate::session::DEFAULT_GC_FROZEN_CODE,
+                ceiling_is_default: true,
                 ..mt_heap::HeapConfig::with_ceiling(ceiling)
             }
         );
         assert!(config.copy_threads >= 1);
+        // §28.3: the same size given is a limit, which a change of a class's layout keeps.
+        let given = RuntimeOptions {
+            heap_limit_words: Some(ceiling),
+            ..RuntimeOptions::default()
+        };
+        assert!(!given.heap_config().ceiling_is_default);
         let parallel = RuntimeOptions {
             executor: ExecutorMode::Parallel { workers: 2 },
             ..RuntimeOptions::default()

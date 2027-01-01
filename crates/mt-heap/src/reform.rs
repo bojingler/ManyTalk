@@ -1043,7 +1043,7 @@ impl SharedHeap {
                     return None;
                 }
             }
-            Cause::Save | Cause::CountUp(_) | Cause::Compacting => return None,
+            Cause::Save | Cause::CountUp(_) | Cause::Compacting | Cause::Reshape => return None,
         };
         let marked = self.reform_mark(roots, lent, threads);
         let tested =

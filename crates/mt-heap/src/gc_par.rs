@@ -805,6 +805,7 @@ mod imp {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
+    use mt_core::reshape::SlotMap;
     use mt_core::{AttemptId, Format, Header0, ObjectId, Oop};
 
     use super::{Helpable, lock};
@@ -817,6 +818,7 @@ mod imp {
     };
     use crate::handshake::{Backoff, WorkerSlot};
     use crate::ids::IdTable;
+    use crate::reshape::{NewShape, Reshaping};
     use crate::space::{Chunk, HEADER_WORDS, Shape, Space, View, body_words, chunk_of};
     use crate::weak::{self, DefaultWeakPolicy, LoadPolicy, WeakPolicy, WeakTreatment};
 
@@ -866,6 +868,8 @@ mod imp {
     struct Open {
         chunk: usize,
         taken: usize,
+        /// The words of its first object, which opened it ([`Job::fill_up`]).
+        first: usize,
     }
 
     /// One copying thread's own state: its committed chunks and open chunk, its scan ranges — a
@@ -1081,6 +1085,8 @@ mod imp {
     struct LabelChunks {
         list: Vec<Chunk>,
         open_at: Option<usize>,
+        /// The words of the open chunk's first object, as [`Open::first`].
+        first: usize,
     }
 
     /// The open word's `start + 1` sits above its `used`.
@@ -1097,8 +1103,10 @@ mod imp {
         ((start as u64 + 1) << USED_BITS) | used as u64
     }
 
-    /// One collection's copy, shared by its copying threads.
-    pub(crate) struct Job<'a> {
+    /// One collection's copy, shared by its copying threads. `RESHAPES` tells the copy that gives
+    /// instances another shape (§28.3; slice WS-LY1; `crate::reshape`) from every other, whose code
+    /// is as it was.
+    pub(crate) struct Job<'a, const RESHAPES: bool> {
         /// The from-space, viewed once for the collection (off the reservation arm the space).
         from: View<'a>,
         /// Space 3 under `--low-latency` (ADR-037 E.3 (a); slice WS-Y3), viewed once: every global
@@ -1134,6 +1142,10 @@ mod imp {
         /// every other copy: a reference into the region is mapped through it, else left as it
         /// is (the address test).
         region_map: Option<&'a crate::reform::RegionMap>,
+        /// The plan of a copy that reshapes, and `nil` as the from-space names it, which an added
+        /// slot holds until the scan forwards it as every other.
+        reshaping: Option<Reshaping<'a>>,
+        old_nil: u64,
         /// The heap's symbol table as the copy found it, and its pass where the threads share it
         /// (ADR-038 H (d); slice WS-S3).
         symbols: Option<SymbolTable>,
@@ -1197,7 +1209,7 @@ mod imp {
         }
     }
 
-    impl<'a> Job<'a> {
+    impl<'a, const RESHAPES: bool> Job<'a, RESHAPES> {
         fn nil(&self) -> Oop {
             Oop::from_raw(self.nil.load(Ordering::Relaxed))
         }
@@ -1261,6 +1273,17 @@ mod imp {
             }
         }
 
+        /// A full chunk is left: what the objects after its first one took is given to the budget
+        /// of a copy that reshapes. [`chunk_for`](Self::chunk_for) pays a chunk whole but for that
+        /// first object, which is right for an ordinary copy, whose budget is at least what it
+        /// copies. This one's is small, and each carve has to lie within the room that was tested
+        /// (`WorldStop::room_for`): what is carved and what is left to copy never pass it together.
+        fn fill_up(&self, used: usize, first: usize) {
+            if RESHAPES && let Some(budget) = &self.tail_budget {
+                budget.fetch_add(used - first, Ordering::Relaxed);
+            }
+        }
+
         /// A copy chunk's carve (`Space::carve_for_copy`): on the reservation's arm past the
         /// commit ahead, capped at the room under the ceiling, it commits on demand, a refusal the
         /// process's out-of-memory report (ADR-034 C.6; D125, slice WS-RC4).
@@ -1302,11 +1325,17 @@ mod imp {
                 lane.work.push(Work::Objects(start, end));
                 return start;
             }
-            if let Some(Open { chunk, taken }) = lane.open {
+            if let Some(Open {
+                chunk,
+                taken,
+                first,
+            }) = lane.open
+            {
                 let top = lane.chunks[chunk].top;
                 if taken < top {
                     lane.work.push(Work::Objects(taken, top));
                 }
+                self.fill_up(top - lane.chunks[chunk].start, first);
             }
             let size = self.chunk_for(words, self.lane_chunk_words);
             let ci = self.open(lane, size);
@@ -1314,6 +1343,7 @@ mod imp {
             lane.open = Some(Open {
                 chunk: ci,
                 taken: start,
+                first: words,
             });
             lane.chunks[ci].top += words;
             start
@@ -1421,7 +1451,9 @@ mod imp {
                     let (s, used) = unpack(old);
                     debug_assert_eq!(chunks.list[at].start, s);
                     chunks.list[at].top = s + used;
+                    self.fill_up(used, chunks.first);
                 }
+                chunks.first = words;
                 chunks.open_at = Some(chunks.list.len());
                 chunks.list.push(Chunk {
                     top: start + total,
@@ -1475,6 +1507,9 @@ mod imp {
             }
             let h0 = Header0::from_raw(raw);
             let shape = shape_of(src, i, h0);
+            if RESHAPES && let Some(map) = self.reshaping.and_then(|r| r.map(h0)) {
+                return self.reshape(lane, w, (src, i, is_local), &shape, map);
+            }
             let n = shape.total_words();
             // ADR-037 E.3 (a): space 3's objects are counted (slice WS-Y4) and never labelled.
             let label = if is_local {
@@ -1521,6 +1556,76 @@ mod imp {
             self.view(lane).store(dst, h0.without_gc_bits().raw());
             let nref = self.view(lane).address(dst);
             cell.store(Header0::forwarding(nref.raw()).raw(), Ordering::Release);
+            if label != u32::MAX {
+                lane.work.push(Work::Objects(dst, dst + n));
+            }
+            lane.objects += 1;
+            lane.words += n as u64;
+            #[cfg(feature = "gc-census")]
+            lane.census_moves.push((w.raw(), nref.raw(), n as u64));
+            if h0.has_id() {
+                lane.ids
+                    .push((nref, ObjectId::from_raw(self.old_ids.raw(w))));
+            }
+            if matches!(shape.format, Format::Weak | Format::Ephemeron) {
+                lane.weak.push(dst);
+            }
+            nref
+        }
+
+        /// The instance `w` at from-space index `i`, which this thread claimed, copied in the shape
+        /// that `map` gives it (§28.3; `crate::reshape`): what [`Job::fwd`] does after its claim. A
+        /// labelled one takes a block of its own, also under batch claims, and waits for no claim.
+        #[inline(never)]
+        fn reshape(
+            &self,
+            lane: &mut Lane<'a>,
+            w: Oop,
+            (src, i, is_local): (View<'a>, usize, bool),
+            shape: &Shape,
+            map: &SlotMap,
+        ) -> Oop {
+            let h0 = shape.header;
+            let new = NewShape::of(h0, shape.len, map);
+            let n = new.total_words();
+            let label = if is_local {
+                lane.local_words += shape.total_words() as u64;
+                u32::MAX
+            } else if self.chunk_labels.is_empty() {
+                u32::MAX
+            } else {
+                self.chunk_labels
+                    [chunk_of(self.from_chunks, i).expect("every object lies in a chunk")]
+            };
+            let dst = if label == u32::MAX {
+                self.lane_target(lane, n)
+            } else {
+                self.label_target(label as usize, n)
+            };
+            self.cover(lane, dst + n);
+            let h1 = if h0.gc_mark() {
+                lock(&self.deferred).release(src.load(i + 1), &mut lane.released)
+            } else {
+                src.load(i + 1)
+            };
+            let to = self.view(lane);
+            to.store(dst + 1, h1);
+            if new.body_offset > HEADER_WORDS {
+                to.store(dst + HEADER_WORDS, new.len as u64);
+            }
+            let (from, body) = (i + shape.body_offset, dst + new.body_offset);
+            crate::reshape::fill(
+                map,
+                shape.len,
+                h0.resized(),
+                self.old_nil,
+                |k| src.load(from + k),
+                |k, word| to.store(body + k, word),
+            );
+            to.store(dst, new.header.raw());
+            let nref = to.address(dst);
+            lane.note((h1 >> 32) as u32, self.census_span);
+            src.words[i].store(Header0::forwarding(nref.raw()).raw(), Ordering::Release);
             if label != u32::MAX {
                 lane.work.push(Work::Objects(dst, dst + n));
             }
@@ -1675,6 +1780,11 @@ mod imp {
             h0: Header0,
         ) {
             let shape = shape_of(src, i, h0);
+            if RESHAPES && let Some(map) = self.reshaping.and_then(|r| r.map(h0)) {
+                let f = self.reshape(lane, w, (src, i, is_local), &shape, map);
+                self.view(lane).store(s, f.raw());
+                return;
+            }
             let n = shape.total_words();
             // ADR-037 E.3 (a): space 3's objects are counted (slice WS-Y4) and never labelled
             // (slice WS-Y3).
@@ -2055,12 +2165,12 @@ mod imp {
 
     /// Ends the job when the leader's part of the copy ends — normally, or by a panic, so that no
     /// helper waits for a phase that will not come — and withdraws it from the heap's job slot.
-    struct Finish<'j, 'a> {
-        job: &'j Job<'a>,
+    struct Finish<'j, 'a, const RESHAPES: bool> {
+        job: &'j Job<'a, RESHAPES>,
         slot: Option<&'j super::JobSlot>,
     }
 
-    impl Drop for Finish<'_, '_> {
+    impl<const RESHAPES: bool> Drop for Finish<'_, '_, RESHAPES> {
         fn drop(&mut self) {
             self.job.finish();
             if let Some(slot) = self.slot {
@@ -2069,7 +2179,7 @@ mod imp {
         }
     }
 
-    impl<'a> Helpable for Job<'a> {
+    impl<const RESHAPES: bool> Helpable for Job<'_, RESHAPES> {
         fn participate(&self) -> bool {
             if self.finished.load(Ordering::Acquire) {
                 return false;
@@ -2170,8 +2280,8 @@ mod imp {
     /// The leader's side of a collection: its own lane and the serial steps, those of
     /// `crate::copier::Copier` with every copy through [`Job::fwd`]. On the reservation arm its
     /// lane's view is taken again after every scan phase, whose helpers carved (see **Views**).
-    struct Leader<'j, 'a> {
-        job: &'j Job<'a>,
+    struct Leader<'j, 'a, const RESHAPES: bool> {
+        job: &'j Job<'a, RESHAPES>,
         lane: Lane<'a>,
         weak: Vec<usize>,
         settled: usize,
@@ -2187,7 +2297,7 @@ mod imp {
         laps: Laps,
     }
 
-    impl<'a> Leader<'_, 'a> {
+    impl<'a, const RESHAPES: bool> Leader<'_, 'a, RESHAPES> {
         fn fwd(&mut self, w: Oop) -> Oop {
             self.job.fwd(&mut self.lane, w)
         }
@@ -2483,6 +2593,48 @@ mod imp {
             weak_policy: WeakPolicySource<'_>,
             threads: usize,
             live: usize,
+            reshaping: Option<Reshaping<'_>>,
+            #[cfg(feature = "gc-log")] started: std::time::Instant,
+        ) -> Collected {
+            // Two copies of the code, so that a collection that reshapes nothing asks nothing.
+            let copy = if reshaping.is_some() {
+                Self::copy_as::<true>
+            } else {
+                Self::copy_as::<false>
+            };
+            copy(
+                self,
+                from,
+                to,
+                from_chunks,
+                old_ids,
+                roots,
+                lent,
+                census,
+                weak_policy,
+                threads,
+                live,
+                reshaping,
+                #[cfg(feature = "gc-log")]
+                started,
+            )
+        }
+
+        /// [`copy_parallel`](Self::copy_parallel) in its two forms.
+        #[allow(clippy::too_many_arguments)]
+        fn copy_as<const RESHAPES: bool>(
+            &self,
+            from: &Space,
+            to: &Space,
+            from_chunks: &[Chunk],
+            old_ids: &IdTable,
+            roots: &mut [&mut dyn Roots],
+            lent: &[&WorkerSlot],
+            census: &mut TagCensus,
+            weak_policy: WeakPolicySource<'_>,
+            threads: usize,
+            live: usize,
+            reshaping: Option<Reshaping<'_>>,
             #[cfg(feature = "gc-log")] started: std::time::Instant,
         ) -> Collected {
             let threads = threads.clamp(1, super::MAX_COPY_THREADS as usize);
@@ -2499,11 +2651,15 @@ mod imp {
             } else {
                 0
             };
+            // A copy that reshapes has the room that was tested for it (`Job::fill_up`).
             let tail_budget = Some(AtomicUsize::new(
-                self.config
-                    .max_words
-                    .saturating_sub(from.top())
-                    .saturating_sub(local_top),
+                reshaping.map_or(
+                    self.config
+                        .max_words
+                        .saturating_sub(from.top())
+                        .saturating_sub(local_top),
+                    |reshaping| reshaping.tails,
+                ),
             ));
             // ADR-027 B.1 (ii), ADR-032 F item 4: on the reservation's arm the from-space viewed
             // once for the collection — nothing is carved off it while the world is stopped —, the
@@ -2577,17 +2733,20 @@ mod imp {
             // ADR-034 C.6 (D125, "Cap it"; slice WS-RC4): within the room its collection's start
             // left under the ceiling (`SharedHeap::fit_copy_commit`); past it the carves commit on
             // demand (`Space::carve_for_copy`).
+            // A copy that reshapes has its words committed since its room was tested.
             #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
-            to.commit_for_copy(
-                copy_bound(
-                    from.top() + local_top,
-                    threads,
-                    lane_chunk_words,
-                    labels.len(),
-                    serial_chunk,
-                )
-                .min(self.rule.copy_cap()),
-            );
+            if !RESHAPES {
+                to.commit_for_copy(
+                    copy_bound(
+                        from.top() + local_top,
+                        threads,
+                        lane_chunk_words,
+                        labels.len(),
+                        serial_chunk,
+                    )
+                    .min(self.rule.copy_cap()),
+                );
+            }
             // ADR-033 G.7 (slice WS-FC3): a re-form's map, held for this copy alone.
             let region_map = lock(&self.region_state().map);
             // ADR-038 H (b) (slice WS-S1): a re-form's table laid out at the rehash rule's length.
@@ -2596,7 +2755,9 @@ mod imp {
             }
             // ADR-037 E.3 (a) (slice WS-Y3): space 3, viewed once, under `--low-latency` alone.
             let local = self.low_latency().then(|| self.local_space().view());
-            let job = Job {
+            let job = Job::<RESHAPES> {
+                reshaping,
+                old_nil: self.nil().raw(),
                 region_map: region_map.as_ref(),
                 symbols,
                 pass: SymbolPass::new(),
@@ -2646,7 +2807,7 @@ mod imp {
             };
             let mut visited: u64 = 0;
             let mut settled = crate::gc::SymbolsSettled::default();
-            let mut body = |leader: &mut Leader<'_, '_>| {
+            let mut body = |leader: &mut Leader<'_, '_, RESHAPES>| {
                 lap!(leader.laps, prep_ns);
                 // ADR-023 D.3: the symbol table's array first, its slots never traced — nor
                 // copied (slice WS-S3b).

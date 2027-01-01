@@ -4895,3 +4895,44 @@ Windows at both layouts, and outside 3.5–4.6 % less. Neither is the mechanism'
 bimodal in both arms (226–257 and 275–318 ms; the slow mode 5 of 13 tries for base, 9 of 14 for
 this slice, p = 0.26), its cause unknown, and the outside row's 3.5 % is unexplained. The Mac's
 par and scal15 rows were not read (the second hold cancelled).
+
+## Amendment (A, B.3, C.4, E: the copy gives instances another shape, 2027-01-01)
+
+§28.3 asks that instances follow their class when its instance variables change. The collection for
+it (`Cause::Reshape`, `Trigger::Reshape`) runs inside a clean stop (ADR-011's amendment of the same
+day) that its asker leads, after the asker's other changes: `WorldStop::collect_with`, with what
+`Heap::lead_as` does for every collection, the copy threads woken and the work between rounds
+cancelled before.
+
+- **The copy** takes the plan (`mt_core::reshape`) as it takes a re-form's map. An instance is
+  claimed as every object is, then placed in its new shape by `Job::reshape`: named slots by the map,
+  an added one the from-space's `nil`, which the scan forwards as every slot; indexed slots behind
+  them; the length in the header or in its own word, as the new one needs; a resized object's tail
+  kept and its logical length moved by the same difference; a stand-in (`REMOTE`) left as it is.
+  Under batch claims (A.4) it is placed at once, in a block of its own: that waits for no claim.
+- **Two forms of the code**, by a const parameter of `Job`: a collection without a plan is compiled
+  as it was. One test more for each object would have been cheap too, but would have needed a reading.
+- **The budget of chunk tails** (`chunk_for`) pays each chunk whole but for its first object and gets
+  nothing back. That is right while the budget, the reservation less what was carved, is at least
+  what is copied. With a plan the room is what `WorldStop::room_for` tested, which may be a few chunks
+  beside the objects. So a full chunk gives back what the objects after its first one took. What is
+  carved and what is left to copy never pass the room together, whatever the threads' interleaving;
+  the debug builds assert it. Where large objects leave so much of their chunks empty that the rest is
+  used up, each object after them gets a chunk of its own, as in an ordinary copy without budget:
+  correct, and a long chunk table.
+- **The room** is tested before anything changes. Needed are the new sizes, which the walk adds up, a
+  64th of them for the ends of chunks, and a chunk for each thread and label. That has to fit the
+  reservation; what stays has to fit the bound of E.8, or the next allocation would fail; a given
+  ceiling has to hold both semispaces, in B.2's unit (ADR-034), after the pages above the two tops
+  were given back where that helps. The copy may use all that these limits leave; on Windows the
+  test commits what is needed and a quarter of the objects more where the system grants it, and the
+  copy carves nothing beyond. A default ceiling (`HeapConfig::ceiling_is_default`) may be passed during
+  the stop, by the administrator's decision of 2027-01-01. Only a heap whose objects then take more
+  than the copying bound passes it; such a heap compacts from there on, and gives the idle semispace
+  back in the same pause (ADR-034 C.5).
+- **The heap rule** reads it as a requested collection (E.4).
+
+The oracle `Copier` knows the plan too, and gets the same budget. The tests compare what becomes of
+an instance with the plan slot by slot, and the parallel copy with the serial one, at 1, 4, 8 and 15
+threads over seeded hierarchies with labels, weak objects, ephemerons, IDs, resized objects and
+stand-ins, and beside a frozen region whose outward slots alone name the instances.

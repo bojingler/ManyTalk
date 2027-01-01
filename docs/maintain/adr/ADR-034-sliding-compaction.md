@@ -4003,3 +4003,12 @@ in the rewrite visit, and its E.4 seeded defect — is gone: a resized object ca
 length (H0's RESIZED, ADR-001's amendment of slice WS-PF6), which the compaction slides with the
 object. The world's visits hand the same locations in every visit and rebuild nothing; `mt-heap`'s
 `slide_tests.rs` keeps the contract's test with its own keyed holder (`Keyed`) and defect.
+
+## Note (B: a changed class layout always copies, 2027-01-01)
+
+The collection that gives instances another shape (ADR-032's amendment of the same day) copies under
+every setting of `--gc-compact`, as an image's save does: a slide in place has no room for an object
+that grows. Its own test of the room takes the place of B.2's. A heap past half of a given ceiling is
+refused that change; a slide that first moves the growing instances above the top would serve it, and
+is not built. What the rule does afterwards is what it does after a save's copy: `auto` may return, and
+a heap that compacts gives the idle semispace back.
