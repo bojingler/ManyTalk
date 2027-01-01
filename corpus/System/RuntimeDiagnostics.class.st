@@ -220,10 +220,11 @@ predicted pause and pause in microseconds. Counts only; collections counts its c
 
 The pressure counters (slice WS-E11; the web tools' System view, groups A, C and D): collections
 goes on, its first five elements in their places, with the collections by what asked for them —
-byThreshold, byRequest, byIdle, bySave, byBackstop, byLocalSpaceFull: the heap rule's threshold, a
-request (collectGarbage and its siblings, the test runner's, GC stress), the idle trigger, an
-image's save, the idle trigger's memory backstop, and the process-local young space's refill
-refused with space 3 carved out to the allocation bound (only under manytalk --low-latency) — and
+byThreshold, byRequest, byIdle, bySave, byBackstop, byLocalSpaceFull, byLayoutChange: the heap rule's
+threshold, a request (collectGarbage and its siblings, the test runner's, GC stress), the idle
+trigger, an image's save, the idle trigger's memory backstop, the process-local young space's refill
+refused with space 3 carved out to the allocation bound (only under manytalk --low-latency), and a
+change of a class's variables, which the objects that exist get in a collection (§28.3) — and
 by their pause — pausesBelow1Ms, pauses1To10Ms, pauses10To50Ms, pauses50To100Ms, pausesFrom100Ms;
 50 ms and more are the holds' hiccups —, both counted at each collection's end and each summing to
 count (ADR-032 E). transactions answers the session's totals of transactions { commits. retries.
@@ -666,10 +667,10 @@ RuntimeDiagnostics class >> collections [
 	occupy — the live heap it left — and the root slots it visited. gc_costs and the web tools'
 	diag.collections read the same numbers. Since slice WS-E11 (ADR-032 E, E.10; the System view's
 	group C) the record goes on, the first five in their places, with the collections by what asked
-	for them { ... byThreshold. byRequest. byIdle. bySave. byBackstop. byLocalSpaceFull } — the heap
-	rule's threshold, a request, the idle trigger, a save, the idle trigger's memory backstop, the
-	young space's refill refused at the allocation bound under manytalk --low-latency — and by their
-	pause { ... pausesBelow1Ms. pauses1To10Ms. pauses10To50Ms. pauses50To100Ms. pausesFrom100Ms },
+	for them { ... byThreshold. byRequest. byIdle. bySave. byBackstop. byLocalSpaceFull.
+	byLayoutChange } — the heap rule's threshold, a request, the idle trigger, a save, the idle
+	trigger's memory backstop, the young space's refill refused at the allocation bound under
+	manytalk --low-latency, a change of a class's variables (§28.3) — and by their pause { ... pausesBelow1Ms. pauses1To10Ms. pauses10To50Ms. pauses50To100Ms. pausesFrom100Ms },
 	each set counted at every collection's end, each summing to count."
 	<primitive: #collectionStats>
 	self primitiveFailed

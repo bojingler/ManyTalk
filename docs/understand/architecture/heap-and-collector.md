@@ -288,7 +288,7 @@ An allocation that finds the space above the threshold leads a round of the safe
   (`Heap::collect_for_local_space`, the local route's `LocalRefused::Full`) —, every other leader
   its cause's (`Trigger::of`: a full space the threshold, a save the save, every request a request).
   `RuntimeDiagnostics collections` appends both sets after its first five elements, a change of a
-  class's layout (`Trigger::Reshape`) among the requested ones.
+  class's layout (`Trigger::Reshape`) among them as `byLayoutChange`.
 
 ## The parallel copy
 

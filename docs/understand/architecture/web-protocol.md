@@ -886,8 +886,8 @@ that waits itself is preferred, so that a cycle shows. A transaction at its retr
 ### Collections
 
 `diag.collections {}` answers the collector's counts: `count`, `totalMillis`, `maxMillis`, `lastLiveWords`,
-`lastRootsVisited`; by what asked for them `byThreshold`, `byRequest`, `byIdle`, `bySave`, `byBackstop`, `byLocalSpaceFull`;
-and by their pause `pausesBelow1Ms`, `pauses1To10Ms`, `pauses10To50Ms`, `pauses50To100Ms`, `pausesFrom100Ms`. Each of the two
+`lastRootsVisited`; by what asked for them `byThreshold`, `byRequest`, `byIdle`, `bySave`, `byBackstop`, `byLocalSpaceFull`,
+`byLayoutChange`; and by their pause `pausesBelow1Ms`, `pauses1To10Ms`, `pauses10To50Ms`, `pauses50To100Ms`, `pausesFrom100Ms`. Each of the two
 sets sums to `count`.
 
 ## The system
@@ -899,7 +899,7 @@ sets sums to `count`.
 | `options` | what the session runs with: `executor`, `workers`, `pools`, `secondaryPool` (null without one), `seed`, `levelZero`, `speculationWindow`, `ledgerCapacities` `{ children, endpoints, actors, leases, aggregates }`, `mailboxCapacity`, `ceilingWords` (null with a fixed heap), `fixedWords` (null without one), `copyThreads` and `breakEvenWords` in force (0 once the threads were set at run time), `knee` and `countedUp` as the start chose them, `placement`, `compaction`, and `methodCache` `{ sets, fixed, methods }` |
 | `heap` | `liveWords` after the last collection, `thresholdWords`, `carvedWords`, `touchedWords`, `sideTableWords`, `switched`; `collections`, `lastMillis`, `maxMillis`, `totalMillis`, `elapsedMillis`, `pauseShare`; `compactions`, `compactionLastMillis`, `compactionMaxMillis`, `switches`; `lowSpace` (`normal`, `low`, `critical`), `lowSpaceEpisodes`, `lowSpaceCriticals`, `lowestRoomWords` |
 | `collections` | the record of `diag.collections` |
-| `triggers` | the collections by what asked for them: `threshold`, `requested`, `idle`, `save`, `backstop`, `localSpaceFull` |
+| `triggers` | the collections by what asked for them: `threshold`, `requested`, `idle`, `save`, `backstop`, `localSpaceFull`, `layoutChange` |
 | `pauses` | the collections by their pause: `below1Ms`, `from1To10Ms`, `from10To50Ms`, `from50To100Ms`, `from100Ms`, and `hiccups`, the last two together |
 | `compactions` | `compactions`, `lastMillis`, `maxMillis`, `lastLiveWords`, `lastMovedWords`, `densePrefixWords`, `lastThreads`, `setting`, `switches`, `sideTableWords` |
 | `copyThreads` | `knee`, `breakEvenWords`, `placement`, `countUpMicros`, `ended`, `steps` `[{ threads, words, nanos }]`, `lastThreads`, `lastPlanned`, `observed`, `lastSlowdownPermille`, `mismatch`, `refusedClaims` |
@@ -916,7 +916,8 @@ sets sums to `count`.
 
 - **Triggers.** `threshold`: an allocation found the space full. `requested`: somebody asked, the tools, a test run or a
   stress option. `idle`: nothing else ran. `save`: an image was being saved. `backstop`: the idle trigger gave memory back by
-  a compaction. `localSpaceFull`: the young space had no room left.
+  a compaction. `localSpaceFull`: the young space had no room left. `layoutChange`: a class got new variables, and so
+  did its objects.
 - **The idle trigger.** `collections` and `waits`: those that it made, and those for which a process had to wait. `backstops`
   and `backstopWaits`: the same of its compactions. It declines a quiet gap that is not worth a collection (`unworthy`), one
   for which it predicts too long a pause (`unfit`), or while an actor's turn is pending (`pendingTurns`); `deferred` counts

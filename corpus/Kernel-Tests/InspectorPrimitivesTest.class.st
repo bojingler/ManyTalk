@@ -168,15 +168,15 @@ InspectorPrimitivesTest >> testCollectGarbageCompactingCompactsAndCompactionsRep
 	self assert: (after at: 9) >= 0.
 	self assert: (after at: 10) isInteger.
 	self assert: (after at: 10) >= 0.
-	self assert: 16 equals: RuntimeDiagnostics collections size.
+	self assert: 17 equals: RuntimeDiagnostics collections size.
 	self assert: (RuntimeDiagnostics collections at: 1) >= count
 ]
 
 { #category : #tests }
 InspectorPrimitivesTest >> testCollectionsCountEachCollectionByItsTriggerAndItsPause [
-	"Slice WS-E11 (ADR-032 E, E.10; the System view's group C): collections' elements 6 to 11 count
+	"Slice WS-E11 (ADR-032 E, E.10; the System view's group C): collections' elements 6 to 12 count
 	the collections by what asked for them — the threshold, a request, the idle trigger, a save,
-	the backstop, the young space's full space 3 — and 12 to 16 by their pause — below 1 ms, 1 to
+	the backstop, the young space's full space 3, a change of a class's variables — and 13 to 17 by their pause — below 1 ms, 1 to
 	10, 10 to 50, 50 to 100, 100 ms and more —, each set summing to the count in one reading, at
 	each collection's end. A requested collection led here moves byRequest and one bucket; a
 	compacting one is a request too."
@@ -185,15 +185,15 @@ InspectorPrimitivesTest >> testCollectionsCountEachCollectionByItsTriggerAndItsP
 	RuntimeDiagnostics collectGarbage.
 	RuntimeDiagnostics collectGarbageCompacting.
 	after := RuntimeDiagnostics collections.
-	self assert: 16 equals: after size.
-	(6 to: 16) do: [ :i |
+	self assert: 17 equals: after size.
+	(6 to: 17) do: [ :i |
 		self assert: (after at: i) isInteger.
 		self assert: (after at: i) >= (before at: i) ].
 	sum := [ :record :from :to | (from to: to) inject: 0 into: [ :total :i | total + (record at: i) ] ].
-	self assert: (after at: 1) equals: (sum value: after value: 6 value: 11).
-	self assert: (after at: 1) equals: (sum value: after value: 12 value: 16).
+	self assert: (after at: 1) equals: (sum value: after value: 6 value: 12).
+	self assert: (after at: 1) equals: (sum value: after value: 13 value: 17).
 	self assert: (after at: 7) >= ((before at: 7) + 2).
-	self assert: (sum value: after value: 12 value: 16) >= ((sum value: before value: 12 value: 16) + 2).
+	self assert: (sum value: after value: 13 value: 17) >= ((sum value: before value: 13 value: 17) + 2).
 	RuntimeDiagnostics localSpace first ifFalse: [ self assert: 0 equals: (after at: 11) ]
 ]
 
@@ -290,7 +290,7 @@ InspectorPrimitivesTest >> testCollectionsCountsEveryCollectionWithItsPausesLive
 	than the total, and the last collection left live words and visited roots."
 	| before after |
 	before := RuntimeDiagnostics collections.
-	self assert: 16 equals: before size.
+	self assert: 17 equals: before size.
 	RuntimeDiagnostics collectGarbage.
 	after := RuntimeDiagnostics collections.
 	self assert: (after at: 1) >= ((before at: 1) + 1).

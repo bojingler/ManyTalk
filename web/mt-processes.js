@@ -20,8 +20,8 @@
 //                             request, target, targetPid, known }] }] }
 //   diag.collections {}  → { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited,
 //                             byThreshold, byRequest, byIdle, bySave, byBackstop,
-//                             byLocalSpaceFull, pausesBelow1Ms, pauses1To10Ms, pauses10To50Ms,
-//                             pauses50To100Ms, pausesFrom100Ms }
+//                             byLocalSpaceFull, byLayoutChange, pausesBelow1Ms, pauses1To10Ms,
+//                             pauses10To50Ms, pauses50To100Ms, pausesFrom100Ms }
 //                             (the collector's counters, ADR-021 D.7, E.1: counts only; the
 //                             triggers and the pause buckets since slice WS-E11, ADR-032 E)
 //                                                        (bounded: at most 50 records, the
@@ -226,6 +226,7 @@ const COLLECTION_LABELS = {
   bySave: 'by a save',
   byBackstop: 'by the memory backstop',
   byLocalSpaceFull: 'by the young space\'s space 3 full',
+  byLayoutChange: 'by a change of a class\'s variables',
   pausesBelow1Ms: 'pauses below 1 ms',
   pauses1To10Ms: 'pauses of 1 to 10 ms',
   pauses10To50Ms: 'pauses of 10 to 50 ms',

@@ -16,7 +16,7 @@
 //                      localSpace: { on } without --low-latency, else { on, inForce, words,
 //                                  freezes, collections, escapes, now, stops, topRows,
 //                                  checks } (slice WS-Y4; ToolSession localSpaceDiagnostics),
-//                      triggers: { threshold, requested, idle, save, backstop, localSpaceFull },
+//                      triggers: { threshold, requested, idle, save, backstop, localSpaceFull, layoutChange },
 //                      pauses: { below1Ms, from1To10Ms, from10To50Ms, from50To100Ms, from100Ms,
 //                                hiccups } (slice WS-E11, group C; ToolSession triggersOver:,
 //                                pausesOver:),
@@ -388,6 +388,7 @@ const TRIGGER_ROWS = [
   ['save', 'An image\'s save', (v) => formatGeneric(v)],
   ['backstop', 'The idle trigger\'s memory backstop', (v) => formatGeneric(v)],
   ['localSpaceFull', 'The young space\'s space 3 full (--low-latency)', (v) => formatGeneric(v)],
+  ['layoutChange', 'A change of a class\'s variables (the objects that exist get them too)', (v) => formatGeneric(v)],
 ];
 const PAUSE_ROWS = [
   ['below1Ms', 'Below 1 ms', (v) => formatGeneric(v)],

@@ -8802,7 +8802,7 @@ customElements.define(''mt-approvals'', MtApprovals);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 92190 bytes, in 12 literals of at most 8192 bytes."
+	"web/mt-processes.js, 92263 bytes, in 12 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/understand/architecture/web-protocol.md). Two kinds of facts, labelled as such in the page:
@@ -8826,8 +8826,8 @@ WebAssets class >> mtProcessesJs [
 //                             request, target, targetPid, known }] }] }
 //   diag.collections {}  → { count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited,
 //                             byThreshold, byRequest, byIdle, bySave, byBackstop,
-//                             byLocalSpaceFull, pausesBelow1Ms, pauses1To10Ms, pauses10To50Ms,
-//                             pauses50To100Ms, pausesFrom100Ms }
+//                             byLocalSpaceFull, byLayoutChange, pausesBelow1Ms, pauses1To10Ms,
+//                             pauses10To50Ms, pauses50To100Ms, pausesFrom100Ms }
 //                             (the collector''s counters, ADR-021 D.7, E.1: counts only; the
 //                             triggers and the pause buckets since slice WS-E11, ADR-032 E)
 //                                                        (bounded: at most 50 records, the
@@ -9033,6 +9033,7 @@ const COLLECTION_LABELS = {
   bySave: ''by a save'',
   byBackstop: ''by the memory backstop'',
   byLocalSpaceFull: ''by the young space\''s space 3 full'',
+  byLayoutChange: ''by a change of a class\''s variables'',
   pausesBelow1Ms: ''pauses below 1 ms'',
   pauses1To10Ms: ''pauses of 1 to 10 ms'',
   pauses10To50Ms: ''pauses of 10 to 50 ms'',
@@ -9063,9 +9064,9 @@ const IN_TRANSACTION_TEXT = ''attempt'';
 const AUTO_REFRESH_MS = 1000;
 
 /** "1 transaction" or "2 transactions". */
-function counted(count, noun, plural = `${noun}s`) {
 '.
-		'  return `${count} ${count === 1 ? noun : plural}`;
+		'function counted(count, noun, plural = `${noun}s`) {
+  return `${count} ${count === 1 ? noun : plural}`;
 }
 
 /** Whether a diag.attempts record is a speculative attempt of restricted Level 0 (ADR-022 N.1). */
@@ -9239,9 +9240,9 @@ export function describeEdge(edge, context = {}) {
     const where = edge.request === ''queued'' ? ''queued behind its active turn'' : (edge.request ?? ''request'');
     return `${who} waits for a request to ''${edge.target}'', ${where}${behind}`;
   }
-  if (edge.targetPid !== null && edge.targetPid !== undefined) {
 '.
-		'    return `${who} waits on a ${edge.waitKind} produced by ${process(edge.targetPid)}`;
+		'  if (edge.targetPid !== null && edge.targetPid !== undefined) {
+    return `${who} waits on a ${edge.waitKind} produced by ${process(edge.targetPid)}`;
   }
   return `${who} waits on a ${edge.waitKind}`;
 }
@@ -9474,11 +9475,11 @@ class MtProcesses extends HTMLElement {
    * depth of its members (depth).
    */
   get families() {
-    return this.#familyData.map((family) => ({ ...family, members: [...(family.members ?? [])] }));
+'.
+		'    return this.#familyData.map((family) => ({ ...family, members: [...(family.members ?? [])] }));
   }
 
-'.
-		'  /** The activity heard (activity events, newest first): [{ kind, session, role, name, time, text }]. */
+  /** The activity heard (activity events, newest first): [{ kind, session, role, name, time, text }]. */
   get activity() {
     return this.#activityData.map((entry) => ({ ...entry }));
   }
@@ -9665,10 +9666,10 @@ class MtProcesses extends HTMLElement {
       tr.dataset.workers = String(Number.isInteger(row.workers) ? row.workers : 0);
       tr.dataset.workerParts = row.workerParts && typeof row.workerParts === ''object'' ? JSON.stringify(row.workerParts) : '''';
       tr.dataset.transaction = String(row.inTransaction === true);
-      tr.dataset.self = String(isSelf);
-      const evaluation = this.#evaluationOf(row.pid);
 '.
-		'      tr.dataset.evaluation = evaluation === null ? '''' : evaluation.own ? ''own'' : ''other'';
+		'      tr.dataset.self = String(isSelf);
+      const evaluation = this.#evaluationOf(row.pid);
+      tr.dataset.evaluation = evaluation === null ? '''' : evaluation.own ? ''own'' : ''other'';
       const workspace = typeof row.name === ''string'' ? MCP_SESSION.exec(row.name) : null;
       tr.dataset.role = workspace !== null ? ''mcp'' : '''';
       if (isSelf) {
@@ -9818,11 +9819,11 @@ class MtProcesses extends HTMLElement {
     this.#setStatus(`Cancelling ${label}`, ''busy'');
     try {
       await client.request(''server.cancelConnection'', { pid });
-      this.#setStatus(`Cancelled ${label}: its tab reconnects.`, ''idle'');
+'.
+		'      this.#setStatus(`Cancelled ${label}: its tab reconnects.`, ''idle'');
       if (client.isConnected) {
         await this.refresh();
-'.
-		'        this.#setStatus(`Cancelled ${label}: its tab reconnects.`, ''idle'');
+        this.#setStatus(`Cancelled ${label}: its tab reconnects.`, ''idle'');
       }
       return true;
     } catch (error) {
@@ -9985,10 +9986,10 @@ class MtProcesses extends HTMLElement {
     const total = Number.isInteger(attempts.total) ? attempts.total : records.length;
     const retries = Number.isInteger(attempts.retries) ? attempts.retries : null;
     const families = Number.isInteger(attempts.families) ? attempts.families : 0;
-    const members = Number.isInteger(attempts.members) ? attempts.members : 0;
-    // The speculative attempts of restricted Level 0 (ADR-022 N.1), counted apart from the
 '.
-		'    // transactions; an image before slice WS-E9.2 answers no level0, and lists none.
+		'    const members = Number.isInteger(attempts.members) ? attempts.members : 0;
+    // The speculative attempts of restricted Level 0 (ADR-022 N.1), counted apart from the
+    // transactions; an image before slice WS-E9.2 answers no level0, and lists none.
     const level0 = Number.isInteger(attempts.level0) ? attempts.level0 : records.filter(isLevelZeroAttempt).length;
     const transactions = Math.max(total - level0, 0);
     this.#attemptTotals = {
@@ -10149,15 +10150,15 @@ class MtProcesses extends HTMLElement {
     badge.title = ''A closed-child family: the members of a parallel collection or reduction inside this transaction, established by its owner in logical order'';
     td.append(badge, '' '', text);
     tr.append(td);
-    return tr;
+'.
+		'    return tr;
   }
 
   /** The names of the actors on a chain that is a cycle. */
   #cycleActors() {
     const names = new Set();
     for (const chain of this.#chainData) {
-'.
-		'      if (chain.cycle !== true) {
+      if (chain.cycle !== true) {
         continue;
       }
       for (const edge of chain.edges ?? []) {
@@ -10381,12 +10382,12 @@ class MtProcesses extends HTMLElement {
     return p;
   }
 
-  #checkbox(label, title, onChange) {
+'.
+		'  #checkbox(label, title, onChange) {
     const wrapper = document.createElement(''label'');
     wrapper.className = ''mt-check'';
     wrapper.title = title;
-'.
-		'    const box = document.createElement(''input'');
+    const box = document.createElement(''input'');
     box.type = ''checkbox'';
     box.addEventListener(''change'', onChange);
     wrapper.append(box, document.createTextNode(` ${label}`));
@@ -10508,11 +10509,11 @@ class MtProcesses extends HTMLElement {
       headRow.append(th);
     }
     const controlHead = document.createElement(''th'');
-    controlHead.scope = ''col'';
+'.
+		'    controlHead.scope = ''col'';
     controlHead.className = ''mt-table-head mt-table-control'';
     controlHead.textContent = ''Server control'';
-'.
-		'    controlHead.title = ''server.cancelEvaluation: cancel a session\''s evaluation alone; server.cancelConnection: cancel another session\''s task — controls of the server, not lifecycle or debug operations'';
+    controlHead.title = ''server.cancelEvaluation: cancel a session\''s evaluation alone; server.cancelConnection: cancel another session\''s task — controls of the server, not lifecycle or debug operations'';
     headRow.append(controlHead);
     thead.append(headRow);
     this.#rows = document.createElement(''tbody'');
@@ -12440,7 +12441,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> mtSystemJs [
-	"web/mt-system.js, 60880 bytes, in 8 literals of at most 8192 bytes."
+	"web/mt-system.js, 61013 bytes, in 8 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/understand/architecture/web-protocol.md
 // "The system"). What the session runs with and what its heap does now, every number an
@@ -12460,7 +12461,7 @@ WebAssets class >> mtSystemJs [
 //                      localSpace: { on } without --low-latency, else { on, inForce, words,
 //                                  freezes, collections, escapes, now, stops, topRows,
 //                                  checks } (slice WS-Y4; ToolSession localSpaceDiagnostics),
-//                      triggers: { threshold, requested, idle, save, backstop, localSpaceFull },
+//                      triggers: { threshold, requested, idle, save, backstop, localSpaceFull, layoutChange },
 //                      pauses: { below1Ms, from1To10Ms, from10To50Ms, from50To100Ms, from100Ms,
 //                                hiccups } (slice WS-E11, group C; ToolSession triggersOver:,
 //                                pausesOver:),
@@ -12834,6 +12835,7 @@ const TRIGGER_ROWS = [
   [''save'', ''An image\''s save'', (v) => formatGeneric(v)],
   [''backstop'', ''The idle trigger\''s memory backstop'', (v) => formatGeneric(v)],
   [''localSpaceFull'', ''The young space\''s space 3 full (--low-latency)'', (v) => formatGeneric(v)],
+  [''layoutChange'', ''A change of a class\''s variables (the objects that exist get them too)'', (v) => formatGeneric(v)],
 ];
 const PAUSE_ROWS = [
   [''below1Ms'', ''Below 1 ms'', (v) => formatGeneric(v)],
@@ -12841,12 +12843,12 @@ const PAUSE_ROWS = [
   [''from10To50Ms'', ''10 to 50 ms'', (v) => formatGeneric(v)],
   [''from50To100Ms'', ''50 to 100 ms'', (v) => formatGeneric(v)],
   [''from100Ms'', ''100 ms and more'', (v) => formatGeneric(v)],
-  [''hiccups'', ''Hiccups (50 ms and more)'', (v) => formatGeneric(v)],
+'.
+		'  [''hiccups'', ''Hiccups (50 ms and more)'', (v) => formatGeneric(v)],
 ];
 const IDLE_ROWS = [
   [''on'', ''On (--gc-idle)'', (v) => formatGeneric(v)],
-'.
-		'  [''collections'', ''Idle collections'', (v) => formatGeneric(v)],
+  [''collections'', ''Idle collections'', (v) => formatGeneric(v)],
   [''waits'', ''Of them, a process waited for'', (v) => formatGeneric(v)],
   [''backstops'', ''The memory backstop\''s compactions'', (v) => formatGeneric(v)],
   [''backstopWaits'', ''Of them, a process waited for'', (v) => formatGeneric(v)],
@@ -13064,10 +13066,10 @@ class MtSystem extends HTMLElement {
     try {
       const reply = await client.request(''system.collectGarbage'', { compacting: Boolean(compacting) });
       this.#lastCollection = reply;
-      this.#collectLine.textContent = describeCollection(reply, this.#wordBytes());
-      this.#collectLine.dataset.kind = ''result'';
 '.
-		'      this.#collectLine.dataset.compacting = String(Boolean(compacting));
+		'      this.#collectLine.textContent = describeCollection(reply, this.#wordBytes());
+      this.#collectLine.dataset.kind = ''result'';
+      this.#collectLine.dataset.compacting = String(Boolean(compacting));
       await this.refresh();
       return reply;
     } catch (error) {
@@ -13259,12 +13261,12 @@ class MtSystem extends HTMLElement {
         [''threads'', formatGeneric(step && step.threads)],
         [''words'', formatGeneric(words)],
         [''mib'', words === null ? ''—'' : formatMiB(words, wordBytes)],
-        [''millis'', nanos === null ? ''—'' : formatMillis(nanos / 1e6)],
+'.
+		'        [''millis'', nanos === null ? ''—'' : formatMillis(nanos / 1e6)],
       ]) {
         const td = document.createElement(''td'');
         td.className = `mt-table-cell mt-system-step-${cls}`;
-'.
-		'        td.textContent = text;
+        td.textContent = text;
         tr.append(td);
       }
       return tr;
@@ -13476,11 +13478,11 @@ class MtSystem extends HTMLElement {
     const refreshButton = this.#button(''Refresh'',
       ''Ask the image for diag.system now: the options in effect, the heap, the count-up, the counts and the tunables'',
       () => this.refresh());
-    const [autoLabel, autoBox] = this.#checkbox(''Auto-refresh every'',
+'.
+		'    const [autoLabel, autoBox] = this.#checkbox(''Auto-refresh every'',
       ''Ask again at the interval while this view is shown (kept for this tab)'',
       () => this.#changeSettings((s) => {
-'.
-		'        s.auto = autoBox.checked;
+        s.auto = autoBox.checked;
       }));
     this.#autoBox = autoBox;
     const intervalSelect = document.createElement(''select'');
@@ -13602,9 +13604,9 @@ class MtSystem extends HTMLElement {
 
     const transactions = this.#section(''transactions'', ''Transactions over the session'',
       ''diag.system (RuntimeDiagnostics transactions)'',
-      ''Diagnostics (attempts and retries, conflict metadata): the session\''s transactions committed, retried — a conflict, or a wait for a grant or a pending state — and aborted by cause, counted where an attempt ends; the Processes view lists the live attempts. Counts only.'');
 '.
-		'    transactions.append(this.#list(''transactions''));
+		'      ''Diagnostics (attempts and retries, conflict metadata): the session\''s transactions committed, retried — a conflict, or a wait for a grant or a pending state — and aborted by cause, counted where an attempt ends; the Processes view lists the live attempts. Counts only.'');
+    transactions.append(this.#list(''transactions''));
 
     const jit = this.#section(''jit'', ''The JIT'',
       ''diag.system (RuntimeDiagnostics jit)'',

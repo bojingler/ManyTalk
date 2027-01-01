@@ -140,13 +140,13 @@ ToolSession class >> leaseFieldNames [
 { #category : #constants }
 ToolSession class >> collectionFieldNames [
 	"The names diag.collections gives the elements of RuntimeDiagnostics collections (ADR-021 E.1, D.7; slice WS-E8.4): the collections so far, the total and the longest pause in milliseconds, the words the last collection left live and the root slots it visited; since slice WS-E11 (ADR-032 E) the collections by what asked for them and by their pause, as collectionTriggers and pauseBuckets name them."
-	^ #('count' 'totalMillis' 'maxMillis' 'lastLiveWords' 'lastRootsVisited' 'byThreshold' 'byRequest' 'byIdle' 'bySave' 'byBackstop' 'byLocalSpaceFull' 'pausesBelow1Ms' 'pauses1To10Ms' 'pauses10To50Ms' 'pauses50To100Ms' 'pausesFrom100Ms')
+	^ #('count' 'totalMillis' 'maxMillis' 'lastLiveWords' 'lastRootsVisited' 'byThreshold' 'byRequest' 'byIdle' 'bySave' 'byBackstop' 'byLocalSpaceFull' 'byLayoutChange' 'pausesBelow1Ms' 'pauses1To10Ms' 'pauses10To50Ms' 'pauses50To100Ms' 'pausesFrom100Ms')
 ]
 
 { #category : #constants }
 ToolSession class >> collectionTriggers [
-	"What asked for a collection, each with its element's name in RuntimeDiagnostics collections (ADR-032 E, E.10; slice WS-E11, the System view's group C): the heap rule's threshold, a request, the idle trigger, an image's save, the idle trigger's memory backstop, the young space's refill refused at the allocation bound (manytalk --low-latency)."
-	^ #(#('threshold' 'byThreshold') #('requested' 'byRequest') #('idle' 'byIdle') #('save' 'bySave') #('backstop' 'byBackstop') #('localSpaceFull' 'byLocalSpaceFull'))
+	"What asked for a collection, each with its element's name in RuntimeDiagnostics collections (ADR-032 E, E.10; slice WS-E11, the System view's group C): the heap rule's threshold, a request, the idle trigger, an image's save, the idle trigger's memory backstop, the young space's refill refused at the allocation bound (manytalk --low-latency), a change of a class's variables (section 28.3)."
+	^ #(#('threshold' 'byThreshold') #('requested' 'byRequest') #('idle' 'byIdle') #('save' 'bySave') #('backstop' 'byBackstop') #('localSpaceFull' 'byLocalSpaceFull') #('layoutChange' 'byLayoutChange'))
 ]
 
 { #category : #constants }
@@ -3714,7 +3714,7 @@ ToolSession >> systemDiagnostics [
 
 { #category : #'operations - system' }
 ToolSession >> triggersOver: collections [
-	"diag.system's triggers (ADR-032 E, E.10; slice WS-E11, the System view's group C; section 31, 29.1): the collections by what asked for them, from collections (diag.collections' record) — { threshold, requested, idle, save, backstop, localSpaceFull } (collectionTriggers), each a count, summing to the collections. Counts only."
+	"diag.system's triggers (ADR-032 E, E.10; slice WS-E11, the System view's group C; section 31, 29.1): the collections by what asked for them, from collections (diag.collections' record) — { threshold, requested, idle, save, backstop, localSpaceFull, layoutChange } (collectionTriggers), each a count, summing to the collections. Counts only."
 	| triggers |
 	triggers := Dictionary new.
 	self class collectionTriggers do: [ :pair | triggers at: (pair at: 1) put: (collections at: (pair at: 2) ifAbsent: [ nil ]) ].

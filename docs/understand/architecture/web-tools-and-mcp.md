@@ -236,7 +236,7 @@ See: ADR-022 J row 9, N.3; D43; WS-E9.2.
 | `diag.attempts`, `diag.levelZero` | `attempts` ([part 6](transactions.md#the-provisional-attempts-view)); `levelZero` ([part 8](level0.md)) |
 | `diag.actors`, `diag.waitChains` | `actors`, `actorCounts`; `waitChains` |
 | `diag.grants`, `lifecycle.regions` | `leases`, `scopes`, `ledgerCounts` ([part 3](ownership-and-authority.md)); the region's own protocol, as its owner or through its `control` |
-| `diag.collections` | `collections` ([part 5](heap-and-collector.md#collection-rounds)) |
+| `diag.collections` | `collections` ([part 5](heap-and-collector.md#collection-rounds)), by what asked for them; `byLayoutChange` are those of a changed class layout |
 | `diag.owner` | `ownerOf:` |
 | `diag.system` | all of `workers`, `seed`, `levelZeroMode`, `speculationWindow`, `ledgerCounts`, `actorCounts`, `heap`, `lowSpace`, `collections`, `compactions`, `copyThreads`, `weakReferences`, `levelZero`, `localSpace` ([part 5](heap-and-collector.md#the-process-local-young-space)), `idleTrigger`, `transactions`, `jit` ([part 1](layers.md#the-code-region-and-the-code-table)), `methodCache`, and `Actor defaultMailboxCapacity` |
 | `system.collectGarbage`, `system.set` | `collectGarbage`, `collectGarbageCompacting`; `copyThreads:`, `compactionSetting:` |

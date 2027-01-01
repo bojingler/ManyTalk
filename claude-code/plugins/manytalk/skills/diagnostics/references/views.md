@@ -208,12 +208,13 @@ and those asleep. Numbers only, never which worker runs what.
 ## `collections`
 
 `{ count, totalMillis, maxMillis, lastLiveWords, lastRootsVisited, byThreshold, byRequest, byIdle,
-bySave, byBackstop, byLocalSpaceFull, pausesBelow1Ms, pauses1To10Ms, pauses10To50Ms,
-pauses50To100Ms, pausesFrom100Ms }`: the collections so far, the total and the longest pause in
+bySave, byBackstop, byLocalSpaceFull, byLayoutChange, pausesBelow1Ms, pauses1To10Ms,
+pauses10To50Ms, pauses50To100Ms, pausesFrom100Ms }`: the collections so far, the total and the longest pause in
 milliseconds, the words the last one left live, the root slots it visited, and the collections by
 what asked for them — the heap's threshold, a request, the idle trigger, a save, the idle trigger's
-memory backstop, the young space's space 3 full under `--low-latency` — and by their pause, each set
-summing to `count`.
+memory backstop, the young space's space 3 full under `--low-latency`, a change of a class's
+variables, which the objects that exist get in a collection — and by their pause, each set summing to
+`count`.
 
 ## `system`
 
@@ -236,7 +237,7 @@ weakReferences, levelZero, localSpace, triggers, pauses, idleTrigger, transactio
 - `localSpace`: `{ on }` alone without `--low-latency`; with it `{ on, inForce, words, freezes,
   collections, escapes, now, stops, topRows, checks }`, the young space's counters grouped (the
   footprint bound's freezes, `freezes.footprint`, its fragmentation pressure);
-- `triggers`: `{ threshold, requested, idle, save, backstop, localSpaceFull }` and `pauses`:
+- `triggers`: `{ threshold, requested, idle, save, backstop, localSpaceFull, layoutChange }` and `pauses`:
   `{ below1Ms, from1To10Ms, from10To50Ms, from50To100Ms, from100Ms, hiccups }` (`hiccups` those of
   50 ms and more): the collections by what asked for them and by their pause;
 - `idleTrigger`: `RuntimeDiagnostics idleTrigger`'s record under its names;

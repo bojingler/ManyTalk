@@ -3246,7 +3246,8 @@ pub fn owner_of(
 ///
 /// Since slice WS-E11 (ADR-032 E, E.10; the System view's group C) the record goes on, the first
 /// five in their places, with the collections by what asked for them — `byThreshold. byRequest.
-/// byIdle. bySave. byBackstop. byLocalSpaceFull` (`mt_heap::Trigger`'s order) — and by their pause
+/// byIdle. bySave. byBackstop. byLocalSpaceFull. byLayoutChange` (`mt_heap::Trigger`'s order; the last
+/// the collections that gave objects new variables, §28.3) — and by their pause
 /// — `pausesBelow1Ms. pauses1To10Ms. pauses10To50Ms. pauses50To100Ms. pausesFrom100Ms`
 /// (`mt_heap::PAUSE_BOUNDS`) —, each set counted at every collection's end, each summing to
 /// `count`.
@@ -3276,13 +3277,7 @@ pub fn collection_stats(
         small(i64::try_from(stats.last_live_words).unwrap_or(i64::MAX)),
         small(i64::try_from(stats.last_roots).unwrap_or(i64::MAX)),
     ];
-    // The record names six triggers. A change of a class's layout (§28.3) is one that the program
-    // requested, until the record names it too.
-    let mut by_trigger = counts.by_trigger;
-    by_trigger[mt_heap::Trigger::Requested as usize] +=
-        by_trigger[mt_heap::Trigger::Reshape as usize];
-    let named = &by_trigger[..mt_heap::Trigger::Reshape as usize];
-    values.extend(named.iter().map(|&n| tally(n)));
+    values.extend(counts.by_trigger.iter().map(|&n| tally(n)));
     values.extend(counts.pause_buckets.iter().map(|&n| tally(n)));
     let record = super::ownership::read_only_record(interp, heap, process, &values)?;
     Ok(PrimResult::Return(record))

@@ -333,7 +333,7 @@ impl Trigger {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CollectionCounts {
     /// The collections by [`Trigger`], indexed by its value: `RuntimeDiagnostics collections`'
-    /// `byThreshold` to `byLocalSpaceFull`.
+    /// `byThreshold` to `byLayoutChange`.
     pub by_trigger: [u64; TRIGGERS],
     /// The collections by their pause, `GcStats::last_pause` as each left it, in the buckets of
     /// [`PAUSE_BOUNDS`]: below 1 ms, 1 to 10, 10 to 50, 50 to 100, 100 ms or more.

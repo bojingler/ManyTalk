@@ -172,6 +172,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     child runs. The send was accepted; now it signals `BorrowConflict`, as `TransferUnit define:` does while something is
     lent, and the unit stays with its sender. Send it once the child has settled, after `scope join` for example.
 
+19. **`RuntimeDiagnostics collections` has one element more, before the pauses.** *Without an error,* where a program reads the
+    five counts of pauses by their place: they are the thirteenth to the seventeenth now, no longer the twelfth to the
+    sixteenth. The twelfth counts the collections that gave objects new variables.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 

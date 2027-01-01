@@ -1262,7 +1262,7 @@ ToolSessionTest >> testAnswersTheCollectionDiagnostics [
 	"diag.collections (ADR-021 D.7, E.1; section 29.1, section 31; slice WS-E8.4): RuntimeDiagnostics collections under its five names — the collections so far, the total and the longest pause in milliseconds, the words the last left live, the root slots it visited — and since slice WS-E11 the eleven of the collections by trigger and by pause, counts only; a collection run meanwhile is counted, its pause within the total."
 	| before after |
 	before := (self replyTo: '{"id": 1, "op": "diag.collections", "args": {}}') at: 'result'.
-	self assert: #('byBackstop' 'byIdle' 'byLocalSpaceFull' 'byRequest' 'bySave' 'byThreshold' 'count' 'lastLiveWords' 'lastRootsVisited' 'maxMillis' 'pauses10To50Ms' 'pauses1To10Ms' 'pauses50To100Ms' 'pausesBelow1Ms' 'pausesFrom100Ms' 'totalMillis') asArray equals: (self keysOf: before).
+	self assert: #('byBackstop' 'byIdle' 'byLayoutChange' 'byLocalSpaceFull' 'byRequest' 'bySave' 'byThreshold' 'count' 'lastLiveWords' 'lastRootsVisited' 'maxMillis' 'pauses10To50Ms' 'pauses1To10Ms' 'pauses50To100Ms' 'pausesBelow1Ms' 'pausesFrom100Ms' 'totalMillis') asArray equals: (self keysOf: before).
 	RuntimeDiagnostics collectGarbage.
 	after := (self replyTo: '{"id": 2, "op": "diag.collections", "args": {}}') at: 'result'.
 	self assert: (after at: 'count') isInteger.
@@ -4987,14 +4987,14 @@ ToolSessionTest >> testAnswersTheSystemDiagnosticsInOneReply [
 
 { #category : #'tests - system' }
 ToolSessionTest >> testAnswersThePressureCountersInTheSystemDiagnostics [
-	"diag.system's pressure counters (slice WS-E11; the counters' plan's groups A, C and D; section 31, 29.1): triggers, the collections by what asked for them — threshold, requested, idle, save, backstop, localSpaceFull —, and pauses, by their pause — below 1 ms, 1 to 10, 10 to 50, 50 to 100, 100 ms and more, and the hiccups of 50 ms and more —, each summing to the collections of the same reading, a collection requested here counted under requested; idleTrigger, RuntimeDiagnostics idleTrigger under its thirteen names; transactions, the session's totals under their eight, a transaction committed here counted; jit, the JIT's reading under its eleven, its exits each { cause, count } where MANYTALK_JIT_STATS merges them and null otherwise. Counts only: every value a number, a Boolean, a setting's name or null."
+	"diag.system's pressure counters (slice WS-E11; the counters' plan's groups A, C and D; section 31, 29.1): triggers, the collections by what asked for them — threshold, requested, idle, save, backstop, localSpaceFull, layoutChange —, and pauses, by their pause — below 1 ms, 1 to 10, 10 to 50, 50 to 100, 100 ms and more, and the hiccups of 50 ms and more —, each summing to the collections of the same reading, a collection requested here counted under requested; idleTrigger, RuntimeDiagnostics idleTrigger under its thirteen names; transactions, the session's totals under their eight, a transaction committed here counted; jit, the JIT's reading under its eleven, its exits each { cause, count } where MANYTALK_JIT_STATS merges them and null otherwise. Counts only: every value a number, a Boolean, a setting's name or null."
 	| first result triggers pauses idle transactions jit sum |
 	first := (self replyTo: '{"id": 1, "op": "diag.system", "args": {}}') at: 'result'.
 	RuntimeDiagnostics collectGarbage.
 	Transaction atomic: [ 3 + 4 ].
 	result := (self replyTo: '{"id": 2, "op": "diag.system", "args": {}}') at: 'result'.
 	triggers := result at: 'triggers'.
-	self assert: #('backstop' 'idle' 'localSpaceFull' 'requested' 'save' 'threshold') asArray equals: (self keysOf: triggers).
+	self assert: #('backstop' 'idle' 'layoutChange' 'localSpaceFull' 'requested' 'save' 'threshold') asArray equals: (self keysOf: triggers).
 	sum := [ :record | record values inject: 0 into: [ :total :each | total + each ] ].
 	self assert: ((result at: 'collections') at: 'count') equals: (sum value: triggers).
 	self assert: (triggers at: 'requested') >= (((first at: 'triggers') at: 'requested') + 1).

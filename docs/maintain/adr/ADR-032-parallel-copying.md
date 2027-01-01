@@ -4790,7 +4790,8 @@ counters' plan of 2026-12-15):
   of WS-R1P.1 found for the rule itself; boxed with the rule, `SharedHeap`'s layout is main's.
 
 `RuntimeDiagnostics collections` appends the eleven counts after its five (`byThreshold` to
-`byLocalSpaceFull`, `pausesBelow1Ms` to `pausesFrom100Ms`); `diag.system` groups them as `triggers`
+`byLocalSpaceFull`, `pausesBelow1Ms` to `pausesFrom100Ms`; twelve since 2027-01-01, with
+`byLayoutChange` before the pauses: the collections that give instances another shape, §28.3); `diag.system` groups them as `triggers`
 and `pauses` with the hiccups, and shows E.10's counts (`idleTrigger`) beside them. Forcing tests:
 `mt-heap`'s `every_collection_counts_once_by_trigger_and_by_pause` (each trigger, both sums, the
 bounds), the idle tests' triggers, `InspectorPrimitivesTest` and `ToolSessionTest` (a request
