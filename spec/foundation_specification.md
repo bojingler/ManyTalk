@@ -8165,7 +8165,7 @@ The baseline supports input transfer in:
 - a request;
 - actor creation (§15.12).
 
-No other baseline facility supports it, and a transfer argument crosses no other boundary. Offered to an independent future or task, to a structured child, or in a capture, it is rejected before acceptance with `BoundaryViolation` (§6.8.7). Returned in a result or a reply, it makes that result inadmissible (§9.4). Ownership is unchanged in each case. Ownership leaves an activity as a result only through the transfer-result protocol (§§4.18–4.20).
+No other baseline facility supports it, and a transfer argument crosses no other boundary. Offered to an independent future or task, to a structured child, or in a capture, it is rejected before acceptance with `BoundaryViolation` (§6.8.7). Returned in a result or a reply, it makes that result inadmissible (§9.4). Ownership is unchanged in each case. Ownership leaves an activity as a result only through the transfer-result protocol (§§4.18–4.20). A transfer-result descriptor is no transfer argument. Offered in a message or in the request of an actor creation, as an argument or embedded in one, it is rejected before acceptance with `BoundaryViolation`, and ownership is unchanged.
 
 The two protocols differ as follows:
 
@@ -15329,6 +15329,7 @@ Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.
 - **B** a message with two transfer arguments of which one was accepted before: no message accepted, the other argument still `Prepared` with its unit sealed and with the sender, and that argument accepted by a later send;
 - **B** actor creation with an argument that an earlier send has accepted being rejected with `TransferStateError`: no actor existing, and the argument still `Accepted`;
 - **B** a transfer argument captured for an independent future or passed to a structured child being rejected with `BoundaryViolation`, and one returned as a reply failing the request with a safe boundary failure, ownership unchanged in each case;
+- **B** a transfer-result descriptor as an argument of a one-way send, of a request and of an actor creation, and embedded in an argument value: each rejected with `BoundaryViolation` before acceptance, the unit still sealed and with the sender, and a transfer argument for the same unit accepted afterwards;
 - **B** another argument of the same message referring into the transferred unit being accepted and usable by the receiving turn;
 - **B** an input transfer accepted while a turn of the receiving actor is inside a transaction that has read shared storage: no transaction being established with that read preceding a later shared write of the sender and a read, through a retained reference, of what the sender wrote to the unit after it (§15.11.4);
 - **B** an ordinary access of that turn through the retained reference succeeding after the acceptance, and a transaction that the turn enters after such an access reading the unit;

@@ -1754,6 +1754,10 @@ as fast (at least 2.5; D263). 0.10.2 read 10.08, 8.66 and 3.70 in the same night
   change it and put it back, or send the collection `rehash` (`tessera/docs/modelling.md`).
 - **The new specification is not met as a whole**: the 95 known deviations and the facilities left out are in
   [the staged-conformance statement](docs/maintain/conformance.md#the-staged-conformance-statement-of-manytalk-011).
+- **A `TransferResult` is taken as the argument of a message** (§7.5, §15.11; a known deviation, noted on 2027-01-01): a one-way
+  send and a request move its unit to the actor. The specification has a `TransferArgument` for that, which 0.11 doesn't
+  know, and 0.12 is to refuse the `TransferResult`. Embedded in another argument, or among the arguments of a new actor, it is refused
+  with `BoundaryViolation` already. In 0.11.1 too.
 - **While a shared region is selected, `parallelCollect:` answers a collection in that region, but the objects that
   its block creates still belong to the calling process**: another process that takes one out of the collection gets
   `OwnershipError` when it uses it. Let the block select the region itself: `shared allocateDuring: [ items
