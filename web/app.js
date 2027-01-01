@@ -163,6 +163,7 @@ export class MtClient {
   #sessionId = '';
   #session = null;
   #evaluation = null;
+  #outcome = null;
   #resumed = false;
 
   constructor(url) {
@@ -350,6 +351,7 @@ export class MtClient {
   /** session.attached: keep the id (never shown), describe the session, and settle what a new session ends. */
   #attached(data) {
     clearTimeout(this.#attachTimer);
+    clearTimeout(this.#completionTimer);
     if (typeof data.session === 'string' && data.session !== '') {
       this.#sessionId = data.session;
       rememberSession(data.session);
@@ -364,16 +366,21 @@ export class MtClient {
       if (this.#evaluation === null) {
         this.#resumed = true;
       }
-    } else if (this.#evaluation !== null && this.#evaluation.detached) {
-      clearTimeout(this.#completionTimer);
-      this.#completionTimer = setTimeout(() => {
-        if (this.#evaluation !== null && this.#evaluation.detached) {
-          this.#settleEvaluation(new MtError('disconnected', 'the evaluation ended while the connection was closed, and its answer did not reach this page'));
-        }
-      }, COMPLETION_WAIT_MS);
+    } else if (this.#evaluation !== null ? this.#evaluation.detached : this.#resumed) {
+      this.#completionTimer = setTimeout(
+        () => this.#lose('the evaluation ended while the connection was closed, and its answer did not reach this page'), COMPLETION_WAIT_MS);
     }
     this.events.emit('client.evaluating', this.evaluating);
     this.events.emit('session.attached', { ...visible });
+  }
+
+  /** The outcome of the evaluation that ran when the connection closed does not come any more. */
+  #lose(text) {
+    if (this.#evaluation !== null && this.#evaluation.detached) {
+      this.#settleEvaluation(new MtError('disconnected', text));
+    } else if (this.#evaluation === null && this.#resumed) {
+      this.#endResumed({ error: { tag: 'disconnected', text }, purpose: null });
+    }
   }
 
   /** session.takenOver: a newer tab took the session over; this tab does not reconnect by itself. */
@@ -392,9 +399,25 @@ export class MtClient {
       this.#settleEvaluation(error, data.result);
       return;
     }
+    this.#endResumed(data);
+  }
+
+  /** The end of an evaluation that an earlier page of this tab asked for: kept until it is taken. */
+  #endResumed(data) {
     this.#resumed = false;
+    this.#outcome = data;
     this.events.emit('client.evaluating', false);
     this.events.emit('eval.completed', data);
+  }
+
+  /**
+   * The outcome that 'eval.completed' tells of, once, or null: { result | error, purpose }. It may have
+   * come before the workspace's module.
+   */
+  takeOutcome() {
+    const outcome = this.#outcome;
+    this.#outcome = null;
+    return outcome;
   }
 
   #settleEvaluation(error, result) {

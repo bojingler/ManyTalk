@@ -81,7 +81,7 @@ class MtWorkspace extends HTMLElement {
     }
     this.#unsubscribe.push(
       client.events.on('client.evaluating', (on) => this.#setBusy(on)),
-      client.events.on('eval.completed', (data) => this.#showResumed(data ?? {})),
+      client.events.on('eval.completed', () => this.#showResumed(client.takeOutcome())),
       client.events.on('session.attached', (session) => this.#onAttached(session)),
     );
     this.#setBusy(client.evaluating);
@@ -89,6 +89,7 @@ class MtWorkspace extends HTMLElement {
     if (client.session !== null) {
       this.#onAttached(client.session);
     }
+    this.#showResumed(client.takeOutcome());
     window.addEventListener('pagehide', this.#remember);
   }
 
@@ -203,6 +204,9 @@ class MtWorkspace extends HTMLElement {
 
   /** The outcome of an evaluation an earlier page of this tab started (eval.completed after a reload). */
   #showResumed(data) {
+    if (data === null) {
+      return;
+    }
     if (data.error) {
       const error = data.error;
       this.#showProblem({ tag: error.tag, message: error.text, warnings: error.warnings, details: error });

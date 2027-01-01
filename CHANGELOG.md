@@ -22,6 +22,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`Transcript cr` ends the line in the browser too.** The transcript in the page ran the lines together; the terminal
   showed them right. And what is selected in the page has colours that can be read, also on a dark page and while the
   keyboard is elsewhere.
+- **A reloaded page shows the end of its evaluation however fast it comes.** When the evaluation ended just as the page
+  loaded, its result or its error could arrive before the workspace was there, which then went on saying "Evaluating".
+  And where the outcome was lost with the connection, the page waited for it for ever and evaluated nothing more. It says
+  so now.
 
 ## [0.11.0] - 2026-12-31
 

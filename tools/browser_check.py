@@ -5083,6 +5083,8 @@ def reload_leg(page_url, shot_path):
             "inspector_restored": (result["inspector_after"]["state"] == "shown" and result["inspector_after"]["ref"] == handle
                                    and result["inspector_after"]["className"] == "OrderedCollection"),
         }
+        result["outcomes"] = reload_outcome_steps(cdp)
+        checks.update({f"outcome_{name}": each["ok"] for name, each in result["outcomes"].items()})
         result["checks"] = checks
         result["ok"] = all(checks.values())
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
@@ -5100,6 +5102,49 @@ def reload_leg(page_url, shot_path):
     except Exception:
         pass
     return summary
+
+# Keeps the page's socket where a check can cut it, as a lost connection does, and loses the next
+# eval.completed while window.mtLoseOutcome is set.
+KEEP_SOCKET = """
+  (() => { const Real = window.WebSocket;
+           window.WebSocket = class extends Real {
+             constructor(...args) {
+               super(...args); window.mtSocket = this;
+               this.addEventListener('message', (event) => {
+                 if (window.mtLoseOutcome && JSON.parse(event.data).event === 'eval.completed') {
+                   window.mtLoseOutcome = false; window.mtLostOutcome = true; event.stopImmediatePropagation(); } });
+             } }; })()
+"""
+
+def reload_outcome_steps(cdp):
+    """--reload's two ends that nobody hears: the outcome comes before the page's workspace is there, which shows
+    it all the same; and it is lost with the connection, which the page says. It said "Evaluating" for ever."""
+    out = {}
+    cdp.call("Page.addScriptToEvaluateOnNewDocument", source=KEEP_SOCKET)
+    workspace = "document.querySelector('mt-workspace')"
+    for name in ("early", "lost"):
+        text = hold_doit(RELOAD_HOLD_MS, f"answered {name}")
+        set_workspace_text(cdp, text, 0, len(text))
+        start_selected_doit(cdp)
+        cdp.call("Page.reload")
+        attach_wait(cdp)
+        show_workspace(cdp)
+        busy = workspace_busy(cdp)["busy"]
+        if name == "early":
+            cdp.evaluate(f"window.mtPlace = {workspace}.parentElement; window.mtTaken = {workspace}; window.mtTaken.remove(); 'taken out'")
+            cdp.evaluate("(async () => { const { client } = await import('/web/app.js'); window.mtClient = client; return 'kept'; })()", await_promise=True)
+            wait_until(cdp, "!window.mtClient.evaluating", 30.0)
+            cdp.evaluate("window.mtPlace.append(window.mtTaken); 'put back'")
+        else:
+            cdp.evaluate("window.mtLoseOutcome = true; 'armed'")
+            wait_until(cdp, "window.mtLostOutcome === true", 30.0)
+            cdp.evaluate("window.mtSocket.close(); 'cut'")
+        ended = wait_until(cdp, f"{workspace}.dataset.busy === 'false' && !['busy', 'idle'].includes({workspace}.querySelector('.mt-workspace-status').dataset.kind)", 15.0)
+        after = workspace_busy(cdp)
+        out[name] = {"busy": busy, "status": after["status"], "kind": after["kind"],
+                     "ok": busy == "true" and bool(ended) and ("'answered early'" in after["status"] if name == "early"
+                                            else after["kind"] == "error" and "its answer did not reach this page" in after["status"])}
+    return out
 
 def busy_leg(page_url, shot_path):
     """--busy (D42 points 4 and 6): while an evaluation runs, the workspace does not react and shows

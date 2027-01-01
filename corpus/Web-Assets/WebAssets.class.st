@@ -226,7 +226,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 25683 bytes, in 4 literals of at most 8192 bytes."
+	"web/app.js, 26426 bytes, in 4 literals of at most 8192 bytes."
 	^ (self join: {
 		'// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
@@ -393,6 +393,7 @@ export class MtClient {
   #sessionId = '''';
   #session = null;
   #evaluation = null;
+  #outcome = null;
   #resumed = false;
 
   constructor(url) {
@@ -424,9 +425,9 @@ export class MtClient {
   /** Connects with `token` (or, without an argument, with the token used before). */
   connect(token) {
     if (token !== undefined) {
-      this.#token = token;
 '.
-		'      this.#authorized = false;
+		'      this.#token = token;
+      this.#authorized = false;
     }
     clearTimeout(this.#retryTimer);
     this.#dropSocket();
@@ -581,6 +582,7 @@ export class MtClient {
   /** session.attached: keep the id (never shown), describe the session, and settle what a new session ends. */
   #attached(data) {
     clearTimeout(this.#attachTimer);
+    clearTimeout(this.#completionTimer);
     if (typeof data.session === ''string'' && data.session !== '''') {
       this.#sessionId = data.session;
       rememberSession(data.session);
@@ -595,16 +597,21 @@ export class MtClient {
       if (this.#evaluation === null) {
         this.#resumed = true;
       }
-    } else if (this.#evaluation !== null && this.#evaluation.detached) {
-      clearTimeout(this.#completionTimer);
-      this.#completionTimer = setTimeout(() => {
-        if (this.#evaluation !== null && this.#evaluation.detached) {
-          this.#settleEvaluation(new MtError(''disconnected'', ''the evaluation ended while the connection was closed, and its answer did not reach this page''));
-        }
-      }, COMPLETION_WAIT_MS);
+    } else if (this.#evaluation !== null ? this.#evaluation.detached : this.#resumed) {
+      this.#completionTimer = setTimeout(
+        () => this.#lose(''the evaluation ended while the connection was closed, and its answer did not reach this page''), COMPLETION_WAIT_MS);
     }
     this.events.emit(''client.evaluating'', this.evaluating);
     this.events.emit(''session.attached'', { ...visible });
+  }
+
+  /** The outcome of the evaluation that ran when the connection closed does not come any more. */
+  #lose(text) {
+    if (this.#evaluation !== null && this.#evaluation.detached) {
+      this.#settleEvaluation(new MtError(''disconnected'', text));
+    } else if (this.#evaluation === null && this.#resumed) {
+      this.#endResumed({ error: { tag: ''disconnected'', text }, purpose: null });
+    }
   }
 
   /** session.takenOver: a newer tab took the session over; this tab does not reconnect by itself. */
@@ -623,9 +630,25 @@ export class MtClient {
       this.#settleEvaluation(error, data.result);
       return;
     }
+    this.#endResumed(data);
+  }
+
+  /** The end of an evaluation that an earlier page of this tab asked for: kept until it is taken. */
+  #endResumed(data) {
     this.#resumed = false;
+    this.#outcome = data;
     this.events.emit(''client.evaluating'', false);
     this.events.emit(''eval.completed'', data);
+  }
+
+  /**
+   * The outcome that ''eval.completed'' tells of, once, or null: { result | error, purpose }. It may have
+   * come before the workspace''s module.
+   */
+  takeOutcome() {
+    const outcome = this.#outcome;
+    this.#outcome = null;
+    return outcome;
   }
 
   #settleEvaluation(error, result) {
@@ -637,7 +660,8 @@ export class MtClient {
       return;
     }
     if (error) {
-      evaluation.reject(error);
+'.
+		'      evaluation.reject(error);
     } else {
       evaluation.resolve(result);
     }
@@ -671,8 +695,7 @@ function webSocketUrl() {
 }
 
 /** The one client of this tab. */
-'.
-		'export const client = new MtClient(webSocketUrl());
+export const client = new MtClient(webSocketUrl());
 
 // ---------------------------------------------------------------------------------------------
 // Token handling and page glue.
@@ -871,7 +894,8 @@ export function selectView(name, focusItem = false) {
       item.focus();
     }
   }
-  for (const panel of document.querySelectorAll(''.mt-view'')) {
+'.
+		'  for (const panel of document.querySelectorAll(''.mt-view'')) {
     panel.hidden = panel.dataset.view !== chosen;
   }
   const transcript = document.querySelector(''mt-transcript'');
@@ -891,8 +915,7 @@ export function selectView(name, focusItem = false) {
 /** The view selected now, or null without a menu. */
 export function selectedView() {
   const item = menu ? menu.querySelector(''[role="tab"][aria-selected="true"]'') : null;
-'.
-		'  return item ? item.dataset.view : null;
+  return item ? item.dataset.view : null;
 }
 
 if (menu) {
@@ -1038,7 +1061,7 @@ customElements.define(''mt-transcript'', MtTranscript);
 
 { #category : #assets }
 WebAssets class >> mtWorkspaceJs [
-	"web/mt-workspace.js, 14423 bytes, in 2 literals of at most 8192 bytes."
+	"web/mt-workspace.js, 14519 bytes, in 2 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-workspace>: a textarea whose selection (or current line) is evaluated by the image.
 // "Do it" (Ctrl/Cmd-D) shows the result''s printString in the status line; "Print it"
@@ -1123,7 +1146,7 @@ class MtWorkspace extends HTMLElement {
     }
     this.#unsubscribe.push(
       client.events.on(''client.evaluating'', (on) => this.#setBusy(on)),
-      client.events.on(''eval.completed'', (data) => this.#showResumed(data ?? {})),
+      client.events.on(''eval.completed'', () => this.#showResumed(client.takeOutcome())),
       client.events.on(''session.attached'', (session) => this.#onAttached(session)),
     );
     this.#setBusy(client.evaluating);
@@ -1131,6 +1154,7 @@ class MtWorkspace extends HTMLElement {
     if (client.session !== null) {
       this.#onAttached(client.session);
     }
+    this.#showResumed(client.takeOutcome());
     window.addEventListener(''pagehide'', this.#remember);
   }
 
@@ -1246,6 +1270,9 @@ class MtWorkspace extends HTMLElement {
 
   /** The outcome of an evaluation an earlier page of this tab started (eval.completed after a reload). */
   #showResumed(data) {
+    if (data === null) {
+      return;
+    }
     if (data.error) {
       const error = data.error;
       this.#showProblem({ tag: error.tag, message: error.text, warnings: error.warnings, details: error });
