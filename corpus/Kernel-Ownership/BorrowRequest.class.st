@@ -14,8 +14,9 @@ in its one under: argument (ADR-013), whose fields the plan resolver reads by po
 	scope fork: [ self rebalance: tree ] under: (BorrowRequest exclusive: treeFootprint).
 	items parallelDo: [ :each | each update ] under: (BorrowRequest exclusiveEach: slots).
 
-Creating me reads no protected contents and grants nothing (§4.15.1, §7.5: descriptive only):
-the issuer's authority, the footprints' validity and their compatibility with live grants are
+Creating me reads no protected contents and grants nothing (§4.15.1, §7.5: descriptive only). What no
+operation could use is refused then: another mode or delegation (InvalidArgument), and what is no
+footprint (InvalidFootprint). The issuer's authority, the footprints' validity and their compatibility with live grants are
 checked at the operation's compound acceptance (ADR-018 B.3), where an accepted borrow becomes
 the child's BorrowLease. My fields are my equality key: two requests over the same footprint
 with the same mode, delegation and assignment are equal (a descriptor contributes its identity,
@@ -46,9 +47,26 @@ BorrowRequest class >> mode: aMode footprint: aFootprint delegation: aDelegation
 	AllocationDomain current isNil ifFalse: [
 		^ AllocationDomain select: nil during: [
 			self mode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment ] ].
+	self checkMode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment.
 	^ self basicNew
 		setMode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment key: (self keyOf: aFootprint);
 		complete
+]
+
+{ #category : #private }
+BorrowRequest class >> checkMode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment [
+	"Refuse here what no operation could use, where the program wrote it, and not in the failure of a child.
+	Whether a footprint is still registered, and who may lend it, is the operation's question, and so is
+	a Symbol in its place, which names a variable (InvalidCapture)."
+	(#(#exclusive #readOnly) includes: aMode)
+		ifFalse: [ ^ InvalidArgument signal: 'a borrow is #exclusive or #readOnly, not ' , aMode printString ].
+	(#(#none #readOnly #partition) includes: aDelegation)
+		ifFalse: [ ^ InvalidArgument signal: 'who borrows may lend on #none, #readOnly or #partition, not ' , aDelegation printString ].
+	(#(#single #each #sequential) includes: anAssignment)
+		ifFalse: [ ^ InvalidArgument signal: 'a borrow is assigned #single, #each or #sequential, not ' , anAssignment printString ].
+	(aFootprint isArray ifTrue: [ aFootprint ] ifFalse: [ { aFootprint } ]) do: [ :each |
+		((each isKindOf: FootprintDescriptor) or: [ each isSymbol ]) ifFalse: [
+			^ InvalidFootprint signal: 'a borrow lends a registered footprint (a FootprintDescriptor), and no instance of ' , (Behavior nameOf: each class) ] ]
 ]
 
 { #category : #private }

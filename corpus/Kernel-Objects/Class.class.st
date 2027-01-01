@@ -53,8 +53,9 @@ in the class-side initialize, beside each):
 - dynamic ('dynamic Current := nil'; Current := DynamicBinding default: nil): context passed down
   to the work a process starts (Current value: x during: [ ... ]), never stored into.
 State with several writers, or with effects, belongs to a service — an actor owning it, reached
-through a constant binding to its reference (ADR-014 §5) —, and a cache several processes fill is
-SharedCache (ADR-019 K.2). A constant, once or var binding holds only data admissible for repeated
+through a constant binding to its reference (ADR-014 §5) —, and a cache several processes fill is a
+SharedCache (ADR-019 K.2), of which the constant holds the reference: 'Cache := (SharedCache new: 64)
+reference', and a method writes SharedCache on: Cache, since the facade belongs to one process. A constant, once or var binding holds only data admissible for repeated
 sharing; a class defined at run time gets its facilities from the declaration path (ADR-021 C.8),
 so its hand-written class-side initialize stores only shareable data.
 

@@ -13,7 +13,6 @@ typed reconstruction or as IndependentFailure, awaitOutcome answers it as data (
 declared #projection crosses as a ProjectedDescription value (ADR-016 §3).
 futureTransferTo: and Task class >> execute:transferTo: create a child in transfer-result mode
 whose exclusive result moves through a Kernel-Transfer TransferReceiver (§4.18, §9.5).
-Processor fork: and Process terminate are not provided (ADR-009 P9). The pool designator of
-execute:on: and the priority protocol of §8.11.6 wait for a second pool and the scheduler's band
-protocol."
+Processor fork: and Process terminate are not provided (ADR-009 P9). Task class >> execute:on: takes the
+pool, #secondary where one is configured (§6.6), and Task >> priority: one of the priorities 0 to 2 (§8.11.6)."
 Package { #name : #'Kernel-Concurrency', #requires : [ #'Kernel-Closures', #'Kernel-Exceptions' ] }

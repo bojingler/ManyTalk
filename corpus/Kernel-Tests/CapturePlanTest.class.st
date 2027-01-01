@@ -330,3 +330,17 @@ CapturePlanTest >> testTheFacetsForRestartOffers [
 	self should: [ Generator on: [ :yielder | yielder yield: 1 ] under: supervised ] raise: InvalidCapture.
 	self should: [ CapturePlan answering: #skip ] raise: InvalidArgument
 ]
+
+{ #category : #tests }
+CapturePlanTest >> testARequestRefusesWhatNoOperationCouldUse [
+	"Where the program makes it. A Symbol names a variable, which is refused where the request is used (CapturePlan)."
+	| footprint |
+	footprint := OwnedRegion create control wholeRegionFootprint.
+	self should: [ BorrowRequest exclusive: nil ] raise: InvalidFootprint.
+	self should: [ BorrowRequest exclusiveEach: { footprint. 3 } ] raise: InvalidFootprint.
+	self should: [ BorrowRequest exclusive: footprint delegation: #foo ] raise: InvalidArgument.
+	self should: [ BorrowRequest mode: #shared footprint: footprint delegation: #none assignment: #single ] raise: InvalidArgument.
+	self should: [ BorrowRequest mode: #readOnly footprint: footprint delegation: #none assignment: #all ] raise: InvalidArgument.
+	self assert: footprint equals: (BorrowRequest exclusive: footprint delegation: #partition) footprint.
+	self assert: #total equals: (BorrowRequest readOnly: #total) footprint
+]
