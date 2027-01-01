@@ -435,7 +435,7 @@ fn the_search_for_keys_finds_a_planted_one() {
         *byte = byte.wrapping_mul(5).wrapping_add(at as u8 ^ 0x5a);
     }
     std::fs::write(its.join("gone"), &file).expect("a key");
-    std::thread::sleep(Duration::from_millis(500));
+    keys::looked_again(&dir);
     std::fs::remove_file(its.join("gone")).expect("it is destroyed");
 
     let found = keys::all_keys(&deployed, &dir);

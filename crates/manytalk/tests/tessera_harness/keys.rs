@@ -4,8 +4,10 @@
 //! everything else the case left ([`case_ends`]).
 //!
 //! A key pair that is made in a run may be gone at its end, so a thread reads the directories of keys
-//! and of secrets as long as the case runs ([`Watch`]), every [`LOOK`]. One that lived for less than
-//! that is missed. The keys of the connections (§6.5.4) are in no file and no harness can know them.
+//! and of secrets as long as the case runs ([`Watch`]), [`LOOK`] after it ended the look before. One
+//! that came and went between two looks is missed, and on a machine under load they are further apart
+//! than that: each case says what its longest time between two looks was. A watch that ended early is
+//! an error. The keys of the connections (§6.5.4) are in no file and no harness can know them.
 //!
 //! What is looked for is each stretch of [`PIECE`] bytes of a private part, so that a whole key, one
 //! half of a composite pair and one that a file's structure cuts in two are found alike: as it is, in
@@ -23,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use super::Deployed;
 
-/// How often the directories of keys are read while a case runs.
+/// How long the directories of keys are left alone between two looks while a case runs.
 const LOOK: Duration = Duration::from_millis(50);
 
 /// The length of what is looked for.
@@ -88,33 +90,64 @@ pub fn holds_keys(name: &str) -> bool {
     name.ends_with("-keys") || name.ends_with("-secrets")
 }
 
+/// The looks that a watch took.
+#[derive(Default)]
+struct Looks {
+    /// How many ended.
+    count: u64,
+    /// When the last one began, and the longest time between the beginnings of two.
+    last: Option<Instant>,
+    longest: Duration,
+}
+
 /// A thread that reads the directories of keys under a case's directory until it is dropped.
 struct Watch {
     found: Arc<Mutex<Found>>,
+    looks: Arc<Mutex<Looks>>,
     over: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
     /// The threads that keep the lines of the case's processes, each until its process ends.
     readers: Vec<JoinHandle<()>>,
 }
 
 impl Watch {
     fn over(dir: &Path) -> Watch {
-        let watch = Watch {
+        let mut watch = Watch {
             found: Arc::default(),
+            looks: Arc::default(),
             over: Arc::default(),
+            thread: None,
             readers: Vec::new(),
         };
         let (dir, found) = (dir.to_path_buf(), Arc::clone(&watch.found));
-        let over = Arc::clone(&watch.over);
-        std::thread::spawn(move || {
+        let (looks, over) = (Arc::clone(&watch.looks), Arc::clone(&watch.over));
+        watch.thread = Some(std::thread::spawn(move || {
             while !over.load(SeqCst) {
+                let begun = Instant::now();
                 collect(
                     &dir,
                     &mut found.lock().unwrap_or_else(PoisonError::into_inner),
                 );
+                let mut looks = looks.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(last) = looks.last.replace(begun) {
+                    looks.longest = looks.longest.max(begun - last);
+                }
+                looks.count += 1;
+                drop(looks);
                 std::thread::sleep(LOOK);
             }
-        });
+        }));
         watch
+    }
+
+    /// How many looks have ended, and the longest time between two, this moment's among them. The
+    /// thread ends with the watch and not before: what came after that nobody would have seen.
+    fn looks(&self) -> (u64, Duration) {
+        let thread = self.thread.as_ref().expect("the watch's thread");
+        assert!(!thread.is_finished(), "the watch over the keys ended early");
+        let looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = looks.last.map_or(Duration::ZERO, |last| last.elapsed());
+        (looks.count, looks.longest.max(now))
     }
 }
 
@@ -135,6 +168,23 @@ pub fn watch(dir: &Path) {
         .or_insert_with(|| Watch::over(dir));
 }
 
+/// Waits for a look at the directories of keys under `dir` that began after this call.
+pub fn looked_again(dir: &Path) {
+    let count = || {
+        let watched = WATCHED.lock().unwrap_or_else(PoisonError::into_inner);
+        watched.get(dir).expect("the case was equipped").looks().0
+    };
+    // One may be under way, and may have passed what is there by now.
+    let (until, start) = (count() + 2, Instant::now());
+    while count() < until {
+        assert!(
+            start.elapsed() < Duration::from_secs(120),
+            "nobody looked at the keys for two minutes"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// `reader` keeps the lines of a process of the case under `dir`.
 pub fn reads(dir: &Path, reader: JoinHandle<()>) {
     let mut watched = WATCHED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -145,7 +195,7 @@ pub fn reads(dir: &Path, reader: JoinHandle<()>) {
 
 /// Ends the watch over `dir`, if there is one: what it found, and what is there now.
 pub fn watched(dir: &Path) -> Option<Found> {
-    end_watch(dir).map(|watch| all_found(&watch, dir))
+    end_watch(dir).map(|watch| all_found(&watch, dir).0)
 }
 
 /// [`watched`], and what the deployment itself holds, the root's among it.
@@ -160,14 +210,16 @@ fn end_watch(dir: &Path) -> Option<Watch> {
     watched.remove(dir)
 }
 
-fn all_found(watch: &Watch, dir: &Path) -> Found {
+/// What a watch found and what is there now, and the longest time between two looks.
+fn all_found(watch: &Watch, dir: &Path) -> (Found, Duration) {
+    let (_, longest) = watch.looks();
     let mut found = watch
         .found
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
     collect(dir, &mut found);
-    found
+    (found, longest)
 }
 
 /// The end of a case whose processes have ended: no private key and no secret of its machines, nor
@@ -186,7 +238,7 @@ pub fn case_ends(deployed: &Deployed, dir: &Path) {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    let mut found = all_found(&watch, dir);
+    let (mut found, longest) = all_found(&watch, dir);
     collect(&deployed.dir, &mut found);
     drop(watch);
     let start = Instant::now();
@@ -201,11 +253,13 @@ pub fn case_ends(deployed: &Deployed, dir: &Path) {
         looked.finds
     );
     println!(
-        "keys are not state: none of {} private keys and secrets in {} files, {} KiB ({} ms)",
+        "keys are not state: none of {} private keys and secrets in {} files, {} KiB ({} ms; \
+         at most {} ms between two looks at the keys)",
         search.keys,
         looked.files,
         looked.bytes / 1024,
-        start.elapsed().as_millis()
+        start.elapsed().as_millis(),
+        longest.as_millis()
     );
     if let Some(keep) = std::env::var_os("TESSERA_KEEP_LINES") {
         let to = Path::new(&keep).join(dir.file_name().unwrap());
