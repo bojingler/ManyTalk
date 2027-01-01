@@ -10,8 +10,8 @@
 #   --whole        the whole image suite on all cores, not the kernel's tests alone
 #
 # The steps: the digest; unpack; --version; run, its standard error empty; a program with processes;
-# the kernel's tests; `manytalk new`, and the project's run and tests; serve, its page fetched, and
-# stop; TESSERA's image, its first answer and its walk. Everything is written below a new directory,
+# the kernel's tests; `manytalk new`, the project's run, and a class with its test written into it,
+# which passes and then, changed, fails; serve, its page fetched, and stop; TESSERA's image, its first answer and its walk. Everything is written below a new directory,
 # which goes at the end. Exit status 0 when every step passed, 1 otherwise, 2 for a bad argument.
 #
 # .github/workflows/package.yml runs it in containers of several distributions.
@@ -56,12 +56,25 @@ answers() {
     ! grep -qv '^manytalk run: built ' "$work/err" || fail "$* wrote to standard error"
     echo "$* -> $last"
 }
-# passes LIMIT COMMAND...: the command ends with 0, and its summary is shown.
+# passes LIMIT COMMAND...: the command ends with 0, and its last line is shown.
 passes() {
     local limit=$1
     shift
     timeout "$limit" "$@" > "$work/out" 2> "$work/err" || fail "$* ended with status $?"
-    grep -E '^[0-9]+ tests: ' "$work/out" || tail -n 1 "$work/out"
+    tail -n 1 "$work/out"
+}
+# tests STATUS PASSED LIMIT COMMAND...: the run of tests ends with STATUS, and at least PASSED of them
+# passed: a run that found no test ends with 0 too.
+tests() {
+    local status=$1 passed=$2 limit=$3 ended summary
+    shift 3
+    timeout "$limit" "$@" > "$work/out" 2> "$work/err"
+    ended=$?
+    summary=$(grep -E '^[0-9]+ tests: [0-9]+ passed, ' "$work/out" | tail -n 1)
+    [[ $ended -eq $status ]] || fail "$* ended with status $ended, not $status"
+    [[ $summary =~ ^[0-9]+\ tests:\ ([0-9]+)\ passed ]] || fail "$* gave no summary"
+    [[ ${BASH_REMATCH[1]} -ge $passed ]] || fail "$* passed ${BASH_REMATCH[1]} tests, and $passed are expected at least"
+    echo "$summary"
 }
 
 step "the system"
@@ -84,15 +97,51 @@ answers 500500 60 ./manytalk run \
 
 step "the tests"
 if [[ -n $whole ]]; then
-    passes 1800 ./manytalk test --parallel
+    tests 0 4000 1800 ./manytalk test --parallel
 else
-    passes 900 ./manytalk test --parallel --filter Kernel-
+    tests 0 2000 900 ./manytalk test --parallel --filter Kernel-
 fi
 
 step "a project of one's own"
 passes 60 ./manytalk new "$work/greetings"
 answers 7 60 ./manytalk run --project "$work/greetings"
-passes 120 ./manytalk test --project "$work/greetings"
+# `manytalk new` makes no class. So one with its test, as the first steps have them (docs/learn/,
+# "Your own application, with tests").
+cat > "$work/greetings/src/Greetings/Greeting.class.st" << 'END'
+Class {
+	#name : #Greeting,
+	#superclass : #IdentityObject,
+	#category : 'Greetings'
+}
+
+{ #category : #greeting }
+Greeting >> to: aName [
+	^ 'Hello, ' , aName
+]
+END
+greeting_test() { # EXPECTED
+    cat > "$work/greetings/src/Greetings-Tests/GreetingTest.class.st" << END
+Class {
+	#name : #GreetingTest,
+	#superclass : #TestCase,
+	#category : 'Greetings-Tests'
+}
+
+{ #category : #tests }
+GreetingTest >> testAName [
+	self assert: '$1' equals: (Greeting new to: 'Ada')
+]
+
+{ #category : #tests }
+GreetingTest >> testNobody [
+	self assert: 'Hello, ' equals: (Greeting new to: '')
+]
+END
+}
+greeting_test 'Hello, Ada'
+tests 0 2 120 ./manytalk test --project "$work/greetings"
+greeting_test 'Goodbye, Ada'
+tests 1 1 120 ./manytalk test --project "$work/greetings"
 
 step "the browser tools"
 mkfifo "$work/in" || exit 1
