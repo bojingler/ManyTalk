@@ -93,6 +93,7 @@ script, and `asUppercase` and `asLowercase` change them:
 | `'title' asUppercase` | `'TITLE'` | `i` and `I` belong together, in a Turkish text too |
 | `'ΟΔΟΣ' asLowercase` | `'οδος'` | a sigma at the end of a word is the one that stands there |
 | `'Straße' sameAs: 'STRASSE'` | `true` | both are the same in small letters and then in capitals |
+| `'ı' sameAs: 'i'` | `true` | both have the capital `I`. In Turkish they are two letters, but no language's rule is applied |
 | `'ß' match: 'SS'` | `false` | `match:` goes character by character |
 
 - `isDigit` is true for 0 to 9 alone, and `isVowel` for a, e, i, o, u and their capitals. `isAlphaNumeric` means a letter or one of these digits.

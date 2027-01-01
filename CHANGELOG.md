@@ -255,6 +255,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     has its own `=` and `hash` goes on with them. If a home of TESSERA already has two such sets as keys, both stay, and one of
     them is found.
 
+    *With an error,* in two rare cases, since a comparison reads what both sets hold. A list has a set in it that has been moved to
+    another process: `indexOf:`, `includes:` and `remove:ifAbsent:` with another set signal `OwnershipError` when they come to it, where they went
+    past it before. And a set that holds itself: `s includes: s` ends in `ResourceExhausted`, as it does for a list, and answered `true` before.
+    Take an `IdentitySet`, or `anySatisfy: [ :each | each == s ]`, in both.
+
 24. **Letters are the letters of every script, no longer A to Z alone.** *Without an error.* This concerns `isLetter`, `isUppercase`,
     `isLowercase`, `isAlphaNumeric`, `asUppercase`, `asLowercase`, `capitalized`, `sameAs:`, `match:` and
     `includesSubstring:caseSensitive:`:
