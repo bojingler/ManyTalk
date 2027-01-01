@@ -110,15 +110,17 @@ Behavior class >> primReshape: aLayoutChange [
 	nothing. Answers what the primitive answers. A workspace's evaluation or test run is refused with
 	CodeChangeConflict, before any effect, when another writer changed one of the classes or of their
 	methods last (SystemChangeNotifier conflictOfEvaluationForName:methods:)."
-	| methods before answer records |
+	| methods headers before answer records |
 	(self classesInLayoutChange: aLayoutChange) do: [ :each |
 		(SystemChangeNotifier conflictOfEvaluationForName: (self nameOf: each) methods: true) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ] ].
+	"Nobody would hear of a change whose records fail. So what they say is read before the event, but for the new methods, which are made in it; and the event is refused where the heap would not keep room for them."
 	methods := self methodsInLayoutChange: aLayoutChange.
+	headers := self headersInLayoutChange: aLayoutChange.
 	before := RuntimeDiagnostics codeModificationEpoch.
 	answer := self privateReshape: aLayoutChange.
 	RuntimeDiagnostics codeModificationEpoch = before ifTrue: [ ^ answer ].
 	records := OrderedCollection new.
-	(self headersInLayoutChange: aLayoutChange) do: [ :each |
+	headers do: [ :each |
 		records add: [ :since :advances | SystemChange changeOfClass: (each at: 1) properties: (each at: 2) lists: #() since: since advances: advances ] ].
 	methods do: [ :each |
 		records add: [ :since :advances |

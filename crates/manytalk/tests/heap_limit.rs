@@ -1221,3 +1221,56 @@ fn a_changed_layout_has_its_room_before_or_changes_nothing() {
         );
     }
 }
+
+/// §28.3: a change that is made is also told. Forty classes change in one event, with a thousand methods,
+/// half of which replace one with a long source, in a heap that the program has filled until the change
+/// was refused, and lets go bit by bit. It is refused, with everything as it was, until there is room for it and for the
+/// records of it (`words_of_the_announcement` in `mt_interp::reshaping`); then it comes, and the notifier
+/// has a record of each class and each method.
+#[test]
+fn a_changed_layout_is_told_or_not_made() {
+    let Some(image) = kernel() else { return };
+    let ceiling = format!("{}M", common::mib_beside(image, 40));
+    let program = "| classes sources methods try var ballast var refused before first var told |
+        classes := ((1 to: 40) collect: [ :k |
+            Behavior primDefine: { #name -> ('Crowd' , k printString) asSymbol. #superclass -> #IdentityObject. #instVars -> #(#alpha) } ]) asArray.
+        sources := ((1 to: 25) collect: [ :k | 'm' , k printString , ' \"' , (String new: 400 withAll: $x) , '\" ^ { self foo. self bar. Object. [ :x | x baz ] }' ]) asArray.
+        classes do: [ :class | 1 to: 25 by: 2 do: [ :k | | method |
+            method := MethodCompiler compile: (sources at: k) in: class.
+            class addSelector: method selector withMethod: method ] ].
+        methods := OrderedCollection new.
+        classes do: [ :class | sources do: [ :source | methods add: { class. MethodCompiler modelFor: source in: class. source. #told } ] ].
+        SystemChangeNotifier flush.
+        try := [ :check | [ Behavior primReshape: {
+                #layoutEpoch -> RuntimeDiagnostics layoutEpoch.
+                #classes -> (classes collect: [ :class | { class. #(#beta #alpha) } ]).
+                #methods -> methods asArray.
+                #check -> check }. true ] on: ResourceExhausted do: [ :e | e return: false ] ].
+        before := RuntimeDiagnostics codeModificationEpoch.
+        ballast := nil.
+        refused := 0.
+        #(200000 20000 2000) do: [ :words |
+            [ try value: true ] whileTrue: [ ballast := { Array new: words. ballast } ].
+            refused := refused + 1.
+            words = 2000 ifFalse: [ ballast := (ballast at: 2) ] ].
+        [ try value: false ] whileFalse: [
+            (RuntimeDiagnostics codeModificationEpoch = before and: [ classes allSatisfy: [ :class | class instSize = 1 ] ])
+                ifFalse: [ Error signal: 'refused, and changed' ].
+            refused := refused + 1.
+            ballast := (ballast at: 2) ].
+        first := RuntimeDiagnostics codeModificationEpoch.
+        SystemChangeNotifier flush.
+        told := 0.
+        classes do: [ :class | sources withIndexDo: [ :source :k |
+            (SystemChangeNotifier lastChangeEpochOf: class name asSymbol side: #instance selector: ('m' , k printString) asSymbol) = first
+                ifTrue: [ told := told + 1 ] ] ].
+        { refused > 3. first - before. told. classes allSatisfy: [ :class | class instSize = 2 ] }";
+    // It takes more steps than `--reference` gives an evaluation.
+    for workers in ["1", "4"] {
+        let executor = &["--workers", workers];
+        let output = limited(image, ["--heap-limit", &ceiling], program, executor);
+        let text = stdout(&output);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(text.trim(), "#(true 1 1000 true)", "{executor:?}");
+    }
+}

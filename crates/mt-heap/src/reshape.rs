@@ -30,7 +30,7 @@
 //!
 //! An ordinary copy never needs more words than were carved. This one may, and a copy can't stop
 //! half way, so [`WorldStop::room_for`] tests before anything changes: the reservation; the heap's
-//! bound, which what stays has to keep; a ceiling that the user gave, over both semispaces — a
+//! bound, which what stays has to keep with the words beside it that the asker needs for what it does next; a ceiling that the user gave, over both semispaces — a
 //! ceiling that is only the default may be passed for the length of the stop
 //! ([`HeapConfig::ceiling_is_default`](crate::HeapConfig::ceiling_is_default)) —; and on Windows
 //! the commit, which is made here. The copy pays its chunks' tails from what that leaves
@@ -347,7 +347,15 @@ impl WorldStop<'_> {
     /// Whether the change that `walked` was walked for has room (see the module): the last
     /// question before anything changes, and a refusal changes nothing. On Windows the copy's
     /// memory is committed here.
-    pub fn room_for(&mut self, plan: &ReshapePlan, walked: &Walked) -> Result<Room, Short> {
+    ///
+    /// `beside` are words that are free beside everything that stays when the change is made: what its
+    /// asker needs to tell others of it. Without them the change could be made and its announcement fail.
+    pub fn room_for(
+        &mut self,
+        plan: &ReshapePlan,
+        walked: &Walked,
+        beside: usize,
+    ) -> Result<Room, Short> {
         assert_eq!(walked.epoch, self.epoch, "a walk of another stop");
         self.assert_clean();
         let shared = &*self.heap.shared;
@@ -358,9 +366,10 @@ impl WorldStop<'_> {
             0
         };
         let objects = walked.words.saturating_add(worst(plan, local));
+        let stays = objects.saturating_add(beside);
         // Beside the objects a chunk a thread and one a label, as the copy has them open at once,
         // and the ends of full ones, each too short for the object that came next.
-        let needed = objects
+        let needed = stays
             .saturating_add(objects / 64)
             .saturating_add(shared.chunk_tails());
         if needed > config.max_words {
@@ -370,18 +379,7 @@ impl WorldStop<'_> {
                 limit_words: config.max_words,
             });
         }
-        let bound = if shared.compaction().bound_is_compacting() {
-            config.compacting_bound_words()
-        } else {
-            config.bound_words()
-        };
-        if objects > bound {
-            return Err(Short {
-                limit: Limit::Heap,
-                needed_words: objects,
-                limit_words: bound,
-            });
-        }
+        self.fits_beside(stays)?;
         let given = config.ceiling_words.filter(|_| !config.ceiling_is_default);
         let mut most = config.max_words;
         if let Some(ceiling) = given {
@@ -412,6 +410,32 @@ impl WorldStop<'_> {
             tails: words - objects,
             epoch: self.epoch,
         })
+    }
+
+    /// Whether a change that copies nothing leaves `beside` words free, as [`room_for`](Self::room_for)
+    /// asks of one that does.
+    pub fn room_beside(&self, walked: &Walked, beside: usize) -> Result<(), Short> {
+        assert_eq!(walked.epoch, self.epoch, "a walk of another stop");
+        self.fits_beside(walked.words.saturating_add(beside))
+    }
+
+    /// Whether `words` stay below the bound of the heap.
+    fn fits_beside(&self, words: usize) -> Result<(), Short> {
+        let shared = &*self.heap.shared;
+        let config = shared.held_config();
+        let bound = if shared.compaction().bound_is_compacting() {
+            config.compacting_bound_words()
+        } else {
+            config.bound_words()
+        };
+        if words > bound {
+            return Err(Short {
+                limit: Limit::Heap,
+                needed_words: words,
+                limit_words: bound,
+            });
+        }
+        Ok(())
     }
 
     /// Visits every root once, this worker's `roots` and those the others lent, with `plan` open

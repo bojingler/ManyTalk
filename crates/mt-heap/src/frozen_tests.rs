@@ -730,7 +730,7 @@ fn a_changed_layout_reaches_the_instances_that_the_region_names() {
         assert!(found.iter().all(|&o| stop.in_region(o)));
         let walked = stop.walk(&plan, &|_, _| false);
         assert_eq!(walked.instances, [(class, METHODS as u64 - 1)]);
-        let room = stop.room_for(&plan, &walked).unwrap();
+        let room = stop.room_for(&plan, &walked, 0).unwrap();
         let record = ClassRecord {
             instance_size: 2,
             ..record

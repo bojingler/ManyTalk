@@ -1626,6 +1626,20 @@ impl MethodGroup {
             .map(move |method| (class, heap.slot(method, method::SELECTOR)))
     }
 
+    /// The methods of the class that they replace.
+    pub(crate) fn replaced(&self, interp: &Interpreter, heap: &Heap) -> Vec<Oop> {
+        let class = interp.scratch[self.class];
+        let Ok(Some(current)) = MethodDictionary::of_class(heap, class) else {
+            return Vec::new();
+        };
+        let new: std::collections::HashSet<Oop> = self
+            .selectors(interp, heap)
+            .map(|(_, selector)| selector)
+            .collect();
+        let replaced = |(selector, method)| new.contains(&selector).then_some(method);
+        current.entries(heap).filter_map(replaced).collect()
+    }
+
     /// How many entries the class's dictionary has with them all, and how many it has slots for now.
     fn needs(&self, interp: &Interpreter, heap: &Heap) -> Result<(usize, usize), VmError> {
         let class = interp.scratch[self.class];

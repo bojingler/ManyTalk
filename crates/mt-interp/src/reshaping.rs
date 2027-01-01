@@ -51,6 +51,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use mt_bytecode::layout::method;
 use mt_core::layout::{class_object, well_known_classes};
 use mt_core::reshape::{LayoutChange, PlanError, ReshapePlan, SlotMap, To, Var};
 use mt_core::{Branch, ClassIndex, Format, Oop, Tag};
@@ -813,7 +814,13 @@ impl Interpreter {
                 counts = code.counts(self, &stop, &plan);
             }
             let copies = plan.reshapes() && (!walked.instances.is_empty() || stop.low_latency());
-            let room = match copies.then(|| stop.room_for(&plan, &walked)).transpose() {
+            let beside = self.words_of_the_announcement(&stop, request, groups, updates.len());
+            let room = if copies {
+                stop.room_for(&plan, &walked, beside).map(Some)
+            } else {
+                stop.room_beside(&walked, beside).map(|()| None)
+            };
+            let room = match room {
                 Ok(room) => room,
                 // The walk counted what nothing reaches any more, and the heap may hold more of that
                 // than is missing.
@@ -824,10 +831,14 @@ impl Interpreter {
                     continue;
                 }
                 Err(short) => {
-                    return Ok(Err(ReshapeRefusal::Room(format!(
-                        "the instances of {} can't get their new layout: {short}",
-                        self.names_of_classes(&stop, request)
-                    ))));
+                    return Ok(Err(ReshapeRefusal::Room(if copies {
+                        format!(
+                            "the instances of {} can't get their new layout: {short}",
+                            self.names_of_classes(&stop, request)
+                        )
+                    } else {
+                        format!("there is no room to tell of the change: {short}")
+                    })));
                 }
             };
             let mut instances = walked.instances;
@@ -922,6 +933,48 @@ impl Interpreter {
             process.authority.flush();
             return Ok(Ok(answer(&plan, instances, &renumbered, counts, answers)));
         }
+    }
+
+    /// The words that the event leaves free for its asker, who tells others of it: whoever allocates
+    /// after the event may fail, and then a class has changed and nobody hears of it. Everything that can
+    /// be read before is read before (`Behavior class >> primReshape:`). What is left are the change records,
+    /// which name the new methods, and what `PackageManager` keeps of them.
+    ///
+    /// **That is bounded by the change itself**: one record for each class, one for each method, and in this one the
+    /// earlier source with the names that the method used. As measured on 2027-01-01, telling of 1000 new methods
+    /// allocates 1140 words for each, 140 of which live on, and of 100 replaced ones 8 times the earlier source, of
+    /// which 3 live on. A collection in between frees the rest; so the numbers here are well above what
+    /// lives, and the garbage of a small change goes without one. An asker that does more than that after
+    /// the event has to add to them.
+    fn words_of_the_announcement(
+        &self,
+        heap: &Heap,
+        request: &LayoutRequest,
+        groups: &[MethodGroup],
+        updates: usize,
+    ) -> usize {
+        /// What doesn't depend on the change: 256 KiB.
+        const ANY: usize = 32 << 10;
+        const A_RECORD: usize = 512;
+        const COPIES: usize = 6;
+        // A source, and the literals of the code, of its blocks too: each may be a name.
+        let of_method = |method: Oop| {
+            let mut code = Vec::new();
+            self.push_with_blocks(heap, method, &mut code);
+            let literals = |&code: &Oop| heap.len(code) - method::LITERALS_START;
+            let source = heap.slot(method, method::SOURCE);
+            let source = rt_bytes(heap, source).map_or(0, |source| source.len().div_ceil(8));
+            source + code.iter().map(literals).sum::<usize>()
+        };
+        let mut words = ANY + A_RECORD * (request.classes.len() + updates);
+        for group in groups {
+            for method in group.methods(self) {
+                words += A_RECORD + COPIES * of_method(method);
+            }
+            let replaced = group.replaced(self, heap);
+            words += COPIES * replaced.into_iter().map(of_method).sum::<usize>();
+        }
+        words
     }
 
     /// Why `plan` can't be carried out with the methods that there are: those of classes that

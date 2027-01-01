@@ -85,7 +85,7 @@ fn store_records(heap: &Heap, plan: &ReshapePlan) {
 fn carry_out(heap: &mut Heap, roots: &mut RootSet, plan: &ReshapePlan) -> Result<(), Short> {
     let mut stop = heap.stop_world_clean(&mut [&mut *roots]);
     let walked = stop.walk(plan, &|_, _| false);
-    let room = stop.room_for(plan, &walked)?;
+    let room = stop.room_for(plan, &walked, BESIDE)?;
     store_records(&stop, plan);
     stop.collect_with(&mut [&mut *roots], plan, room);
     Ok(())
@@ -517,14 +517,18 @@ fn digest(heap: &Heap, roots: &RootSet) -> (Vec<u64>, Vec<crate::Chunk>, u64, Ve
     )
 }
 
+/// The words that the changes of these tests leave free beside what stays.
+const BESIDE: usize = 4 << 10;
+
 /// What the room's test says.
 fn ask(heap: &mut Heap, roots: &mut RootSet, plan: &ReshapePlan) -> Result<(), Short> {
     let mut stop = heap.stop_world_clean(&mut [&mut *roots]);
     let walked = stop.walk(plan, &|_, _| false);
-    stop.room_for(plan, &walked).map(|_| ())
+    stop.room_for(plan, &walked, BESIDE).map(|_| ())
 }
 
-/// A fixed heap takes what fits it to the word, and refuses one word more before anything changed.
+/// A fixed heap takes what fits it to the word, what the asker needs afterwards among it, and refuses
+/// one word more before anything changed.
 #[test]
 fn a_fixed_heap_refuses_the_first_word_that_is_too_many() {
     const N: usize = 1_000;
@@ -534,18 +538,18 @@ fn a_fixed_heap_refuses_the_first_word_that_is_too_many() {
             copy_threads_at_live_words: 0,
             ..HeapConfig::fixed(words)
         };
-        let (mut heap, mut roots, plan) = growing(fixed(7 * N), N);
+        let (mut heap, mut roots, plan) = growing(fixed(7 * N + BESIDE), N);
         carry_out(&mut heap, &mut roots, &plan).unwrap();
         assert_eq!(heap.stats().last_live_words, 7 * N as u64);
-        let (mut heap, mut roots, plan) = growing(fixed(7 * N - 1), N);
+        let (mut heap, mut roots, plan) = growing(fixed(7 * N + BESIDE - 1), N);
         let before = digest(&heap, &roots);
         let short = ask(&mut heap, &mut roots, &plan).unwrap_err();
         assert_eq!(
             short,
             Short {
                 limit: Limit::Heap,
-                needed_words: 7 * N,
-                limit_words: 7 * N - 1
+                needed_words: 7 * N + BESIDE,
+                limit_words: 7 * N + BESIDE - 1
             }
         );
         assert_eq!(short.missing_words(), 1);
@@ -589,7 +593,7 @@ fn a_given_ceiling_holds_and_a_default_one_gives_way_for_the_stop() {
         carry_out(&mut heap, &mut roots, &plan).unwrap();
         // Enough for what stays, not for both semispaces.
         let ceiling = if compaction == Compaction::Never {
-            14 * N + 64
+            14 * N + 2 * BESIDE + 64
         } else {
             10 * N
         };
@@ -835,14 +839,14 @@ fn the_instances_of_the_young_space_are_reshaped_too() {
             2_000 - local,
             "the walk sees the semispace alone"
         );
-        let room = stop.room_for(&plan, &walked).unwrap();
+        let room = stop.room_for(&plan, &walked, BESIDE).unwrap();
         store_records(&stop, &plan);
         stop.collect_with(&mut [&mut roots], &plan, room);
         drop(stop);
         // The next ones in a heap that has room for them as they are, not for what they become.
         let fixed = HeapConfig {
             low_latency: true,
-            ..HeapConfig::fixed(6 * local)
+            ..HeapConfig::fixed(6 * local + BESIDE)
         };
         heap.local_detach();
         let mut small = Heap::new(fixed);
@@ -854,7 +858,7 @@ fn the_instances_of_the_young_space_are_reshaped_too() {
         }
         let short = ask(&mut small, &mut kept, &grows).unwrap_err();
         assert_eq!(short.limit, Limit::Heap);
-        assert!(short.needed_words >= 7 * local, "{short:?}");
+        assert!(short.needed_words >= 7 * local + BESIDE, "{short:?}");
         small.local_detach();
         for (k, &o) in roots.iter().enumerate() {
             assert!(!heap.shared.in_local_space(o));
@@ -965,7 +969,7 @@ fn every_root_is_visited_once_with_the_plan_open() {
     });
     let mut stop = heap.stop_world_clean(&mut [&mut mine]);
     let walked = stop.walk(&plan, &|_, _| false);
-    let room = stop.room_for(&plan, &walked).unwrap();
+    let room = stop.room_for(&plan, &walked, BESIDE).unwrap();
     store_records(&stop, &plan);
     stop.visit_with(&mut [&mut mine], &plan);
     stop.collect_with(&mut [&mut mine], &plan, room);
@@ -997,7 +1001,7 @@ fn with_stop(clean: bool, f: impl FnOnce(&mut WorldStop<'_>, &ReshapePlan)) {
 fn an_ordinary_stop_changes_no_shape() {
     with_stop(false, |stop, plan| {
         let walked = stop.walk(plan, &|_, _| false);
-        let _ = stop.room_for(plan, &walked);
+        let _ = stop.room_for(plan, &walked, BESIDE);
     });
 }
 
@@ -1006,7 +1010,7 @@ fn an_ordinary_stop_changes_no_shape() {
 fn a_record_that_was_not_stored_stops_the_change() {
     with_stop(true, |stop, plan| {
         let walked = stop.walk(plan, &|_, _| false);
-        let room = stop.room_for(plan, &walked).unwrap();
+        let room = stop.room_for(plan, &walked, BESIDE).unwrap();
         stop.collect_with(&mut [], plan, room);
     });
 }
