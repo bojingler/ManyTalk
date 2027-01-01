@@ -1857,3 +1857,13 @@ TesseraHomeTest >> testStirredKeysAreFoundAlikeAtEveryReplica [
 		(answers allSatisfy: [ :each | each = turn result ]) ifFalse: [ differ add: seed ] ].
 	self assert: differ isEmpty description: 'a replica finds something else than the turn after the seeds ' , differ asArray printString
 ]
+
+{ #category : #tests }
+TesseraHomeTest >> testManyFieldsTakeAHomeNoLongerThanTheyMust [
+	"Some 300,000 fields published by one request, which is within every bound (§1.1.3, §1.3). What a home does for each field is not counted in the turn's work, so nothing but its own thrift limits it: until 2027-01-01 each field was asked for its class's superclasses at every pass, and this request took more steps than a test may take. A later request is not charged for them."
+	| published later |
+	published := self submit: #publish:arraysOf: with: #(800 376) token: 't1'.
+	self assert: published isCommitted description: published printString.
+	later := self submit: #publish:arraysOf: with: #(1 1) token: 't2'.
+	self assert: later isCommitted
+]

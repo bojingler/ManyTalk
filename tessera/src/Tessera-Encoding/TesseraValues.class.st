@@ -86,7 +86,8 @@ TesseraValues class >> structureOf: aValue depth: anInteger within: aBudget [
 	nil == aValue ifTrue: [ aBudget take: 1. ^ nil ].
 	(true == aValue or: [ false == aValue ]) ifTrue: [ aBudget take: 1. ^ aValue ].
 	class := Behavior classOf: aValue.
-	(class == SmallInteger or: [ class == LargeInteger ]) ifTrue: [
+	class == SmallInteger ifTrue: [ aBudget take: 1. ^ aValue ].
+	class == LargeInteger ifTrue: [
 		aBudget take: 1.
 		aValue abs < (1 bitShift: 4096) ifFalse: [ ^ TesseraTce refuseBound: 'an Integer of magnitude 2^4096 or more' ].
 		^ aValue ].
@@ -126,6 +127,7 @@ TesseraValues class >> valueOf: aStructure [
 	| kind |
 	aStructure isNil ifTrue: [ ^ nil ].
 	(aStructure == true or: [ aStructure == false ]) ifTrue: [ ^ aStructure ].
+	aStructure class == SmallInteger ifTrue: [ ^ aStructure ].
 	aStructure isInteger ifTrue: [
 		aStructure abs < (1 bitShift: 4096) ifFalse: [ ^ self refuse: 'an Integer of magnitude 2^4096 or more' ].
 		^ aStructure ].

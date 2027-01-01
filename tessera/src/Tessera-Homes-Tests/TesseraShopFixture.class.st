@@ -1421,3 +1421,10 @@ TesseraShopFixture >> failWith: aClaim [
 	"Fail with an exception that says aClaim of itself."
 	^ (TesseraFailureFixture new claim: aClaim; yourself) signal: 'broken'
 ]
+
+{ #category : #requests }
+TesseraShopFixture >> publish: aCount arraysOf: aSize [
+	"Publishes one deeply immutable Array of aCount others, each with aSize fields that hold nil."
+	((1 to: aCount) collect: [ :i | Array new: aSize ]) asArray publishDeeplyImmutable.
+	^ aCount
+]

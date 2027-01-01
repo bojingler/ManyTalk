@@ -621,7 +621,7 @@ TesseraHome >> deeplyImmutableCopyOf: anObject in: aTurn [
 { #category : #immutability }
 TesseraHome >> freeze: anObject in: aTurn [
 	"Freeze a temporary at the send (§1.1.3): every other object it holds must be deeply immutable — a value, a frozen temporary, a flagged object of the home, the turn's copy of a staged object, or the object a stand-in names, judged by freezeReferent:oid:in: —; a published mutable one of the home is an immutability violation. Told by each child's class, read without a message to it (codec is:kindOf:), since the walk runs with the turn's step limit paused (T47)."
-	(codec childrenOf: anObject) do: [ :child |
+	(codec identitiesIn: anObject) do: [ :child |
 		(codec isStandIn: child) ifTrue: [ self freezeReferent: child timeline oid: child oid in: aTurn ].
 		((table includes: child) and: [ (table isImmutable: child) not ]) ifTrue: [ ^ self violate: (self referenceOf: child) in: aTurn ] ].
 	^ aTurn freeze: anObject snapshot: (self snapshotOf: anObject)

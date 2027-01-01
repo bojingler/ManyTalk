@@ -11,6 +11,13 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### What storing a field costs (2027-01-01)
+
+- **A request that stores or publishes many fields holds its home five times shorter than before.** Each field was asked for its class's superclasses at every pass, in ManyTalk code that runs uncompiled inside a request.
+  Now each class is asked once. On a Mac, 75,200 empty fields stored in Arrays take 0.35 s instead of 1.6 s, and published by `publishDeeplyImmutable` 0.45 s instead of 2.2 s. ManyTalk 0.11 has the slow way.
+- **It was found by counting, not by a complaint:** this work of the home is not counted in the bound of a request's work, so a request within every bound could hold its home for a minute (9,000 Arrays of 376 fields: 57 s). It is 8 s now.
+  The home answers nobody else meanwhile.
+
 ### How long old machines' data are kept (2027-01-01)
 
 Restoring stays switched off. For a deployment whose group was brought back from a backup:

@@ -93,6 +93,8 @@ TesseraTce class >> put: aValue on: aStream depth: anInteger [
 	aValue isNil ifTrue: [ ^ aStream nextPut: 246 ].
 	aValue == false ifTrue: [ ^ aStream nextPut: 244 ].
 	aValue == true ifTrue: [ ^ aStream nextPut: 245 ].
+	aValue class == SmallInteger ifTrue: [
+		^ aValue < 0 ifTrue: [ self putHead: 1 count: -1 - aValue on: aStream ] ifFalse: [ self putHead: 0 count: aValue on: aStream ] ].
 	aValue isInteger ifTrue: [ ^ self putInteger: aValue on: aStream ].
 	(aValue isKindOf: Float) ifTrue: [ ^ self putFloat: aValue on: aStream ].
 	aValue class == ByteArray ifTrue: [ ^ self putBytes: aValue on: aStream ].
@@ -220,6 +222,8 @@ TesseraTce class >> readFrom: aStream owed: aCount depth: anInteger [
 	| initial major info count |
 	aStream atEnd ifTrue: [ ^ self refuse: 'truncated' ].
 	initial := aStream next.
+	initial = 246 ifTrue: [ ^ nil ].
+	initial < 24 ifTrue: [ ^ initial ].
 	major := initial bitShift: -5.
 	info := initial bitAnd: 31.
 	major = 7 ifTrue: [ ^ self readSimple: info from: aStream ].

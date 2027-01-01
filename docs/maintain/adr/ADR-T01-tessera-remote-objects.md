@@ -8560,3 +8560,17 @@ own rules may forbid keeping the data that long: in one place, and clearly docum
   faults of the earlier versions when it is planted again, and five of six others. 600 histories, with 7,894 such answers and 47,177 replaced backups, showed no fault. The reader held the model against the real thing: a report tells of the requests of the lineage alone whose voters were read, a state may be recovered from an older lineage than the last,
   and a body may go unasked; the model has all three since. It knows outcomes alone, and nothing of a home's objects, of several groups, or of the second policy.
 - **What a report does not tell.** Where a body alone shows a request of a lineage before its own, `settle:from:reading:like:` with those machines does not say so, since a report is about the sessions of the lineage that was read. Another restoration that reads them brings it back. The refusal and the guide say that; that a report could tell of both is left open.
+
+## Implementation notes on what storing a field costs (2027-01-01)
+
+The count of a turn's memory (T88) showed that the home's own work on a turn's objects, which runs with the step limit paused (T47), can be far more than the turn's: freezing took 443 steps and 52 words for each field. Timed in an unmodified image, a request that published 800
+Arrays of 376 nils, within every bound, held its home for 10 s, and one with 9,000 for 57 s before the transition bound refused it. Ordinary storing took some 20 µs a field.
+
+- **The cause:** whether a field holds a value was asked at every pass by `Behavior isValueClass:`, which collects the class's superclasses, then whether it is a stand-in, a staged copy and a resident, each up the same way. And all of it runs in the interpreter, since a request records its reads.
+- **Each class is asked once** (`TesseraObjectCodec isValueClass:`). A class keeps its superclass for as long as it is there: another one takes a new version, which is another class (Foundation §28.6.1). The table is the codec's own, and what a turn that is rolled back adds to it is asked again.
+- **What is no value is all that is looked at** when objects are found, frozen and copied (`identitiesIn:`), and a neighbour of the same class as the value before it costs one comparison.
+- **nil and a small Integer are their own form in R2,** and are written and read without the questions that the others need. An Integer made a limit of 65 bits for each, twice.
+- **No byte of any record has changed,** and no refusal: the vectors of edition 18 and the port's own hold as before.
+- **Measured** on a Mac, two workers, requests at a home with the one-replica log, once or twice each: 200 Arrays of 376 nils kept 1.55 to 1.75 s before and 0.32 to 0.40 s after, frozen 2.2 to 2.3 s and 0.43 to 0.55 s; 2,200 frozen 23 s and 4.7 s; 9,000 57 s and 7.8 s.
+- **What is left:** the work is still not counted, and the longest request within the bounds holds its home for some 8 s. A home finds the objects of a frozen graph three times and compares their fields once more; that could be one pass. A text costs some 30 µs, since it is written twice and read once.
+

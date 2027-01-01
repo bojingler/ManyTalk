@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraObjectCodec,
 	#superclass : #IdentityObject,
-	#instVars : [ 'table', 'classes', 'foreign', 'budget', 'awaited', 'awaiting', 'holder', 'timeline' ],
+	#instVars : [ 'table', 'classes', 'foreign', 'budget', 'awaited', 'awaiting', 'holder', 'timeline', 'valueClasses' ],
 	#category : 'Tessera-Objects'
 }
 
@@ -15,6 +15,12 @@ TesseraObjectCodec class >> classOidOf: aClass [
 { #category : #classes }
 TesseraObjectCodec class >> kernelCollectionClasses [
 	^ { OrderedCollection. Array. Set. Dictionary. ByteBuffer }
+]
+
+{ #category : #classes }
+TesseraObjectCodec class >> commonClasses [
+	"The classes of most fields, which a codec knows from its start (isValueClass:)."
+	^ { UndefinedObject. True. False. SmallInteger. LargeInteger. Float. Character. String. Symbol. ByteArray }
 ]
 
 { #category : #'instance creation' }
@@ -189,14 +195,19 @@ TesseraObjectCodec >> collectionVersionOf: aCollection oid: anOid [
 { #category : #encoding }
 TesseraObjectCodec >> fieldStructureOf: aValue [
 	"A field's structure: a persistent object of the home or a stand-in held in a field is a stored reference [6, oid] (TESSERA §1.1.1; ADR-T01 D.1), and so is a staged copy of another home's object (foreign; §1.2 rule 7), a value its R2 form."
+	| class |
+	class := Behavior classOf: aValue.
+	(class == UndefinedObject or: [ class == SmallInteger ]) ifTrue: [
+		budget ifNotNil: [ budget take: 1 ].
+		^ aValue ].
+	(self isValueClass: class) ifTrue: [
+		^ budget isNil ifTrue: [ TesseraValues structureOf: aValue ] ifFalse: [ TesseraValues structureOf: aValue within: budget ] ].
 	(self isForeign: aValue) ifTrue: [ ^ { 6. foreign at: aValue } ].
 	(self isStandIn: aValue) ifTrue: [
 		aValue timeline = timeline ifFalse: [ ^ TesseraEncodingError new signal: 'a field names no timeline: a home cannot keep a reference to an object of another one' ].
 		^ { 6. aValue oid } ].
 	(self isPersistent: aValue) ifTrue: [ ^ { 6. self oidOfRegistered: aValue } ].
-	(Behavior classOf: aValue) == TesseraStoredReference ifTrue: [ ^ aValue tesseraStructure ].
-	(self isValue: aValue) ifFalse: [ ^ TesseraEncodingError new signal: 'a home cannot persist a ' , (TesseraValues classNameOf: aValue) ].
-	^ budget isNil ifTrue: [ TesseraValues structureOf: aValue ] ifFalse: [ TesseraValues structureOf: aValue within: budget ]
+	^ TesseraEncodingError new signal: 'a home cannot persist a ' , (TesseraValues classNameOf: aValue)
 ]
 
 { #category : #encoding }
@@ -340,7 +351,7 @@ TesseraObjectCodec >> reachableUnpublishedFrom: someObjects [
 			(table includes: each) ifFalse: [ found add: each ] ] ].
 	[ queue isEmpty ] whileFalse: [ | next |
 		next := queue removeFirst.
-		(self childrenOf: next) do: [ :child |
+		(self identitiesIn: next) do: [ :child |
 			((self isPersistent: child) and: [ (seen includes: child) not and: [ (table includes: child) not ] ]) ifTrue: [
 				seen add: child.
 				found add: child.
@@ -358,7 +369,8 @@ TesseraObjectCodec >> setTable: aTable classes: someClasses [
 	table := aTable.
 	timeline := 1.
 	classes := Dictionary new.
-	(someClasses , self class kernelCollectionClasses) do: [ :each | classes at: (self class classOidOf: each) put: each ]
+	(someClasses , self class kernelCollectionClasses) do: [ :each | classes at: (self class classOidOf: each) put: each ].
+	self class commonClasses , classes values do: [ :each | self isValueClass: each ]
 ]
 
 { #category : #encoding }
@@ -410,7 +422,7 @@ TesseraObjectCodec >> copyGraphOf: anObject sharing: aBlock [
 	queue add: anObject.
 	[ queue isEmpty ] whileFalse: [ | next |
 		next := queue removeFirst.
-		(self childrenOf: next) do: [ :child |
+		(self identitiesIn: next) do: [ :child |
 			((self isPersistent: child) and: [ (copies includesKey: child) not and: [ (aBlock value: child) not ] ]) ifTrue: [
 				copies at: child put: (self emptyCopyOf: child).
 				order add: child.
@@ -485,8 +497,28 @@ TesseraObjectCodec >> is: anObject kindOf: aClass [
 
 { #category : #testing }
 TesseraObjectCodec >> isValue: anObject [
-	"Whether anObject is a value, told by its class (Behavior isValueClass: of Behavior classOf:), without a message to it."
-	^ Behavior isValueClass: (Behavior classOf: anObject)
+	"Whether anObject is a value, told by its class (isValueClass: of Behavior classOf:), without a message to it."
+	^ self isValueClass: (Behavior classOf: anObject)
+]
+
+{ #category : #testing }
+TesseraObjectCodec >> isValueClass: aClass [
+	"Whether aClass's instances are values (Behavior isValueClass:), asked of each class once: a class keeps its superclass for as long as it is there (Foundation §28.6.1: another superclass takes a new version, which is another class). Every field of an object is asked this, several times in a turn."
+	valueClasses ifNil: [ valueClasses := IdentityDictionary new ].
+	^ valueClasses at: aClass ifAbsent: [ valueClasses at: aClass put: (Behavior isValueClass: aClass) ]
+]
+
+{ #category : #testing }
+TesseraObjectCodec >> identitiesIn: anObject [
+	"The children of anObject (childrenOf:) that are no values, in their order: of them alone anything is asked when objects are found, frozen and copied. Most fields hold values, and neighbours mostly one of the same class as the one before, so a value's class is looked up where it differs from the last one's."
+	| found var last |
+	found := OrderedCollection new.
+	last := nil.
+	(self childrenOf: anObject) do: [ :child | | class |
+		class := Behavior classOf: child.
+		class == last ifFalse: [
+			(self isValueClass: class) ifTrue: [ last := class ] ifFalse: [ found add: child ] ] ].
+	^ found
 ]
 
 { #category : #walking }

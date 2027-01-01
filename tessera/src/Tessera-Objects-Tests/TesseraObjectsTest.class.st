@@ -464,3 +464,43 @@ TesseraObjectsTest >> testAStoredClassIsRefusedOtherVariables [
 		self assert: (refusal text includesSubstring: 'may be stored by a TESSERA home') description: refusal text.
 		self assert: (Behavior allInstanceVariableNamesOf: TesseraStockFixture) equals: names ]
 ]
+
+{ #category : #tests }
+TesseraObjectsTest >> testWhatIsNoValueIsFoundAmongValues [
+	"A codec asks each class once whether its objects are values, and passes over neighbours of one class. Persistent objects, a stand-in and an object that cannot be stored are found wherever they stand, between values of the same class and of others; of values none is."
+	| table codec inner standIn other holder |
+	table := self tableOfHome: 7.
+	codec := TesseraObjectCodec on: table classes: self classes.
+	inner := OrderedCollection with: 1.
+	standIn := RemoteStandIn for: TesseraStockFixture oid: (TesseraOids oidOfHome: 8 serial: 1) timeline: 1.
+	other := Object.
+	holder := { nil. nil. inner. nil. 1. standIn. 2. 'a'. #a. $a. inner. 1.5. true. other. false. 2 raisedTo: 100. nil }.
+	2 timesRepeat: [
+		self assert: ((codec identitiesIn: holder) collect: [ :each | holder indexOf: each ]) asArray equals: { 3. 6. 3. 14 } ].
+	self assert: (codec identitiesIn: { nil. 1. 'a' }) isEmpty.
+	self assert: (codec identitiesIn: (ByteBuffer new: 3)) isEmpty.
+	#(nil 1 1.5 'a' #a $a true) do: [ :each | self assert: (codec isValue: each) description: each printString ].
+	{ inner. standIn. other. Array new: 1 } do: [ :each | self deny: (codec isValue: each) ]
+]
+
+{ #category : #tests }
+TesseraObjectsTest >> testWhatTheBudgetCountsOfAField [
+	"The values of a version are counted as they are written, the plain ones too, so that one too large is refused before all of it is made (TesseraByteBudget)."
+	| table codec array budget |
+	table := self tableOfHome: 7.
+	codec := TesseraObjectCodec on: table classes: self classes.
+	array := { nil. 1. true. 1.5. 'abc'. SmallInteger maxVal. #(4 nil) }.
+	table register: array as: table allocateOid.
+	budget := TesseraByteBudget of: 1000.
+	codec within: budget do: [ codec versionOf: array ].
+	self assert: budget taken equals: 1 + 1 + 1 + 9 + 6 + 1 + (3 + 1 + 1).
+	self should: [ codec within: (TesseraByteBudget of: 1) do: [ codec versionOf: array ] ] raise: TesseraLengthError
+]
+
+{ #category : #tests }
+TesseraObjectsTest >> testEveryCodecKnowsAValue [
+	"Whichever way a codec was set up (the decoder of a copy has no home's table), it tells a value from an object."
+	{ TesseraObjectCodec on: (self tableOfHome: 7) classes: self classes. TesseraObjectCodec new } do: [ :codec |
+		self assert: (codec isValue: 3).
+		self deny: (codec isValue: (Array new: 1)) ]
+]
