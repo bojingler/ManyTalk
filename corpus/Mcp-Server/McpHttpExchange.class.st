@@ -6,7 +6,9 @@ The tasks extension's tasks/get, tasks/update and tasks/cancel name their task i
 
 The reply's status: a modern response whose error is -32601 (method not found) is 404, one whose error is HeaderMismatch or UnsupportedProtocolVersionError 400, as 2026-07-28 asks; every other response is 200, the legacy era's always.
 
-Cancellation (C.5, E.4): under the modern revision the client's closing of its response stream cancels the request — I read the end of the input while I wait and put #cancel on the inbox, and the endpoint cancels the call and sends nothing more for it; under the legacy one a disconnect is no cancellation (#gone: the call goes on, its reply dropped), and notifications/cancelled, a POST of its own, cancels. A call the endpoint gives up for its client's cancel ends my wait with 202 and no body — the client ignores what follows its cancel, and nothing JSON-RPC answers the call (#ended) —, a stream begun just ends; the end of serving while I wait is 503 and an endpoint that failed on my message 500, each with JSON-RPC's internal error (-32603) and the request's id (#stopped, #failed; the review of slice WS-MC3, m5). I never print the token, a session id or a message."
+Cancellation (C.5, E.4): under the modern revision the client's closing of its response stream cancels the request — I read the end of the input while I wait and put #cancel on the inbox, and the endpoint cancels the call and sends nothing more for it; under the legacy one a disconnect is no cancellation (#gone: the call goes on, its reply dropped), and notifications/cancelled, a POST of its own, cancels. A call the endpoint gives up for its client's cancel ends my wait with 202 and no body — the client ignores what follows its cancel, and nothing JSON-RPC answers the call (#ended) —, a stream begun just ends; the end of serving while I wait is 503 and an endpoint that failed on my message 500, each with JSON-RPC's internal error (-32603) and the request's id (#stopped, #failed; the review of slice WS-MC3, m5). I never print the token, a session id or a message.
+
+The reply queue is a quick one, for one producer and one consumer: I make it for one exchange in my connection's task and read it there, and its reference goes with the item to the endpoint, whose carrier (McpHttp >> put:on:) alone puts."
 Class {
 	#name : #McpHttpExchange,
 	#superclass : #IdentityObject,
@@ -207,7 +209,7 @@ McpHttpExchange >> legacyProblemOf: aMethod [
 { #category : #handing }
 McpHttpExchange >> hand: aKind text: aTextOrNil [
 	"Put the exchange on the endpoint's inbox, with a fresh reply queue of mine and an id of 16 hex digits of operating-system entropy."
-	reply := SharedQueue new: self class replyCapacity.
+	reply := SharedQueue new: self class replyCapacity producers: #one consumers: #one.
 	exchange := Hex encode: (SystemEntropy bytes: 8).
 	(SharedQueue on: route inbox) nextPut: (McpHttpItem
 		kind: aKind

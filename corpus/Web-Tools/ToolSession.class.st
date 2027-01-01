@@ -46,6 +46,8 @@ The agents' workspaces by their numbers. server.workspaces answers { workspaces:
 
 The standing grants (the administrator's decision D145; slice WS-MV7). An overwrite's approval asked for a Claude Code session carries a third choice — replace, and don't ask again for this session —, which approvals.answer takes as #grant; approvals.list and approvals.subscribe answer the grants in force beside the approvals (standingGrants, describeGrant:), the approval events add granted and grantEnded, and approvals.revoke { grant } hands the listener the user's Revoke with my session's id (revokeGrant:id:, HttpServer >> revokeGrant:presenting:), taken from a live tab alone.
 
+My queues. Each has one producer and one consumer, so each is the quick SharedQueue (producers: #one consumers: #one). I make it and give its reference to one actor alone, and an actor runs one turn at a time: my evaluator puts the actors that its evaluations answer, the Transcript service its output, SystemChangeNotifier the changes, the stream and, with the CodeRegistry it owns, the notices of each view, and the listener the activity and the approvals. My front process alone takes, for a session is one object of that process.
+
 Waiting for events (slice WS-K89; the administrator's decision D189, round GC0's M0; ADR-035's notes of the slice). A durable session made over a connection that signals its input — an MCP workspace's McpChannel (signalsInput) — waits for events rather than polling its connection every pollTimeoutMillis (waitsForEvents, decided at serveAs:token:queue:control:): a slice reads my process's event count first, and with no message waiting waits for an event or my next deadline (awaitEvent, nextDeadline) — the channel's requests, the listener's, the shared actors, my evaluator's answers (each forwarded request's future watched), every queue my pump takes (watched:); detached, the grace's end too. No wait lasts over backstopMillis; a backstop wake looks without allocating (probe) and counts work no signal announced (missedWakes). A browser tab's session polls its socket as before.
 
 Low space (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). A browser tab's pump compares the heap's count of low-space level changes (lowSpaceChanges, RuntimeDiagnostics lowSpaceChanges, a load) with the one it pushed last and pushes system.lowSpace { state, episodes, criticals, liveWords, boundWords, lowestRoomWords } at each change (pushLowSpaceIfChanged); session.attached carries lowSpace, the present state, when it is not normal (lowSpaceAtAttach), so that a tab that reattaches learns it; the page shows a banner while the state is low or critical. An MCP workspace's session (role mcp) pushes nothing: the endpoint tells its client. diag.system's heap carries the level, the episodes and the least room. stubLowSpace: is the tests' seam.
@@ -715,7 +717,7 @@ ToolSession >> serveAs: aNumber token: aSessionToken queue: aSharedQueue control
 	evaluatorReference := evaluator reference.
 	"Slice WS-E9.2: the evaluator hands me the references of the actors its evaluations answer
 	(lifecycle.actors), its first message after its init turn."
-	actorQueue := SharedQueue new: self class keptActorsLimit.
+	actorQueue := SharedQueue new: self class keptActorsLimit producers: #one consumers: #one.
 	"Slice WS-K89: a session over a connection that signals its input (an MCP workspace's McpChannel) waits for events, not polling: what it takes is watched before a producer holds it, or looked at after."
 	(connection notNil and: [ connection respondsTo: #signalsInput ]) ifTrue: [
 		eventWaits := Array new: 3 withAll: 0.
@@ -3129,7 +3131,7 @@ ToolSession >> sendText: aString [
 ToolSession >> subscribeTranscript [
 	"Switch transcript.output events on (ADR-017 J): create this session's queue once and subscribe its reference with the Transcript service, which offers it every later piece of output."
 	subscribed ifTrue: [ ^ self ].
-	queue isNil ifTrue: [ queue := self watched: (SharedQueue new: self class transcriptQueueCapacity) ].
+	queue isNil ifTrue: [ queue := self watched: (SharedQueue new: self class transcriptQueueCapacity producers: #one consumers: #one) ].
 	subscribed := true.
 	Transcript subscribe: queue reference
 ]
@@ -5280,7 +5282,7 @@ ToolSession >> removePackage: args id: id [
 ToolSession >> subscribeChanges [
 	"code.subscribe (ADR-021 C.7; ADR-014 section 5's first planned subscriber): create this session's change queue once and subscribe its reference with SystemChangeNotifier, which offers it every later SystemChange while it has room — the notifier's turns are the queue's one producer, the session its one consumer; run pushes each as a code.changed event between two polls."
 	changesSubscribed ifTrue: [ ^ self ].
-	changeQueue isNil ifTrue: [ changeQueue := self watched: (SharedQueue new: self class changeQueueCapacity) ].
+	changeQueue isNil ifTrue: [ changeQueue := self watched: (SharedQueue new: self class changeQueueCapacity producers: #one consumers: #one) ].
 	changesSubscribed := true.
 	SystemChangeNotifier subscribe: changeQueue reference
 ]
@@ -5339,7 +5341,7 @@ ToolSession >> subscribeStream: args id: id [
 	life := args at: 'life' ifAbsent: [ nil ].
 	(life isNil or: [ life isInteger ]) ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'life must be the Integer changes.subscribe answered with the seq' ].
-	stream isNil ifTrue: [ stream := self watched: (SharedQueue new: self class changeQueueCapacity) ].
+	stream isNil ifTrue: [ stream := self watched: (SharedQueue new: self class changeQueueCapacity producers: #one consumers: #one) ].
 	streamSubscribed == true ifTrue: [ SystemChangeNotifier unsubscribe: stream reference ].
 	streamSubscribed := true.
 	answer := SystemChangeNotifier subscribeCountingGaps: stream reference since: since life: life.
@@ -6057,7 +6059,7 @@ ToolSession >> viewNamed: aViewName [
 	"My ToolView named aViewName, made the first time with its queue — changeQueueCapacity notices — and its dependent."
 	views isNil ifTrue: [ views := Dictionary new ].
 	^ views at: aViewName ifAbsentPut: [ | queue |
-		queue := self watched: (SharedQueue new: self class changeQueueCapacity).
+		queue := self watched: (SharedQueue new: self class changeQueueCapacity producers: #one consumers: #one).
 		ToolView named: aViewName dependent: (self dependentOfView: aViewName queue: queue) queue: queue ]
 ]
 
@@ -6258,7 +6260,7 @@ ToolSession class >> activityQueueCapacity [
 ToolSession >> subscribeActivity: id [
 	"activity.subscribe → true (ADR-035 K.3; slice WS-MV2): this session's activity queue (activityQueueCapacity records) handed to the listener actor in a one-way message (HttpServer >> subscribeActivity:) and true answered at once — the listener subscribes it in its next turn, so what happens before that turn is not heard (the wording since slice WS-MV3b, WS-MV2's review) —; from then on the listener puts on it what happens to the server's sessions — a tab's session or an MCP workspace opened or closed, an evaluation or a test run started, ended or cancelled — and counts what it has no room for, and run pushes each as an activity event (activityOutput:). What the Processes view hears between its samples. unavailable without a listener."
 	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no activity to hear' ].
-	activityQueue isNil ifTrue: [ activityQueue := self watched: (SharedQueue new: self class activityQueueCapacity) ].
+	activityQueue isNil ifTrue: [ activityQueue := self watched: (SharedQueue new: self class activityQueueCapacity producers: #one consumers: #one) ].
 	[ listener send: #subscribeActivity: with: activityQueue reference ]
 		on: Error
 		do: [ :error | ^ self replyError: id tag: 'unavailable' text: 'the listener actor takes no subscription: ', (self failureText: error) ].
@@ -6309,7 +6311,7 @@ ToolSession class >> approvalQueueCapacity [
 ToolSession >> subscribeApprovals: id [
 	"approvals.subscribe → { approvals } (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b): this session's approvals queue (approvalQueueCapacity changes) handed to the listener actor (HttpServer >> subscribeApprovals:, a one-way message), then the approvals pending now (pendingApprovals, a request the listener answers after the subscription, the same sender's messages in order): every change after them comes as an approval event — { kind: asked, approval }, { kind: answered, approval, decision, session }, { kind: settled, approval, how }, { kind: gap, lost } and, since slice WS-MV7 (the administrator's decision D145), { kind: granted, grant }, { kind: grantEnded, grant, how } (approvalOutput:) —, so that the page lists what the MCP endpoint asks the user and the grants in force (the answer's grants, as approvals.list's). unavailable without a listener."
 	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: no approvals to show' ].
-	approvalQueue isNil ifTrue: [ approvalQueue := self watched: (SharedQueue new: self class approvalQueueCapacity) ].
+	approvalQueue isNil ifTrue: [ approvalQueue := self watched: (SharedQueue new: self class approvalQueueCapacity producers: #one consumers: #one) ].
 	[ listener send: #subscribeApprovals: with: approvalQueue reference ]
 		on: Error
 		do: [ :error | ^ self replyError: id tag: 'unavailable' text: 'the listener actor takes no subscription: ', (self failureText: error) ].

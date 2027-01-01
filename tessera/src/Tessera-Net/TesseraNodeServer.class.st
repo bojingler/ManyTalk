@@ -4,7 +4,9 @@ Who connects proves that it is a caller (TesseraWireRoles admitsAtNode:group:), 
 
 homes holds { replica. facts } for each home, in the order they opened; a delivery goes to the home it names (TesseraWire delivery:toHome:), or to the first where it names none. The replicas are a node loop's, which takes their turns as a simulated world does: a request, a status lookup and a strict query without references go into the home's queue with a reference to a reply cell (TesseraHome worldServe:; TM5's slice 5i2), answered by the turn they arrive in or by one after a staging of their declared dependencies; the others are requests of the replica's actor, a query with references staging nothing. I never wait for a home, whose turn may wait for the group: what a delivery waits for is kept beside its channel (waiting) and looked at in each pass, and other callers are served meanwhile. A channel has one delivery at a time; what it sends after it is read once that is answered (TesseraChannelLink pause). No answer within answerMillis is answered with a refusal.
 
-A channel on which nothing was asked for idleMillis is closed."
+A channel on which nothing was asked for idleMillis is closed.
+
+The reply cell of a delivery is a SharedQueue for one process on each side, which needs no transaction: I make it for one delivery, the home that gets it answers on it in its turns, which come one after the other, and I alone take."
 Class {
 	#name : #TesseraNodeServer,
 	#superclass : #IdentityObject,
@@ -105,7 +107,7 @@ TesseraNodeServer >> givesEvidence: aBoolean [
 TesseraNodeServer >> hand: aRequest operation: aSelector to: aReplica from: aLink [
 	"Hand one strict delivery to aReplica as a simulated world hands it (TesseraHome worldServe:; TM5's slice 5i2), { request. operation. a reference to a reply cell }, and answer aLink with the response the home puts on the cell."
 	| cell |
-	cell := SharedQueue new: 1.
+	cell := SharedQueue new: 1 producers: #one consumers: #one.
 	aReplica send: #worldServe: withArguments: { { { aRequest. aSelector. cell reference } asReadOnlyCopy } asReadOnlyCopy }.
 	^ self await: [ cell isEmpty not ] thenAnswer: [ TesseraWire responseBytes: cell next ] from: aLink
 ]

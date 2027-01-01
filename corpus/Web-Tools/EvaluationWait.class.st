@@ -11,7 +11,7 @@ choose:in:answering: puts a choice into an open wait that has none, and with it 
 
 The front process tells its client of a wait only while it holds it (hold:, release): the time cannot end a held wait, so that the evaluation still runs and nothing queued behind it has begun when the front process refuses that. A wait that is over by then is told to nobody, and the evaluation's end is the reply.
 
-What the evaluation tells the front process, that it waits or that it refuses a choice, goes through my posts, a SharedQueue of JSON texts with the evaluation's turns as its one producer (post:). The evaluation waits without polling: it watches my cells and parks (awaitChoiceIn:until:).
+What the evaluation tells the front process, that it waits or that it refuses a choice, goes through my posts, a SharedQueue of JSON texts with the evaluation's turns as its one producer (post:) and the front process, which makes it, as its one consumer: so it is the quick SharedQueue. The evaluation waits without polling: it watches my cells and parks (awaitChoiceIn:until:).
 
 My cells: the number of the open wait or nil; the choice's text or nil; the number of the last wait; the reference of the posts; a limit in milliseconds in place of the image's, for tests; the key of the evaluation that opened the last wait; the last key that opens no wait any more; the request to answer; the number of the wait that is held or nil."
 Class {
@@ -76,7 +76,7 @@ EvaluationWait class >> new [
 	"The front process's side, over fresh cells and a fresh queue."
 	| cells posts |
 	cells := SharedStorage size: 9 initial: nil.
-	posts := SharedQueue new: 16.
+	posts := SharedQueue new: 16 producers: #one consumers: #one.
 	cells at: 3 put: 0.
 	cells at: 4 put: posts reference.
 	cells at: 6 put: 0.

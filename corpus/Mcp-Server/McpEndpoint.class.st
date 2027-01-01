@@ -32,7 +32,9 @@ Stopping (stop): every workspace closed — its evaluation cancelled —, the su
 
 Low space (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). Every open workspace is told each entry into the heap's low space and critical and each exit, as a notice of kind lowSpace — { state, since, episodes, criticals, liveWords, boundWords, lowestRoomWords, text }, a statement, no process, object or class —: at a level change (serveLowSpace, comparing the count lowSpaceChanges answers with the one I handled last) a workspace's undelivered low-space notice gives way to one of the present state, and a workspace whose state is back where it was delivered gets none, so a reply heads at most one (tellLowSpace:to:; McpWorkspace >> lowSpaceTold). It never holds a call (gate:, McpWorkspace >> hasGatingNotices); the watch task completes with it, the notices tool counts it, a workspace opened in low space is told with its first reply, and image_info shows the present state (lowSpace). I register my process with the level changes (RuntimeDiagnostics watchLowSpace, in serveInbox:), so a change made by any collection ends my wait, and probe: compares the same count. stubLowSpace: is the fixture's seam.
 
-An evaluation that waits at its error (the administrator's decisions D243 and D267; ADR-035's notes on it, with the table of what a cancel ends). evaluate with waitAtError passes it on to the workspace's session, which answers { waiting } at an error that leaves a choice: the call is answered with it (finishWaiting:waiting:result:), no error, and none is open while the evaluation waits. answer_evaluation (answerEvaluation:) is eval.choose in the same session, a call of the kind #choose with a limit of its own, answered as evaluate is, the next wait included. The workspace is busy meanwhile, its evaluator's turn having its pid in the control cell; what needs the evaluator is refused evaluationWaiting, and every error the session answers while the evaluation waits has waiting, from which I name the choices (textOfError:), so that an agent that lost the reply can go on; image_info shows it too. A cancel ends the evaluation only for the call that runs it: one that comes after its call was answered finds no call; one of a later call leaves the wait alone (McpWorkspace >> cancelRequestsOf:); and a call that is being cancelled when its evaluation begins to wait is answered with the evaluation's end, never with a wait that is about to go (takeReply:from:, takeEvent:from:). The gate holds answer_evaluation as it holds evaluate, but giveUp passes."
+An evaluation that waits at its error (the administrator's decisions D243 and D267; ADR-035's notes on it, with the table of what a cancel ends). evaluate with waitAtError passes it on to the workspace's session, which answers { waiting } at an error that leaves a choice: the call is answered with it (finishWaiting:waiting:result:), no error, and none is open while the evaluation waits. answer_evaluation (answerEvaluation:) is eval.choose in the same session, a call of the kind #choose with a limit of its own, answered as evaluate is, the next wait included. The workspace is busy meanwhile, its evaluator's turn having its pid in the control cell; what needs the evaluator is refused evaluationWaiting, and every error the session answers while the evaluation waits has waiting, from which I name the choices (textOfError:), so that an agent that lost the reply can go on; image_info shows it too. A cancel ends the evaluation only for the call that runs it: one that comes after its call was answered finds no call; one of a later call leaves the wait alone (McpWorkspace >> cancelRequestsOf:); and a call that is being cancelled when its evaluation begins to wait is answered with the evaluation's end, never with a wait that is about to go (takeReply:from:, takeEvent:from:). The gate holds answer_evaluation as it holds evaluate, but giveUp passes.
+
+My four queues are quick ones, for one producer and one consumer. I run in one process, which makes them and takes from them, and each reference goes to one actor, which runs one turn at a time: the Transcript service, SystemChangeNotifier, and the listener for the cancels and the answers of the browser's tabs."
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
@@ -425,10 +427,10 @@ McpEndpoint >> start [
 		self adoptBrowserCancels.
 		self adoptBrowserApprovals ].
 	"Slice WS-K89: each queue watched before its producer holds it, so that every put signals me."
-	transcriptQueue := SharedQueue new: 256.
+	transcriptQueue := SharedQueue new: 256 producers: #one consumers: #one.
 	transcriptQueue watchPuts.
 	Transcript subscribe: transcriptQueue reference.
-	changeQueue := SharedQueue new: changeQueueCapacity.
+	changeQueue := SharedQueue new: changeQueueCapacity producers: #one consumers: #one.
 	changeQueue watchPuts.
 	SystemChangeNotifier subscribeCountingGaps: changeQueue reference.
 	self startJournal
@@ -1321,7 +1323,7 @@ McpEndpoint >> nextSessionNumber [
 { #category : #'browser tabs' }
 McpEndpoint >> adoptBrowserCancels [
 	"Give the listener serving browser tabs on this image (manytalk mcp --web-port) a queue for the cancels of my workspaces' evaluations (WS-MC1a's departure 12, m5 of its review; slice WS-MC1b): a tab's Cancel… of a workspace's evaluation (server.cancelEvaluation) reaches the listener, which holds no workspace, and the listener puts the pid on this queue — its one producer the listener's turns, its one consumer me (serveBrowserCancels) —, so that I, the one producer of the workspace's request queue, hand the cancel to the workspace's session, and the session cancels its own evaluation, as a tab's session cancels its own (ADR-011 C.5)."
-	browserCancels := SharedQueue new: 16.
+	browserCancels := SharedQueue new: 16 producers: #one consumers: #one.
 	browserCancels watchPuts.
 	[ (listener request: #adoptMcpCancels: with: browserCancels reference) value ] on: Error do: [ :error | error return: nil ]
 ]
@@ -1359,7 +1361,7 @@ McpEndpoint >> takeBrowserCancel: aPid [
 { #category : #'browser tabs' }
 McpEndpoint >> adoptBrowserApprovals [
 	"Give the listener serving browser tabs on this image a queue for the page's answers to my approvals (the administrator's decision D142; slice WS-MV3b), as adoptBrowserCancels gives one for the cancels: the listener takes an answer only from a live tab presenting its session id (HttpServer >> answerApproval:decision:presenting:) and puts { number. #yes or #no. the tab's session number } on it, its one producer the listener's turns, its one consumer me (serveBrowserAnswers)."
-	browserAnswers := SharedQueue new: 16.
+	browserAnswers := SharedQueue new: 16 producers: #one consumers: #one.
 	browserAnswers watchPuts.
 	[ (listener request: #adoptMcpApprovals: with: browserAnswers reference) value ] on: Error do: [ :error | error return: nil ]
 ]

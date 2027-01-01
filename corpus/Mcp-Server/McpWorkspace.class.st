@@ -8,7 +8,9 @@ An evaluation that waits at its error (D243) has answered its call, so no call o
 
 The dependency registry (ADR-035 K.2, K.4; the administrator's decision D140; slice WS-MV3). I am a dependent of the image's code: my dependent (CodeDependent workspace: my handle — the owner word of my tool requests, ToolSession >> writer —) is told through my notice queue, which holds CodeDependent noticeLimit undelivered notices and counts what it misses by a gap mark. The endpoint registers what my reads read and what watch names, drains the queue at every slice (takeNotices:) into my pending notices — at most CodeDependent noticeLimit, the rest counted (noticesMore) and told as one notice that more of what I took into account changed —, and a reply to a call naming me heads them: that delivers them (deliver:), K.4 item 1. They replace C.4's changes made elsewhere, which named every change of anyone else (toolset 1): a notice names a change of what I registered, and a gap of the endpoint's feed comes as a gap notice. The client is the Claude Code session that opened me (open_workspace's client, the workflow skill's ${CLAUDE_SESSION_ID}): a name the model passes, no credential — it chooses which workspaces the hook's notices tool counts, nothing else. My watch task (watch_changes) and my approval task (a write answered as a task awaiting the user, during which my other writes are refused awaitingApproval) are at most one each.
 
-The writer (the administrator's decision D144; slice WS-MV7): my client — the Claude Code session that opened me, a UUID, bound over stdio to the session the plugin's prompt hook names — decides which writer my changes are; the notices and the base stay mine. Since slice WS-MV8 (the administrator's decision D146) the endpoint's one writer name for all of one's Claude Code sessions decides it instead where it was given one (McpEndpoint >> writerClientOf:), my client still naming my session for the hook's count and the channel's binding."
+The writer (the administrator's decision D144; slice WS-MV7): my client — the Claude Code session that opened me, a UUID, bound over stdio to the session the plugin's prompt hook names — decides which writer my changes are; the notices and the base stay mine. Since slice WS-MV8 (the administrator's decision D146) the endpoint's one writer name for all of one's Claude Code sessions decides it instead where it was given one (McpEndpoint >> writerClientOf:), my client still naming my session for the hook's count and the channel's binding.
+
+My queues are quick ones, for one producer and one consumer: inbox and requests are put into by the endpoint's process, to which I belong, and read by the front process, whose ToolSession and McpChannel alone have them; outbox goes the other way; and the notices are put by SystemChangeNotifier, whose CodeRegistry has the reference, one turn at a time, and taken by the endpoint."
 Class {
 	#name : #McpWorkspace,
 	#superclass : #IdentityObject,
@@ -77,7 +79,7 @@ McpWorkspace >> setNumber: aNumber name: aName [
 	closed := false.
 	opened := SystemClock monotonicMillis.
 	lastUsed := opened.
-	noticeQueue := SharedQueue new: CodeDependent noticeLimit.
+	noticeQueue := SharedQueue new: CodeDependent noticeLimit producers: #one consumers: #one.
 	dependent := CodeDependent workspace: handle notifying: noticeQueue reference.
 	notices := OrderedCollection new.
 	noticesMore := 0.
@@ -88,9 +90,9 @@ McpWorkspace >> setNumber: aNumber name: aName [
 McpWorkspace >> spawnWith: aWriterOrNil cancelGrace: millisecondsOrNil [
 	"Make the queues and the control cell, and spawn the front process's Task, keeping its observation and cancellation capability."
 	| task inboxReference outboxReference requestsReference controlReference sessionNumber sessionHandle sessionName |
-	inbox := SharedQueue new: 64.
-	outbox := SharedQueue new: 256.
-	requests := SharedQueue new: 16.
+	inbox := SharedQueue new: 64 producers: #one consumers: #one.
+	outbox := SharedQueue new: 256 producers: #one consumers: #one.
+	requests := SharedQueue new: 16 producers: #one consumers: #one.
 	control := SharedStorage size: 13 initial: nil.
 	control at: 1 put: #request.
 	control at: 4 put: handle.
