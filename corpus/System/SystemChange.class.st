@@ -21,6 +21,7 @@ Since the review of slice WS-MV1 (m2, m3):
 - lists: for a class's definition, declaration, new version or removal the implementors, senders and references lists (CodeAspects) of the methods it added, replaced or removed — the new class's, a new version's replaced one's, a removal's removed one's —, read as the record is built (CodeAspect class >> listsOfMethodsOf:do:), never the classes themselves; nil otherwise, which lists answers as an empty Array (the review of slice WS-MV1, m2);
 - properties: for #classChanged the header properties that changed, in PackageManager classifiedProperties' words (#instanceVariables where the variables of the objects that exist changed with the class, §28.3; #comment; ...: of each class of a layout change its own, Behavior primReshape:), a read-only Array, nil where the maker did not say;
 - mark: #rewritten for a method that nobody typed: a variable of its class got another name, which came into its source in the same change (§28.3, D274; isRewritten). The writer is who made that change; whoever wrote the method last stays its last writer. A record of a file on disk has marks of its own, below;
+- newMethods: for #classDefined and #classVersioned the methods that came with the definition, { side. selector } each, a read-only Array: whoever made the change wrote them, and is their last writer from then on, as if each had been saved by itself. A method that a new version only takes over from the old one isn't among them. nil otherwise;
 - time: when the change was made, the wall clock's milliseconds read as the record is built (SystemChange clockMillis, the clockWallMillis primitive SystemClock wraps in Web-Server), nil where the host serves no clock — K.4's when. It is no part of my equality (#equalityKey), nor of any output the reference executor's runs compare.
 
 Since slice WS-MV5 (ADR-035 K.8; the administrator's decision D140, K7 (a)) a record may tell of a file on disk instead: #methodOnDisk, #classOnDisk and #packageOnDisk (SystemChange diskKinds; onDisk:className:side:selector:package:source:category:imageSource:) — a method's chunk, a class's header or a package's record in the sources root differs from the image and from what the image last read or wrote there (a hand edit, a checkout, Claude Code's own Edit of a Tonel file, another process). The image did not change: the writer is 'disk', the epoch now's, no advance, source and category the disk's version (nil for a target removed on disk) and previousSource the image's. SourcesWriter's poll publishes one per version, so that the dependency registry notifies every workspace and view that registered the target (isOnDisk; no method change: the notifier keeps no method epoch or writer for it, and the change journal records nothing). Since slice WS-K45b such a record may carry a mark (mark, diskMarks; onDisk:…mark:): #returned — the file is back at its base, what the image last read or wrote there, and the change on disk announced before is gone (isReturned) —, or #unread — the poll could not read the file, whose change nothing takes in (isUnread).
@@ -32,8 +33,8 @@ Class {
 	#name : #SystemChange,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #since, #advances, #lists, #time, #source, #category, #previousSource, #previousCategory, #previousNames, #touched, #mark, #properties ],
-	#equalityKey : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #since, #advances, #lists, #source, #category, #previousSource, #previousCategory, #previousNames, #touched, #mark, #properties ],
+	#fields : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #since, #advances, #lists, #time, #source, #category, #previousSource, #previousCategory, #previousNames, #touched, #mark, #properties, #newMethods ],
+	#equalityKey : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #since, #advances, #lists, #source, #category, #previousSource, #previousCategory, #previousNames, #touched, #mark, #properties, #newMethods ],
 	#category : 'System'
 }
 
@@ -389,6 +390,7 @@ SystemChange >> published: aSeq package: aPackageOrNil [
 		setSource: source category: category previousSource: previousSource previousCategory: previousCategory previousNames: previousNames touched: touched;
 		setMark: mark;
 		setProperties: properties;
+		setNewMethods: newMethods;
 		complete
 ]
 
@@ -408,7 +410,7 @@ SystemChange >> lightened: someTouchedAspects [
 		previousCategory: previousCategory
 		previousNames: previousNames
 		touched: someTouchedAspects asArray asReadOnlyCopy.
-	light setMark: mark; setProperties: properties.
+	light setMark: mark; setProperties: properties; setNewMethods: newMethods.
 	^ light complete
 ]
 
@@ -573,6 +575,7 @@ SystemChange >> plainCopyWriter: aWriterOrNil origin: anOriginOrNil tools: aBool
 		setSource: (plain value: source) category: (plain value: category) previousSource: (plain value: previousSource) previousCategory: (plain value: previousCategory) previousNames: (plain value: previousNames) touched: (plain value: touched);
 		setMark: (SystemChange markOf: mark);
 		setProperties: (plain value: properties);
+		setNewMethods: (plain value: newMethods);
 		complete
 ]
 
@@ -608,6 +611,7 @@ SystemChange >> asRewritten [
 		setSource: source category: category previousSource: previousSource previousCategory: previousCategory previousNames: previousNames touched: touched;
 		setMark: #rewritten;
 		setProperties: properties;
+		setNewMethods: newMethods;
 		complete
 ]
 
@@ -617,6 +621,32 @@ SystemChange >> isRewritten [
 	another name, which came into the method's source (§28.3, D274; mark #rewritten). Who made the change is
 	my writer; the method stays the one's who wrote it last, and is protected as theirs."
 	^ mark == #rewritten
+]
+
+{ #category : #initialization }
+SystemChange >> setNewMethods: anArrayOrNil [
+	newMethods := anArrayOrNil
+]
+
+{ #category : #accessing }
+SystemChange >> newMethods [
+	"The methods that came with a class's definition or new version, { side. selector } each (the class comment), a read-only Array, empty where none did."
+	^ newMethods ifNil: [ (Array new: 0) asReadOnlyCopy ]
+]
+
+{ #category : #copying }
+SystemChange >> withNewMethods: somePairs [
+	"A copy of me that names the methods that came with the class."
+	^ SystemChange basicNew
+		setKind: kind className: className side: side selector: selector epoch: epoch;
+		setMethod: method origin: origin tools: tools;
+		setSeq: seq package: package writer: writer since: since advances: advances;
+		setLists: lists time: time;
+		setSource: source category: category previousSource: previousSource previousCategory: previousCategory previousNames: previousNames touched: touched;
+		setMark: mark;
+		setProperties: properties;
+		setNewMethods: (somePairs collect: [ :each | each asReadOnlyCopy ]) asArray asReadOnlyCopy;
+		complete
 ]
 
 { #category : #copying }
@@ -630,6 +660,7 @@ SystemChange >> withLists: someAspects [
 		setSource: source category: category previousSource: previousSource previousCategory: previousCategory previousNames: previousNames touched: touched;
 		setMark: mark;
 		setProperties: properties;
+		setNewMethods: newMethods;
 		complete
 ]
 
@@ -644,6 +675,7 @@ SystemChange >> withProperties: someSymbols lists: someAspects [
 		setSource: source category: category previousSource: previousSource previousCategory: previousCategory previousNames: previousNames touched: touched;
 		setMark: mark;
 		setProperties: someSymbols;
+		setNewMethods: newMethods;
 		complete
 ]
 

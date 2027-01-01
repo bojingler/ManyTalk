@@ -599,9 +599,9 @@ changed is the image's own, and refused as well). Nor can it rebind the change j
 (`ChangeJournalBinding`). The class-level and global changes of a workspace's evaluation are checked as its method installs
 are (the notifier keeps each name's last writer). A method's last writer is whoever wrote its source: not who changed the
 header of its class, gave a variable another name that came into it (a record with the mark `#rewritten`), rewound the
-image, or had an entry of the journal made again. The notifier and the endpoint (`noteWriterOf:`) hold to the same rule,
-and after a restart so does the journal's reader (`last_writers`), for which the methods in a class's change belong to
-whoever sent them.
+image, or had an entry of the journal made again. The methods that come with a class's definition, new version or change
+belong to whoever sent them; the class's one record names them (`SystemChange newMethods`). The notifier and the endpoint
+(`noteWriterOf:`) hold to the same rule, and after a restart so does the journal's reader (`last_writers`).
 
 **Bases.** Every write carries a base: the target's kind, the epoch it was read at and the image's
 hash of its text. It is checked against the target now and against the endpoint's record of each

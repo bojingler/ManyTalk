@@ -942,7 +942,7 @@ pub fn last_writers(reading: &Reading, upto: usize) -> Vec<Value> {
         let Some(target) = target else { continue };
         let mut targets = vec![target];
         if line.kind == Kind::CodeChange {
-            let methods = methods_of_update(change);
+            let methods = methods_of_class_change(change);
             targets.extend(methods.map(|key| (method_key(&key), "methodChanged")));
         }
         let writer = line
@@ -1080,11 +1080,12 @@ fn side_and_selector(method: &Value) -> Option<(String, String)> {
     Some((side, selector_of(method.get("source")?.as_str()?)?))
 }
 
-/// The methods that came with a change of a class's instance variables (`classUpdate`). One of a class below
-/// the changed one names its own.
-fn methods_of_update(change: &Value) -> impl Iterator<Item = MethodKey> {
-    let update = change.get("kind").and_then(Value::as_str) == Some("classUpdate");
-    let methods = change.get("methods").filter(|_| update);
+/// The methods that came with a change of a class's instance variables (`classUpdate`), with its definition or with a
+/// new version of it (`classSave`): whoever sent them wrote them. One of a class below the changed one names its own.
+fn methods_of_class_change(change: &Value) -> impl Iterator<Item = MethodKey> {
+    let kind = change.get("kind").and_then(Value::as_str);
+    let brings = matches!(kind, Some("classUpdate" | "classSave"));
+    let methods = change.get("methods").filter(|_| brings);
     let methods = methods.and_then(Value::as_array).unwrap_or(&[]);
     let changed = class_of_change(change);
     methods.iter().filter_map(move |method| {
@@ -1125,10 +1126,10 @@ impl State {
                         self.forget_class(&class);
                     }
                 }
-                // Methods that came with new instance variables: in the files, as a method's own save
-                // is, whatever an evaluation had installed under their selectors before.
-                Some("classUpdate") => {
-                    for key in methods_of_update(change) {
+                // Methods that came with a class or its new instance variables: in the files, as a method's own
+                // save is, whatever an evaluation had installed under their selectors before.
+                Some("classUpdate" | "classSave") => {
+                    for key in methods_of_class_change(change) {
                         self.methods.insert(key, MethodState::Tools);
                     }
                 }
@@ -1725,6 +1726,43 @@ pub(crate) mod tests {
         ];
         let reading = read(&text(&lines));
         assert_eq!(untracked(&reading), BTreeSet::from([2]));
+    }
+
+    /// The methods that came with a class are their sender's after a restart, as those saved by themselves are,
+    /// whoever defined an earlier class of the name.
+    #[test]
+    fn the_methods_of_a_new_class_are_their_senders() {
+        let save = |seq: u64, writer: &str, methods: &str| {
+            line(
+                seq,
+                1,
+                "codeChange",
+                &format!(
+                    r#""change":{{"kind":"classSave","package":"Shapes","definition":"Class {{ #name : #Tag, #superclass : #ValueObject }}","comment":null,"newVersion":{},"methods":[{methods}]}},"prior":"absent","sequence":{seq},"files":[],"writer":"{writer}""#,
+                    seq > 2
+                ),
+            )
+        };
+        let area = r#"{"side":"instance","source":"area ^ 1","category":null}"#;
+        let new = r#"{"side":"class","source":"new ^ 1","category":null}"#;
+        let lines = [
+            closed(1, 0),
+            save(2, "browser session 3", &format!("{area},{new}")),
+            save(3, &format!("workspace {H}"), new),
+        ];
+        let reading = read(&text(&lines));
+        assert_eq!(reading.lines.len(), 3, "{:?}", reading.stopped);
+        let writers = last_writers(&reading, reading.lines.len());
+        let of = |key: &str| {
+            let entry = |each: &&Value| each.get("key").and_then(Value::as_str) == Some(key);
+            let writer = writers.iter().find(entry)?.get("writer")?;
+            writer.as_str().map(str::to_string)
+        };
+        let claude = Some(format!("workspace {H}"));
+        let user = Some("browser session 3".to_string());
+        assert_eq!(of("method Tag instance area"), user);
+        assert_eq!(of("method Tag class new"), claude);
+        assert_eq!(of("class Tag"), claude);
     }
 
     /// Slice WS-MV7 (the administrator's decision D144): a line names the Claude Code session of

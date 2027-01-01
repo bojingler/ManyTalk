@@ -636,6 +636,10 @@ with the version that has built it, or with a later one that has the same image 
   all the same, and the question stayed open. This was so in every version from 0.6.0 to 0.11.1. It wrote nothing to your files: what the image
   got was what stood in them, before you had agreed to it. Now a second call asks again. The other tools that ask you, and
   `checkpoint` with `accept`, did that already; each of them has a test of it now.
+- **The methods that come with a new class belong to whoever wrote them.** Claude asks you before it replaces a method that you, or
+  another session, wrote last. For a method that was defined together with its class, or with a new version of it, ManyTalk noted nobody,
+  so another session could replace it without asking, by a tool or in an evaluation. This was so in every version from 0.6.0 to 0.11.1. Now it
+  notes whoever sent the class. A class stays one entry in Changes, and one notice for a session that listens, however many methods it has.
 - **Claude needs your approval again for some methods that it didn't write.** When Claude changed the header of a class that came with the image,
   the class's methods counted as nobody's afterwards, and it could replace them without asking you. So could it after a `rewind_image`, with a
   method that one of your evaluations had installed, and after `replay_entry` of such an entry. A method that you had corrected together with a

@@ -3106,6 +3106,66 @@ McpEndpointTest >> testAdoptChangesTakesNothingInWithoutAYes [
 ]
 
 { #category : #'tests - writers' }
+McpEndpointTest >> testTheMethodsOfANewClassAreWhoseWroteThem [
+	"ADR-035 K.4 item 6: a method that came with its class's definition, or with a new version, is its sender's, as one that
+	was saved by itself: Claude replaces it on the user's word alone, by a tool and in an evaluation, and its own unasked. One of the old version
+	that the new one only compiles anew stays whose it was."
+	self withUsersClassDo: [ :package :name :w |
+		| save asks evaluated |
+		save := [ :writer :fields :methods :again | PackageManager
+			apply: (ClassSave package: package definition: 'Class { #name : #', name, ', #superclass : #ValueObject, #kind : #value, #fields : [ ', fields, ' ], #category : ''', package, ''' }' comment: nil newVersion: again methods: methods)
+			origin: nil writer: writer filesFollow: false expecting: nil ifRefused: [ :refusal | self fail: refusal text ].
+			SystemChangeNotifier flush.
+			self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself) ].
+		asks := [ :side :selector |
+			| base reply |
+			base := (self structured: (self call: 'method_source' arguments: (Dictionary new at: 'workspace' put: w; at: 'class' put: name asString; at: 'side' put: side; at: 'selector' put: selector; yourself))) at: 'base'.
+			reply := self call: 'save_method' arguments: (Dictionary new at: 'workspace' put: w; at: 'class' put: name asString; at: 'side' put: side; at: 'source' put: selector, ' ^ #claude'; at: 'base' put: base; yourself).
+			(reply at: 'isError') ifTrue: [ self tagOf: reply ] ifFalse: [ 'written' ] ].
+		self userApplies: (ClassRemoval className: name).
+		save value: 'browser session 99' value: '#one' value: { { #instance. 'theirs ^ one'. #user }. { #class. 'ofClass ^ 1'. #user } } value: false.
+		self assert: 'browser session 99' equals: (SystemChangeNotifier lastWriterOf: name side: #instance selector: #theirs).
+		self assert: #('approvalUnavailable' 'approvalUnavailable') asArray equals: { asks value: 'instance' value: 'theirs'. asks value: 'class' value: 'ofClass' }.
+		evaluated := self evaluate: '[ (Smalltalk at: #', name, ') addSelector: #theirs withMethod: (Compiler compile: ''theirs ^ 2'' in: (Smalltalk at: #', name, ') classified: nil). #replaced ] on: CodeChangeConflict do: [ :error | error return: error messageText asString ]' in: w.
+		self assert: ((self text: evaluated) includesSubstring: 'was changed last by browser session 99') description: (self text: evaluated).
+		save value: 'workspace ', w value: '#one, #two' value: { { #instance. 'mine ^ two'. #claude } } value: true.
+		self assert: 'browser session 99' equals: (SystemChangeNotifier lastWriterOf: name side: #instance selector: #theirs).
+		self assert: { 'approvalUnavailable'. 'written' } equals: { asks value: 'instance' value: 'theirs'. asks value: 'instance' value: 'mine' }.
+		self assert: SystemChangeNotifier flush = SystemChangeNotifier latestSeq ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testAClassWithItsMethodsIsOneChange [
+	"ADR-035 K.2, K.4: a class of 120 methods is one row in the stream of changes and one notice for a workspace that listens, although
+	each method has its writer. An evaluation defines one with its methods too, and another session's evaluation doesn't replace one of them."
+	self withUsersClassDo: [ :package :name :ignored |
+		| a b methods before var reply mine |
+		a := self open: 'defines' client: '0a1b2c3d-0000-4000-8000-000000000001'.
+		b := self open: 'listens' client: '0a1b2c3d-0000-4000-8000-000000000002'.
+		self call: 'export_tonel' arguments: (Dictionary new at: 'workspace' put: b; at: 'package' put: package asString; yourself).
+		self userApplies: (ClassRemoval className: name).
+		self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself).
+		methods := (1 to: 120) collect: [ :each | { #instance. 'm', each printString, ' ^ ', each printString. #many } ].
+		before := SystemChangeNotifier latestSeq.
+		self userApplies: (ClassSave package: package definition: (self usersHeaderOf: name in: package) comment: 'Many.' newVersion: false methods: methods).
+		self assert: before + 1 equals: SystemChangeNotifier latestSeq.
+		reply := self structured: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself)).
+		self assert: #('classDefined') asArray equals: ((reply at: 'notices' ifAbsent: [ #() ]) collect: [ :each | each at: 'change' ifAbsent: [ each ] ]) asArray.
+		self deny: (reply includesKey: 'noticesWaiting').
+		self assert: 'browser session 99' equals: (SystemChangeNotifier lastWriterOf: name side: #instance selector: #m120).
+		mine := name, 'Evaluated'.
+		reply := self evaluate: '(PackageManager apply: (ClassSave package: #', package, ' definition: ', (self literal: (self usersHeaderOf: mine in: package)), ' comment: nil newVersion: false methods: { { #instance. ''one ^ 1''. nil }. { #instance. ''two ^ 2''. nil } })) kind' in: a.
+		self assert: ((self text: reply) includesSubstring: 'classDefined') description: (self text: reply).
+		self assert: 3 equals: (Smalltalk at: mine asSymbol) new one + (Smalltalk at: mine asSymbol) new two.
+		self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself).
+		reply := self evaluate: '[ PackageManager apply: (MethodSave className: #', mine, ' side: #instance source: ''one ^ 11'' category: nil epoch: nil). #replaced ] on: CodeChangeConflict do: [ :error | error return: #refused ]' in: b.
+		self assert: ((self text: reply) includesSubstring: 'refused') description: (self text: reply).
+		reply := self evaluate: '(PackageManager apply: (MethodSave className: #', mine, ' side: #instance source: ''one ^ 11'' category: nil epoch: nil)) kind' in: a.
+		self assert: ((self text: reply) includesSubstring: 'methodChanged') description: (self text: reply).
+		PackageManager apply: (ClassRemoval className: mine asSymbol) ]
+]
+
+{ #category : #'tests - writers' }
 McpEndpointTest >> testTheImagesOwnCodeIsAnotherWritersToAnEvaluation [
 	"The administrator's decision D143 (slice WS-MV3b's second review; its phase X): the image's own code — what the build loaded, here every package the image was built with, since the test names no application — is another writer's to a workspace's evaluation. An evaluation that would replace a method of it — the endpoint's own gate, McpEndpoint >> othersOf:for: (here with its own source, so that nothing would change if it were not refused), and McpEndpointFixture >> fixed —, remove it, or rebind a class's name is refused with CodeChangeConflict naming the image's own code, nothing changed; a new method on such a class is not refused (the control); and save_method of the fixture's method asks the user, the dialog naming the build."
 	| b gate fixed |

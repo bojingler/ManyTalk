@@ -2151,7 +2151,7 @@ PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 	Checkpoint reach: #packageManagerCompiled.
 	before := RuntimeDiagnostics codeModificationEpoch.
 	class := Behavior privateDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
-	^ self complete: class with: models sources: triples kind: #classDefined version: 1 from: before replacing: nil
+	^ self complete: class with: models sources: triples sent: triples size kind: #classDefined version: 1 from: before replacing: nil
 ]
 
 { #category : #defining }
@@ -2181,7 +2181,7 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	Checkpoint reach: #packageManagerCompiled.
 	before := RuntimeDiagnostics codeModificationEpoch.
 	class := Behavior privateDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
-	^ self warnings: warnings asArray of: (self complete: class with: models sources: triples kind: #classVersioned version: (self versionOf: old) + 1 from: before replacing: old)
+	^ self warnings: warnings asArray of: (self complete: class with: models sources: triples sent: (self methodsOfSave: aClassSave) size kind: #classVersioned version: (self versionOf: old) + 1 from: before replacing: old)
 ]
 
 { #category : #defining }
@@ -2241,7 +2241,7 @@ PackageManager >> meaningsChangedFrom: aClass to: aDefinition superclass: aSuper
 ]
 
 { #category : #defining }
-PackageManager >> complete: aClass with: models sources: triples kind: aKind version: anInteger from: anEpoch replacing: anOldClassOrNil [
+PackageManager >> complete: aClass with: models sources: triples sent: aCount kind: aKind version: anInteger from: anEpoch replacing: anOldClassOrNil [
 	"C.3's sequence after privateDefine:: the methods installed by the install primitive (the class's
 	own change record covers them: privateAddSelector:withMethod:), the class-side initialize when the class side defines one —
 	its failure abandons the definition: refused with the exception's text, C.8's sentence added
@@ -2252,12 +2252,18 @@ PackageManager >> complete: aClass with: models sources: triples kind: aKind ver
 	advanced it once, as each install and privateBind do and privateSealDefined does not: the index
 	enters the class's selectors under its name, after the old version's left (anOldClassOrNil),
 	when the epoch moved by exactly that many — a class-side initialize that changed code leaves the
-	index to the next query's walk, as an abandoned definition does."
+	index to the next query's walk, as an abandoned definition does.
+	The last aCount of the triples came with the request, and the record names them as its sender's
+	(SystemChange newMethods). The others of a new version are the old one's, compiled anew, and stay
+	whose they were."
+	| pairs |
+	pairs := OrderedCollection new.
 	models with: triples do: [ :model :triple |
 		| behavior method |
 		behavior := (triple at: 1) == #class ifTrue: [ (Behavior classOf: aClass) ] ifFalse: [ aClass ].
 		method := model privateAssembleIn: behavior source: (triple at: 2) category: (self categorySymbolOf: (triple at: 3)).
-		Behavior privateIn: behavior addSelector: method selector withMethod: method ].
+		Behavior privateIn: behavior addSelector: method selector withMethod: method.
+		pairs add: { triple at: 1. method selector } ].
 	((Behavior classOf: aClass) includesSelector: #initialize) ifTrue: [
 		[ aClass initialize ] on: Error do: [ :e | ^ self abandoned: aClass by: e since: anEpoch advances: models size + 1 ] ].
 	Behavior privateSealDefined: aClass.
@@ -2271,7 +2277,13 @@ PackageManager >> complete: aClass with: models sources: triples kind: aKind ver
 		from: anEpoch.
 	anInteger = 1 ifFalse: [ versions at: aClass put: anInteger ].
 	applied := applied + 1.
-	^ self publishClass: aKind of: aClass replacing: anOldClassOrNil since: anEpoch advances: models size + 2
+	^ self
+		publishClass: aKind
+		of: aClass
+		replacing: anOldClassOrNil
+		since: anEpoch
+		advances: models size + 2
+		newMethods: (pairs copyFrom: pairs size - aCount + 1 to: pairs size)
 ]
 
 { #category : #defining }
@@ -3004,15 +3016,16 @@ PackageManager >> publish: aKind for: aName [
 ]
 
 { #category : #private }
-PackageManager >> publishClass: aKind of: aClass replacing: anOldClassOrNil since: anEpoch advances: anInteger [
+PackageManager >> publishClass: aKind of: aClass replacing: anOldClassOrNil since: anEpoch advances: anInteger newMethods: somePairs [
 	"Publish the change of the class as aKind — #classDefined, #classChanged or #classVersioned
 	(ADR-021 C.7) — and answer its result with D.1's { name, kind, version, epoch }: the epoch read
 	after the change, the record's. The record covers the anInteger advances of the code-modification
 	epoch my primitives made from anEpoch (slice WS-MV1: the notifier's backstop counts them) and
 	names the class — and the version anOldClassOrNil it replaced —, whose methods the registry's
-	query lists match (the review of slice WS-MV1, m2)."
+	query lists match (the review of slice WS-MV1, m2), and somePairs, the methods that came with it
+	(SystemChange newMethods)."
 	| change |
-	change := SystemChangeNotifier notify: (SystemChange kind: aKind ofClass: aClass replacing: anOldClassOrNil since: anEpoch advances: anInteger).
+	change := SystemChangeNotifier notify: ((SystemChange kind: aKind ofClass: aClass replacing: anOldClassOrNil since: anEpoch advances: anInteger) withNewMethods: somePairs).
 	^ CodeChangeResult kind: aKind className: (Behavior nameOf: aClass) asSymbol classKind: (self class kindOf: aClass) version: (self versionOf: aClass) package: (Behavior packageOf: aClass) epoch: change epoch
 ]
 
