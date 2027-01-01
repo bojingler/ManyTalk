@@ -253,12 +253,18 @@ ConformanceAnswerPlanTest >> testAGovernedChildRunsAsAnyOther [
 { #category : #'tests - children' }
 ConformanceAnswerPlanTest >> testATestBeginsWhenNothingElseRuns [
 	"The harness, on which every comparison of the ledger's counts rests: a child that goes on when the test before has
-	ended is gone, and with it its record, once setUp has returned."
-	| alone straggler |
+	ended is gone, and with it its record, once setUp has returned. It goes on until it has been counted: with several
+	workers it could end before."
+	| alone straggler flag |
 	TestCase isServed ifTrue: [ self skip: 'in a served image others work beside the tests' ].
 	alone := self childrenOf: self ledgerFootprint.
-	straggler := [ 1 to: 300 do: [ :i | Processor yield ]. #ended ] future.
+	flag := SharedStorage size: 1 initial: 0.
+	straggler := [
+		[ (flag at: 1) = 0 ] whileTrue: [ Processor yield ].
+		1 to: 300 do: [ :i | Processor yield ].
+		#ended ] future.
 	self assert: alone + 1 equals: (self childrenOf: self ledgerFootprint).
+	flag at: 1 put: 1.
 	self setUp.
 	self deny: straggler isPending.
 	self assert: alone equals: (self childrenOf: self ledgerFootprint)
