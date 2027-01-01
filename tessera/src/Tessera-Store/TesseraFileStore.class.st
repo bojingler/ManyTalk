@@ -310,7 +310,7 @@ TesseraFileStore >> begunPath [
 
 { #category : #opening }
 TesseraFileStore >> openLog [
-	"Every segment of the log in the order of its first index, each continuing the one before, the first kept at the base + 1 or before it. A segment followed by one that begins at or below the base + 1 holds nothing after the base and is deleted, and so is every segment when the log ends at or below the base (what a crash in a compaction or in a snapshot's installation leaves). A file a crashed replace left (its name begins with a dot) is deleted; any other entry that is no segment stops me."
+	"Every segment of the log in the order of its first index, each continuing the one before, the first kept at the base + 1 or before it. A segment followed by one that begins at or below the base + 1 holds nothing after the base and is deleted, and so is every segment when the log ends at or below the base (what a crash in a compaction or in a snapshot's installation leaves). An empty segment holds nothing: it is one that was let go (drop:), or one that its first append never reached, and is deleted before I look at which segment is the last, since only there a record may be cut short; one emptied by damage is missed by the next segment or by the record of eligibility. A file a crashed replace left (its name begins with a dot) is deleted; any other entry that is no segment stops me."
 	| names var last |
 	names := OrderedCollection new.
 	(disk list: self logDirectory) do: [ :each |
@@ -318,7 +318,9 @@ TesseraFileStore >> openLog [
 			ifTrue: [ disk delete: self logDirectory , '/' , each key ]
 			ifFalse: [
 				(each value not and: [ self class isSegmentName: each key ]) ifFalse: [ ^ self stopWith: 'an unknown entry ' , each key printString , ' in the log of node ' , node printString , ': it stops' ].
-				names add: each key ] ].
+				(disk sizeOf: self logDirectory , '/' , each key) = 0
+					ifTrue: [ disk delete: self logDirectory , '/' , each key ]
+					ifFalse: [ names add: each key ] ] ].
 	last := 0.
 	1 to: names size do: [ :i |
 		fault isNil ifTrue: [
@@ -665,13 +667,10 @@ TesseraFileStore >> finishReplacing [
 
 { #category : #opening }
 TesseraFileStore >> openSegment: aName last: isLast after: anIndex [
-	"Read and verify every record of the segment aName (§7.3): its first entry follows entry anIndex, or, for the first segment kept (anIndex 0), lies at the base + 1 or before it; records at or below the base are verified, and not served. An empty segment — one a truncation emptied and a crash kept — is deleted. Answers the index of the last record read."
+	"Read and verify every record of the segment aName (§7.3): its first entry follows entry anIndex, or, for the first segment kept (anIndex 0), lies at the base + 1 or before it; records at or below the base are verified, and not served. Answers the index of the last record read."
 	| path size first bytes var offset var index |
 	path := self logDirectory , '/' , aName.
 	size := disk sizeOf: path.
-	size = 0 ifTrue: [
-		disk delete: path.
-		^ anIndex ].
 	first := aName asInteger.
 	(anIndex = 0 ifTrue: [ first <= (base + 1) ] ifFalse: [ first = (anIndex + 1) ]) ifFalse: [
 		self stopWith: 'segment ' , aName , ' of node ' , node printString , ' does not continue its log at entry ' , ((anIndex max: base) + 1) printString , ': it stops'.
