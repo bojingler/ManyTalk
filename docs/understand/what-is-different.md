@@ -1,6 +1,8 @@
 # What is different in ManyTalk
 
-The [README](../../README.md) has this in short. Here is each point with its design record. ManyTalk implements the reference
+The [README](../../README.md) has this in short. Here is each point with its design record. The thoughts behind the four largest have a
+page each: [Ownership](ownership.md), [Processes and tasks](processes.md), [Transactions](transactions.md) and
+[Errors and restarts](errors-and-restarts.md). ManyTalk implements the reference
 language, stages 1 to 6 of its [specification](../../spec/foundation_specification.md) but for
 [known deviations](../maintain/conformance.md#the-staged-conformance-statement-of-manytalk-011), under two executors. The *parallel
 executor*, that of `manytalk run` and `serve`, uses all cores but one and compiles to machine code

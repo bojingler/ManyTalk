@@ -60,6 +60,9 @@ they are made for a coding agent, dense and complete, and not for reading.
 
 ## Understand
 
+- Why it is as it is, four short pages with examples: [Ownership](understand/ownership.md),
+  [Processes and tasks](understand/processes.md), [Transactions](understand/transactions.md) and
+  [Errors and restarts](understand/errors-and-restarts.md)
 - [What is different](understand/what-is-different.md) — ownership, the levels of parallelism, transactions and errors, for somebody who
   knows Smalltalk or another language
 - [Programming-model examples](understand/programming-model/README.md) — each an executable class with its story (§33.6)

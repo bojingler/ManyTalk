@@ -96,6 +96,15 @@ Comparable work that came before. ManyTalk took nothing from it directly, as far
   Leroy, POPL 1993, pp. 113–123, [doi](https://doi.org/10.1145/158511.158611); Tamar Domani and others, "Thread-Local Heaps for Java", ISMM
   2002, pp. 76–87, [doi](https://doi.org/10.1145/512429.512439). Compared in [ADR-034](docs/maintain/adr/ADR-034-sliding-compaction.md) and
   [ADR-037](docs/maintain/adr/ADR-037-process-local-young-space.md).
+- **Objects that have an owner.** David G. Clarke, John M. Potter, James Noble: "Ownership Types for Flexible Alias Protection", OOPSLA 1998,
+  pp. 48–64, [doi](https://doi.org/10.1145/286936.286947). Rust's ownership and borrowing, checked by its compiler. Erlang's processes, which share nothing.
+- **Children that end before their scope.** Nathaniel J. Smith: "Notes on structured concurrency, or: Go statement considered harmful", 2018,
+  [page](https://vorpus.org/blog/notes-on-structured-concurrency-or-go-statement-considered-harmful/).
+- **What can't be divided.** Gene M. Amdahl: "Validity of the Single Processor Approach to Achieving Large Scale Computing Capabilities", AFIPS Spring
+  Joint Computer Conference 1967, p. 483, [doi](https://doi.org/10.1145/1465482.1465560).
+- **Transactions in memory, and why locks don't add up.** Maurice Herlihy, J. Eliot B. Moss: "Transactional Memory: Architectural Support for Lock-Free
+  Data Structures", ISCA 1993, pp. 289–300, [doi](https://doi.org/10.1145/165123.165164). Tim Harris, Simon Marlow, Simon Peyton Jones, Maurice
+  Herlihy: "Composable Memory Transactions", PPoPP 2005, pp. 48–60, [doi](https://doi.org/10.1145/1065944.1065952).
 - **Exceptions that leave a transaction.** Tim Harris: "Exceptions and Side-Effects in Atomic Blocks", Workshop on Concurrency and
   Synchronization in Java Programs, 2004.
 - **A transaction that keeps losing gets through.** William N. Scherer III, Michael L. Scott: "Advanced Contention Management for Dynamic

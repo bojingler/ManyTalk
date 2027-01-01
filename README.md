@@ -79,6 +79,9 @@ Each release's known limits are in the [CHANGELOG](CHANGELOG.md).
 - **More than one image:** [TESSERA](tessera/README.md), an experiment in this repository, keeps objects on three machines at once, so that
   one of them may fail. It isn't in the download.
 
+Why it is like that, what others do and what it costs: [Ownership](docs/understand/ownership.md),
+[Processes and tasks](docs/understand/processes.md), [Transactions](docs/understand/transactions.md),
+[Errors and restarts](docs/understand/errors-and-restarts.md).
 [What is different, in full](docs/understand/what-is-different.md) has the four levels of parallelism and the design record behind each point.
 
 ## How it compares

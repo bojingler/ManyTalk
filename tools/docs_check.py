@@ -31,7 +31,7 @@ whole ``Behavior >> addSelector:`` on one line); no word changes. Fences opened 
 backticks or tildes are recognised at any indentation, as list items indent them.
 
 **The pages that describe the present** (D264, D268): ``docs/learn/``, ``docs/use/language.md``,
-``docs/use/language/``, ``docs/use/library.md`` and ``docs/use/library/``, the web tools' and Claude Code's pages under ``docs/use/`` and the two architecture parts on
+``docs/use/language/``, ``docs/use/library.md`` and ``docs/use/library/``, the web tools' and Claude Code's pages under ``docs/use/``, the four pages on why in ``docs/understand/`` and the two architecture parts on
 their server and protocol hold no date, no decision number, no record, work slice or milestone, and no
 "since" (``PRESENT``, ``HISTORY``); a date or a "since" written as code is a name of the protocol (``NAMES_IN_CODE``).
 The other pages of the first three layers follow as they are divided. A step of ``docs/learn/`` (``NN-name.md``) has at most 500 words, its examples counted, its
@@ -76,7 +76,8 @@ FENCE_LINE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 PRESENT = ("docs/learn/*.md", "docs/use/language.md", "docs/use/language/*.md", "docs/use/library.md",
            "docs/use/library/*.md",
            "docs/use/web-tools.md", "docs/use/web-tools/*.md", "docs/use/claude-code.md", "docs/use/claude-code/*.md",
-           "docs/understand/architecture/web-protocol.md",
+           "docs/understand/ownership.md", "docs/understand/processes.md", "docs/understand/transactions.md",
+           "docs/understand/errors-and-restarts.md", "docs/understand/architecture/web-protocol.md",
            "docs/understand/architecture/web-server-and-sessions.md")
 HISTORY = (
     ("a date", re.compile(r"\b(?:19|20)\d\d-\d\d(?:-\d\d)?\b")),

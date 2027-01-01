@@ -36,7 +36,7 @@ When `run:` answers, no child is still running.
 ```
 
 The first child would never end: `whileTrue:` repeats its block, and `Processor yield` lets others go first. But the
-second fails, so the group stops it. You get one error, a `ScopeFailure`. Its `failures` are a list with an
+second fails, so the group stops it. You get one error, a `ScopeFailure`. Its `failures` have an
 entry for each child that failed. The handler takes the `first`, and asks for the `className` of its error.
 
 ## Stop when you have enough
@@ -87,4 +87,4 @@ TaskScope run: [ :scope |
 - A group ends as a whole, with a result or with one error.
 - `fork:` starts, `join` waits for all, `cancel` stops the rest.
 
-*Look it up: [TaskScope](../use/library/task-scope.md).*
+*Look it up: [TaskScope](../use/library/task-scope.md). Why: [Processes and tasks](../understand/processes.md).*

@@ -97,4 +97,4 @@ Transaction atomic: [ (accounts at: 1) + (accounts at: 2) ]
 - In a transaction all changes happen, or none.
 - It may run again, so it holds nothing that can't be undone.
 
-*Look it up: [Transactions](../use/library/transactions.md).*
+*Look it up: [Transactions](../use/library/transactions.md). Why: [Transactions](../understand/transactions.md).*

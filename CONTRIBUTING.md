@@ -45,11 +45,12 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   `docs/use/`, references to look up; `docs/understand/`, why it is as it is; `docs/maintain/`, the records. The first three describe
   the present, without dates, decision numbers or work slices, and each fact has one home, to which other pages link. The skills in
   `claude-code/` and `tessera/claude-code/` are no layer of them: they are made for a coding agent and keep their dense form.
-- **So are the pages for readers:** `README.md`, `SECURITY.md`, `docs/understand/what-is-different.md`,
+- **So are the pages for readers:** `README.md`, `SECURITY.md`, `docs/understand/what-is-different.md` and the four pages on why (`ownership.md`, `processes.md`, `transactions.md`,
+  `errors-and-restarts.md` there),
   the steps in `docs/learn/`, `docs/use/installing.md`, `docs/use/language.md`, `docs/use/language/`, `docs/use/library.md`, `docs/use/library/`,
   `docs/use/glossary.md`, `docs/use/web-tools.md` and `docs/use/web-tools/`,
   `docs/use/claude-code.md` and `docs/use/claude-code/`, `docs/use/compatibility-plan.md`, `docs/understand/programming-model/`, `corpus/README.md` and the
-  skills in `claude-code/`. Checks run the examples of the skills, of the steps and of the references of the language and the library
+  skills in `claude-code/`. Checks run the examples of the skills, of the steps, of the references of the language and the library, and of the four pages on why
   (`tools/page_examples.py`), and refuse dates, decision numbers and the like there (`tools/docs_check.py`); nothing reads what
   the pages say. Whoever writes an entry under the CHANGELOG's
   Added, Changed or Removed therefore searches these pages for the names, numbers and defaults that the

@@ -80,4 +80,4 @@ Take three parts, `{ squares. 1. 2 }`, `{ squares. 3. 2 }` and `{ squares. 5. 2 
 
 - What is to be lent lies in a region. Many may read, or one may write.
 
-*Look it up: [Plans](../use/library/plans.md).*
+*Look it up: [Plans](../use/library/plans.md). Why: [Ownership](../understand/ownership.md).*

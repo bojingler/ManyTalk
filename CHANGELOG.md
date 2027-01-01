@@ -438,6 +438,10 @@ one that has the same image format and runtime layout.
   from Pharo meets otherwise. `scripts/check.sh` runs every
   example of the steps and the references (`tools/page_examples.py`), and `tools/docs_check.py` keeps dates, decision numbers and the
   like out of them.
+- **Four pages say why ManyTalk works as it does** (D264): [Ownership](docs/understand/ownership.md),
+  [Processes and tasks](docs/understand/processes.md), [Transactions](docs/understand/transactions.md) and
+  [Errors and restarts](docs/understand/errors-and-restarts.md). Each has the trouble that it is there for, what other languages do about it, what it
+  costs and where it still hurts, with examples that run and a figure. [Credits](CREDITS.md) names the works.
 - **The guide to Claude Code is divided by reader.** [Developing applications with Claude Code](docs/use/claude-code.md) is the short way: what to
   expect, the setup, the first question, undoing. Below it are [setting it up](docs/use/claude-code/setting-up.md), [one image for you and
   Claude](docs/use/claude-code/shared-image.md), [what Claude may do](docs/use/claude-code/permissions.md), [several writers, and going
