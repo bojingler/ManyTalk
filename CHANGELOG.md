@@ -26,6 +26,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   loaded, its result or its error could arrive before the workspace was there, which then went on saying "Evaluating".
   And where the outcome was lost with the connection, the page waited for it for ever and evaluated nothing more. It says
   so now.
+- **The browser keeps the warnings of a saved or removed method.** They were gone as soon as they came, since the page shows
+  the method again after the save. Among them is that a file was not written, with `--project` or `--sources-dir`: the
+  page said `Saved`, and the change was in the image alone.
 
 ## [0.11.0] - 2026-12-31
 

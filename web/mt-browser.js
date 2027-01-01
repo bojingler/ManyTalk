@@ -1422,9 +1422,12 @@ class MtBrowser extends HTMLElement {
       if (this.#conflict !== null && this.#conflict.mode === 'merge') {
         this.closeCompare();
       }
-      this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+      const warnings = Array.isArray(result.warnings) ? result.warnings : [];
+      this.#setWarnings(warnings);
       this.#setStatus(`Saved ${editing.klass}${editing.side === 'class' ? ' class' : ''} >> ${selector} (epoch ${result.epoch})${writtenNote(result)}`, 'result');
       await this.#reloadMethod(editing.klass, editing.side, selector, result.category ?? UNCLASSIFIED);
+      // Showing the method again has cleared them, and a file that was not written stands among them.
+      this.#setWarnings(warnings);
       return true;
     } catch (error) {
       await this.#showSaveError(error, source);
@@ -1464,10 +1467,11 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(`Removing ${name}`, 'busy');
     try {
       const result = await client.request('code.removeMethod', { class: klass, side, selector });
-      this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
       this.#setStatus(`Removed ${name} (epoch ${result.epoch})${writtenNote(result)}`, 'result');
       this.#selection = { ...this.#selection, selector: null };
       await this.#reloadProtocols(protocol, null);
+      // After the pane is drawn anew, which clears them.
+      this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
     } catch (error) {
       this.#showError(error);
     }

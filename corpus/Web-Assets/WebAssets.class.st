@@ -1426,7 +1426,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 235365 bytes, in 29 literals of at most 8192 bytes."
+	"web/mt-browser.js, 235594 bytes, in 29 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -2860,9 +2860,12 @@ class MtBrowser extends HTMLElement {
       if (this.#conflict !== null && this.#conflict.mode === ''merge'') {
         this.closeCompare();
       }
-      this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+      const warnings = Array.isArray(result.warnings) ? result.warnings : [];
+      this.#setWarnings(warnings);
       this.#setStatus(`Saved ${editing.klass}${editing.side === ''class'' ? '' class'' : ''''} >> ${selector} (epoch ${result.epoch})${writtenNote(result)}`, ''result'');
       await this.#reloadMethod(editing.klass, editing.side, selector, result.category ?? UNCLASSIFIED);
+      // Showing the method again has cleared them, and a file that was not written stands among them.
+      this.#setWarnings(warnings);
       return true;
     } catch (error) {
       await this.#showSaveError(error, source);
@@ -2902,10 +2905,11 @@ class MtBrowser extends HTMLElement {
     this.#setStatus(`Removing ${name}`, ''busy'');
     try {
       const result = await client.request(''code.removeMethod'', { class: klass, side, selector });
-      this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
       this.#setStatus(`Removed ${name} (epoch ${result.epoch})${writtenNote(result)}`, ''result'');
       this.#selection = { ...this.#selection, selector: null };
       await this.#reloadProtocols(protocol, null);
+      // After the pane is drawn anew, which clears them.
+      this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
     } catch (error) {
       this.#showError(error);
     }
@@ -2998,15 +3002,15 @@ class MtBrowser extends HTMLElement {
     this.#showClassification(null);
     this.closeCompare();
     forgetUnsaved();
-    if (editing.mode === ''new'') {
+'.
+		'    if (editing.mode === ''new'') {
       this.#headerEditor.value = editing.definition;
       this.#commentEditor.value = editing.comment;
       this.#setStatus(''Reverted to the template.'', ''idle'');
       return;
     }
     try {
-'.
-		'      const info = await client.request(''code.class'', classArgs(editing.klass, null));
+      const info = await client.request(''code.class'', classArgs(editing.klass, null));
       if (this.#classEditing !== editing) {
         return;
       }
@@ -3195,12 +3199,12 @@ class MtBrowser extends HTMLElement {
     }
   }
 
-  /** The package pane in edit mode on `record` (code.package''s answer, or a stale refusal''s theirs) as its base. */
+'.
+		'  /** The package pane in edit mode on `record` (code.package''s answer, or a stale refusal''s theirs) as its base. */
   #fillPackageForm(name, record) {
     const requires = Array.isArray(record.requires) ? record.requires : [];
     const comment = typeof record.comment === ''string'' ? record.comment : '''';
-'.
-		'    this.#packageForm = { name, base: { requires, comment, state: typeof record.state === ''string'' ? record.state : null } };
+    this.#packageForm = { name, base: { requires, comment, state: typeof record.state === ''string'' ? record.state : null } };
     this.#heading.textContent = `${name}  ·  package`;
     delete this.#heading.dataset.changed;
     this.#showPackageMode();
@@ -3367,7 +3371,8 @@ class MtBrowser extends HTMLElement {
       const files = Array.isArray(result.files) ? result.files : [{ path: subject, tonel: result.tonel }];
       this.#exporting = { subject, files, all: typeof result.tonel === ''string'' ? result.tonel : files.map((f) => f.tonel).join(''\n'') };
       this.#showExport();
-      this.#setStatus(`${files.length} Tonel file${files.length === 1 ? '''' : ''s''}: paste into corpus/ — the sources stay the truth.`, ''result'');
+'.
+		'      this.#setStatus(`${files.length} Tonel file${files.length === 1 ? '''' : ''s''}: paste into corpus/ — the sources stay the truth.`, ''result'');
     } catch (error) {
       this.#showError(error);
     }
@@ -3376,8 +3381,7 @@ class MtBrowser extends HTMLElement {
   /** Closes the export pane and shows the selected class or method again. */
   closeExport() {
     this.#exporting = null;
-'.
-		'    this.#exportPane.hidden = true;
+    this.#exportPane.hidden = true;
     if (this.#editing !== null) {
       this.#editor.hidden = false;
       this.#editBar.hidden = false;
@@ -3564,13 +3568,13 @@ class MtBrowser extends HTMLElement {
     for (const button of this.#sideButtons) {
       button.setAttribute(''aria-pressed'', String(button.dataset.side === side));
     }
-    await this.selectPackage(row.package, { package: row.package, klass: row.class, side, protocol: row.protocol, selector: row.selector, classHash: null });
+'.
+		'    await this.selectPackage(row.package, { package: row.package, klass: row.class, side, protocol: row.protocol, selector: row.selector, classHash: null });
   }
 
   /**
    * Find class… (slice WS-E10.1): the dialog in the page that matches class names as one types
-'.
-		'   * (code.findClass: case-insensitive, by prefix, by capitals — OC for OrderedCollection — and by
+   * (code.findClass: case-insensitive, by prefix, by capitals — OC for OrderedCollection — and by
    * substring), each listed with its package; choosing one browses it (browseClass).
    */
   findClass() {
@@ -3734,14 +3738,14 @@ class MtBrowser extends HTMLElement {
     return items;
   }
 
-  /** Registers what the view shows when it changed since the last registration (or always, `force`): sent before the reads that follow, so that nothing changed between them is missed. */
+'.
+		'  /** Registers what the view shows when it changed since the last registration (or always, `force`): sent before the reads that follow, so that nothing changed between them is missed. */
   #syncWatch(force = false) {
     if (!client.isConnected || this.#watchFailed) {
       return;
     }
     const items = this.#watchItems();
-'.
-		'    const key = JSON.stringify(items);
+    const key = JSON.stringify(items);
     if (!force && key === this.#watched) {
       return;
     }
@@ -3933,7 +3937,8 @@ class MtBrowser extends HTMLElement {
       this.#showText(`${form.name} was removed by ${who}.`, ''Browser'');
       this.#setStatus(`${form.name} was removed by ${who}.`, ''changed'');
       return;
-    }
+'.
+		'    }
     try {
       const record = await client.request(''code.package'', { name: form.name });
       if (this.#packageForm !== form || this.isPackageDirty) {
@@ -3941,8 +3946,7 @@ class MtBrowser extends HTMLElement {
       }
       this.#fillPackageForm(form.name, record);
       this.#setStatus(`${form.name} changed — changed by ${who}: reloaded.`, ''changed'');
-'.
-		'      this.#heading.dataset.changed = ''elsewhere'';
+      this.#heading.dataset.changed = ''elsewhere'';
     } catch (error) {
       this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
     }
@@ -4099,12 +4103,12 @@ class MtBrowser extends HTMLElement {
    * retired, with the answer''s retiredText as the note (slice WS-K43): saving one again with its source rebinds it.
    */
   #showReferences() {
-    const { operation, answer, rows, retired, selected } = this.#references;
+'.
+		'    const { operation, answer, rows, retired, selected } = this.#references;
     const note = typeof answer.note === ''string'' ? answer.note : (typeof answer.retiredText === ''string'' ? answer.retiredText : null);
     this.#referencesHeading.textContent = referencesHeading(operation, answer, rows.length);
     this.#referencesNote.textContent = note ?? '''';
-'.
-		'    this.#referencesNote.hidden = note === null;
+    this.#referencesNote.hidden = note === null;
     this.#referencesList.replaceChildren(...[...rows, ...retired].map((row, index) => {
       const isRetired = index >= rows.length;
       const { label, detail: plain } = referenceLabel(row);
@@ -4288,7 +4292,8 @@ class MtBrowser extends HTMLElement {
       this.#closeMenu(false);
     } else if (event.key.length === 1 && /\S/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
       const letter = event.key.toLowerCase();
-      const order = [...items.slice(current + 1), ...items.slice(0, current + 1)];
+'.
+		'      const order = [...items.slice(current + 1), ...items.slice(0, current + 1)];
       const next = order.find((item) => item.textContent.toLowerCase().startsWith(letter));
       if (next) {
         event.preventDefault();
@@ -4299,8 +4304,7 @@ class MtBrowser extends HTMLElement {
 
   /**
    * A list''s context menu: the right button on an item selects it (a greyed superclass of another
-'.
-		'   * package is not selected) and opens the pane''s menu at the pointer; on the list itself — Shift+F10
+   * package is not selected) and opens the pane''s menu at the pointer; on the list itself — Shift+F10
    * or the context-menu key where the browser makes a contextmenu event of them, or the right button
    * below the items — at the selected item.
    */
@@ -4467,13 +4471,13 @@ class MtBrowser extends HTMLElement {
       if (found) {
         this.#selection = { ...this.#selection, protocol, selector: null };
         this.#markSelected(''protocols'', protocol);
-        this.#fillList(''selectors'', found.selectors.map((each) => ({ value: each, label: each })), null);
+'.
+		'        this.#fillList(''selectors'', found.selectors.map((each) => ({ value: each, label: each })), null);
         if (selector !== null && found.selectors.includes(selector)) {
           this.#selection = { ...this.#selection, selector };
           this.#markSelected(''selectors'', selector);
         } else if (!keepEditor && !this.isDirty) {
-'.
-		'          // An editor with unsaved text — a New method pane''s too — is never closed under the user.
+          // An editor with unsaved text — a New method pane''s too — is never closed under the user.
           this.#returnToClass();
         }
       } else {
@@ -4644,7 +4648,8 @@ class MtBrowser extends HTMLElement {
    * (`data`, the notice or the log''s latest record of the method). Nothing is overwritten: Keep mine,
    * Take theirs or Merge decides.
    */
-  async #openMethodConflict(data = null, theirsMethod = undefined) {
+'.
+		'  async #openMethodConflict(data = null, theirsMethod = undefined) {
     const editing = this.#editing;
     if (editing === null || editing.readOnly) {
       return;
@@ -4656,8 +4661,7 @@ class MtBrowser extends HTMLElement {
     let theirs = theirsMethod;
     if (theirs === undefined) {
       try {
-'.
-		'        theirs = await client.request(''code.source'', { class: editing.klass, side: editing.side, selector });
+        theirs = await client.request(''code.source'', { class: editing.klass, side: editing.side, selector });
       } catch (error) {
         if (!error || error.tag !== ''notFound'') {
           this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
@@ -4818,7 +4822,8 @@ class MtBrowser extends HTMLElement {
     }
     return { kind: conflict.kind, mode: conflict.mode, klass: conflict.klass, name: conflict.name ?? null, side: conflict.side ?? null, selector: conflict.selector ?? null,
       who: conflict.who, base: conflict.base, theirs: conflict.theirs, yours: this.#yoursText(),
-      protocols: conflict.kind === ''method''
+'.
+		'      protocols: conflict.kind === ''method''
         ? [...this.#compareColumns.querySelectorAll(''.mt-browser-compare-protocol'')].map((each) => each.textContent)
         : [] };
   }
@@ -4826,8 +4831,7 @@ class MtBrowser extends HTMLElement {
   /**
    * Keep mine: yours saved over theirs on theirs as the base — the epoch theirs was read at, or
    * absent when theirs is gone —, the replaced text left in view (the compare view''s ''kept'' mode); a
-'.
-		'   * change in the meantime is refused stale again and compared again.
+   * change in the meantime is refused stale again and compared again.
    */
   async keepMine() {
     const conflict = this.#conflict;
@@ -4983,7 +4987,8 @@ class MtBrowser extends HTMLElement {
     forgetUndo();
     this.#updateUndo();
     this.#noteUnsaved();
-    this.#setStatus(''Your text is back, unsaved, over the image\''s version.'', ''changed'');
+'.
+		'    this.#setStatus(''Your text is back, unsaved, over the image\''s version.'', ''changed'');
   }
 
   /** Shows Put mine back where an undo of Take theirs applies to the shown editor. */
@@ -4992,8 +4997,7 @@ class MtBrowser extends HTMLElement {
     const applies = undo !== null && (undo.kind === ''method''
       ? this.#editing !== null && this.#editing.klass === undo.klass && this.#editing.side === undo.side && this.#editing.selector === undo.selector
       : undo.kind === ''package''
-'.
-		'        ? this.#packageEditing && this.#packageForm !== null && this.#packageForm.name === undo.name
+        ? this.#packageEditing && this.#packageForm !== null && this.#packageForm.name === undo.name
         : this.#classEditing !== null && this.#classEditing.klass === undo.klass);
     for (const button of this.#undoButtons) {
       button.hidden = !applies;
@@ -5138,7 +5142,8 @@ class MtBrowser extends HTMLElement {
         const still = () => this.#following !== null && writerOf(next.origin) === this.#following && !this.isDirty && !this.isClassDirty;
         if (!still()) {
           if (this.#following !== null && (this.isDirty || this.isClassDirty)) {
-            this.#setStatus(`${originLabel(next.origin, this.#ownSession)} saved ${next.class} >> ${next.selector}; not opened, the editor holds your unsaved text.`, ''changed'');
+'.
+		'            this.#setStatus(`${originLabel(next.origin, this.#ownSession)} saved ${next.class} >> ${next.selector}; not opened, the editor holds your unsaved text.`, ''changed'');
           }
           continue;
         }
@@ -5148,8 +5153,7 @@ class MtBrowser extends HTMLElement {
         }
       }
     } finally {
-'.
-		'      this.#followRunning = false;
+      this.#followRunning = false;
     }
   }
 
@@ -5342,7 +5346,8 @@ class MtBrowser extends HTMLElement {
     if (klass !== null && classHash === null) {
       const key = protocolKey(klass, side);
       const kept = this.#emptyProtocols.get(key) ?? [];
-      const still = kept.filter((name) => !protocols.some((entry) => entry.name === name));
+'.
+		'      const still = kept.filter((name) => !protocols.some((entry) => entry.name === name));
       if (still.length !== kept.length) {
         this.#keepEmptyProtocols(key, still);
       }
@@ -5353,8 +5358,7 @@ class MtBrowser extends HTMLElement {
       label: entry.name,
       detail: String(entry.selectors.length),
       title: entry.empty ? `${entry.name}: an empty protocol this tab keeps until a method is saved into it (a protocol exists through its methods'' categories, ADR-005)` : undefined,
-'.
-		'      data: entry.empty ? { selectors: ''[]'', empty: ''true'' } : { selectors: JSON.stringify(entry.selectors) },
+      data: entry.empty ? { selectors: ''[]'', empty: ''true'' } : { selectors: JSON.stringify(entry.selectors) },
     })), this.#selection.protocol);
     return shown;
   }
@@ -5547,7 +5551,8 @@ class MtBrowser extends HTMLElement {
 
   #showText(text, heading) {
     this.#heading.textContent = heading;
-    delete this.#heading.dataset.changed;
+'.
+		'    delete this.#heading.dataset.changed;
     this.#editing = null;
     this.#classEditing = null;
     this.#showPre(text, ''info'');
@@ -5565,8 +5570,7 @@ class MtBrowser extends HTMLElement {
   }
 
   #clearMarker() {
-'.
-		'    this.#marker.textContent = '''';
+    this.#marker.textContent = '''';
     this.#marker.hidden = true;
   }
 
@@ -5777,7 +5781,8 @@ class MtBrowser extends HTMLElement {
 
   /** Moves the divider so that the class definition is `wanted` pixels high, as far as the panes'' minimums allow, their total kept (`panes` as #dividerPanes measured them). */
   #moveDivider(wanted, panes) {
-    const { split } = dividerSplit(wanted, panes.total, panes.header, panes.comment);
+'.
+		'    const { split } = dividerSplit(wanted, panes.total, panes.header, panes.comment);
     if (split !== null) {
       this.#setSplit(split);
     }
@@ -5790,8 +5795,7 @@ class MtBrowser extends HTMLElement {
     this.#updateDivider();
   }
 
-'.
-		'  /** The divider''s ARIA values (the window splitter): the class definition''s per cent of the two panes'' height, now and at either pane''s minimum. */
+  /** The divider''s ARIA values (the window splitter): the class definition''s per cent of the two panes'' height, now and at either pane''s minimum. */
   #updateDivider() {
     const panes = this.#dividerPanes();
     if (panes === null) {
@@ -5968,7 +5972,8 @@ class MtBrowser extends HTMLElement {
     this.#exportFiles.className = ''mt-browser-export-files'';
     this.#exportFiles.setAttribute(''aria-label'', ''Exported file'');
     this.#exportFiles.addEventListener(''change'', () => {
-      const file = this.#exporting?.files[Number(this.#exportFiles.value)];
+'.
+		'      const file = this.#exporting?.files[Number(this.#exportFiles.value)];
       this.#exportText.value = file ? file.tonel : '''';
     });
     exportBar.append(
@@ -5977,8 +5982,7 @@ class MtBrowser extends HTMLElement {
       this.#button(''Copy all'', ''Copy every file to the clipboard'', () => this.copyExport(true)),
       this.#button(''Close'', ''Back to the class or method'', () => this.closeExport()),
     );
-'.
-		'    this.#exportText = this.#textarea(''mt-browser-export-text'', ''Tonel text'', 14);
+    this.#exportText = this.#textarea(''mt-browser-export-text'', ''Tonel text'', 14);
     this.#exportText.readOnly = true;
     this.#exportText.hidden = false;
     this.#exportPane.append(exportBar, this.#exportText);
@@ -6138,7 +6142,8 @@ class MtBrowser extends HTMLElement {
       this.#dialogStatus.textContent = ''No class yet: type part of its name.'';
       return;
     }
-    this.#dialogStatus.textContent = `Looking for ${pattern.trim()}…`;
+'.
+		'    this.#dialogStatus.textContent = `Looking for ${pattern.trim()}…`;
     try {
       const answer = await client.request(''code.findClass'', { pattern, limit: FIND_LIMIT });
       if (generation !== this.#dialogGeneration || this.#dialogMode !== ''find'') {
@@ -6148,8 +6153,7 @@ class MtBrowser extends HTMLElement {
       this.#dialogActive = this.#dialogRows.length > 0 ? 0 : -1;
       this.#renderDialogRows();
       const shown = this.#dialogRows.length;
-'.
-		'      this.#dialogStatus.textContent = answer.total === 0 ? `No class matches ${answer.pattern}.`
+      this.#dialogStatus.textContent = answer.total === 0 ? `No class matches ${answer.pattern}.`
         : shown < answer.total ? `${shown} of ${answer.total} classes — type more to narrow them.`
           : `${answer.total} class${answer.total === 1 ? '''' : ''es''}.`;
     } catch (error) {
@@ -6303,7 +6307,8 @@ class MtBrowser extends HTMLElement {
     this.#compareNote.className = ''mt-browser-compare-note'';
     this.#compareColumns = document.createElement(''div'');
     this.#compareColumns.className = ''mt-browser-compare-columns'';
-    pane.append(bar, this.#compareNote, this.#compareColumns);
+'.
+		'    pane.append(bar, this.#compareNote, this.#compareColumns);
     return pane;
   }
 
@@ -6313,8 +6318,7 @@ class MtBrowser extends HTMLElement {
    * definition. The pointer drags it under pointer capture, and pressing it leaves the focus where
    * it was; with the focus, Up and Down move it by a line of the definition, Home and End to either
    * pane''s minimum, and Enter to the definition''s minimum and back. Its ARIA values are the
-'.
-		'   * definition''s per cent of the two panes'' height, kept current by a ResizeObserver.
+   * definition''s per cent of the two panes'' height, kept current by a ResizeObserver.
    */
   #buildDivider() {
     const divider = document.createElement(''div'');
@@ -6468,7 +6472,8 @@ class MtBrowser extends HTMLElement {
     this.#referencesHeading = document.createElement(''h3'');
     this.#referencesHeading.className = ''mt-browser-references-heading'';
     this.#referencesHeading.id = ''browser-references-heading'';
-    this.#referencesMore = this.#button(''More'', ''The next methods of the list'', () => this.moreReferences(), true);
+'.
+		'    this.#referencesMore = this.#button(''More'', ''The next methods of the list'', () => this.moreReferences(), true);
     bar.append(this.#referencesHeading, this.#referencesMore, this.#button(''Close'', ''Close the list'', () => this.closeReferences(), true));
     this.#referencesNote = document.createElement(''p'');
     this.#referencesNote.className = ''mt-browser-references-note'';
@@ -6476,8 +6481,7 @@ class MtBrowser extends HTMLElement {
     this.#referencesList = document.createElement(''ul'');
     this.#referencesList.className = ''mt-list mt-browser-references-list'';
     this.#referencesList.setAttribute(''role'', ''listbox'');
-'.
-		'    this.#referencesList.setAttribute(''aria-labelledby'', this.#referencesHeading.id);
+    this.#referencesList.setAttribute(''aria-labelledby'', this.#referencesHeading.id);
     this.#referencesList.tabIndex = 0;
     this.#referencesList.addEventListener(''click'', (event) => {
       const item = event.target.closest(''.mt-list-item'');
