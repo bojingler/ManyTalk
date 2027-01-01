@@ -370,7 +370,7 @@ one that has the same image format and runtime layout.
   it its old name again; now the new one stays, for a member of a transactional collection too.
 - **The text says what a process does whose memory is exhausted** (§27.6.8, §27.6.10; F-34.3-908, X-27.6.10-11).
   The program is as before: the process ends without its cleanup blocks, its creator gets `ResourceExhausted`, and
-  what it had borrowed is accessible again. `docs/cli.md` says so too.
+  what it had borrowed is accessible again. [The command line](docs/use/cli.md) says so too.
 - **The text says what a handler around the read of a write-once binding may do while the rule runs** (§4.9.4, §4.9.5;
   F-34.3-911). Its block, its exception selector and their children are not held to the rule's limits, unless a rule or a
   transaction around the handler holds them. The children are part of the evaluation all the same. Only a child in a task
