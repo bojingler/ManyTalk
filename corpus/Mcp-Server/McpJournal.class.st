@@ -83,9 +83,16 @@ McpJournal class >> serviceProtocol [
 	^ #(#record: #client:ofWorkspace: #settle #status)
 ]
 
+{ #category : #constants }
+McpJournal class >> evaluationKinds [
+	"The entries that a process of an evaluation in a workspace may send: about itself, none that says who wrote what."
+	^ #(#evaluation #testRun #choice)
+]
+
 { #category : #'actor behaviour' }
 McpJournal >> acceptsActorMessage: aSelector [
-	"A turn of my protocol alone (serviceProtocol; slice WS-MV6)."
+	"A turn of my protocol alone (serviceProtocol; slice WS-MV6); whose workspace is whose is not for an evaluation to say."
+	(aSelector == #client:ofWorkspace: and: [ ChangeJournal isSentByWorkspaceEvaluation ]) ifTrue: [ ^ false ].
 	^ self class serviceProtocol includes: aSelector
 ]
 
@@ -95,6 +102,8 @@ McpJournal >> record: aChangeJournalEntry [
 	| line |
 	closed isNil ifFalse: [ ^ false ].
 	(ChangeJournalEntry isPlainEntry: aChangeJournalEntry) ifFalse: [ ^ false ].
+	"What changed the code is for its makers to say, PackageManager's turn and the endpoint: an evaluation that wrote such a line would name itself, or anybody, as the writer that the next start goes by."
+	(ChangeJournal isSentByWorkspaceEvaluation and: [ (self class evaluationKinds includes: aChangeJournalEntry kind) not ]) ifTrue: [ ^ false ].
 	line := self lineOf: aChangeJournalEntry.
 	line isNil ifTrue: [ ^ false ].
 	^ self append: line entry: aChangeJournalEntry

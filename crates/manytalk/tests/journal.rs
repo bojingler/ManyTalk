@@ -1128,6 +1128,45 @@ fn define_package_through(mcp: &mut Mcp, workspace: &str, name: &str, rest: &str
     )
 }
 
+/// ADR-035, K.4 item 6: an evaluation writes no line that says who changed what, whichever way it reaches
+/// the recorder. The next start would go by it and take another's method for the evaluation's own.
+#[test]
+fn an_evaluation_writes_no_line_that_says_who_changed_what() {
+    let Some(project) = shapes("forged") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&project);
+    let workspace = open_for(&mut mcp, None);
+    let entry = "(ChangeJournalEntry change: (MethodSave className: #Square side: #instance source: 'area ^ 0' category: nil epoch: nil) prior: #absent sequence: 977 epoch: 1 workspace: nil writer: 'browser session 1' filesFollow: false)";
+    for source in [
+        format!("ChangeJournal record: {entry}. 1"),
+        format!("(ChangeJournal recorder request: #record: with: {entry}) value"),
+        "(ChangeJournal recorder send: #client:ofWorkspace: with: 'forged' with: 'forged'). 1"
+            .to_string(),
+    ] {
+        let source = quoted(&source);
+        mcp.call(
+            "evaluate",
+            &format!(r#"{{"workspace":"{workspace}","source":{source}}}"#),
+        );
+    }
+    let saved = save_through(&mut mcp, &workspace, "forged ^ 1");
+    assert!(saved.contains(r#""isError":false"#), "{saved}");
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    assert!(journal.contains("forged ^ 1"), "{journal}");
+    for forged in ["area ^ 0\"", "browser session 1", r#""sequence":977"#] {
+        let lines = journal
+            .lines()
+            .filter(|line| !line.contains(r#""kind":"evaluation""#));
+        assert!(
+            !lines.clone().any(|line| line.contains(forged)),
+            "{forged}: {journal}"
+        );
+    }
+    mcp.stop();
+    let _ = std::fs::remove_dir_all(&project);
+}
+
 /// Slice WS-K42's review, n1 and n3: a package's redefinition through `define_package` is a line
 /// that says `redefines`, an entry a crash's recovery offers and `replay_entry` makes again — its
 /// `package.st` written again — only while the package's record is as the entry found it: a

@@ -266,7 +266,8 @@ impl Interpreter {
     /// Allocates an `actor_message` (Tag::RUNTIME, `AllocationClass::Admission`; ADR-017 B.2
     /// step 5) with a runtime-protected Array of the `count` arguments the caller keeps at
     /// `self.scratch[arguments_slot..]` (read afresh after the allocation, which is a GC point);
-    /// `selector` stays rooted the same way at `self.scratch[selector_slot]`.
+    /// `selector` stays rooted the same way at `self.scratch[selector_slot]`. Behind the arguments the
+    /// caller keeps `told` words, what the message tells of its sender ([`Self::push_sender`]).
     #[allow(clippy::too_many_arguments)]
     pub fn new_actor_message(
         &mut self,
@@ -275,6 +276,7 @@ impl Interpreter {
         selector_slot: usize,
         arguments_slot: usize,
         count: usize,
+        told: usize,
         kind: MessageKind,
         sender: Pid,
     ) -> Result<Oop, VmError> {
@@ -288,8 +290,8 @@ impl Interpreter {
         }
         let mark = self.scratch.len();
         self.scratch.push(copy);
-        let mut request =
-            AllocRequest::pointers(message_class, actor_message::SLOT_COUNT).with_tag(Tag::RUNTIME);
+        let slots = actor_message::SLOT_COUNT + told;
+        let mut request = AllocRequest::pointers(message_class, slots).with_tag(Tag::RUNTIME);
         request.alloc_class = AllocationClass::Admission;
         let message = self.alloc_rooted(heap, roots, request);
         let copy = self.scratch[mark];
@@ -310,7 +312,38 @@ impl Interpreter {
             actor_message::SENDER,
             small(sender.as_small()),
         )?;
+        for i in 0..told {
+            let word = self.scratch[arguments_slot + count + i];
+            rt_set_slot(heap, message, actor_message::SLOT_COUNT + i, word)?;
+        }
         Ok(message)
+    }
+
+    /// Pushes what a message to `aid` tells of its sender onto the scratch stack, `binding, value` pairs,
+    /// and answers how many words: the process's `ChangeJournalBinding`s, who it changes code for and for
+    /// which workspace. The receiver's turn reads them ([`prim_sender_binding`]), so that it needn't
+    /// believe an argument. A value that may not cross to the actor is left out.
+    fn push_sender(&mut self, heap: &Heap, process: &Process, aid: ActorId) -> usize {
+        if process.dyn_bindings.is_empty() {
+            return 0;
+        }
+        let Some(class) = self.global_class_object(heap, "ChangeJournalBinding") else {
+            return 0;
+        };
+        let before = self.scratch.len();
+        for &(key, value) in &process.dyn_bindings {
+            let recipient = Recipient::Actor(aid);
+            let crosses = || {
+                let mode = Mode::RepeatedSharing;
+                validate(heap, &self.authority, value, recipient, mode)
+                    .verdict
+                    .is_ok()
+            };
+            if self.class_of(heap, key).ok() == Some(class) && crosses() {
+                self.scratch.extend([key, value]);
+            }
+        }
+        self.scratch.len() - before
     }
 
     /// Starts the turn of `queued`, the message the actor's lock just made active (ADR-017
@@ -1090,6 +1123,7 @@ impl Interpreter {
             mark,
             mark + 1,
             args.len(),
+            0,
             MessageKind::Send,
             sender,
         );
@@ -1501,6 +1535,7 @@ fn spawn_judged(
             mark + 3,
             mark + 4,
             1,
+            0,
             MessageKind::Init,
             spawner,
         )?
@@ -1752,9 +1787,11 @@ pub fn prim_send(
     interp.held_at(heap, process, crate::held::Point::Message);
     // 5. The message and, for a request, its handles (Admission allocations). Its arguments are
     //    those that step 2 has read and validated, the selector's roots before them.
+    //    Then what it tells of the sender.
+    let told = interp.push_sender(heap, process, aid);
     let message = {
         let mut roots: [&mut dyn Roots; 1] = [process];
-        interp.new_actor_message(heap, &mut roots, mark, mark + 1, count, kind, sender)?
+        interp.new_actor_message(heap, &mut roots, mark, mark + 1, count, told, kind, sender)?
     };
     interp.scratch.truncate(mark);
     interp.scratch.push(message);
@@ -2554,6 +2591,34 @@ pub fn prim_message_selector(
         message,
         actor_message::SELECTOR,
     )?))
+}
+
+/// `ChangeJournalBinding >> valueOfSender`: what the process that sent the running turn's message had the
+/// receiver bound to when it sent it ([`Interpreter::push_sender`]). Fails outside a turn, in a child that
+/// a turn creates, and where the sender had it unbound.
+pub fn prim_sender_binding(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let binding = call.receiver(process);
+    let turn = process
+        .turn
+        .filter(|turn| interp.turn_actor(process) == Some(turn.actor));
+    let message = turn.and_then(|turn| {
+        let active = interp.ledger.with_actor(turn.actor, |r| r.active);
+        active.flatten().map(|queued| queued.message)
+    });
+    let Some(message) = message else {
+        return Ok(PrimResult::Fail);
+    };
+    for i in (actor_message::SLOT_COUNT..heap.len(message)).step_by(2) {
+        if rt_slot(heap, message, i)? == binding {
+            return Ok(PrimResult::Return(rt_slot(heap, message, i + 1)?));
+        }
+    }
+    Ok(PrimResult::Fail)
 }
 
 /// `ActorMessage >> privateRunOn: aTarget` (C.5): the message's selector with its

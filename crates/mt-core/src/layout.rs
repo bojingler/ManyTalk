@@ -1841,7 +1841,9 @@ pub mod actor_message {
     pub const KIND: usize = 2;
     /// SmallInteger: the sender's pid, the trace link of §13.3 (identity only).
     pub const SENDER: usize = 3;
-    /// Number of slots.
+    /// Number of slots every message has. Behind them come `binding, value` pairs, none as a rule: who
+    /// the sender changes code for (`ChangeJournalBinding`), as its process had it bound when the
+    /// message was made. A message without any says that nobody had said.
     pub const SLOT_COUNT: usize = 4;
 }
 

@@ -385,7 +385,7 @@ interfaces of milestone M2; this document does not restate it:
 - **The facilities' rows and the young space** (ADR-037 B.2; slice WS-Y1): `mt-facilities`' table
   carries the registry's `EscapeClass` too
   ([part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions)). Its reads —
-  `sharedAt`, `futureState`, `actorCurrent`, `actorMessageSelector`, the re-dispatch
+  `sharedAt`, `futureState`, `actorCurrent`, `actorMessageSelector`, `actorSenderBinding`, the re-dispatch
   `actorMessageRun` and the fresh read-only copy `arrayAsReadOnlyCopy` — are `Safe`; `actorSend`
   and `sharedAtPut` hand their arguments to another domain, an actor's mailbox and a cell every
   holder reads, and are `EscapeArgs`; since WS-Y3b `actorState`, `actorName`,

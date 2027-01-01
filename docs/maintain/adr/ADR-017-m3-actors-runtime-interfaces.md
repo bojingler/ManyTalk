@@ -2017,6 +2017,29 @@ race, and `testASpecificationThatIsNotCompletedCreatesAnActor`; `mt-facilities`'
 `an_actor_gets_what_was_judged_of_its_specification`, where another worker writes the name, the reporter or
 the arguments at each stop from before the primitive to after its last allocation.
 
+## Note (A.1, B.2, C.5: who sent a message, 2027-01-01)
+
+Since WS-MV6 a service takes its protocol alone, whoever holds its reference. Within the protocol it believed the arguments. `PackageManager`'s
+class side judged in the caller's process what an evaluation of a workspace may do, and then sent a message that said for whom the change is. An
+evaluation that sent the message itself, with `PackageManager request: … withArguments:` or through `PackageManager service`, met no
+check and named whom it liked. A check in the caller's process can always be passed by. The turn is where nobody passes by, and it knew
+nothing of the sender but a pid, whose process may have ended.
+
+**Rule.** A message carries, behind its four slots, `binding, value` pairs: the sender's `ChangeJournalBinding`s, who it changes code for and for which
+workspace, as its process had them bound when the message was made, those whose value is admissible for the actor. An evaluation can't rebind
+them (ADR-035, K.3), a child and an actor that it starts inherit them. The turn reads one with the primitive `actorSenderBinding`
+(`ChangeJournalBinding >> valueOfSender`), and Smalltalk asks `ChangeJournal writerOfSender`, `originOfSender` and `isSentByWorkspaceEvaluation`. A message
+of a process that has none bound, which is nearly every one, has four slots as before, and costs one test. What the runtime itself sends, a
+spawn's init message and a report, carries none.
+
+Not done: every dynamic binding of the sender. A turn starts with its actor's own environment (C.3), and a program's bindings don't reach it. Nor the
+sender's process: it may have ended, and who it is would still have to be asked there.
+
+No version of the layout changes. `SLOT_COUNT` is what every message has, the readers ask for at least that many, and an image with a message
+from before says that nobody was named. ADR-035 has what the services do with it.
+
+Tests: `MessageSenderTest`; the services' in ADR-035's note.
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

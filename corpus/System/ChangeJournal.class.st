@@ -76,6 +76,7 @@ ChangeJournal class >> recorder [
 ChangeJournal class >> install: aRecorderOrNil [
 	"Install aRecorderOrNil — an ActorReference whose behaviour answers record: and settle, the SharedReference of a SharedQueue of many producers, or nil for none — and answer the recorder it replaces. InvalidArgument for anything else."
 	| previous |
+	self isWorkspaceEvaluation ifTrue: [ ^ CodeChangeConflict signal: 'an evaluation or a test run in an MCP workspace doesn''t change who records the changes of code' ].
 	"Since slice WS-MV6 told by class without a message to it: record: asks the recorder's class
 	in every process that records — PackageManager's turn, the endpoint's —, where an object of a
 	program's own class would have run its isKindOf:."
@@ -139,6 +140,26 @@ ChangeJournal class >> isWorkspaceEvaluation [
 	"Whether the current process runs an MCP workspace's evaluation or test run: its writer 'evaluation in workspace w…' (ToolSession >> asEvaluationDo:), which it cannot rebind (ChangeJournalBinding) — what the install point's check of another writer's method asks (SystemChangeNotifier class >> conflictOfEvaluationIn:selector:; the review of slice WS-MV3, M1)."
 	| writer |
 	writer := self writer.
+	^ (writer isKindOf: String) and: [ writer beginsWith: 'evaluation in workspace ' ]
+]
+
+{ #category : #origin }
+ChangeJournal class >> writerOfSender [
+	"In an actor's turn, who the process that sent the turn's message changes code for (writer), as the runtime noted it, or nil (ChangeJournalBinding >> valueOfSender). What a service signs a change with, and whom it lets do what, hangs on this and never on an argument."
+	^ Writer isNil ifTrue: [ nil ] ifFalse: [ Writer valueOfSender ]
+]
+
+{ #category : #origin }
+ChangeJournal class >> originOfSender [
+	"The same of the workspace that the sender works for (origin)."
+	^ Origin isNil ifTrue: [ nil ] ifFalse: [ Origin valueOfSender ]
+]
+
+{ #category : #origin }
+ChangeJournal class >> isSentByWorkspaceEvaluation [
+	"Whether the running turn's message comes from an evaluation or a test run of an MCP workspace, from a process or from an actor that one started (isWorkspaceEvaluation, asked of the sender)."
+	| writer |
+	writer := self writerOfSender.
 	^ (writer isKindOf: String) and: [ writer beginsWith: 'evaluation in workspace ' ]
 ]
 

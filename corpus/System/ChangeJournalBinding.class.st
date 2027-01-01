@@ -14,6 +14,15 @@ ChangeJournalBinding >> value: anObject during: aBlock [
 	^ super value: anObject during: aBlock
 ]
 
+{ #category : #accessing }
+ChangeJournalBinding >> valueOfSender [
+	"In an actor's turn, what the process that sent the turn's message had me bound to when it sent it, or nil: where it had
+	nothing bound, in a child of the turn, and outside a turn. The runtime notes it as it accepts the message, so it is no
+	argument that the sender could fill in, whichever way it sent the message."
+	<primitive: #actorSenderBinding>
+	^ nil
+]
+
 { #category : #private }
 ChangeJournalBinding >> privateBind: anObject [
 	"DynamicBinding's primitive method, refused with CodeChangeConflict, before any effect, when a workspace's evaluation sends it from anywhere but DynamicBinding's own methods to bind another value (slice WS-MV3b: closed as the private code-modification methods are)."

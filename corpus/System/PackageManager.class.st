@@ -373,21 +373,18 @@ PackageManager class >> apply: aCodeChange ifRefused: aBlock [
 	request (apply:origin:filesFollow:ifRefused:): the change is made for the calling process's
 	ChangeJournal origin, and no file is written for it (slice WS-MC1a; F.3). Since the review of
 	slice WS-MV3 (M1; ADR-035 K.4 item 6) a workspace's evaluation that saves or removes a method
-	another writer changed last is refused with CodeChangeConflict, before the request, as the
-	announcing install path refuses it (conflictOfEvaluation:)."
-	| reply |
+	another writer changed last is refused with CodeChangeConflict, before any effect, as the
+	announcing install path refuses it: my turn does that, which knows who sent the request
+	(applyForEvaluation:)."
 	(self isPlainChange: aCodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value of its own classes, of plain data: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval (no subclass a program defined)' ].
-	(self conflictOfEvaluation: aCodeChange) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
-	reply := self request: #apply:origin:filesFollow:throughTools: withArguments: { (self withoutLosses: aCodeChange). ChangeJournal origin. false. false }.
-	(self lossesOfEvaluation: reply) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
-	^ self reply: reply ifRefused: aBlock
+	^ self reply: (self request: #apply:origin:filesFollow:throughTools: withArguments: { aCodeChange. ChangeJournal origin. false. false }) ifRefused: aBlock
 ]
 
 { #category : #private }
 PackageManager class >> withoutLosses: aCodeChange [
-	"aCodeChange, or for a workspace's evaluation or test run a ClassUpdate that takes no value from any object, whatever
+	"aCodeChange as a workspace's evaluation or test run may make it: a ClassUpdate takes no value from any object, whatever
 	it says: only the user says that values may go, and define_class asks them (§28.3, D274; ADR-035 K.4 item 6)."
-	(aCodeChange kind == #classUpdate and: [ ChangeJournal isWorkspaceEvaluation ]) ifFalse: [ ^ aCodeChange ].
+	aCodeChange kind == #classUpdate ifFalse: [ ^ aCodeChange ].
 	^ ClassUpdate
 		className: aCodeChange className
 		definition: aCodeChange definition
@@ -401,7 +398,7 @@ PackageManager class >> withoutLosses: aCodeChange [
 PackageManager class >> lossesOfEvaluation: aReply [
 	"Why a workspace's evaluation or test run is refused the change of a class's variables, where aReply is the refusal of one that takes values from objects (withoutLosses:), a sentence; else nil."
 	| classification losses |
-	(aReply isRefusal and: [ ChangeJournal isWorkspaceEvaluation ]) ifFalse: [ ^ nil ].
+	aReply isRefusal ifFalse: [ ^ nil ].
 	classification := aReply classification.
 	(classification isNil or: [ classification changes isNil or: [ classification changes isOpen ] ]) ifTrue: [ ^ nil ].
 	losses := classification changes lossesBeyond: #().
@@ -435,10 +432,9 @@ PackageManager class >> redefinitionConflictOfEvaluation: aPackageDefinition [
 ]
 
 { #category : #private }
-PackageManager class >> refuseToolsFormInEvaluation [
-	"The tools' forms of apply: (apply:origin:filesFollow:ifRefused:, apply:origin:writer:filesFollow:expecting:ifRefused:) name a writer and the files that follow, the tools' words: a workspace's evaluation or test run is refused them with CodeChangeConflict before its request (slice WS-MV3b, its review's m1: through them an evaluation named another writer and replaced its method unasked). Its own changes go through apply:, which checks them as its installs are."
-	ChangeJournal isWorkspaceEvaluation ifTrue: [
-		^ CodeChangeConflict signal: 'an evaluation or a test run in an MCP workspace applies its changes with PackageManager apply:, never through the tools'' forms (apply:origin:filesFollow:ifRefused:, apply:origin:writer:filesFollow:expecting:ifRefused:), which name a writer: change another writer''s code with the tools — save_method, define_class — on its base, which ask the user' ]
+PackageManager class >> toolsFormInEvaluationText [
+	"The tools' forms of apply: (apply:origin:filesFollow:ifRefused:, apply:origin:writer:filesFollow:expecting:ifRefused:) name a writer and the files that follow, the tools' words: a workspace's evaluation or test run is refused them with CodeChangeConflict (slice WS-MV3b, its review's m1: through them an evaluation named another writer and replaced its method unasked). Its own changes go through apply:, which checks them as its installs are."
+	^ 'an evaluation or a test run in an MCP workspace applies its changes with PackageManager apply:, never through the tools'' forms (apply:origin:filesFollow:ifRefused:, apply:origin:writer:filesFollow:expecting:ifRefused:), which name a writer: change another writer''s code with the tools — save_method, define_class — on its base, which ask the user'
 ]
 
 { #category : #private }
@@ -467,7 +463,8 @@ PackageManager class >> classConflictOfEvaluation: aCodeChange [
 
 { #category : #private }
 PackageManager class >> reply: aReply ifRefused: aBlock [
-	"A reply of apply:origin:filesFollow:throughTools:: the result, or aBlock's value with the refusal."
+	"A reply of apply:origin:filesFollow:throughTools:: the result, or aBlock's value with the refusal; in a workspace's evaluation CodeChangeConflict for what my turn doesn't let one do (applyForEvaluation:)."
+	(aReply isRefusal and: [ aReply reason == #CodeChangeConflict and: [ ChangeJournal isWorkspaceEvaluation ] ]) ifTrue: [ ^ CodeChangeConflict signal: aReply text ].
 	aReply isRefusal ifTrue: [ ^ aBlock value: aReply ].
 	^ aReply
 ]
@@ -482,7 +479,6 @@ PackageManager class >> apply: aCodeChange origin: anOriginOrNil filesFollow: aB
 	CodeChange, an origin that is not a String or nil, or a flag that is not a Boolean."
 	| reply |
 	(self isPlainChange: aCodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value of its own classes, of plain data: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval (no subclass a program defined)' ].
-	self refuseToolsFormInEvaluation.
 	(anOriginOrNil isNil or: [ anOriginOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the origin of a change is a workspace handle, a String, or nil' ].
 	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [ ^ InvalidArgument signal: 'filesFollow: takes true or false' ].
 	reply := self request: #apply:origin:filesFollow:throughTools: withArguments: { aCodeChange. anOriginOrNil. aBoolean. true }.
@@ -493,7 +489,6 @@ PackageManager class >> apply: aCodeChange origin: anOriginOrNil filesFollow: aB
 PackageManager class >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean expecting: aPriorStateTextOrNil ifRefused: aBlock [
 	"As apply:origin:filesFollow:ifRefused:, a tool's request, naming its writer and, for a replay, the prior state it expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). aWriterOrNil names who asks, as the change journal's entry keeps it — 'workspace w…' for an MCP workspace's call, 'browser session 3' for a browser tab's, 'mcp' for an MCP call naming no workspace (ToolSession >> writer) —, so that recovery tells whose change is whose. aPriorStateTextOrNil, the state an offered entry found as ChangeJournal textOfState: wrote it: in the manager's turn, before anything is applied, a target in another state refuses the change as stale, naming both; since slice WS-MV2 also a class pane's base and since WS-MV3's review every MCP write's, in one form, an expectation list (isExpectationList:) whose entry for the change's target — { key. state }, for a class { key. state. comment } (classStateOf: or expectationOf: and the comment loaded) — the turn compares with the target's state and the class's comment; nil expects nothing."
 	(self isPlainChange: aCodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value of its own classes, of plain data: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval (no subclass a program defined)' ].
-	self refuseToolsFormInEvaluation.
 	(anOriginOrNil isNil or: [ anOriginOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the origin of a change is a workspace handle, a String, or nil' ].
 	(aWriterOrNil isNil or: [ aWriterOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the writer of a change is a String or nil' ].
 	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [ ^ InvalidArgument signal: 'filesFollow: takes true or false' ].
@@ -1408,11 +1403,39 @@ PackageManager >> apply: aCodeChange origin: anOriginOrNil filesFollow: aBoolean
 { #category : #applying }
 PackageManager >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean throughTools: aToolBoolean expecting: aPriorStateTextOrNil [
 	"apply:origin:filesFollow:throughTools:, the seam's turn, with the change's writer and the prior state a replay expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). The journal's entry names aWriterOrNil — or, without one, the workspace a tool's request came for, else 'tools', and for a change no tool asked for (an evaluation's own apply:) 'evaluation', with its workspace. With aPriorStateTextOrNil the target's state now — priorStateOf:, as ChangeJournal textOfState: writes it — is compared with it before anything is applied, and another state refuses the change as stale, naming both, so that a replay never overwrites a target that changed since its entry was made. Since WS-MV2's review (m5) and WS-MV3's, a write's base is compared here too, in one check: an expectation list's entry for the change's target (expectationOf:in:) — its state, and for a class its comment —, so that a change landing between a base's check and this turn is refused."
-	| expected prior writer result |
 	"Since slice WS-MV6 the request is plain data of my own classes alone, as the class side
 	checked it in the caller's process: a request sent another way is refused here."
 	((self class isPlainChange: aCodeChange) and: [ (SystemChange isPlainName: anOriginOrNil) and: [ (SystemChange isPlainName: aWriterOrNil) and: [ (aBoolean == true or: [ aBoolean == false ]) and: [ (aToolBoolean == true or: [ aToolBoolean == false ]) and: [ self class isPlainExpectation: aPriorStateTextOrNil ] ] ] ] ])
 		ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'PackageManager takes a change of its own classes and plain data alone' ].
+	ChangeJournal isSentByWorkspaceEvaluation ifTrue: [
+		^ (aWriterOrNil isNil and: [ aBoolean not and: [ aToolBoolean not and: [ aPriorStateTextOrNil isNil ] ] ])
+			ifTrue: [ self applyForEvaluation: aCodeChange ]
+			ifFalse: [ self refusedEvaluation: self class toolsFormInEvaluationText ] ].
+	^ self applyPlain: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean throughTools: aToolBoolean expecting: aPriorStateTextOrNil
+]
+
+{ #category : #applying }
+PackageManager >> applyForEvaluation: aCodeChange [
+	"aCodeChange for an evaluation or a test run of an MCP workspace, which sent the running turn's message (ChangeJournal isSentByWorkspaceEvaluation): whichever way it reached me, through my class side, its request: or my reference. It is signed with the sender's own writer and workspace, whatever the message says, and refused, before any effect, where it would replace another writer's code (conflictOfEvaluation:) or take values from objects (withoutLosses:): an evaluation can ask nobody."
+	| origin writer conflict result |
+	origin := ChangeJournal originOfSender.
+	writer := ChangeJournal writerOfSender.
+	conflict := ChangeJournal origin: origin writer: writer throughTools: false during: [ self class conflictOfEvaluation: aCodeChange ].
+	conflict isNil ifFalse: [ ^ self refusedEvaluation: conflict ].
+	result := self applyPlain: (self class withoutLosses: aCodeChange) origin: origin writer: writer filesFollow: false throughTools: false expecting: nil.
+	^ (self class lossesOfEvaluation: result) ifNil: [ result ] ifNotNil: [ :text | self refusedEvaluation: text ]
+]
+
+{ #category : #applying }
+PackageManager >> refusedEvaluation: aString [
+	"The refusal of what an evaluation of a workspace may not do, which my class side signals there as CodeChangeConflict."
+	^ CodeChangeRefusal tag: #refused text: aString reason: #CodeChangeConflict properties: nil
+]
+
+{ #category : #applying }
+PackageManager >> applyPlain: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean throughTools: aToolBoolean expecting: aPriorStateTextOrNil [
+	"The same of a change that is plain data and whose sender may make it."
+	| expected prior writer result |
 	Checkpoint reach: #packageManagerApplying.
 	expected := self expectationOf: aCodeChange in: aPriorStateTextOrNil.
 	prior := (ChangeJournal isRecording or: [ expected notNil ]) ifTrue: [ self priorStateOf: aCodeChange ] ifFalse: [ nil ].

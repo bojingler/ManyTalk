@@ -55,6 +55,12 @@ HttpServer class >> listenerProtocol [
 ]
 
 { #category : #constants }
+HttpServer class >> approvalsProtocol [
+	"Of listenerProtocol, what asks for and gives the user's approval: a tab's session and the MCP endpoint send it, never an evaluation of a workspace, which would answer for the user."
+	^ #(#adoptMcpApprovals: #approvalAsked: #approvalSettled:how: #answerApproval:decision:presenting: #grantGiven: #grantEnded:how: #revokeGrant:presenting:)
+]
+
+{ #category : #constants }
 HttpServer class >> listenerName [
 	"The name of the listener actor: its turns' processes carry it, so the processes tool lists the turn serving the listener under it."
 	^ 'web server'
@@ -252,7 +258,8 @@ HttpServer >> endMcp [
 
 { #category : #'actor behaviour' }
 HttpServer >> acceptsActorMessage: aSelector [
-	"As the listener actor's behaviour, a turn of my protocol alone (listenerProtocol; slice WS-MV6)."
+	"As the listener actor's behaviour, a turn of my protocol alone (listenerProtocol; slice WS-MV6), and of approvalsProtocol from no evaluation of a workspace."
+	((self class approvalsProtocol includes: aSelector) and: [ ChangeJournal isSentByWorkspaceEvaluation ]) ifTrue: [ ^ false ].
 	^ self class listenerProtocol includes: aSelector
 ]
 

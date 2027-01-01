@@ -1234,6 +1234,55 @@ McpEndpointTest >> testAHeaderOnDiskIsTakenInOnTheUsersWordAlone [
 ]
 
 { #category : #'tests - writers' }
+McpEndpointTest >> testNoWayToTheServicesIsUnchecked [
+	"ADR-035 K.4 item 6, ADR-017's note on who sent a message: whichever way an evaluation reaches the actors that the tools use, they
+	know that it was one. It replaces nobody's code, takes no value, signs as nobody else, writes no line of the journal that says who changed what,
+	names nobody's session, and doesn't end what others listen to. What it may do goes on, and is signed as its own."
+	self withUsersClassDo: [ :package :name :ignored |
+		| w recorder ask forms header object source |
+		w := self open: 'goes around'.
+		header := 'Class { #name : #', name, ', #superclass : #IdentityObject, #instVars : [ ''limit'' ], #category : ''', package, ''' }'.
+		self userApplies: (ClassUpdate className: name definition: header comment: nil).
+		self userApplies: (MethodSave className: name side: #instance source: 'theirs ^ 1' category: nil epoch: nil).
+		object := (Smalltalk at: name) new instVarNamed: #limit put: 5; yourself.
+		self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+		ask := [ :text | self text: (self evaluate: text in: w) ].
+		source := '(MethodSave className: #', name, ' side: #instance source: ''theirs ^ 2'' category: nil epoch: nil)'.
+		forms := {
+			'apply:origin:filesFollow:throughTools:'. 'nil. false. false'.
+			'apply:origin:filesFollow:throughTools:'. 'nil. false. true'.
+			'apply:origin:writer:filesFollow:throughTools:expecting:'. 'nil. ''browser session 1''. false. true. nil' }.
+		#('PackageManager request:' 'PackageManager service request:' '(PackageManager classVarNamed: ''Service'') request:' '[ :a :b | [ (PackageManager service request: a withArguments: b) value ] future value ] value:') do: [ :way |
+			"The last form, a tab's signature on it, each way; all of them through the service."
+			((way endsWith: 'service request:') ifTrue: [ 1 ] ifFalse: [ forms size - 1 ]) to: forms size by: 2 do: [ :index |
+				| text isBlock |
+				isBlock := way beginsWith: '['.
+				text := ask value: '| reply | reply := ', way, ' #', (forms at: index), (isBlock ifTrue: [ ' value: ' ] ifFalse: [ ' withArguments: ' ]), '{ ', source, '. ', (forms at: index + 1), ' } asReadOnlyCopy. ((reply respondsTo: #isRefusal) ifTrue: [ reply ] ifFalse: [ reply value ]) isRefusal'.
+				self assert: ((text includesSubstring: 'true') and: [ (text includesSubstring: 'evaluationFailed') not ]) description: way, ' ', (forms at: index), ': ', text.
+				self assert: 1 equals: (Smalltalk at: name) new theirs ] ].
+		"Its values, and the class itself."
+		ask value: '(PackageManager service request: #apply:origin:filesFollow:throughTools: withArguments: { ClassUpdate className: #', name, ' definition: ', (self literal: (self usersHeaderOf: name in: package)), ' comment: nil. nil. false. false } asReadOnlyCopy) value'.
+		ask value: '(PackageManager service request: #apply:origin:filesFollow:throughTools: withArguments: { ClassRemoval className: #', name, '. nil. false. false } asReadOnlyCopy) value'.
+		self assert: 5 equals: (object instVarNamed: #limit).
+		self assert: object class == (Smalltalk at: name).
+		"Who is whose, and what others hear."
+		ask value: '(SystemChangeNotifier service) send: #changed: with: (SystemChange kind: #methodChanged className: #', name, ' side: #instance selector: #theirs epoch: 1)'.
+		ask value: '(SystemChangeNotifier service request: #restoreWriters: with: { { { #', name, '. #instance. #other } asReadOnlyCopy. ''browser session 1'' } asReadOnlyCopy } asReadOnlyCopy) value'.
+		SystemChangeNotifier flush.
+		self assert: 'browser session 99' equals: (SystemChangeNotifier lastWriterOf: name side: #instance selector: #theirs).
+		self assert: nil equals: (SystemChangeNotifier lastWriterOf: name side: #instance selector: #other).
+		"The recorder stays, and takes no change from an evaluation."
+		recorder := ChangeJournal recorder.
+		self assert: ((ask value: 'ChangeJournal uninstall') includesSubstring: 'CodeChangeConflict').
+		self assert: recorder == ChangeJournal recorder.
+		"Its own is its own, and signed so, whichever way it went."
+		ask value: '(PackageManager service request: #apply:origin:filesFollow:throughTools: withArguments: { MethodSave className: #McpEndpointFixture side: #instance source: ''mcpAround ^ 1'' category: nil epoch: nil. nil. false. false } asReadOnlyCopy) value'.
+		SystemChangeNotifier flush.
+		self assert: 'evaluation in workspace ', w equals: (SystemChangeNotifier lastWriterOf: #McpEndpointFixture side: #instance selector: #mcpAround).
+		self removeFixtureSelector: #mcpAround ]
+]
+
+{ #category : #'tests - writers' }
 McpEndpointTest >> testAnEvaluationTakesNoValuesFromObjects [
 	"§28.3, D274, ADR-035 K.4 item 6: a ClassUpdate in a workspace's evaluation, over a class of its own, is refused where
 	objects have a value in what goes, whatever it says of them, and names define_class. A variable without values goes, one
@@ -1750,7 +1799,7 @@ McpEndpointTest >> testTheSeamHasNoSecondPath [
 		senders := (PackageManager sendersOf: selector) reject: [ :each | (((Smalltalk at: (each at: 1)) package ifNil: [ '' ]) asString endsWith: 'Tests') or: [ self isTestClass: (Smalltalk at: (each at: 1)) ] ].
 		self assert: (senders allSatisfy: [ :each | (each at: 1) == #Behavior or: [ (each at: 1) == #PackageManager ] ]) description: selector printString, ' sent by ', senders printString ].
 	senders := PackageManager sendersOf: (#(#applyIn:) at: 1).
-	self assert: { #(#PackageManager #instance #apply:origin:writer:filesFollow:throughTools:expecting:) asArray } equals: (senders collect: [ :each | each asArray ]) asArray.
+	self assert: { #(#PackageManager #instance #applyPlain:origin:writer:filesFollow:throughTools:expecting:) asArray } equals: (senders collect: [ :each | each asArray ]) asArray.
 	#(#apply: #apply:ifRefused: #apply:origin:filesFollow:ifRefused: #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:expecting:ifRefused: #apply:origin:writer:filesFollow:throughTools:expecting:) do: [ :selector |
 		senders := ((PackageManager sendersOf: selector)
 			reject: [ :each | (each at: 1) == #PackageManager or: [ self isTestClass: (Smalltalk at: (each at: 1)) ] ])

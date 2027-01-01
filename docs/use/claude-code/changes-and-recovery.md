@@ -26,7 +26,8 @@ editing what Claude has just changed, [the browser shows both versions](../web-t
 the new one. If the last change was yours, [you are asked](permissions.md#the-questions-that-the-image-asks-you).
 
 **An evaluation can't replace somebody else's code.** Claude has to use the tools for changing code, which ask you. The
-refusal is called `CodeChangeConflict`. What an evaluation adds that is new is allowed, and is in no file; Claude is told so.
+refusal is called `CodeChangeConflict`. Nor can an evaluation take values from objects, or sign a change as somebody else,
+whichever way it sends the change. What an evaluation adds that is new is allowed, and is in no file; Claude is told so.
 
 Between two of your questions the plugin asks the image for news, so Claude may begin an answer with what you have changed.
 What Claude did outside the image, such as editing a file or running a command, can't be held back in this way.

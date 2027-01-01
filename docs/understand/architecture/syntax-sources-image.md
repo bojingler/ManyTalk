@@ -434,7 +434,7 @@ the saved image.
   brings methods along ([part 10](web-tools-and-mcp.md#classes-definition-the-classifier-and-new-versions)). Its `removed` is how
   many values somebody has agreed to lose; the event refuses more, and the refusal says how many there are. A program that
   says nothing isn't asked, but for an evaluation or a test run of a workspace, whose change takes no values, whatever it says
-  (`withoutLosses:`; ADR-035, K.4 item 6). The record of a class's
+  (`applyForEvaluation:`, in the manager's turn, which knows the sender; ADR-035, K.4 item 6). The record of a class's
   definition or new version names the methods that came with it (`SystemChange newMethods`), and its maker is their last writer; it stays one
   record, however many they are. The change record of a method that got a variable's new name by itself
   says so (`SystemChange >> isRewritten`), and its last writer stays who it was.

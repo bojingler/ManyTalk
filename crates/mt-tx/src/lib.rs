@@ -489,11 +489,13 @@ mod tests {
         // change of code; `layoutEpoch`, the epoch of the last one, is a diagnostic.
         // `characterProperty`, `characterCase` and `stringCase` (§1.11), letters and case by Unicode, are
         // pure (transactional); `unicodeVersion`, by which one, is a diagnostic.
+        // `actorSenderBinding` (ADR-017), who sent the running turn's message, is read as its selector is
+        // (transactional).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 401);
+        assert_eq!(entries.len(), 402);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -503,7 +505,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 53),
                 ("forbidden", 135),
-                ("transactional", 213),
+                ("transactional", 214),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

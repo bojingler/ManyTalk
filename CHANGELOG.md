@@ -638,6 +638,11 @@ with the version that has built it, or with a later one that has the same image 
   all the same, and the question stayed open. This was so in every version from 0.6.0 to 0.11.1. It wrote nothing to your files: what the image
   got was what stood in them, before you had agreed to it. Now a second call asks again. The other tools that ask you, and
   `checkpoint` with `accept`, did that already; each of them has a test of it now.
+- **An evaluation of Claude's has no way around your approval by name any more.** `PackageManager apply:` refused it another writer's code. Sent
+  with `PackageManager request: … withArguments:` instead, or through `PackageManager service`, the same change met no check, in 0.11.1 and before: it
+  could replace your method, remove your class, and sign as a tab of the browser. Now `PackageManager` knows who sends, whichever way
+  the change comes, and signs it with that. The services that keep the list of changes, the journal and your approvals do the same. An
+  evaluation still runs in the image and can do harm if it means to; this way none does by mistake.
 - **The methods that come with a new class belong to whoever wrote them.** Claude asks you before it replaces a method that you, or
   another session, wrote last. For a method that was defined together with its class, or with a new version of it, ManyTalk noted nobody,
   so another session could replace it without asking, by a tool or in an evaluation. This was so in every version from 0.6.0 to 0.11.1. Now it

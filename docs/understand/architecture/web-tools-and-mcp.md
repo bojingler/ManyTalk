@@ -643,7 +643,9 @@ model's repeated call find the page's answer, and `--approve-in browser` makes i
   for `Actor`'s own methods alone.
 - The services a program can reach take their protocol alone (`ActorMessage >> runOn:` asks
   `acceptsActorMessage:`, the primitive `actorMessageSelector`) and plain data alone, told by class
-  (`SystemChange class >> isPlainData:`).
+  (`SystemChange class >> isPlainData:`). Whom they let do what, and whose name a change gets, hangs on the sender, whom the runtime names
+  (`ChangeJournal writerOfSender`, `isSentByWorkspaceEvaluation`; ADR-017), not on an argument or on the way the message came:
+  `PackageManager` judges an evaluation's change in its own turn (`applyForEvaluation:`), and so do the notifier, the journal's recorder and the listener.
 - What crosses back into the endpoint, a tab or the Transcript is a String.
 
 **Values of objects** go over MCP on the user's yes alone (§28.3, D274), whoever wrote the class. `lossesOf:in:` counts them before `define_class` asks, and
@@ -651,7 +653,7 @@ the approval has each variable with its number among its targets (`McpApproval >
 that one dialog asks for both. The change is made with the numbers of the yes (`agreed`), which the event compares with the objects; the call's
 `removed` only says that the model knows, and without it nobody is asked. More objects by then, and the user is asked again. `adopt_changes` has them
 from `code.loadFromDisk`'s `check`. A standing grant covers code, never values. An evaluation's `ClassUpdate` that would take any is refused with
-`CodeChangeConflict`, and the sentence names `define_class` (`PackageManager class >> lossesOfEvaluation:`).
+`CodeChangeConflict`, and the sentence names `define_class` (`lossesOfEvaluation:`).
 
 ### Files on disk and a second process
 

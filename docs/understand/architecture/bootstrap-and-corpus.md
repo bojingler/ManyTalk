@@ -78,7 +78,7 @@ The corpus is ManyTalk-native rather than an import of a standard library:
 The runtime makes and reads instances of kernel classes, signals them and sends to them. The image's
 table of well-known classes has 80 of them by position. Some forty others it knows by name
 (`KERNEL_CLASSES` in `mt-interp/src/kernel_classes.rs`): the errors it signals, `RegionDescriptor`,
-`CapturePlan` and the like. Each is the first class of its name in the heap's class table, found
+`CapturePlan`, `ChangeJournalBinding`, whose bindings go along with a message, and the like. Each is the first class of its name in the heap's class table, found
 once, when the session begins, and `Interpreter::global_class`, `signal_named` and
 `is_kind_of_global` answer from that table
 ([ADR-014](../../maintain/adr/ADR-014-sealed-class-side-state-and-system-services.md)'s amendment on the
@@ -264,7 +264,7 @@ to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so o
   runs, no freeze. The audit read the rows in the census's ranking (WS-GC3: the administrator's
   recorded MCP sequence and the image suite) and gave 77 rows `Safe` (78 with WS-Y3's
   `collectLocalGarbage`, 125 with WS-Y3b's reads of the suite's hottest freezes, 126 with WS-RG's
-  `allocationDomainAdmits`, 140 with fourteen of TESSERA's (ADR-T01, table F and B.4), 144 with the four accesses by name of WS-LY5, 147 with the three of letters and case; `Handover` for
+  `allocationDomainAdmits`, 140 with fourteen of TESSERA's (ADR-T01, table F and B.4), 144 with the four accesses by name of WS-LY5, 147 with the three of letters and case, 148 with `actorSenderBinding`; `Handover` for
   `childCreate`, `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate` and
   `regionCreate`)
   and 2 `EscapeArgs` (`actorSend`, `sharedAtPut`), each with the reason its code gives in

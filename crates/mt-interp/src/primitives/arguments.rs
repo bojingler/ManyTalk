@@ -27,6 +27,7 @@ pub static ARGUMENTS: &[(&str, u8)] = &[
     ("actorMessageSelector", 0),
     ("actorName", 0),
     ("actorSend", 3),
+    ("actorSenderBinding", 0),
     ("actorSpawn", 2),
     ("actorState", 0),
     ("actorsSnapshot", 0),

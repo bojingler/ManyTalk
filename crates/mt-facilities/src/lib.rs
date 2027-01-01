@@ -559,6 +559,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         actors::MESSAGE_SELECTOR,
     )
     .safe(),
+    // Who sent the running turn's message, as the sender's process had it bound (ADR-017's note of
+    // 2027-01-01). Last, for the same reason.
+    entry(
+        "actorSenderBinding",
+        E::ImmutableRead,
+        actors::SENDER_BINDING,
+    )
+    .safe(),
 ];
 
 #[cfg(test)]
@@ -592,8 +600,8 @@ mod tests {
         // part 2, E.11.10): `lowSpaceAwait`, `lowSpaceWatch`, `lowSpaceUnwatch`,
         // `lowSpaceChanges`, `scopeCancel`, a scope's cancellation by its owner (§10.5), the
         // four rows of restart offers (§19.12.9), the four of a shared storage's ranges
-        // (§4.14.1), and the two of a scope's next settled child (§10.3).
-        assert_eq!(PRIMITIVES.len(), 89);
+        // (§4.14.1), the two of a scope's next settled child (§10.3), and `actorSenderBinding`.
+        assert_eq!(PRIMITIVES.len(), 90);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());

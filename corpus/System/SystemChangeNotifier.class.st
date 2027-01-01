@@ -60,6 +60,12 @@ SystemChangeNotifier class >> serviceProtocol [
 ]
 
 { #category : #constants }
+SystemChangeNotifier class >> hostProtocol [
+	"Of serviceProtocol, what only the tools and the host send, never an evaluation of a workspace: it says whose code is whose."
+	^ #(#applicationPackages: #client:ofSession: #restoreWriters:)
+]
+
+{ #category : #constants }
 SystemChangeNotifier class >> announcingMethods [
 	"The kernel's methods that build a change record and hand it to notify: from the process that made the change — { class. selector } pairs, a class side named by its metaclass, a class of a later package by its name (slice WS-MV6): the code-modification primitives' own selectors (System's extensions; since slice WS-K44 a method's install and removal announce from Behavior class's in:addSelector:withMethod: and in:removeSelector:, which the instance side's primAddSelector:withMethod: and primRemoveSelector: call), PackageManager's records and the sources writer's records of files on disk (its review's n2: a writer a workspace's test run makes announces from that run). notify: takes a record from a workspace's evaluation only from one of them, compared by identity with the method installed there (isAnnouncingCaller:)."
 	^ {
@@ -449,7 +455,8 @@ SystemChangeNotifier >> ringCapacity: anInteger [
 
 { #category : #'actor behaviour' }
 SystemChangeNotifier >> acceptsActorMessage: aSelector [
-	"As my service's behaviour, a turn of my protocol alone (serviceProtocol; ADR-017's amendment, slice WS-MV6)."
+	"As my service's behaviour, a turn of my protocol alone (serviceProtocol; ADR-017's amendment, slice WS-MV6), and of hostProtocol from no evaluation of a workspace."
+	((self class hostProtocol includes: aSelector) and: [ ChangeJournal isSentByWorkspaceEvaluation ]) ifTrue: [ ^ false ].
 	^ self class serviceProtocol includes: aSelector
 ]
 
@@ -488,12 +495,21 @@ SystemChangeNotifier >> plainDependent: anObject ifNot: aBlock [
 	"anObject as a dependent or an owner my registry takes — a CodeDependent of plain fields (its owner a String, its target an ActorReference or a SharedReference, its limit an Integer, its view nil or text), an owner word, or a target standing for itself — each told by its class without a message to it; aBlock's value otherwise (slice WS-MV6)."
 	| class |
 	class := SystemChange classOf: anObject.
-	(class == String or: [ class == Symbol ]) ifTrue: [ ^ SystemChange freshText: anObject ].
+	(class == String or: [ class == Symbol ]) ifTrue: [ ^ (self isOfAnotherSession: anObject) ifTrue: [ aBlock value ] ifFalse: [ SystemChange freshText: anObject ] ].
 	(self isPlainSubscriber: anObject) ifTrue: [ ^ anObject ].
 	class == CodeDependent ifFalse: [ ^ aBlock value ].
 	((SystemChange isPlainName: anObject owner) and: [ anObject owner ~~ nil and: [ (self isPlainSubscriber: anObject target) and: [ (self isPlainInteger: anObject limit) and: [ SystemChange isPlainName: anObject view ] ] ] ])
 		ifFalse: [ ^ aBlock value ].
-	^ anObject
+	^ (self isOfAnotherSession: anObject owner) ifTrue: [ aBlock value ] ifFalse: [ anObject ]
+]
+
+{ #category : #'plain data' }
+SystemChangeNotifier >> isOfAnotherSession: anOwnerWord [
+	"Whether the running turn's message comes from a workspace's evaluation and anOwnerWord names a session that isn't its own: what
+	a tab or another workspace listens to is not for an evaluation to change, or nobody would tell them of what it does."
+	ChangeJournal isSentByWorkspaceEvaluation ifFalse: [ ^ false ].
+	((anOwnerWord beginsWith: 'workspace ') or: [ (anOwnerWord beginsWith: 'browser session ') or: [ anOwnerWord = 'mcp' ] ]) ifFalse: [ ^ false ].
+	^ anOwnerWord ~= (SystemChange sessionWordOf: ChangeJournal writerOfSender)
 ]
 
 { #category : #notifying }
@@ -503,11 +519,14 @@ SystemChangeNotifier >> changed: aSystemChange [
 	stage C's re-form reclaims what it replaced (SystemChange >> lightened:) —, remember a method
 	change's epoch under its method, then offer it to every subscriber and deliver it, light, to
 	the dependents of the aspects it touches."
-	| record change light |
+	| var record change light |
 	"Only a record of the notifier's own, of plain data, is taken (notify:'s copy; a record sent to
 	the service by another way is copied, or dropped, here, by its class, with no message to it)."
 	record := SystemChange plainRecordOf: aSystemChange.
 	record isNil ifTrue: [ ^ self ].
+	"A workspace's evaluation signs with its own name alone, whatever its record says and whichever way it came here."
+	(ChangeJournal isSentByWorkspaceEvaluation and: [ record isOnDisk not ]) ifTrue: [
+		record := SystemChange plainRecordOf: record writer: ChangeJournal writerOfSender origin: ChangeJournal originOfSender tools: false ].
 	self account: record.
 	published := published + 1.
 	change := record published: published package: (registry packageOfChange: record).

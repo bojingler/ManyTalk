@@ -60,6 +60,8 @@ format) and the administrator's decision D205 (the resized mark; slice WS-PF6);
   identity reference at any depth (ADR-016 §2).
 - **The ownership tag** in H1 is 0 for runtime-protected storage, 1 for a completed value, and
   otherwise an index into the subdivision table ([part 3](ownership-and-authority.md)).
+- **The runtime's own objects have at least the slots that `mt_core::layout` names.** An `ActorMessage` has behind them
+  what it tells of its sender (ADR-017); whoever reads one asks for at least `SLOT_COUNT`.
 
 ## Immediates
 

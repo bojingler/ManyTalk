@@ -10592,6 +10592,28 @@ the replies had warned. To offer that at the next start would ask about yesterda
 `cancel_evaluation` of a number that runs no evaluation answered over stdio that the session had no listener; it is `notFound` in the same words over
 both carriers, with the view that lists those that run.
 
+## Note (2027-01-01): the services know who sends
+
+*(K.3, K.4 item 6; ADR-017's note of the same day.)* `PackageManager request: #apply:… withArguments:`, and the same through `PackageManager service`, reached
+the one writer past every check that `PackageManager apply:` makes in an evaluation: it replaced the user's method, took values from objects, removed
+the class, and could sign as a tab. The checks are in the turns now, which are told by the runtime who sent the message:
+
+| Service | From an evaluation or a test run of a workspace |
+|---|---|
+| `PackageManager` | the form that names a writer, files or a tool is refused. The other is signed with the evaluation's writer and workspace, whatever it says, and refused where it replaces another writer's code or takes values (`applyForEvaluation:`). `apply:` signals the refusal as `CodeChangeConflict`, as before |
+| `SystemChangeNotifier` | a record is signed with the evaluation's writer; who wrote what before a start, whose workspace is whose and which packages are the application's is not taken (`hostProtocol`), nor a registration or its end in the name of another session |
+| `McpJournal`, the recorder | takes what an evaluation says of itself (`evaluationKinds`), never a change of code: the next start goes by these lines. `ChangeJournal install:` and `uninstall` are refused |
+| `HttpServer` | nothing that asks for an approval or answers one (`approvalsProtocol`) |
+
+Queries stay open to everybody. A tab's evaluation is the user's own and is not held to this, nor is a program. The sources writer and the
+listener have no name by which an evaluation could reach them; a `ToolSession` made in an evaluation sends as the evaluation.
+
+What this is not: a wall. An evaluation runs in the image, with the image's reflection, and the system's own primitives (`Behavior primReshape:`, a
+method installed in a kernel class) are in its reach. It closes the doors that stand open by name, so that nobody goes through one
+unawares.
+
+Tests: `McpEndpointTest >> testNoWayToTheServicesIsUnchecked`, the journal's `an_evaluation_writes_no_line_that_says_who_changed_what`.
+
 ## Note (2027-01-01): an approval for the values of objects
 
 *(K.4 item 6, K.8; D274.)* The approval asked about code alone: a write over another writer's version. A class's header that leaves a variable out takes
