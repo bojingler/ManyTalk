@@ -673,7 +673,8 @@ ConformanceProgressTest >> testABodyLongerThanTheFirstPauseCompletes [
 { #category : #tests }
 ConformanceProgressTest >> testAProcessThatIsHeldBackCanBeCancelled [
 	"§8.4, §16.8.2: the wait is a cancellation point. The disturber is cancelled while it is held back,
-	and the transaction goes on."
+	and the transaction goes on. Its attempts are counted as the runtime counts them: one may be discarded
+	before it notes anything."
 	| bytes done disturber transaction |
 	bytes := self sharedBytes: 8.
 	done := self newFlag.
@@ -690,7 +691,7 @@ ConformanceProgressTest >> testAProcessThatIsHeldBackCanBeCancelled [
 					ConformanceProgressTest note: #heldBack.
 					ConformanceProgressTest waitForPass: #curtailed ].
 			bytes at: 1 put: old + 1.
-			k ] ].
+			ConformanceProgressTest discards + 1 ] ].
 	ConformanceProgressTest waitForPass: #heldBack.
 	disturber cancel.
 	self assert: transaction observation value >= 18.
