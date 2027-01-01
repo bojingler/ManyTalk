@@ -403,7 +403,9 @@ steps, between which they answer a stop. A region remembers whether an earlier o
 holds (`unit_members::everybody`, `mt_heap::Held`): every process, in a transaction by its state at the entry, and every actor.
 The same happens where a weak reference leaves open whether its object is held, if need be through shared storage too. No collection
 decides, for the collector follows more than what somebody holds. What is cleared in the unit is cleared everywhere (§28.4), and the
-region's stretches are noted anew from what is still held, so that what was left behind is looked at once. An open transaction that has read
+region's stretches are noted anew from what is still held, so that what was left behind is looked at once. A region that its
+owner has received is gone through as well if something is left behind, until everybody has been asked and nobody else can get at
+anything there. An open transaction that has read
 an object that is left out runs again. After a collection, one walk through the heap finds the objects of all sealed regions
 again.
 

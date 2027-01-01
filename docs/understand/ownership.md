@@ -91,6 +91,10 @@ transaction has to watch shared objects alone.
 ## Where it still hurts
 
 - **Each access costs a test.** It is short, and it is never free.
+- **Handing over can take time.** As a rule the runtime looks at the unit alone, and that is quick. But if a helper was made in the
+  region that refers to something of yours, a stream on your own list for instance, the runtime has to find out whether
+  somebody still holds the helper. Then it goes through everything that the sender owns. For an actor that holds a million objects each
+  such message took about 50 ms. Make helpers outside `allocateDuring:`, and it stays quick.
 - **You have to think of copies.** An independent child gets values only, so a list becomes `asArray asReadOnlyCopy` first. If you
   copy much, lend it in a scope instead.
 - **`[ self total ] future` is refused,** in nearly every method, for `self` is yours. It is often the first thing that one

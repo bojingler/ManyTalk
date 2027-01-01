@@ -256,3 +256,56 @@ ConformanceUnitKeeper >> attemptsOnTheMember [
 		[ (SharedStorage size: 1 initial: nil) at: 1 put: it ] } collect: [ :attempt |
 			[ attempt value. #succeeded ] on: Error do: [ :e | e return: e class name asSymbol ] ]) asReadOnlyCopy
 ]
+
+{ #category : #sending }
+ConformanceUnitKeeper >> sendUntilEverybodyIsAskedTo: anActorReference [
+	"I have received a large region. I send units of my own, each with a stray, for which I go through that region, until it
+	pays to ask everybody once. Answer whether that came."
+	| before |
+	before := RuntimeDiagnostics transferStops at: 1.
+	^ (1 to: 200) anySatisfy: [ :i |
+		self sendAUnitWithAStrayTo: anActorReference.
+		(RuntimeDiagnostics transferStops at: 1) > before ]
+]
+
+{ #category : #sending }
+ConformanceUnitKeeper >> after: aSymbol sendUntilEverybodyIsAskedTo: anActorReference thenReach: anotherSymbol [
+	| asked |
+	Checkpoint await: aSymbol.
+	asked := self sendUntilEverybodyIsAskedTo: anActorReference.
+	Checkpoint reach: anotherSymbol.
+	^ asked
+]
+
+{ #category : #sending }
+ConformanceUnitKeeper >> sendAUnitWithAStrayTo: anActorReference [
+	| region own |
+	region := OwnedRegion create.
+	own := OrderedCollection new.
+	region allocateDuring: [ Array with: own ].
+	(anActorReference request: #hold: with: (TransferResult
+		root: (region allocateDuring: [ Array with: #root ])
+		unit: (TransferUnit define: region))) value
+]
+
+{ #category : #sending }
+ConformanceUnitKeeper >> sendAUnitWhoseStrayMyMemberHasTo: anActorReference [
+	"The first member of the region that I have received has the only reference to the stray, and I let go of that member."
+	| region |
+	region := OwnedRegion create.
+	self class referTheFirstOf: root toAStrayIn: region.
+	^ [ anActorReference send: #hold: with: (TransferResult
+			root: (region allocateDuring: [ Array with: #root ])
+			unit: (TransferUnit define: region)).
+		#accepted ]
+			on: Error
+			do: [ :e | e return: e class name asSymbol ]
+]
+
+{ #category : #sending }
+ConformanceUnitKeeper class >> referTheFirstOf: anArray toAStrayIn: aRegion [
+	| own |
+	own := OrderedCollection new.
+	(anArray at: 1) at: 1 put: (aRegion allocateDuring: [ Array with: own ]).
+	anArray at: 1 put: nil
+]

@@ -561,3 +561,80 @@ ConformanceUnitHeldOutsideTest >> testRandomUnitsThatGoOn [
 	accepted := (1 to: 200) inject: 0 into: [ :sum :seed | sum + (self passTheUnitOf: seed) ].
 	self assert: (accepted between: 40 and: 160) description: accepted printString
 ]
+
+{ #category : #'tests - received regions' }
+ConformanceUnitHeldOutsideTest >> testWhatIsFoundAboutAReceivedRegion [
+	"An actor has received two regions from this process and sends units of its own, until everybody has been asked who can get
+	at something of them. Nothing here leads to the first one. Whatever leads to the second one counts. So what hangs on one of its members is refused
+	afterwards, until this process has let go, and accepted if nothing has led there."
+	self ways do: [ :way |
+		| keeper kept |
+		keeper := self actor.
+		self class giveARegionTo: keeper keeping: [ :it | nil ].
+		kept := Array with: (self class giveARegionTo: keeper keeping: (way value at: 1)).
+		self assert: (keeper request: #sendUntilEverybodyIsAskedTo: with: self actor) value.
+		kept at: 1 put: ((way value at: 2) value: (kept at: 1)).
+		self
+			assert: { way key. (kept at: 1) isNil ifTrue: [ #accepted ] ifFalse: [ #BoundaryViolation ] }
+			equals: { way key. (keeper request: #sendAUnitWhoseStrayMyMemberHasTo: with: self actor) value }.
+		(keeper request: #letGo) value ]
+]
+
+{ #category : #'tests - received regions' }
+ConformanceUnitHeldOutsideTest >> testWhatATransactionHasOverwrittenOfAReceivedRegion [
+	"While everybody is asked, a transaction of this process has overwritten its only reference to the member. It fails, and
+	the reference is there again."
+	| keeper kept asked |
+	keeper := self actor.
+	kept := self class giveARegionTo: keeper keeping: [ :it | Array with: it ].
+	asked := keeper request: #after:sendUntilEverybodyIsAskedTo:thenReach: withArguments: { #overwrittenRR. self actor. #askedRR }.
+	[ Transaction atomic: [
+		kept at: 1 put: nil.
+		Checkpoint reach: #overwrittenRR.
+		Checkpoint await: #askedRR.
+		ZeroDivide signal ] ] on: ZeroDivide do: [ :e | e return: nil ].
+	self assert: asked value.
+	self deny: (kept at: 1) isNil.
+	self assert: #BoundaryViolation equals: (keeper request: #sendAUnitWhoseStrayMyMemberHasTo: with: self actor) value
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest >> ways [
+	^ { #nothing -> { [ :it | nil ]. [ :kept | nil ] }.
+		#variable -> { [ :it | it ]. [ :kept | kept ] }.
+		#weakReference -> { [ :it | WeakArray with: it ]. [ :kept | kept at: 1 ] }.
+		#endedActivation -> {
+			[ :it | ConformanceUnitHoldersTest endedActivationWith: it ].
+			[ :kept | kept tempAt: 1 ] }.
+		#resultOfATask -> { [ :it | self class taskWhoseResultHolds: it ]. [ :kept | kept value ] } }
+			, ConformanceUnitKeeper waysToAMember
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest class >> taskWhoseResultHolds: anObject [
+	"A task of a scope that has ended. It answered an Array of its own, which is this process's now."
+	| var task |
+	TaskScope run: [ :scope |
+		task := scope fork: [ Array new: 1 ].
+		scope join.
+		task value at: 1 put: anObject ].
+	^ task
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest class >> giveARegionTo: anActorReference keeping: aBlock [
+	"A region of 20,000 objects. Answer what aBlock has made from its first member; nothing else here leads to it."
+	| cell |
+	cell := Array new: 1.
+	(anActorReference request: #receive: with: (self regionKeeping: aBlock in: cell)) value.
+	^ cell at: 1
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest class >> regionKeeping: aBlock in: anArray [
+	| region root |
+	region := OwnedRegion create.
+	root := region allocateDuring: [ (1 to: 20000) asArray collect: [ :i | Array with: i ] ].
+	anArray at: 1 put: (aBlock value: (root at: 1)).
+	^ TransferResult root: root unit: (TransferUnit define: region)
+]

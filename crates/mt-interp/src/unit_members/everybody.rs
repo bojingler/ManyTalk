@@ -19,10 +19,12 @@
 //! reference could yield it. To a program that looks like a collection, also if the transfer is refused after
 //! all. An open attempt that has read such an object runs again.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
+use mt_core::ActorId;
 use mt_heap::Stretches;
 
 use super::*;
@@ -37,7 +39,16 @@ pub(crate) struct TransferStops {
     count: AtomicU64,
     total_micros: AtomicU64,
     longest_micros: AtomicU64,
+    /// How many objects the last question about received regions has gone through ([`Interpreter::ask_if_it_pays`]).
+    asked: AtomicU64,
+    #[cfg(feature = "heap-verify")]
+    turns: AtomicU64,
 }
+
+/// A transfer asks everybody about its owner's other regions once the owner has gone through this many times as many objects
+/// there as the question may take, with so many for the stop itself.
+const PAYS: u64 = 10;
+const STOP: u64 = 1000;
 
 impl TransferStops {
     /// One that has begun then, and ends now.
@@ -170,7 +181,7 @@ impl Interpreter {
         let mut walk = UnitWalk::new(region, recipient, Holders::Everybody);
         walk.step = ALL;
         walk.shared_too = shared_too;
-        self.held_by_others(stop, &mut walk);
+        self.held_by_others(stop, &mut walk, None);
         if shared_too {
             // The globals, and with them the classes.
             walk.others_hold.push(self.special);
@@ -197,8 +208,108 @@ impl Interpreter {
         (walk, refused)
     }
 
-    /// Gives `walk` what everybody but the process that transfers holds, and what open attempts have displaced.
-    fn held_by_others(&mut self, stop: &WorldStop<'_>, walk: &mut UnitWalk) {
+    /// Asks everybody about `regions`, of `process` or its actor, which had another owner before, and takes out those of
+    /// which nobody else can get at an object any more. All others stand still for that. So it is done only once the owner
+    /// has spent much more on going through these regions itself. Without it, an actor that receives one unit after the other
+    /// would go through all of them for each unit of its own, until a collection comes. A GC point.
+    pub(super) fn ask_if_it_pays(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        regions: &mut Vec<RegionId>,
+    ) {
+        let asked = self.world.transfer_stops.asked.load(Relaxed);
+        let pays = self.authority.read().gone_through(regions) >= PAYS * (STOP + asked);
+        // No answer depends on when this is. So the build that compares every decision asks one time in four, in no order.
+        #[cfg(feature = "heap-verify")]
+        let pays = {
+            let count = self.world.transfer_stops.turns.fetch_add(1, Relaxed);
+            !regions.is_empty() && (pays || count.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 62 == 0)
+        };
+        if !pays {
+            return;
+        }
+        let authority = Arc::clone(&self.authority);
+        let stop = self.stop_world(heap, process);
+        let begun = Instant::now();
+        let (reached, objects) = self.reached_by_others(&stop, process, regions);
+        let mut tables = authority.write();
+        regions.retain(|region| {
+            let somebody = reached.as_ref().is_none_or(|r| r.contains(region));
+            tables.note_asked(*region, somebody);
+            somebody
+        });
+        drop(tables);
+        let stops = &self.world.transfer_stops;
+        stops.asked.store(objects, Relaxed);
+        stops.note(begun);
+    }
+
+    /// Those of `regions`, of `process` or its actor, of which anybody else can get at an object, and how many objects it took
+    /// to find out. Whatever leads there counts, whether it holds anything or not: weak references, the variables of
+    /// activations that have ended, and what an open attempt has displaced and what it has written. `None` without
+    /// room for the walk.
+    fn reached_by_others(
+        &mut self,
+        stop: &WorldStop<'_>,
+        process: &Process,
+        regions: &[RegionId],
+    ) -> (Option<HashSet<RegionId>>, u64) {
+        let owner = Principal::of(&process.authority).domain();
+        let mut from = UnitWalk::new(regions[0], owner, Holders::Everybody);
+        self.held_by_others(stop, &mut from, process.authority.actor);
+        let tables = self.authority.read();
+        let theirs = |r: &RegionId| tables.region(*r).is_some_and(|r| r.domain != owner);
+        let registered: Vec<_> = (tables.registered_regions(Holders::Everybody, regions[0]))
+            .into_iter()
+            .filter(theirs)
+            .collect();
+        drop(tables);
+        self.add_registered(stop, &registered, &mut from);
+
+        let tables = self.authority.read();
+        let at = At {
+            interp: self,
+            heap: stop,
+            tables: &tables,
+        };
+        let covered = (from.ranges.iter()).filter_map(|&range| covered_by_range(stop, range));
+        let members = (from.weak.iter()).map(|&(holder, i)| stop.slot(holder, i));
+        let old = from.displaced.values().map(|&(_, old)| old);
+        let begin = (from.others_activations.iter().copied())
+            .chain(from.others_hold.iter().copied())
+            .chain(covered)
+            .chain(members)
+            .chain(old);
+        let (mut found, mut reached) = (Found::default(), HashSet::new());
+        for oop in begin {
+            if oop.is_reference() && found.add(oop).is_err() {
+                return (None, found.order.len() as u64);
+            }
+        }
+        let mut next = 0;
+        while let Some(&oop) = found.order.get(next) {
+            next += 1;
+            let region = tables.region_of_tag(stop.tag(oop));
+            reached.extend(region.filter(|region| regions.contains(region)));
+            if from.holding(&at, oop) == Holding::Foreign && !is_made_by_the_runtime(&at, oop)
+                || !stop.format(oop).holds_oops()
+            {
+                continue;
+            }
+            for i in 0..stop.len(oop) {
+                let referent = stop.slot(oop, i);
+                if referent.is_reference() && found.add(referent).is_err() {
+                    return (None, next as u64);
+                }
+            }
+        }
+        (Some(reached), next as u64)
+    }
+
+    /// Gives `walk` what everybody but the process that transfers holds, and the actor `but`, and what open attempts have
+    /// displaced.
+    fn held_by_others(&mut self, stop: &WorldStop<'_>, walk: &mut UnitWalk, but: Option<ActorId>) {
         let (activations, held) = (&mut walk.others_activations, &mut walk.others_hold);
         let displaced = &mut walk.displaced;
         // The processes that this worker steps itself, and the embedder's handles.
@@ -226,7 +337,10 @@ impl Interpreter {
         self.world.held(&mut sort);
         self.ledger
             .trace_all_but_actors(&mut |oop| sort(Held::Object(*oop)));
-        self.ledger.each_actor(&mut |record| {
+        self.ledger.each_actor(&mut |id, record| {
+            if Some(id) == but {
+                return;
+            }
             self.held_by_actor(stop, record, held);
             let messages = record.queue.iter().map(|queued| queued.message);
             held.extend(messages.chain(record.active.as_ref().map(|active| active.message)));

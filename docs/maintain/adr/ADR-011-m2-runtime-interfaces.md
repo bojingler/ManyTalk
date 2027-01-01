@@ -5691,7 +5691,17 @@ reference, where it lies.
 which leads to something of the unit, or is designated by a weak reference in it. So the owner's own walk goes on, last, from all objects
 of such regions, as if somebody held them (`UnitWalk::maybe_held`). An acceptance stands then. Only a refusal that hangs on one of
 them asks everybody. The first version asked everybody as soon as there was such a region, and an actor in the middle of a pipeline has
-one always. Where the objects lie is known from the stretches, and after a collection from the same walk through the heap.
+one always. Where the objects lie is known from the stretches, and after a collection from the same walk through the heap. These
+regions are gone through only if the look at the unit's own region has found something that may not go along, in steps as
+everything else.
+
+**Received regions become their owner's own.** An actor that receives one unit after the other would go through all of them for each unit
+of its own with something left behind, until a collection comes. Tried with units of 1,000 objects on a machine in use: 1.5 ms for the first
+messages, 13 ms after 250. So everybody is asked now and then, once for all these regions, who else can get at an object there
+(`Interpreter::ask_if_it_pays`). Whatever leads there counts, weak references too. A region that nobody else can get at counts
+like one that has had no other owner. All others stand still for that, so it is done only once the owner has gone
+through ten times as many objects as the question took last time. Then each message took 1.2 to 1.4 ms, with one stop
+in 40 messages. A region that somebody does have something of counts half as much after each such answer.
 
 **What somebody holds** he says himself: `Roots` has a second question beside the collector's, `held`, with the answers of
 `mt_heap::Held`. So a kind of holder can't be added for the collector and forgotten here: who doesn't answer counts as
@@ -5716,6 +5726,11 @@ after all, for another unit of the same message, say. To a program that is what 
 and nothing from which it can be reached. So the weak references of the owner, or of everybody who was asked, are cleared with
 it (`UnitWalk::gone`), as one collection would clear them together. So are the variables of ended activations. An open attempt that has
 read one of these objects runs again.
+
+**What leads to a member that goes** counts as a way to hold it, whether it holds anything or not (`UnitWalk::doubt`). Somebody who keeps
+a weak reference to an object of their own can take that object out of it, and with it they hold all that it refers to.
+So the region is marked as one that somebody else may have something of (`Region::held_outside`). Until 2027-01-01 only a weak
+reference to the member itself counted. Nobody gets at foreign storage that way: each access to such a member signals `OwnershipError`.
 
 **Only once.** What is left behind lies in the region until a collection comes. But nobody gets to it, so the region's stretches
 are noted anew from the members alone (`Heap::note_all`), and the next transfer needs no more than a look. Counted for a unit of 1,100

@@ -1454,6 +1454,67 @@ fn who_has_received_a_unit_asks_nobody_about_its_own() {
 }
 
 #[test]
+fn a_received_region_that_nobody_else_has_anything_of_becomes_its_owners_own() {
+    // Everybody is asked once the actor has gone through the region often enough.
+    let mut s = Session::open(None);
+    if s.heap.gc_stress_every() > 0 {
+        return;
+    }
+    for (kept, held_outside) in [("nil", false), ("it", true), ("WeakArray with: it", true)] {
+        let first = s.interp.authority.next_region_id();
+        let source = format!(
+            "| keeper kept asked | \
+             keeper := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'keeper')) reference. \
+             kept := ConformanceUnitHeldOutsideTest giveARegionTo: keeper keeping: [ :it | {kept} ]. \
+             asked := (keeper request: #sendUntilEverybodyIsAskedTo: with: \
+               (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'next')) reference) value. \
+             kept isNil. (keeper request: #letGo) value. \
+             asked ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        );
+        assert_eq!(s.int(&source), 1, "{kept}");
+        let received = (first..s.interp.authority.next_region_id())
+            .filter_map(|r| s.interp.authority.region(RegionId(r)))
+            .find(|r| r.sealed.is_some() && matches!(r.domain, Domain::Actor(_)));
+        let received = received.expect("the actor has it still");
+        assert_eq!(received.held_outside, held_outside, "{kept}");
+    }
+}
+
+#[test]
+fn a_received_region_is_gone_through_only_for_something_left_behind() {
+    // The actor keeps the region of 2,000 objects that it has received, and answers with small units of its own.
+    let mut s = Session::open(None);
+    if s.heap.gc_stress_every() > 0 {
+        return;
+    }
+    let gone_through = |s: &Session| {
+        let tables = s.interp.authority.read();
+        let all: Vec<_> = (0..s.interp.authority.next_region_id())
+            .map(RegionId)
+            .collect();
+        tables.gone_through(&all)
+    };
+    let given = "| actor region answer | \
+         actor := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'keeper')) reference. \
+         region := OwnedRegion create. \
+         (actor request: #receive: with: (TransferResult \
+           root: (region allocateDuring: [ (1 to: 2000) asArray collect: [ :i | Array with: i ] ]) \
+           unit: (TransferUnit define: region))) value. \
+         answer := [ :selector :arguments | | receiver | \
+           receiver := TransferReceiver new. \
+           actor request: selector withArguments: arguments transferTo: receiver. \
+           receiver claim size ]. ";
+    let plain = "(1 to: 3) inject: 0 into: [ :sum :i | \
+         sum + (answer value: #resultWhoseMemberIReachBy: value: { #object }) ]";
+    assert_eq!(s.int(&format!("{given}{plain}")), 3);
+    assert_eq!(gone_through(&s), 0, "nothing was left behind");
+    let stray = "answer value: #resultKeepingItsMember: value: { false }";
+    assert_eq!(s.int(&format!("{given}{stray}")), 1);
+    let objects = gone_through(&s);
+    assert!((2001..2100).contains(&objects), "{objects} objects");
+}
+
+#[test]
 fn after_a_collection_one_walk_through_the_heap_finds_the_regions_again() {
     // The units have had another owner, so that the walk through one owner's storage would not do.
     let mut s = Session::open(None);

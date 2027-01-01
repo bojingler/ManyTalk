@@ -55,7 +55,7 @@ use mt_authority::boundary::{Holders, Holding, Member, Violation, judge_member};
 use mt_authority::{AuthorityTables, Domain, IdHasher, Principal, RegionId};
 use mt_core::layout::{block_closure, context};
 use mt_core::{Format, Oop, Tag};
-use mt_heap::{Heap, Held, Reached, Roots, Visit, WorldStop};
+use mt_heap::{Heap, Held, Reached, Roots, StretchWalk, Visit, WorldStop};
 use mt_ledger::ActorRecord;
 use mt_process::Process;
 
@@ -223,9 +223,14 @@ pub(crate) struct UnitWalk {
     clear_doubted: Vec<Weak>,
     clear_doubted_whole: Vec<Oop>,
     end_doubted: Vec<Oop>,
-    /// The objects of the owner's other regions that had another owner before. That one can hold any of them, which
-    /// the owner's storage doesn't tell. So the walk goes on from them last, as if somebody did.
-    maybe_held: Vec<Oop>,
+    /// The owner's other regions that had another owner before. That one can hold any object there, which the owner's
+    /// storage doesn't tell. So the walk goes on from all of them last, as if somebody did.
+    maybe_held: Vec<RegionId>,
+    /// How far it has got in the last of these regions, and how many objects it has gone through there.
+    lying: Option<StretchWalk>,
+    gone_through: u64,
+    /// It isn't known where the objects of that region lie.
+    lost: bool,
     /// Whether the owner has a reference to an object of the unit, a weak one included.
     held: bool,
     /// Weak slots, and ephemerons by their first slot, of which the walks can't tell whether somebody holds what
@@ -288,7 +293,6 @@ impl Roots for UnitWalk {
             &mut self.ranges,
             &mut self.ephemerons,
             &mut self.released,
-            &mut self.maybe_held,
             &mut self.clear_whole,
             &mut self.clear_doubted_whole,
             &mut self.end_doubted,
@@ -333,6 +337,9 @@ impl UnitWalk {
             clear_doubted_whole: Vec::new(),
             end_doubted: Vec::new(),
             maybe_held: Vec::new(),
+            lying: None,
+            gone_through: 0,
+            lost: false,
             held: false,
             untold: Vec::new(),
             uncertain: false,
@@ -440,11 +447,7 @@ impl UnitWalk {
         {
             return Ok(());
         }
-        let kinds = at.tables.boundary_kinds();
-        let made = at.heap.tag(oop) == Tag::RUNTIME
-            && !kinds.is_class_object(at.heap, oop)
-            && at.heap.format(oop) != Format::Bytes;
-        if self.shared_too || made {
+        if self.shared_too || is_made_by_the_runtime(at, oop) {
             self.keep(oop)?;
         }
         if self.shared_too
@@ -494,7 +497,7 @@ impl UnitWalk {
             tables: &interp.authority.read(),
         };
         let mut budget = self.step;
-        while budget > 0 {
+        while budget > 0 && !self.lost {
             if self.phase == Phase::Weak {
                 budget -= 1;
                 if !self.judge_weak(at)? {
@@ -534,18 +537,49 @@ impl UnitWalk {
                 } else if let Some((holder, i)) = self.untold.pop() {
                     budget -= 1;
                     self.follow_untold(at, holder, i)?;
-                } else if let Some(oop) = self.maybe_held.pop() {
+                } else if let Some(&region) = self.maybe_held.last() {
                     budget -= 1;
-                    if !self.reached(oop) {
-                        self.uncertain = true;
-                        self.hold(at, oop)?;
-                    }
+                    self.hold_what_lies_in(at, region)?;
                 } else {
                     self.phase = Phase::Weak;
                 }
             }
         }
         Ok(false)
+    }
+
+    /// Takes the next object of `region`, the last of `maybe_held`, as held. After a collection it begins with the region
+    /// again, and passes over what it has reached.
+    fn hold_what_lies_in(&mut self, at: &At, region: RegionId) -> Result<(), Refused> {
+        if !self
+            .lying
+            .as_ref()
+            .is_some_and(|lying| lying.holds(at.heap))
+        {
+            let stretches = (at.tables.region_to_allocate_in(region)).and_then(|(_, it)| it);
+            self.lying = stretches.and_then(|it| it.walk(at.heap));
+        }
+        let Some(lying) = &mut self.lying else {
+            self.lost = true;
+            return Ok(());
+        };
+        let next = lying.next(at.heap);
+        self.gone_through += u64::from(next.is_some());
+        match next {
+            None => {
+                self.maybe_held.pop();
+                self.lying = None;
+                let objects = std::mem::take(&mut self.gone_through);
+                at.tables.note_gone_through(region, objects);
+            }
+            Some(oop) if at.tables.region_of_tag(at.heap.tag(oop)) != Some(region) => {}
+            Some(oop) if self.reached(oop) => {}
+            Some(oop) => {
+                self.uncertain = true;
+                self.hold(at, oop)?;
+            }
+        }
+        Ok(())
     }
 
     /// Looks at the slots of the member `oop` from `from` on. A weak slot that designates something is noted. If
@@ -921,6 +955,13 @@ impl UnitWalk {
     }
 }
 
+/// Whether `oop` is a message, a future or the like, out of which somebody may still get something.
+fn is_made_by_the_runtime(at: &At, oop: Oop) -> bool {
+    at.heap.tag(oop) == Tag::RUNTIME
+        && !at.tables.boundary_kinds().is_class_object(at.heap, oop)
+        && at.heap.format(oop) != Format::Bytes
+}
+
 /// What a closure has captured.
 struct Captured {
     /// Each variable by the context that it lives in, and its slot there.
@@ -1008,12 +1049,14 @@ impl Interpreter {
         after: Afterwards,
     ) -> Result<(), String> {
         let others = self.others_can_hold(process, region, after);
+        let owner = Principal::of(&process.authority).domain();
+        let mut besides = self.authority.read().regions_held_outside(owner, region);
         // A process that ends holds nothing, and if nobody else does, what the root reaches decides.
-        if others || after == Afterwards::GoesOn {
+        if others || after == Afterwards::GoesOn || !besides.is_empty() {
             let mut look = self.whole_region_may_go(heap, process, root, region, recipient);
             // With a young space of each process's own, children allocate there, where no walk finds their objects.
-            if others && look == Look::Unknown && !heap.low_latency() {
-                self.find_regions_again(heap, process, &[]);
+            if (others || !besides.is_empty()) && look == Look::Unknown && !heap.low_latency() {
+                self.find_regions_again(heap, process, &besides);
                 look = self.whole_region_may_go(heap, process, root, region, recipient);
             }
             if look == Look::MayGo {
@@ -1023,7 +1066,8 @@ impl Interpreter {
             }
         }
         if !others {
-            match self.walk_unit(heap, process, root, region, recipient, after) {
+            self.ask_if_it_pays(heap, process, &mut besides);
+            match self.walk_unit(heap, process, root, region, recipient, after, besides) {
                 // It hangs on something that others may hold, or nobody.
                 Err((_, true)) => {}
                 judged => return judged.map_err(|(why, _)| why),
@@ -1032,47 +1076,9 @@ impl Interpreter {
         self.walk_everywhere(heap, process, root, region, recipient, after)
     }
 
-    /// The objects of the other regions of `process`, or of its actor, that had another owner before; `None` if it can't be
-    /// told where they lie. A GC point.
-    fn maybe_held_outside(
-        &mut self,
-        heap: &mut Heap,
-        process: &mut Process,
-        unit: RegionId,
-    ) -> Option<Vec<Oop>> {
-        let owner = Principal::of(&process.authority).domain();
-        let regions = self.authority.read().regions_held_outside(owner, unit);
-        if regions.is_empty() {
-            return Some(Vec::new());
-        }
-        if let Some(objects) = self.lying_in(heap, &regions) {
-            return Some(objects);
-        }
-        if heap.low_latency() {
-            return None;
-        }
-        self.find_regions_again(heap, process, &regions);
-        self.lying_in(heap, &regions)
-    }
-
-    /// The objects that lie in `regions`, if that is known.
-    fn lying_in(&self, heap: &Heap, regions: &[RegionId]) -> Option<Vec<Oop>> {
-        let tables = self.authority.read();
-        let mut objects = Vec::new();
-        for &region in regions {
-            let (_, stretches) = tables.region_to_allocate_in(region)?;
-            let mut lying = stretches?.walk(heap)?;
-            while let Some(oop) = lying.next(heap) {
-                if tables.region_of_tag(heap.tag(oop)) == Some(region) {
-                    objects.push(oop);
-                }
-            }
-        }
-        Some(objects)
-    }
-
-    /// Decides by the storage of the owner alone. With the reason of a refusal it answers whether that may hang on
+    /// Decides by the storage of the owner alone; `besides` are its other regions that had another owner before. With the reason of a refusal it answers whether that may hang on
     /// something that nobody holds.
+    #[allow(clippy::too_many_arguments)]
     fn walk_unit(
         &mut self,
         heap: &mut Heap,
@@ -1081,12 +1087,12 @@ impl Interpreter {
         region: RegionId,
         recipient: Domain,
         after: Afterwards,
+        besides: Vec<RegionId>,
     ) -> Result<(), (String, bool)> {
         let owner = Holders::Owner {
             domain: Principal::of(&process.authority).domain(),
             default: process.authority.default.and_then(|lease| lease.sub),
         };
-        let maybe_held = self.maybe_held_outside(heap, process, region);
         let mut walk = UnitWalk::new(region, recipient, owner);
         {
             let at = &At {
@@ -1100,13 +1106,23 @@ impl Interpreter {
         }
         // Found before the first stop, and looked into after what the root reaches.
         self.held_by_owner(heap, process, after, &mut walk);
-        match maybe_held {
-            Some(objects) => walk.maybe_held = objects,
-            None => return Err((String::new(), true)),
-        }
+        walk.maybe_held = besides;
+        let mut found_again = false;
         loop {
             match walk.step(self, heap) {
                 Ok(true) => break,
+                Ok(false) if walk.lost => {
+                    // Everybody is asked if the objects have moved once more, or can't be found.
+                    if found_again || heap.low_latency() {
+                        return Err((String::new(), true));
+                    }
+                    (found_again, walk.lost) = (true, false);
+                    let regions = walk.maybe_held.clone();
+                    self.unit_walks.push(walk);
+                    self.find_regions_again(heap, process, &regions);
+                    walk = self.unit_walks.pop().expect("pushed above");
+                    continue;
+                }
                 Ok(false) => {}
                 Err(refused) => {
                     return Err((self.why_refused(heap, &walk, &refused), walk.uncertain));
@@ -1162,6 +1178,11 @@ impl Interpreter {
             let tables = self.authority.read();
             tables.registered_regions(walk.holders, walk.region)
         };
+        self.add_registered(heap, &regions, walk);
+    }
+
+    /// Gives `walk` the registered ranges of `regions`, and the members of their registered subregions.
+    fn add_registered(&self, heap: &Heap, regions: &[RegionId], walk: &mut UnitWalk) {
         for what in regions.iter().flat_map(|&r| registered(self, heap, r)) {
             match what {
                 Registered::Range(descriptor) => walk.ranges.push(descriptor),

@@ -816,6 +816,10 @@ struct RegionEntry {
     /// Where the objects of the region lie, if the program has created it
     /// ([`AuthorityTables::region_to_allocate_in`]).
     stretches: Option<Arc<Stretches>>,
+    /// How many objects of the region its owner's transfers have gone through because of [`Region::held_outside`] since
+    /// everybody was asked about it, and how often that was in vain ([`AuthorityTables::gone_through`]).
+    gone_through: AtomicU64,
+    asked_in_vain: AtomicU32,
 }
 
 /// The authority tables: regions, subdivisions and footprints, held by id in maps (ADR-018
@@ -863,6 +867,8 @@ pub struct AuthorityTables {
     /// records go when it has ended ([`retire_storage_footprints`](Self::retire_storage_footprints)):
     /// no region's retirement frees them.
     storage_footprints: HashMap<Domain, BTreeSet<u64>>,
+    /// The live regions of each owner of which somebody else may hold an object ([`Region::held_outside`]).
+    held_outside: HashMap<Domain, BTreeSet<u64>>,
     /// The footprint that stands for a whole storage, by its manager and its identity hash
     /// ([`keep_whole_storage`](Self::keep_whole_storage)).
     whole_storages: HashMap<(Domain, u32), FootprintId>,
@@ -1001,6 +1007,7 @@ impl AuthorityTables {
             sealed_regions: PagedBits::default(),
             footprints: IdMap::default(),
             storage_footprints: HashMap::new(),
+            held_outside: HashMap::new(),
             whole_storages: HashMap::new(),
             ranges: IdMap::default(),
             next_footprint: 0,
@@ -1084,6 +1091,8 @@ impl AuthorityTables {
                 left: Vec::new(),
                 whole: None,
                 stretches: None,
+                gone_through: AtomicU64::new(0),
+                asked_in_vain: AtomicU32::new(0),
             },
         );
         region
@@ -2062,6 +2071,9 @@ impl AuthorityTables {
                 .regions
                 .remove(&region)
                 .expect("a retirable region is live");
+            if entry.region.held_outside {
+                self.forget_held_outside(RegionId(region), entry.region.domain);
+            }
             self.sealed_regions.set(region, sealed);
             if !entry.control.is_null() {
                 controls.push(entry.control);
@@ -3294,8 +3306,8 @@ impl AuthorityTables {
         if r.sealed != Some(unit) || r.escrow.is_some() {
             return Err(ErrorCategory::TransferStateError);
         }
-        r.domain = Domain::Escrow;
         r.escrow = Some(endpoint);
+        self.change_owner(region, Domain::Escrow);
         Ok(())
     }
 
@@ -3314,8 +3326,8 @@ impl AuthorityTables {
         if r.domain != Domain::Escrow || r.sealed != Some(unit) {
             return Err(ErrorCategory::TransferStateError);
         }
-        r.domain = recipient;
         r.escrow = None;
+        self.change_owner(region, recipient);
         Ok(())
     }
 
@@ -3344,9 +3356,7 @@ impl AuthorityTables {
         }
         // §3.4.1, ADR-019 C.2: the recipient may be an actor whose turn runs an attempt now.
         self.record_return(SubdivisionId(self.root_tag(region).0), false);
-        if let Some(r) = self.regions.get_mut(&region.0).map(|e| &mut e.region) {
-            r.domain = recipient;
-        }
+        self.change_owner(region, recipient);
         Ok(())
     }
 
@@ -3366,17 +3376,86 @@ impl AuthorityTables {
     /// The regions of `owner`, but `except`, of which somebody else may hold an object ([`Region::held_outside`]).
     pub fn regions_held_outside(&self, owner: Domain, except: RegionId) -> Vec<RegionId> {
         let theirs = |region: &Region| region.held_outside && region.domain == owner;
-        (self.regions.iter())
-            .filter(|&(&id, entry)| id != except.0 && theirs(&entry.region))
-            .map(|(&id, _)| RegionId(id))
+        let noted = self.held_outside.get(&owner);
+        debug_assert_eq!(
+            noted.map_or(0, BTreeSet::len),
+            (self.regions.values())
+                .filter(|entry| theirs(&entry.region))
+                .count()
+        );
+        (noted.into_iter().flatten())
+            .filter(|&&id| id != except.0)
+            .map(|&id| RegionId(id))
             .collect()
+    }
+
+    /// A transfer of the owner has gone through `objects` of `region`, as somebody else may hold one of them.
+    pub fn note_gone_through(&self, region: RegionId, objects: u64) {
+        if let Some(entry) = self.regions.get(&region.0) {
+            entry.gone_through.fetch_add(objects, Ordering::Relaxed);
+        }
+    }
+
+    /// How many objects of `regions` their owner's transfers have gone through since everybody was asked about them. Those of a
+    /// region that somebody else did have something of count half as much after each such answer.
+    pub fn gone_through(&self, regions: &[RegionId]) -> u64 {
+        (regions
+            .iter()
+            .filter_map(|region| self.regions.get(&region.0)))
+        .map(|entry| {
+            let in_vain = entry.asked_in_vain.load(Ordering::Relaxed);
+            entry.gone_through.load(Ordering::Relaxed) >> in_vain.min(63)
+        })
+        .sum()
+    }
+
+    /// Everybody has been asked about `region`. If nobody but its owner can get at an object of it, it counts like one that
+    /// has had no other owner.
+    pub fn note_asked(&mut self, region: RegionId, somebody: bool) {
+        if let Some(entry) = self.regions.get_mut(&region.0) {
+            *entry.gone_through.get_mut() = 0;
+            *entry.asked_in_vain.get_mut() += u32::from(somebody);
+        }
+        if !somebody {
+            self.note_held_outside(region, false);
+        }
+    }
+
+    /// The one place where a region gets another owner.
+    fn change_owner(&mut self, region: RegionId, owner: Domain) {
+        let Some(entry) = self.regions.get_mut(&region.0) else {
+            return;
+        };
+        let before = std::mem::replace(&mut entry.region.domain, owner);
+        *entry.gone_through.get_mut() = 0;
+        *entry.asked_in_vain.get_mut() = 0;
+        if entry.region.held_outside {
+            self.forget_held_outside(region, before);
+            self.held_outside.entry(owner).or_default().insert(region.0);
+        }
+    }
+
+    fn forget_held_outside(&mut self, region: RegionId, owner: Domain) {
+        if let Some(noted) = self.held_outside.get_mut(&owner) {
+            noted.remove(&region.0);
+            if noted.is_empty() {
+                self.held_outside.remove(&owner);
+            }
+        }
     }
 
     /// Whether somebody other than the owner of `region` may hold a reference to an object of it, from the transfer
     /// that is being accepted on ([`Region::held_outside`]).
     pub fn note_held_outside(&mut self, region: RegionId, held: bool) {
-        if let Some(entry) = self.regions.get_mut(&region.0) {
-            entry.region.held_outside = held;
+        let Some(entry) = self.regions.get_mut(&region.0) else {
+            return;
+        };
+        entry.region.held_outside = held;
+        let owner = entry.region.domain;
+        if held {
+            self.held_outside.entry(owner).or_default().insert(region.0);
+        } else {
+            self.forget_held_outside(region, owner);
         }
     }
 
@@ -3401,8 +3480,8 @@ impl AuthorityTables {
         if r.sealed != Some(unit) {
             return Err(ErrorCategory::TransferStateError);
         }
-        r.domain = Domain::Discarded;
         r.escrow = None;
+        self.change_owner(region, Domain::Discarded);
         Ok(())
     }
 }
@@ -3593,6 +3672,44 @@ mod tests {
         assert!(!Principal::of(&turn).holds(Domain::Actor(old)));
         assert_eq!(t.seal(&turn, kept), Err(ErrorCategory::OwnershipError));
         assert_eq!(Principal::of(&turn).domain(), Domain::Actor(new));
+    }
+
+    #[test]
+    fn regions_that_had_another_owner_are_found_by_the_one_they_have() {
+        let mut t = AuthorityTables::new();
+        let (sender, first, second) = (
+            Domain::Process(3),
+            Domain::Actor(actor(7)),
+            Domain::Actor(actor(8)),
+        );
+        let none = RegionId(u64::MAX);
+        let own = t.create_region(sender);
+        let given = t.create_region(sender);
+        let unit = t.seal(3, given).unwrap();
+        t.note_held_outside(given, true);
+        assert_eq!(t.regions_held_outside(sender, none), [given]);
+        assert_eq!(t.regions_held_outside(sender, given), []);
+        // By a message, and by a claim.
+        t.transfer_to(given, unit, 3, first).unwrap();
+        assert_eq!(t.regions_held_outside(sender, none), []);
+        assert_eq!(t.regions_held_outside(first, none), [given]);
+        let turn =
+            AuthorityContext::for_turn(9, given, SubdivisionId(t.root_tag(given).0), actor(7));
+        t.publish_escrow(given, unit, &turn, EndpointId(1)).unwrap();
+        assert_eq!(t.regions_held_outside(first, none), []);
+        t.claim_escrow(given, unit, second).unwrap();
+        assert_eq!(t.regions_held_outside(second, none), [given]);
+        // What its owner has gone through there counts half after an answer in vain.
+        t.note_gone_through(given, 10);
+        t.note_asked(given, true);
+        t.note_gone_through(given, 10);
+        assert_eq!(t.gone_through(&[own, given]), 5);
+        // Nobody else has anything of it: it is found no more. Nor is one that retires.
+        t.note_asked(given, false);
+        assert_eq!(t.regions_held_outside(second, none), []);
+        t.note_held_outside(given, true);
+        assert!(t.retire_region(given));
+        assert_eq!(t.regions_held_outside(second, none), []);
     }
 
     #[test]

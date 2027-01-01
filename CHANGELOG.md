@@ -298,6 +298,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     taken that object out of it since. 0.11.0 accepted all of these. You could not read or change such an object in
     0.11.0 either: each access signals `OwnershipError`.
 
+    If a helper like the stream is left behind in the region, the runtime goes through everything that the sender owns. Each such
+    message takes longer, the more that is.
+
 26. **A weak reference to an object that is left behind is `nil` after the transfer.** *Without an error.* Nobody held the
     object, so a collection could have cleared the reference at any time. Now a transfer can do it too. If everything that lies
     in the region may go along, all of it goes, and nothing is cleared. Otherwise what nobody holds is left behind. Then a
