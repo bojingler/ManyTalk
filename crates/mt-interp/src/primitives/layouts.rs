@@ -149,7 +149,9 @@ pub fn methods_using_variables(
 /// - `#update`: `{ aClass. anUpdate }` for each class whose header changes in the same event, with
 ///   what `classUpdate` takes. The methods see the class variables that it adds;
 /// - `#check`: `true` to change nothing and hear what would be refused, how many instances there
-///   are, and how many of them hold something in what they would lose.
+///   are, and how many of them hold something in what they would lose;
+/// - `#agreed`: for a change of one class, how many instances at most may hold something in each variable that
+///   it loses, in the order of its variables. More of them refuse it. A `#check` counts and doesn't compare.
 ///
 /// Answers `{ aClass. instances. renumbered }` for each class at or below a changed one, bound to a
 /// name or not; for a `#check` with a fourth element, the numbers of instances with something other than
@@ -237,6 +239,10 @@ fn refused(
         ReshapeRefusal::Uses(uses) => {
             let message = uses_text(interp, heap, uses);
             uncompiled(interp, heap, process, call, &message)
+        }
+        ReshapeRefusal::Held => {
+            let message = "more objects have a value in a variable that goes than the change says";
+            invalid(interp, heap, process, call, message)
         }
         ReshapeRefusal::Stale => interp.signal_from_primitive(
             heap,
@@ -486,10 +492,19 @@ fn parse(interp: &Interpreter, heap: &Heap, change: Oop) -> Result<Parsed, Strin
                 }
             }
             "check" => request.check = value == interp.true_object,
+            "agreed" => {
+                let counts = elements(interp, heap, value, "agreed")?.into_iter();
+                let counts = counts.map(|count| u64::try_from(count.small_integer_value()?).ok());
+                let counts: Option<Vec<u64>> = counts.collect();
+                request.agreed = Some(counts.ok_or("agreed: a number of objects is none")?);
+            }
             other => return Err(format!("unknown key #{other} in a layout change")),
         }
     }
     request.epoch = epoch.ok_or("layoutEpoch: what RuntimeDiagnostics layoutEpoch answered")?;
+    if request.agreed.is_some() && request.classes.len() != 1 {
+        return Err("agreed: the change is one of a single class".into());
+    }
     Ok(Parsed {
         request,
         methods,

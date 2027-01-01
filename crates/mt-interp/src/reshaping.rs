@@ -78,6 +78,10 @@ pub(crate) struct LayoutRequest {
     /// use what it removes (`methodsUsingInstanceVariables` names those), and the instances are
     /// counted, and how many hold something in each variable that they would lose.
     pub(crate) check: bool,
+    /// How many instances at most may hold something in each variable that the one changed class loses, in
+    /// the order of its variables: what somebody was told before who said that it may go. More of them
+    /// refuse the change. `None` where nobody was asked.
+    pub(crate) agreed: Option<Vec<u64>>,
     /// For the tests of old code: the methods that use what is removed stay as they are, and their
     /// accesses signal.
     pub(crate) keeps_uses: bool,
@@ -134,6 +138,8 @@ pub(crate) enum ReshapeRefusal {
     /// Methods use a variable that the change removes, and it doesn't bring them anew: which, as
     /// `(class, selector, variables)`.
     Uses(Vec<(ClassIndex, String, Vec<String>)>),
+    /// More instances hold something in a variable that goes than the change says.
+    Held,
     /// Another change of a layout, or of a class whose header changes too, came between: the caller's
     /// picture of the classes is out of date.
     Stale,
@@ -847,9 +853,11 @@ impl Interpreter {
             } else {
                 None
             };
-            let held = request.check.then(|| Held::of(&plan));
+            let counts = request.check || request.agreed.is_some();
+            let held = counts.then(|| Held::of(&plan));
+            let asked = held.as_ref().filter(|_| request.check);
             let answers = answers
-                .then(|| self.push_answer(heap, process, &plan, held.as_ref()))
+                .then(|| self.push_answer(heap, process, &plan, asked))
                 .transpose()?;
             let names = self.scratch.len();
             for (_, own) in &request.classes {
@@ -908,15 +916,26 @@ impl Interpreter {
                 stop.walk(&plan, &|_, _| false)
             };
             // Somebody is asked whether those contents may go: then about objects that are alive, and about
-            // those of the young space too, which the walk doesn't see.
-            if let Some(held) = &held
-                && !collected
-                && held.asks(stop.low_latency())
-            {
-                drop(stop);
-                heap.collect(&mut [process, self]);
-                collected = true;
-                continue;
+            // those of the young space too, which the walk doesn't see. Where the answer is there, the walk
+            // alone says that no more would go, for it counts too many, never too few.
+            if let Some(held) = &held {
+                let agreed = request.agreed.as_deref().filter(|_| !request.check);
+                let more = agreed.is_some_and(|agreed| held.exceeds(agreed));
+                let young = stop.low_latency();
+                let again = if agreed.is_some() {
+                    more || young && held.asks(young)
+                } else {
+                    held.asks(young)
+                };
+                if again && !collected {
+                    drop(stop);
+                    heap.collect(&mut [process, self]);
+                    collected = true;
+                    continue;
+                }
+                if more {
+                    return Ok(Err(ReshapeRefusal::Held));
+                }
             }
             let mut counts = Changed::default();
             let mut descriptors = Vec::new();
@@ -977,7 +996,7 @@ impl Interpreter {
             let mut instances = walked.instances;
             let renumbered = code.as_ref().map(|code| code.by_class());
             let renumbered = renumbered.unwrap_or_default();
-            if let Some(held) = held {
+            if let Some(held) = held.filter(|_| request.check) {
                 let mut answer = answer(&plan, instances, &renumbered, counts, answers);
                 answer.held = held.counts();
                 return Ok(Ok(answer));
@@ -1291,6 +1310,17 @@ impl Held {
             .any(|lost| young_space || held(lost))
     }
 
+    /// Whether more instances, of all classes together, hold something in one of the variables than `agreed`
+    /// has for it.
+    fn exceeds(&self, agreed: &[u64]) -> bool {
+        let most = self.lost.iter().map(Vec::len).max().unwrap_or(0);
+        (0..most).any(|k| {
+            let holders = self.lost.iter().filter_map(|lost| lost.get(k));
+            let holders = holders.map(|(_, holders)| holders.load(Ordering::Relaxed));
+            holders.sum::<u64>() > agreed.get(k).copied().unwrap_or(0)
+        })
+    }
+
     fn counts(&self) -> Vec<Vec<u64>> {
         let counts = |lost: &Vec<(usize, AtomicU64)>| {
             let count = |(_, holders): &(usize, AtomicU64)| holders.load(Ordering::Relaxed);
@@ -1374,6 +1404,7 @@ pub mod by_hand {
             renamed: Some(renamed),
             epoch: interp.asked_layout_epoch(),
             check: false,
+            agreed: None,
             keeps_uses: true,
         };
         let mark = interp.scratch.len();

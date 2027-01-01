@@ -874,6 +874,8 @@ Behavior class >> privateReshape: aLayoutChange [
 	#update — { aClass. aClassUpdate } for each class whose comment, category, package or class
 	variables change in the same event, with what privateUpdate: takes; the methods may use a class
 	variable that it adds;
+	#agreed — where one class changes, how many instances at most may hold something in each variable that it
+	loses, in their order: more refuse it;
 	#check — true to change nothing and hear what would be refused.
 	Answers { aClass. instances. renumbered } for each class at or below a changed one: how many
 	instances it has, some of them perhaps garbage, and how many of its methods and blocks got

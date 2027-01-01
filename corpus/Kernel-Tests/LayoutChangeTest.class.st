@@ -237,6 +237,34 @@ LayoutChangeTest >> testACheckCountsWhatWouldBeLost [
 ]
 
 { #category : #tests }
+LayoutChangeTest >> testMoreValuesThanAgreedRefuseTheChange [
+	"The event compares by itself, for somebody was asked before and the objects went on: with #agreed, more
+	instances than that with something in a variable that goes refuse it, those of the class below counted
+	with them and garbage not, before anything changes. As many or fewer are taken, and a check compares
+	nothing. It goes for one changed class."
+	| name class below kept change |
+	name := self freshName: 'LayoutAgreed'.
+	class := self define: name instVars: #(#alpha #beta #gamma) classVars: #().
+	below := Behavior primDefine: { #name -> (name , 'Below') asSymbol. #superclass -> class. #instVars -> #(#delta). #package -> #'Layout-Changes' }.
+	kept := { class new. class new. below new }.
+	kept do: [ :each | each instVarNamed: #gamma put: 1; instVarNamed: #beta put: 2 ].
+	(kept at: 1) instVarNamed: #alpha put: false.
+	100 timesRepeat: [ class new instVarNamed: #alpha put: 1; instVarNamed: #gamma put: 1 ].
+	change := [ :agreed :check | Behavior primReshape: { #layoutEpoch -> RuntimeDiagnostics layoutEpoch. #classes -> { { class. #(#beta) } }. #agreed -> agreed. #check -> check } ].
+	#( #() #(1) #(1 2) #(0 3) ) do: [ :agreed |
+		| text |
+		text := [ change value: agreed value: false. 'made' ] on: InvalidDeclaration do: [ :error | error return: error messageText ].
+		self assert: (text includesSubstring: 'more objects have a value in a variable that goes than the change says') description: text ].
+	self should: [ change value: #(#many) value: false ] raise: InvalidDeclaration.
+	self should: [ Behavior primReshape: { #layoutEpoch -> RuntimeDiagnostics layoutEpoch. #classes -> { { class. #(#beta) }. { below. #() } }. #agreed -> #(1 3) } ] raise: InvalidDeclaration.
+	self assert: 3 equals: class instSize.
+	self assert: { #(1 2) asArray. #(0 1) asArray } equals: ((change value: #() value: true) collect: [ :each | (each at: 4) asArray ]) asArray.
+	change value: #(1 3) value: false.
+	self assert: #(1 2) asArray equals: { class instSize. below instSize }.
+	self assert: #(2 2 2) asArray equals: (kept collect: [ :each | each instVarNamed: #beta ])
+]
+
+{ #category : #tests }
 LayoutChangeTest >> testWhatNoLayoutChanges [
 	"Classes that refuse every change, and names that no variable can have, each with a text that says why."
 	| class below refusal |
