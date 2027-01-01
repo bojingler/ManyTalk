@@ -3064,6 +3064,8 @@ McpEndpoint >> textOfRecovery: aReport [
 	text nextPutAll: 'The image was recovered to unit '; nextPutAll: (aReport at: 'unit') printString; nextPutAll: ' ('; nextPutAll: (aReport at: 'reason') asString; nextPutAll: '): '.
 	text nextPutAll: (count value: 'restored') printString; nextPutAll: ' files restored, '; nextPutAll: (count value: 'kept') printString; nextPutAll: ' kept as found, '; nextPutAll: (count value: 'removed') printString; nextPutAll: ' removed, '; nextPutAll: (count value: 'missing') printString; nextPutAll: ' missing; '.
 	text nextPutAll: (aReport at: 'installed' ifAbsent: [ #() ]) size printString; nextPutAll: ' methods installed again (not written to any file), '; nextPutAll: (aReport at: 'skipped' ifAbsent: [ #() ]) size printString; nextPutAll: ' skipped.'.
+	"What stays for a file that somebody changed, and what was interrupted: the host's words."
+	(aReport at: 'told' ifAbsent: [ nil ]) ifNotNil: [ :words | text lf; nextPutAll: words; nextPutAll: '.' ].
 	(offered values reject: [ :each | replayed includes: (each at: 'seq') ]) isEmpty ifFalse: [
 		text nextPutAll: '
 Offered (replay_entry { seq } or replay_unit { unit }; an evaluation is never run again by itself):'.

@@ -2126,3 +2126,49 @@ fn a_process_that_ends_at_any_write_leaves_a_moved_method_in_one_file() {
         let _ = std::fs::remove_dir_all(&project);
     }
 }
+
+/// A method moved into another file, the process killed, and one of the two files edited by hand: the files of a
+/// change stay together, the method is in one of them, and the next start builds the project and says which
+/// change it was. It did not start, or the method was in no file.
+#[test]
+fn a_hand_edit_after_a_crash_keeps_the_files_of_its_change() {
+    for new_file in [true, false] {
+        let Some(project) = shapes(&format!("hand-{new_file}")) else {
+            return;
+        };
+        let old = project.join("src/Shapes/Square.class.st");
+        let new = project.join("src/Shapes-Tests/Square.extension.st");
+        let mut mcp = Mcp::start(&project);
+        let saved = mcp.save_in("Square", "area\n\t^ side * side", "*Shapes-Tests");
+        assert!(saved.contains(r#""isError":false"#), "{saved}");
+        mcp.kill();
+        let (edited, other) = if new_file { (&new, &old) } else { (&old, &new) };
+        let text = read(edited);
+        let (from, to) = if new_file {
+            ("side * side", "side * side * 1")
+        } else {
+            ("^ true", "^ side = side")
+        };
+        assert!(text.contains(from), "{text}");
+        std::fs::write(edited, text.replace(from, to)).unwrap();
+        let (edited, other) = (read(edited), read(other));
+        let mut mcp = Mcp::start(&project);
+        let info = mcp.call("image_info", "{}");
+        assert!(
+            info.contains("Square >> area saved in *Shapes-Tests"),
+            "{info}"
+        );
+        let files = [read(&old), read(&new)];
+        assert_eq!(
+            files,
+            if new_file {
+                [other.clone(), edited.clone()]
+            } else {
+                [edited.clone(), other.clone()]
+            }
+        );
+        assert!(!files[0].contains("Square >> area [") && files[1].contains("Square >> area ["));
+        mcp.stop();
+        let _ = std::fs::remove_dir_all(&project);
+    }
+}
