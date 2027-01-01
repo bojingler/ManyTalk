@@ -113,6 +113,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     To find such loops, run `manytalk lint --project <dir> --loop-variables`. It lists each `var` that is declared inside a
     loop, that a block there captures and that all rounds shared. Look at what becomes of that block: if it is kept for later,
     in a collection or a variable, say, the program answers otherwise. Most are used up within their round, and nothing changes.
+    It goes through methods, not through the expressions that class-side variables begin with: look at loops in those yourself.
 
     In an image of 0.11 that you don't build again, two compilers are at work. Its methods stay as they were built, and a method
     that you save there is compiled by the image's own compiler, so its rounds share the variable as before. What you evaluate
@@ -138,12 +139,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    on two lines, with `--reference` too, where it printed `abc7`. A script that splits such a line at its end reads the last
    line instead. A program that means the text to stand alone writes `cr` after it, as before, and prints the same.
 
-15. **An error of an exception selector that `isNested` asks goes further out.** *Without an error.* This concerns a program
-    only if it writes `on:do:` with an object of its own whose `handles:` can fail. A handler around the `isNested`, and that
-    of the `on:do:` itself, took the error; now a handler that encloses the `on:do:` gets it, or the process fails with it.
-    Handle the error in `handles:`: `^ [ self decideOn: anException ] on: Error do: [ :e | e return: false ]`. See "Fixed".
-
-16. **`isNested` treats an exception selector as a signal does.** *Without an error.* This concerns a program only if it
+15. **`isNested` treats an exception selector as a signal does.** *Without an error.* This concerns a program only if it
     writes `on:do:` with an object of its own, whose `handles:` does one of these things while `isNested` asks it:
     - *It fails.* A handler around the `isNested`, and that of the `on:do:` itself, took the error; now a handler that
       encloses the `on:do:` gets it, or the process fails with it. Handle the error in `handles:`: `^ [ self decideOn:
@@ -157,7 +153,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
     See "Fixed".
 
-17. **A child that a handler around a read creates is part of the evaluation of the read's rule.** *With an error.* This
+16. **A child that a handler around a read creates is part of the evaluation of the read's rule.** *With an error.* This
     concerns a program only where the rule of a write-once binding, a `once` class variable for example, signals an
     exception, and the handler around the read starts children in a task scope or a parallel collection that read the same
     binding. Each evaluated the rule itself; now they get `RecursiveInitialization`, as the handler's own read does. Read the

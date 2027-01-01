@@ -1867,8 +1867,9 @@ its block is a literal (the receiver, or the first block argument). `manytalk li
 
 `--loop-variables` also lists, as `file:line:column: loop-variable: note: …`, each `var` that is declared in the block of a
 loop and captured by a block, and that all rounds shared before 0.12 (ADR-004's amendment). The program answers otherwise now
-if that block outlives its round; to share the variable, declare it before the loop. The notes are no findings: they don't
-count for the exit status, and `--fix` leaves them alone.
+if that block outlives its round; to share the variable, declare it before the loop. It goes through methods, not through the
+expressions that class-side variables begin with. The notes are no findings: they don't count for the exit status, and `--fix`
+leaves them alone.
 
 `--fix`'s rewrites (compatibility row 31): `futureSnapshotting: n transferTo: r` →
 `futureTransferTo: r under: n`; `on: b snapshotting: n capacity: c` → `(on: b under: n) capacity:
