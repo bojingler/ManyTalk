@@ -43,7 +43,7 @@ annotations; none reaches beyond the image (`openWorldHint` false everywhere).
 | `watch` | `workspace`, `items`? | idempotent | Watch code |
 | `unwatch` | `workspace`, `all`?, `items`? | idempotent | Stop watching code |
 | `watch_changes` | `workspace` | read-only, idempotent | Watch for changes |
-| `adopt_changes` | `workspace`, `keep`?, `paths`? | destructive | Take in files changed on disk |
+| `adopt_changes` | `workspace`, `keep`?, `paths`?, `removed`?, `renamed`? | destructive | Take in files changed on disk |
 | `notices` | `client` | read-only, idempotent | Count notices |
 
 `?` marks an optional argument.
@@ -352,11 +352,13 @@ Where the image's watch is on and the client runs MCP tasks: a task that complet
 
 ### `adopt_changes`
 
-Take into the image what changed on disk in the project's files since the image read or wrote them — a hand edit, a checkout, your own Edit of a Tonel file, another process —, which notices name (changed on disk) and image_info lists under diverged; a notice marked returned (returned on disk) says a file is back to what the image last read or wrote, with nothing to take in. A file that does not read as Tonel (a notice marked unread) is never offered: fix it, or restart from the files. The user is asked in a dialog the image shows, with each change's difference; only on their yes is anything taken in, through the package manager, writing nothing; a package.st's requirements and comment are taken as define_package's redefinition would take them, or left as they are, and said so, where they name an unknown package or make a cycle. A target changed both on disk and in the image takes the file's version unless keep names its key (as diverged lists it: Shape >> area, class Shape), whose image version is then written over the file. Until a file is taken in, a write of its targets is refused conflict. Without paths every file that differs. Held while the workspace has notices not yet delivered.
+Take into the image what changed on disk in the project's files since the image read or wrote them — a hand edit, a checkout, your own Edit of a Tonel file, another process —, which notices name (changed on disk) and image_info lists under diverged; a notice marked returned (returned on disk) says a file is back to what the image last read or wrote, with nothing to take in. A file that does not read as Tonel (a notice marked unread) is never offered: fix it, or restart from the files. The user is asked in a dialog the image shows, with each change's difference; only on their yes is anything taken in, through the package manager, writing nothing but a variable's new name into the methods that use it; a package.st's requirements and comment are taken as define_package's redefinition would take them, or left as they are, and said so, where they name an unknown package or make a cycle. A target changed both on disk and in the image takes the file's version unless keep names its key (as diverged lists it: Shape >> area, class Shape), whose image version is then written over the file. Until a file is taken in, a write of its targets is refused conflict. A class header that leaves out an instance variable in which objects have a value, or has a new one where another is missing, is refused with all the files as long as removed or renamed doesn't say what the user wants: the refusal has the numbers and the words to send. Without paths every file that differs. Held while the workspace has notices not yet delivered.
 
 - `workspace` (string; required): The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.
 - `keep` (array of string; optional): Optional: the keys of targets changed in both whose image version stays and is written over the file.
 - `paths` (array of string; optional): Optional: the files, relative to the sources root (Shapes/Shape.class.st); every file that differs by default.
+- `removed` (object; optional): Optional: by class, the instance variables whose values may go, { "Account": { "name": 412 } }, each with the number of objects that the user was told.
+- `renamed` (object; optional): Optional: by class, the instance variables that only have another name in the file, { "Account": { "old": "new" } }, whose values stay; {} for a class says that none does.
 
 ### `notices`
 

@@ -610,6 +610,15 @@ move has room:
 `edit.ok` summarises and `edit.complete` is true (D.9's leg whole); a console problem fails it. An
 instance and the retired classes stay: a throw-away server.
 
+### The disk check
+
+The disk check (`--disk`) needs a server with `--sources-dir` and the directory in `MT_DISK_DIR`; `tools/browser_legs.py` makes both. What it
+does with a method, a package and a file that can't be written is in the tool's own text. Its last part (`header`; D274) changes two
+files at once: one calls `ceiling` `limit`, the other leaves out a variable that has a value. The dialog asks for the one and then for the other (`asked`,
+`<name>-question.png`; `values`). Both cancelled, by the button and by Escape, nothing is loaded and both stay listed (`cancel`). Yes and Cancel load the one
+alone: its values are under the new name, and the method of the class below has it in the image and in its file (`yes`). Then Remove loads the
+other (`removed`). A variable without values goes unasked (`unasked`), and No leads to the question about the values (`no`).
+
 ### The removing check
 
 The removing check (`--removing`; D274) uses one tab and a class with three objects, one of them of a class below it. Both classes have a

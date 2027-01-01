@@ -9948,8 +9948,14 @@ answer; slice WS-LY6).
 - **Files.** The change writes the files of every class whose sources it has changed, and asks before whether they have been
   changed on disk, as for the class itself.
 
-Left out: a header that was changed on disk and is taken in says nothing of names, so a renaming that was made in a file is refused with the same
-sentence; made in the browser or by a tool, it reaches the file. A name in a string, as in `instVarNamed: 'ceiling'`, or in a comment stays.
+- **A file says neither.** A header that was changed on disk and is taken in (ADR-035 K.8) takes values along like any other, and a new
+  name in it looks like a variable that goes and one that comes. So `code.loadFromDisk` classifies the headers first (`DiskHeaders`), and as
+  long as the request leaves something open, it takes nothing of any file in and answers a question for each such class. `removed` and `renamed`, by
+  class, answer them; the page asks a person, and `adopt_changes` is refused before the user is asked for the files. The header is applied with the files'
+  versions of the methods that use the variable, in one event, and is tried again after the others where it clashes with them. A method
+  that no file corrects keeps it out. Where a method gets the new name by itself, its file is written, the one thing that taking files in writes.
+
+Left out: a name in a string, as in `instVarNamed: 'ceiling'`, or in a comment stays.
 
 Tests: `VariableChangesTest`, `VariableRenamerTest`, `LayoutChangeTest >> testACheckCountsWhatWouldBeLost`, `ClassDefinitionTest >>
 testVariablesGoAndMoveAndGetOtherNames` and `testANewNameThatAMethodCannotTakeByItself`, `McpEndpointTest >>
@@ -9957,4 +9963,5 @@ testANewVariableReachesTheObjectsWithItsMethods`, the journal's `every_field_of_
 For what was agreed: `LayoutChangeTest >> testMoreValuesThanAgreedRefuseTheChange`, `ClassDefinitionTest >>
 testValuesGoOnlyAsManyAsSomebodyWasTold`, `ToolSessionTest >> testAMethodThatComesAlongReplacesNoNewerOne`, `McpEndpointTest >>
 testValuesGoOnTheUsersWord`; for the writer `testWhatNobodyTypedKeepsItsWriter` of `McpEndpointTest` and of `SystemChangeNotifierTest`, and the
-journal's `the_methods_of_a_header_change_are_the_tools`. In the browser the removing check's `meanwhile`.
+journal's `the_methods_of_a_header_change_are_the_tools`. In the browser the removing check's `meanwhile`. For the files `ToolSessionTest >>
+testAHeaderOnDiskTakesNoValuesUnasked`, `McpEndpointTest >> testAHeaderOnDiskIsTakenInOnTheUsersWordAlone` and the disk check's `header`.

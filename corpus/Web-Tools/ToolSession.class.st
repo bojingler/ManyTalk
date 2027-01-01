@@ -6632,10 +6632,14 @@ ToolSession >> loadRequestsOf: args id: id [
 { #category : #'operations - disk' }
 ToolSession >> loadFromDisk: args id: id [
 	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — since slice WS-K45 a package's record first (adoptPackage:path:application:: its package.st's requirements and comment, a redefinition), then classes defined or changed, then the methods saved, then those removed (not one this load saves in another file), then the classes removed — a class file moved to another package directory one change, its class and the methods its file holds where it went kept (movesIn:) —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining — since slice WS-K45b returned for a file back at its base on its own since it differed (SourcesWriter >> returnedOf:), inSync then one that differs no more otherwise. In a process that serves the project read-only nothing can be written, so keep is refused there."
-	| requested readOnly entries states insync toApply refused saved moved taken written warnings remaining |
+	| requested headers check readOnly entries states insync toApply questions ordered take refused saved moved taken written warnings remaining |
 	sourcesWriter isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'code.loadFromDisk takes files in from a sources root (manytalk serve --project or --sources-dir, manytalk mcp --project)' ].
 	requested := self loadRequestsOf: args id: id.
 	requested isNil ifTrue: [ ^ self ].
+	headers := DiskHeaders saidBy: args.
+	check := args at: 'check' ifAbsent: [ false ].
+	(headers notNil and: [ check == true or: [ check == false ] ]) ifFalse: [
+		^ self replyError: id tag: 'badRequest' text: 'code.loadFromDisk takes renamed, { class: { old: new } }, removed, { class: { name: count } }, and check, true or false' ].
 	readOnly := self readOnlyWord.
 	(readOnly notNil and: [ requested anySatisfy: [ :each | (each at: 3) notEmpty ] ]) ifTrue: [
 		^ self replyError: id tag: 'readOnly' text: 'this process serves the project read-only (', readOnly, ' writes it): it writes no file, so no target can keep the image''s version over the file — take the changes in without keep' ].
@@ -6661,17 +6665,30 @@ ToolSession >> loadFromDisk: args id: id [
 	saved := Set new.
 	moved := self movesIn: toApply.
 	taken := Dictionary new.
-	(self orderedForLoad: toApply) do: [ :pair | | target var text |
+	headers targets: (toApply reject: [ :pair | self isRemovalKeptBy: moved of: (pair at: 2) in: (pair at: 1) ]).
+	(states isEmpty and: [ headers strangers notEmpty ]) ifTrue: [
+		^ self replyError: id tag: 'badRequest' text: 'renamed and removed name classes whose headers are taken in here, and no file has the one of ', (headers strangers inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]) ].
+	questions := headers questions.
+	questions isEmpty ifFalse: [ ^ self replyQuestions: questions id: id ].
+	check ifTrue: [
+		^ self reply: id result: (Dictionary new at: 'plans' put: (headers plans collect: [ :each |
+			Dictionary new at: 'path' put: (each at: 1); at: 'class' put: (each at: 2); at: 'text' put: (each at: 3); at: 'taken' put: (each at: 4); yourself ]) asArray; yourself) ].
+	take := [ :pair | | target var text |
 		target := pair at: 2.
 		(self isRemovalKeptBy: moved of: target in: (pair at: 1)) ifTrue: [
 			(taken at: (pair at: 1) ifAbsentPut: [ OrderedCollection new ]) add: (target at: 1) ].
 		((self isRemovalKeptBy: moved of: target in: (pair at: 1))
-			or: [ (target at: 2) == #method and: [ (target at: 7) isNil and: [ saved includes: (self methodKeyOf: target) ] ] ]) ifFalse: [
-			text := self writing: 'disk' during: [ self adoptTarget: target path: (pair at: 1) ].
+			or: [ (target at: 2) == #method and: [ ((target at: 7) isNil and: [ saved includes: (self methodKeyOf: target) ]) or: [ headers hasTaken: target ] ] ]) ifFalse: [
+			text := self writing: 'disk' during: [ self adoptTarget: target path: (pair at: 1) headers: headers ].
 			text isNil
 				ifTrue: [ ((target at: 2) == #method and: [ (target at: 7) notNil ]) ifTrue: [ saved add: (self methodKeyOf: target) ] ]
 				ifFalse: [ refused add: (Dictionary new at: 'path' put: (pair at: 1); at: 'target' put: (target at: 1); at: 'text' put: text; yourself) ] ] ].
-	self retryPackagesIn: (self orderedForLoad: toApply) refused: refused.
+	"The packages and the headers, those of them that were refused again once others are in, then the rest."
+	ordered := self orderedForLoad: toApply.
+	ordered do: [ :pair | (self isPackageOrHeader: (pair at: 2)) ifTrue: [ take value: pair ] ].
+	self retry: #package in: ordered refused: refused headers: headers.
+	self retry: #class in: ordered refused: refused headers: headers.
+	ordered do: [ :pair | (self isPackageOrHeader: (pair at: 2)) ifFalse: [ take value: pair ] ].
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
 	remaining := OrderedCollection new.
@@ -6687,7 +6704,12 @@ ToolSession >> loadFromDisk: args id: id [
 			warnings addAll: (report at: 3).
 			(report at: 4) isEmpty ifFalse: [
 				remaining add: (Dictionary new at: 'path' put: (each at: 1); at: 'targets' put: (report at: 4) asArray; yourself) ] ] ].
+	headers results do: [ :result | | report |
+		report := self writeNewNamesOf: result.
+		(report at: 'written' ifAbsent: [ #() ]) do: [ :path | (written includes: path) ifFalse: [ written add: path ] ].
+		warnings addAll: (report at: 'warnings' ifAbsent: [ #() ]) ].
 	self reply: id result: (Dictionary new
+		at: 'reports' put: (headers results collect: [ :result | Dictionary new at: 'class' put: result className asString; at: 'text' put: result report; yourself ]) asArray;
 		at: 'files' put: (requested collect: [ :each | Dictionary new at: 'path' put: (each at: 1); at: 'state' put: (states at: (each at: 1)); yourself ]) asArray;
 		at: 'refused' put: refused asArray;
 		at: 'remaining' put: remaining asArray;
@@ -6697,16 +6719,55 @@ ToolSession >> loadFromDisk: args id: id [
 ]
 
 { #category : #'operations - disk' }
-ToolSession >> retryPackagesIn: somePairs refused: someRefusals [
-	"The review of slice WS-K45 (1): the package.st files of one load are taken in one by one, each redefinition checked against the registry of its moment, so that two files whose requirements turn round — A no longer requiring B, B now requiring A — find a cycle the files do not have when A's comes first. A refused package's record is therefore tried again once the others were taken in, round after round while a round takes one in; what is still refused stays in someRefusals with its last sentence. A record the manager refused for another reason — an unknown requirement — is refused again, nothing changed."
+ToolSession >> isPackageOrHeader: aTarget [
+	"Whether aTarget is a package's record or a class's header that a file has."
+	^ (aTarget at: 2) == #package or: [ (aTarget at: 2) == #class and: [ (aTarget at: 7) notNil ] ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> replyQuestions: someQuestions id: id [
+	"refused { questions }: a header among the files takes values from objects that exist, or has a new instance variable where another one is missing, and the request doesn't say what somebody wants (DiskHeaders >> questions). Nothing of any file was taken in. Each question { path, class, text, changes }, changes as describeChanges: has it, or null where the request itself is at fault."
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'refused';
+		at: 'text' put: (someQuestions inject: '' into: [ :all :each | all isEmpty ifTrue: [ each at: 3 ] ifFalse: [ all, '. ', (each at: 3) ] ]), '. Nothing was taken in';
+		at: 'reason' put: nil;
+		at: 'properties' put: #();
+		at: 'questions' put: (someQuestions collect: [ :each |
+			Dictionary new
+				at: 'path' put: (each at: 1);
+				at: 'class' put: (each at: 2);
+				at: 'text' put: (each at: 3);
+				at: 'changes' put: ((each at: 4) ifNotNil: [ :changes | self describeChanges: changes ]);
+				yourself ]) asArray;
+		yourself)
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> writeNewNamesOf: aCodeChangeResult [
+	"The files of the methods into which a variable's new name came by itself when its class's header was taken in: they have the old one still, and no image could be built from them. Once the files themselves are taken in (SourcesWriter >> adopted:hash:keep:taken:), so that this writes over the version that was read. The report { written, warnings }."
+	| report |
+	report := Dictionary new.
+	aCodeChangeResult changes methods do: [ :each |
+		self askSourcesWriter: #syncMethod:side:className:categories: with: {
+			(each at: 3) asString.
+			(each at: 2) asString.
+			(each at: 1) asString.
+			self extensionCategoriesOf: (self boundClassNamed: (each at: 1) asString) } into: report ].
+	self journalFilesOfResult: report change: aCodeChangeResult.
+	^ report
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> retry: aKind in: somePairs refused: someRefusals headers: headers [
+	"The review of slice WS-K45 (1): the package.st files of one load are taken in one by one, each redefinition checked against the registry of its moment, so that two files whose requirements turn round — A no longer requiring B, B now requiring A — find a cycle the files do not have when A's comes first. A refused package's record (aKind #package) is therefore tried again once the others were taken in, round after round while a round takes one in; what is still refused stays in someRefusals with its last sentence. A record the manager refused for another reason — an unknown requirement — is refused again, nothing changed. So is a class's header (#class): a variable that moves to a class above or below clashes as long as the other header has it, and a method that comes along may use a class of a later file."
 	| var pending var progress |
-	pending := somePairs select: [ :pair | ((pair at: 2) at: 2) == #package and: [ someRefusals anySatisfy: [ :each | (each at: 'path') = (pair at: 1) and: [ (each at: 'target') = ((pair at: 2) at: 1) ] ] ] ].
+	pending := somePairs select: [ :pair | ((pair at: 2) at: 2) == aKind and: [ someRefusals anySatisfy: [ :each | (each at: 'path') = (pair at: 1) and: [ (each at: 'target') = ((pair at: 2) at: 1) ] ] ] ].
 	progress := true.
 	[ progress and: [ pending notEmpty ] ] whileTrue: [ | var still |
 		progress := false.
 		still := OrderedCollection new.
 		pending do: [ :pair | | text entry |
-			text := self writing: 'disk' during: [ self adoptTarget: (pair at: 2) path: (pair at: 1) ].
+			text := self writing: 'disk' during: [ self adoptTarget: (pair at: 2) path: (pair at: 1) headers: headers ].
 			entry := someRefusals detect: [ :each | (each at: 'path') = (pair at: 1) and: [ (each at: 'target') = ((pair at: 2) at: 1) ] ].
 			text isNil
 				ifTrue: [
@@ -6767,14 +6828,14 @@ ToolSession >> isRemovalKeptBy: someMoves of: aTarget in: aPath [
 ]
 
 { #category : #'operations - disk' }
-ToolSession >> adoptTarget: aTarget path: aPath [
+ToolSession >> adoptTarget: aTarget path: aPath headers: headers [
 	"Apply one target's disk version (code.loadFromDisk): nil when it was taken in, else the sentence why not. A file the poll could not read is not taken in; since slice WS-K45 a package's record is, as a redefinition (adoptPackage:path:application:)."
 	| kind application outcome |
 	kind := aTarget at: 2.
 	kind == #file ifTrue: [ ^ 'the file is past a poll''s limit or does not read as Tonel text: restart from the files (Reconnect, or start the server again) to take it in' ].
 	application := self applicationPackages.
 	outcome := kind == #class
-		ifTrue: [ self adoptClass: aTarget path: aPath application: application ]
+		ifTrue: [ self adoptClass: aTarget path: aPath application: application headers: headers ]
 		ifFalse: [
 			kind == #package
 				ifTrue: [ self adoptPackage: aTarget path: aPath application: application ]
@@ -6782,7 +6843,9 @@ ToolSession >> adoptTarget: aTarget path: aPath [
 	outcome isNil ifTrue: [ ^ nil ].
 	outcome isString ifTrue: [ ^ outcome ].
 	outcome isRefusal ifTrue: [ ^ outcome tag asString, ': ', (outcome text ifNil: [ 'refused' ]) asString ].
-	outcome kind == #noChange ifFalse: [ self journalFilesOf: #() change: outcome ].
+	kind == #class ifTrue: [ headers took: (aTarget at: 3) result: outcome ].
+	"Of a header that gives objects other variables the files follow (writeNewNamesOf:)."
+	(outcome kind == #noChange or: [ kind == #class and: [ outcome changes notNil ] ]) ifFalse: [ self journalFilesOf: #() change: outcome ].
 	^ nil
 ]
 
@@ -6807,9 +6870,9 @@ ToolSession >> adoptMethod: aTarget application: someApplicationPackagesOrNil [
 ]
 
 { #category : #'operations - disk' }
-ToolSession >> adoptClass: aTarget path: aPath application: someApplicationPackagesOrNil [
-	"A class header's disk version applied: a class removed on disk removed, a new one defined into the file's package with no method (its methods are targets of their own), an existing one's header changed in place (a ClassUpdate, refused when it needs a new version); nil when there is nothing to do, a sentence when it is refused before the manager, else the manager's outcome."
-	| name header bound package parts |
+ToolSession >> adoptClass: aTarget path: aPath application: someApplicationPackagesOrNil headers: headers [
+	"A class header's disk version applied: a class removed on disk removed, a new one defined into the file's package with no method (its methods are targets of their own), an existing one's header changed in place (a ClassUpdate, refused when it needs a new version), which brings the files' versions of the methods that use an instance variable it leaves out or calls something else (headers, a DiskHeaders; those that the files no longer have are removed before); nil when there is nothing to do, a sentence when it is refused before the manager, else the manager's outcome."
+	| name header bound package parts outcome |
 	name := aTarget at: 3.
 	header := aTarget at: 7.
 	bound := self boundClassNamed: name.
@@ -6826,7 +6889,15 @@ ToolSession >> adoptClass: aTarget path: aPath application: someApplicationPacka
 		^ [ self applyCodeChange: (ClassSave package: package definition: (parts at: 2) comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
 	someApplicationPackagesOrNil ifNotNil: [ :application |
 		(self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'changing the header of ', name application: application) ifNotNil: [ :text | ^ text ] ].
-	^ [ self applyCodeChange: (ClassUpdate className: name asSymbol definition: (parts at: 2) comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ]
+	(headers headerOf: name) ifNotNil: [ :entry |
+		(headers refusalOf: name) ifNotNil: [ :text | ^ text ].
+		(entry at: 6) do: [ :pair | (self adoptTarget: (pair at: 2) path: (pair at: 1) headers: headers) ifNotNil: [ :text | ^ text ] ] ].
+	outcome := [ self applyCodeChange: (headers changeOf: name comment: (parts at: 1) definition: (parts at: 2)) ] on: Error do: [ :e | e return: (self failureText: e) ].
+	"More values by now than somebody was told: the question again, with the number of now."
+	(outcome isString not and: [ outcome isRefusal and: [ outcome classification notNil and: [ outcome classification changes notNil ] ] ]) ifTrue: [
+		headers classify: aTarget path: aPath.
+		(headers refusalOf: name) ifNotNil: [ :text | ^ text ] ].
+	^ outcome
 ]
 
 { #category : #'operations - disk' }

@@ -304,6 +304,12 @@ one that has the same image format and runtime layout.
       objects of each class.
     - A method in `methods` with a key that `define_class` doesn't know is refused. A `class` was passed over until now, and the method landed in the
       changed class.
+  - **A file that leaves a variable out, or calls it something else, is asked about too,** when it was changed outside ManyTalk and you load it. **Load from
+    disk…** asks the same two questions, one file after the other, before it loads anything. A file whose question you cancel is left out and stays
+    listed. `adopt_changes` is refused with the numbers until Claude says with `renamed` and `removed` what you want, and the dialog that asks you for
+    the files says what becomes of the objects. Where no object has a value and no name is open, nothing is asked. The header brings along what the
+    files have of the methods that use the variable; until now it was refused because of their old versions. Afterwards the page and the answer say
+    what has happened to how many objects.
   - Code that runs while its variable is removed gets a `FieldRemoved` error at the access, and nothing else happens to it.
   - An exception class that has an escape schema still needs a new version. The classes of the packages `Kernel-…`, `System` and `SUnit` get no variable, nor does a
     subclass of `RemoteObject`, whose sentence says what to do.
@@ -668,10 +674,8 @@ The limits of 0.11.0 below hold here too, but for these two:
   do: [ :value | value ]`, and choose that. A handler in the process itself resumes it as before.
 - **A `Fraction` divided by zero can be resumed** (see "Fixed").
 
-Two belong to the changed class layouts:
+One belongs to the changed class layouts:
 
-- **A variable that gets another name in a file is not taken in from the disk.** A file says nothing of names, so the change is refused as
-  long as one goes and another comes. Rename the variable in the browser or with `define_class`, which write the files.
 - **One save changes one class.** To move a variable to the class above, with what the objects hold in it, use `Behavior primReshape:`, which
   takes several classes at once.
 

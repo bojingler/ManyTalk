@@ -650,7 +650,10 @@ model's repeated call find the page's answer, and `--approve-in browser` makes i
 
 What changes on disk reaches the stream as records of the writer `disk`, which the registry delivers to the views and
 workspaces that registered the target; a change of such a target is refused until it is taken in, by the page's Load from
-disk… or the endpoint's `adopt_changes` after the user's approval. One process writes a project, and a second serves it
+disk… or the endpoint's `adopt_changes` after the user's approval. Where a class header among them would take values from objects, or has a
+new variable in the place of another, both have to say what the user wants before anything is taken in: the page asks in the dialog
+(`#askLoad`, with the questions of Save), and the tool is refused with the words to send, before it asks for the approval
+(`code.loadFromDisk`'s `check`). One process writes a project, and a second serves it
 read-only (`Floor`: no journal, an image of its own, every write refused) until it can take writing over. Both are in part 11:
 [files that change outside the image](web-server-and-sessions.md#files-that-change-outside-the-image) and
 [a second process](web-server-and-sessions.md#a-second-process).

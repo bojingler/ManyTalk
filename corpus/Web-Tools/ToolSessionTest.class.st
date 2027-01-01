@@ -5855,6 +5855,122 @@ And in the image.'' }'.
 ]
 
 { #category : #tests }
+ToolSessionTest >> testAHeaderOnDiskTakesNoValuesUnasked [
+	"ADR-035 K.8, §28.3, D274: code.loadFromDisk of files of which one leaves out an instance variable that has values, and
+	another has a new one in the place of an old one, takes nothing of any file in and answers a question for each, with the
+	numbers; check says what would happen and does nothing. With renamed and removed both are taken in, each header with the
+	files' versions of the methods that use the variable: the values stay under the new name, and a method that the files left
+	as it was gets the name by itself, in its file too. Where nobody has a value nothing is asked. A method that still uses what
+	goes keeps the header out and is named, and so does a number that is too small by then."
+	| files session package account savings note write load taken kept var error var result path |
+	files := RecordingFiles new.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	package := self scratchPackageIn: session.
+	account := (self freshName: 'DiskAccount') asString.
+	savings := (self freshName: 'DiskSavings') asString.
+	note := (self freshName: 'DiskNote') asString.
+	path := [ :name | '/sources/', package, '/', name, '.class.st' ].
+	#(0 1 2) with: { ', #superclass : #IdentityObject, #instVars : [ ''owner'', ''ceiling'' ]'. ', #superclass : #', account, ', #instVars : [ ''rate'' ]'. ', #superclass : #IdentityObject, #instVars : [ ''hue'', ''size'', ''text'' ]' } do: [ :index :keys |
+		self define: (self header: ({ account. savings. note } at: index + 1) keys: keys , ', #category : ''', package, '''') in: package through: session ].
+	{ account -> 'fee ^ ceiling * 2'. savings -> 'interest ^ ceiling * rate'. note -> 'text ^ text'. note -> 'hue ^ hue' } do: [ :each |
+		self ask: session op: 'code.save' args: (self args: { 'class'. each key. 'side'. 'instance'. 'source'. each value. 'category'. 'accessing' }) ].
+	kept := { account. savings. note. note } collect: [ :name | (Smalltalk at: name asSymbol) new ].
+	(kept copyFrom: 1 to: 2) doWithIndex: [ :each :index | each instVarNamed: #ceiling put: index; instVarNamed: #owner put: 'Ada' ].
+	(kept at: 3) instVarNamed: #size put: 7.
+	(kept at: 2) instVarNamed: #rate put: 10.
+	write := [ :name :old :fresh | files at: (path value: name) put: (self replace: old with: fresh in: (files textAt: (path value: name))) ].
+	load := [ :more |
+		| listed |
+		listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
+		more at: 'files' put: (listed collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]) asArray.
+		self ask: session op: 'code.loadFromDisk' args: more ].
+	taken := [ :more | | reply |
+		reply := load value: more.
+		self assert: (reply includesKey: 'result') description: (Json render: reply).
+		reply at: 'result' ].
+	files takeBases.
+	write value: account value: '''ceiling''' value: '''limit'''.
+	write value: account value: '^ ceiling * 2' value: '^ limit * 3'.
+	write value: note value: '''size'', ' value: ''.
+	error := self errorOf: (load value: Dictionary new).
+	self assert: { 'refused'. 2 } equals: { error at: 'tag'. (error at: 'questions') size }.
+	self assert: { account. note } equals: ((error at: 'questions') collect: [ :each | each at: 'class' ]) asArray.
+	(error at: 'questions') do: [ :each |
+		(each at: 'class') = account
+			ifTrue: [
+				self assert: { true. 2. 1 } equals: { (each at: 'changes') at: 'open'. ((each at: 'changes') at: 'removed') first at: 'objects'. ((each at: 'changes') at: 'users') size }.
+				self assert: ((each at: 'text') includesSubstring: 'send this again with "renamed": {"', account, '": {"ceiling": "limit"}}, and its values stay') description: (each at: 'text').
+				self assert: ((each at: 'text') includesSubstring: '"renamed": {"', account, '": {}} and "removed": {"', account, '": {"ceiling": 2}}') description: (each at: 'text') ]
+			ifFalse: [
+				self assert: ((each at: 'text') includesSubstring: '1 object has a value in `size`, which would be gone. Ask the user first. If they agree, send this again with "removed": {"', note, '": {"size": 1}}') description: (each at: 'text') ] ].
+	self assert: #(#owner #ceiling) asArray equals: ((Smalltalk at: account asSymbol) instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
+	error := self errorOf: (load value: (self args: { 'renamed'. self args: { 'Nobody'. Dictionary new } })).
+	self assert: { 'badRequest'. true } equals: { error at: 'tag'. (error at: 'text') includesSubstring: 'Nobody' }.
+	self assert: 'badRequest' equals: ((self errorOf: (load value: (self args: { 'removed'. self args: { note. #('size') } }))) at: 'tag').
+	result := taken value: (self args: { 'check'. true. 'renamed'. self args: { account. self args: { 'ceiling'. 'limit' } }. 'removed'. self args: { note. self args: { 'size'. 1 } } }).
+	self assert: { { account. '`ceiling` is called `limit`, and its values stay. The new name comes into ' , savings , '>>interest, and into its file'. true }. { note. '`size` goes, and the value that 1 object has in it is gone'. true } }
+		equals: ((result at: 'plans') collect: [ :each | { each at: 'class'. each at: 'text'. each at: 'taken' } ]) asArray.
+	self assert: 3 equals: (Smalltalk at: note asSymbol) instSize.
+	result := taken value: (self args: { 'renamed'. self args: { account. self args: { 'ceiling'. 'limit' } }. 'removed'. self args: { note. self args: { 'size'. 1 } } }).
+	self assert: #() asArray equals: (result at: 'refused').
+	self assert: #('adopted' 'adopted') asArray equals: ((result at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+	self assert: { package, '/', savings, '.class.st' } equals: (result at: 'written').
+	self assert: ((files textAt: (path value: savings)) includesSubstring: '^ limit * rate').
+	self assert: ((result at: 'reports') anySatisfy: [ :each | (each at: 'class') = account and: [ (each at: 'text') beginsWith: '`ceiling` is called `limit` now in 2 objects' ] ]).
+	self assert: { 1. 3. 20. 'Ada'. 2 } equals: { kept first instVarNamed: #limit. kept first fee. (kept at: 2) interest. (kept at: 2) instVarNamed: #owner. (Smalltalk at: note asSymbol) instSize }.
+	self assert: 'disk' equals: (SystemChangeNotifier lastWriterOf: account asSymbol side: #instance selector: #fee).
+	self deny: (SystemChangeNotifier lastWriterOf: savings asSymbol side: #instance selector: #interest) = 'disk'.
+	self assert: #() asArray equals: (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files').
+	"What nobody has a value in goes unasked, but not from under a method that the file leaves as it is."
+	write value: note value: '''hue'', ' value: ''.
+	result := taken value: Dictionary new.
+	self assert: 1 equals: (result at: 'refused') size.
+	self assert: note, '>>hue still uses `hue`. Correct it in its file too, and take both in together' equals: ((result at: 'refused') first at: 'text').
+	self assert: 'remaining' equals: ((result at: 'files') first at: 'state').
+	write value: note value: '^ hue' value: '^ 3'.
+	result := taken value: Dictionary new.
+	self assert: { #() asArray. '2 objects no longer have `hue`' } equals: { result at: 'refused'. (result at: 'reports') first at: 'text' }.
+	self assert: { 1. 3 } equals: { (Smalltalk at: note asSymbol) instSize. (kept at: 3) hue }
+]
+
+{ #category : #tests }
+ToolSessionTest >> testAVariableMovesToTheClassAboveOnDisk [
+	"ADR-035 K.8, §28.3: two class files of one load of which the class above gets the variable that the one below leaves out. The
+	first, in the order of the files, clashes with the class below as it still is, and is taken in once the other one is. The values
+	of the one below are asked about: they don't move along. The method of the files that comes along isn't saved a second time."
+	| files session package above below path edit kept listed request error result seq |
+	files := RecordingFiles new.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	package := self scratchPackageIn: session.
+	above := (self freshName: 'DiskAbove') asString.
+	below := (self freshName: 'DiskBelow') asString.
+	path := [ :name | '/sources/', package, '/', name, '.class.st' ].
+	edit := [ :name :old :new | files at: (path value: name) put: (self replace: old with: new in: (files textAt: (path value: name))) ].
+	self define: (self header: above keys: ', #superclass : #IdentityObject, #instVars : [ ''owner'' ], #category : ''', package, '''') in: package through: session.
+	self define: (self header: below keys: ', #superclass : #', above, ', #instVars : [ ''note'', ''rate'' ], #category : ''', package, '''') in: package through: session.
+	self ask: session op: 'code.save' args: (self args: { 'class'. below. 'side'. 'instance'. 'source'. 'note ^ note'. 'category'. 'accessing' }).
+	kept := (Smalltalk at: below asSymbol) new instVarNamed: #note put: 4; instVarNamed: #rate put: 5; yourself.
+	files takeBases.
+	edit value: above value: '''owner''' value: '''owner'', ''note'''.
+	edit value: below value: '''note'', ' value: ''.
+	edit value: below value: '^ note' value: '^ rate'.
+	listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
+	request := self args: { 'files'. (listed collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]) asArray }.
+	error := self errorOf: (self ask: session op: 'code.loadFromDisk' args: request).
+	self assert: { below } equals: ((error at: 'questions') collect: [ :each | each at: 'class' ]) asArray.
+	request at: 'removed' put: (self args: { below. self args: { 'note'. 1 } }).
+	seq := SystemChangeNotifier latestSeq.
+	result := (self ask: session op: 'code.loadFromDisk' args: request) at: 'result'.
+	self assert: #() asArray equals: (result at: 'refused').
+	self assert: #('adopted' 'adopted') asArray equals: ((result at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+	self assert: { nil. 5. 3 } equals: { kept instVarNamed: #note. kept note. kept class instSize }.
+	self assert: { above. below } equals: ((result at: 'reports') collect: [ :each | each at: 'class' ]) asArray sorted.
+	self assert: 1 equals: (((SystemChangeNotifier changesSince: seq) at: 2) count: [ :each | each isMethodChange and: [ each className = below asSymbol ] ])
+]
+
+{ #category : #tests }
 ToolSessionTest >> testPackageStsOfOneLoadAreTakenInWhateverTheirOrder [
 	"The review of slice WS-K45 (1): two package.st files taken in by one code.loadFromDisk whose requirements turn round — on disk A requires B and B no longer requires A, where the image has B requiring A — are both taken in: A's, first in path order, meets a cycle with the registry of its moment and is tried again once B's is in. And a package.st with a class file of its package in one load: both taken in, the record and the class's header."
 	| files session a b klass var header var listed var loaded |

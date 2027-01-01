@@ -2330,6 +2330,17 @@ mt-workspace .mt-button[aria-disabled="true"] {
   width: min(52em, calc(100vw - 48px));
 }
 
+/* While a question about one of the files is open, it stands in the place of their list. */
+.mt-browser-load[data-asking] .mt-browser-load-list,
+.mt-browser-load[data-asking] .mt-browser-dialog-hint,
+.mt-browser-load[data-asking] .mt-browser-dialog-bar {
+  display: none;
+}
+
+.mt-browser-load .mt-browser-question {
+  max-height: 60vh;
+}
+
 .mt-browser-load-list {
   max-height: 60vh;
   margin: 0;

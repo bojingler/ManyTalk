@@ -200,7 +200,12 @@ BrowserDisk<n>, Load from disk… and Load taking it in (the status "taken in", 
 code.package answering the file's record), a package.st naming a package the image does not hold
 refused with the manager's text, the dialog left open and the record as it was, and the file put
 back, code.diskChanges then answering no file and the bar hidden again; a class of that package
-given a new instance variable, its file written and named in the status line (disk_variable_steps);
+given a new instance variable, its file written and named in the status line (disk_variable_steps); then
+(disk_header_steps; §28.3, D274) two files at once of which one calls a variable something else and the other
+leaves one out that has a value: the dialog asks for one file after the other (<name>-question.png). With both
+cancelled, once by the button and once by Escape, nothing is loaded and both are listed as before; Yes for the
+one loads it alone, with the values under the new name and the method of a class below rewritten in its
+file; Remove loads the other; a variable without values goes unasked, and No asks about the values;
 screenshots of the dialog (<name>-dialog.png)
 and of the browser after. Without MT_DISK_DIR the
 leg is skipped with its reason and `disk.complete` is false.
@@ -4482,9 +4487,10 @@ def variable_leg(cdp, package, suffix, saved_shot, refused_shot):
         cdp.evaluate("document.querySelector('mt-browser').refresh(); 'asked'")
     return out
 
-QUESTION = "document.querySelector('mt-browser .mt-browser-question')"
+QUESTION = "document.querySelector('mt-browser .mt-browser-classpane .mt-browser-question')"
+LOAD_QUESTION = "document.querySelector('mt-browser .mt-browser-load .mt-browser-question')"
 
-def question_state(cdp):
+def question_state(cdp, box=QUESTION):
     """The question in the class pane as the page shows it: its paragraphs, its buttons, the methods with their
     sources, the choices; None while there is none."""
     return json.loads(cdp.evaluate("""
@@ -4501,11 +4507,11 @@ def question_state(cdp):
                  rows: [...box.querySelectorAll('tr')].map((row) => ({ name: row.cells[0].textContent, value: row.querySelector('select').value,
                    options: [...row.querySelectorAll('option')].map((option) => option.textContent), note: row.cells[2].textContent })),
                  focus: box.contains(document.activeElement) ? document.activeElement.textContent || document.activeElement.tagName : null }); })()
-    """ % QUESTION))
+    """ % box))
 
-def answer_question(cdp, label):
+def answer_question(cdp, label, box=QUESTION):
     """Clicks the question's button."""
-    click_element(cdp, f"[...{QUESTION}.querySelectorAll('button')].find((button) => button.textContent === {json.dumps(label)})")
+    click_element(cdp, f"[...{box}.querySelectorAll('button')].find((button) => button.textContent === {json.dumps(label)})")
 
 def correct_method(cdp, name, source):
     """Writes a method's source into the question, as typing would."""
@@ -8065,6 +8071,109 @@ def disk_variable_steps(cdp, root, suffix):
             "ok": own_status(status, heard_gaps(cdp), f"Saved {klass}: currency is new; no object of it exists yet") and f"wrote {rel}" in status
                   and "'currency'" in text}
 
+def load_button(label):
+    return f"[...document.querySelectorAll('mt-browser .mt-browser-load button')].find((b) => b.offsetParent !== null && b.textContent === {json.dumps(label)})"
+
+def press_load(cdp, text=None):
+    """Presses the dialog's Load, opened before where it isn't open, and waits until a question says `text`, or with None
+    for the end; the question, or what the status line and the dialog say."""
+    if not disk_state(cdp)["dialog"]["open"]:
+        click_element(cdp, "[...document.querySelectorAll('mt-browser .mt-browser-disk button')].find(b => b.textContent === 'Load from disk…')")
+        wait_until(cdp, "(() => { const d = document.querySelector('mt-browser').disk.dialog; return d.open && d.files.length > 0; })()", 15.0)
+    cdp.evaluate("document.querySelector('mt-browser .mt-browser-status').textContent = ''; 'cleared'")
+    click_element(cdp, load_button("Load"))
+    return load_goes_on(cdp, text)
+
+def load_goes_on(cdp, text=None):
+    """What press_load answers, after an answer to one of its questions."""
+    if text is not None:
+        wait_until(cdp, f"!{LOAD_QUESTION}.hidden && {LOAD_QUESTION}.textContent.includes({json.dumps(text)})", 20.0)
+        return question_state(cdp, LOAD_QUESTION)
+    wait_until(cdp, "(() => { const t = document.querySelector('mt-browser .mt-browser-status').textContent; const d = document.querySelector('mt-browser').disk.dialog;"
+                    " return t.startsWith('Loaded from disk') || (d.open && d.status.startsWith('Nothing was loaded')); })()", 20.0)
+    browser_idle(cdp)
+    state = disk_state(cdp)
+    return {"status": cdp.evaluate("document.querySelector('mt-browser .mt-browser-status').textContent"), "dialog": state["dialog"], "bar": state["text"], "shown": state["shown"]}
+
+def disk_header_steps(cdp, root, suffix, shot_path):
+    """--disk's headers that would take values away (§28.3, D274): what Save asks is asked before a file is taken in."""
+    out = {}
+    made = class_with_objects(cdp, f"Disk{suffix}", ["owner", "ceiling"], ["fee\n\t^ ceiling * 2"], ["interest\n\t^ ceiling * rate"])
+    package, klass, lower = made["package"], made["klass"], made["lower"]
+    other = f"BrowserDiskNote{suffix}"
+    request_through_client(cdp, "code.defineClass", {"package": package, "definition": variable_header(other, package, ["size", "text"])})
+    note = (request_through_client(cdp, "eval.evaluate", {"source": f"{other} new instVarNamed: 'size' put: 7; yourself"}).get("result") or {}).get("object")
+    path = lambda name: os.path.join(root, package, f"{name}.class.st")
+    read = lambda name: open(path(name), encoding="utf-8").read()
+    def write(name, old, new):
+        text = read(name)
+        if old not in text:
+            raise RuntimeError(f"{name}'s file has no {old!r}: {text}")
+        with open(path(name), "w", encoding="utf-8", newline="") as handle:
+            handle.write(text.replace(old, new))
+        wait_until(cdp, f"document.querySelector('mt-browser').disk.text.includes({json.dumps(name)})", 20.0)
+    variables = lambda name: evaluate_through_client(cdp, f"{name} instanceVariableNames inject: '' into: [ :all :each | all , ' ' , each asString ]").strip("' ")
+    size = lambda: evaluate_through_client(cdp, "[ :each | each instVarNamed: 'size' ]", [note])
+    first, second = f"{package}/{klass}.class.st", f"{package}/{other}.class.st"
+    names, values = f"Is limit the new name of ceiling?", "1 object has a value in size. Remove it, and the value is gone."
+    try:
+        write(klass, "'ceiling'", "'limit'")
+        write(klass, "^ ceiling * 2", "^ limit * 3")
+        write(other, "'size', ", "")
+        # 1. both cancelled: nothing is loaded, and both are listed as before
+        asked = press_load(cdp, names)
+        screenshot(cdp, shot_path)
+        out["asked"] = {"question": asked, "screenshot": shot_path,
+                        "ok": asked["text"] == [f"{first} changes the variables of {klass}.", names,
+                                                f"1 method uses ceiling and gets the new name too, in its file as well: {lower} >> interest."]
+                              and asked["buttons"] == ["Yes, its values stay", "No, remove ceiling and add limit", "Cancel"]}
+        answer_question(cdp, "Cancel", LOAD_QUESTION)
+        asked = load_goes_on(cdp, values)
+        out["values"] = {"question": asked, "ok": asked["text"] == [f"{second} changes the variables of {other}.", values] and asked["buttons"] == ["Remove", "Cancel"] and asked["focus"] == "Cancel"}
+        press_key(cdp, "Escape", "Escape", 27, modifiers=0)
+        end = load_goes_on(cdp)
+        out["cancel"] = dict(end, variables=[variables(klass), variables(other)],
+                             ok=end["dialog"]["open"] and end["dialog"]["status"] == f"Nothing was loaded: {first}, {second} stay as the image has them."
+                                and first in end["bar"] and second in end["bar"] and [variables(klass), variables(other)] == ["owner ceiling", "size text"])
+        # 2. the one with Yes, the other cancelled
+        press_load(cdp, names)
+        answer_question(cdp, "Yes, its values stay", LOAD_QUESTION)
+        load_goes_on(cdp, values)
+        answer_question(cdp, "Cancel", LOAD_QUESTION)
+        end = load_goes_on(cdp)
+        out["yes"] = dict(end, objects=variables_of(cdp, made, ["owner", "limit"]), file=read(lower),
+                          sources=[" ".join(method_source_of(cdp, name, selector).get("source", "").split()) for name, selector in ((klass, "fee"), (lower, "interest"))])
+        out["yes"]["ok"] = (f"{first}: taken in" in end["status"] and f"{second}: not loaded" in end["status"] and f"{klass}: ceiling is called limit now in 3 objects" in end["status"]
+                            and f"wrote {package}/{lower}.class.st" in end["status"] and not end["dialog"]["open"] and first not in end["bar"] and second in end["bar"]
+                            and out["yes"]["objects"] == "5 7, nil nil, 5 7" and out["yes"]["sources"] == ["fee ^ limit * 3", "interest ^ limit * rate"]
+                            and "^ limit * rate" in out["yes"]["file"] and size() == "7")
+        # 3. Remove
+        press_load(cdp, values)
+        answer_question(cdp, "Remove", LOAD_QUESTION)
+        end = load_goes_on(cdp)
+        hidden = wait_until(cdp, "!document.querySelector('mt-browser').disk.shown", 20.0)
+        out["removed"] = dict(end, variables=variables(other), ok=f"{other}: 1 object no longer has size" in end["status"] and variables(other) == "text" and bool(hidden))
+        # 4. nobody has a value: no question; and No, which asks about the values after it
+        write(other, "\t#instVars : [ 'text' ],\n", "")
+        end = press_load(cdp)
+        out["unasked"] = dict(end, variables=variables(other), ok=f"{other}: 1 object no longer has text" in end["status"] and variables(other) == "")
+        write(klass, "'limit'", "'most'")
+        write(klass, "^ limit * 3", "^ 3")
+        write(lower, "^ limit * rate", "^ rate")
+        press_load(cdp, "Is most the new name of limit?")
+        answer_question(cdp, "No, remove limit and add most", LOAD_QUESTION)
+        asked = load_goes_on(cdp, "2 objects have a value in limit.")
+        answer_question(cdp, "Remove", LOAD_QUESTION)
+        end = load_goes_on(cdp)
+        out["no"] = dict(end, question=asked, objects=variables_of(cdp, made, ["owner", "most"]))
+        out["no"]["ok"] = "limit is gone" in end["status"] and out["no"]["objects"] == "5 nil, nil nil, 5 nil" and asked["buttons"] == ["Remove", "Cancel"]
+        out["ok"] = all(step["ok"] for step in list(out.values()))
+    finally:
+        request_through_client(cdp, "inspect.release", {"ref": note})
+        request_through_client(cdp, "code.removeClass", {"name": other})
+        remove_what_was_made(cdp, made)
+    return out
+
 def disk_leg(page_url, shot_path):
     """--disk (ADR-035 K.7, K.8; slice WS-MV5): a file changed on disk, noticed by the page and taken in
     with Load from disk… — see the module documentation."""
@@ -8120,7 +8229,8 @@ def disk_leg(page_url, shot_path):
         result["warnings"] = disk_warning_steps(cdp, path)
         result["variable"] = disk_variable_steps(cdp, root, suffix)
         screenshot(cdp, shot_path)
-        result["ok"] = all(result[key]["ok"] for key in ("before", "noticed", "listed", "dialog", "loaded", "browsed", "package", "warnings", "variable"))
+        result["header"] = disk_header_steps(cdp, root, suffix, f"{stem}-question{ext or '.png'}")
+        result["ok"] = all(result[key]["ok"] for key in ("before", "noticed", "listed", "dialog", "loaded", "browsed", "package", "warnings", "variable", "header"))
         result["complete"] = True
     except Exception as error:  # a step that never came true: the summary says which
         result["ok"] = False

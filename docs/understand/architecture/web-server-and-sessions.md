@@ -387,9 +387,18 @@ compared, so that formatting alone is no change.
 **Taking it in.** `code.loadFromDisk` applies the versions on disk through the package manager, under the writer `disk` and
 the session's rules ([the operation](web-protocol.md#files-on-disk)). A requirement that the registry does not hold, and a
 circle, are refused with the manager's own words; several `package.st` files of one load are tried again after the others, so
-that their order does not matter. Left as they are, each with a sentence that says why:
+that their order does not matter. So are several headers: a variable that moves to the class above clashes as long as the one below
+has it.
 
-- a file that does not read as Tonel, and a class's header that would need a new version;
+What a header does to the instance variables of a class that exists is a `DiskHeaders`' matter. It classifies each before anything is taken in, has a
+question where values would go or a name is open, and knows the files' versions of the methods that use such a variable, which go
+along with the header in one change (`adoptClass:path:application:headers:`). The methods that got the new name by themselves are
+written once the files are taken in (`writeNewNamesOf:`).
+
+Left as they are, each with a sentence that says why:
+
+- a file that does not read as Tonel, a class's header that would need a new version, and one that leaves out a variable which a
+  method still uses that no file corrects;
 - a `package.st` that is gone, one of a package that the registry does not hold, one that names another package than its
   directory, and under a project one of the kernel's;
 - a `package.st` whose `#temporaries`, `#classVariables` or `#globals` changed: the build reads those, and a running image

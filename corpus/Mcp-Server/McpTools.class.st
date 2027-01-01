@@ -164,8 +164,8 @@ McpTools class >> rows [
 			'Where the image''s watch is on and the client runs MCP tasks: a task that completes once another writer changed code the workspace depends on, or empty after ten minutes; its result names the changes, which still head the next reply. On a result that wakes you: tell the user what changed and ask what to do, never act on it unasked. Otherwise it answers at once with the notices pending.'.
 			{ workspace }. #('workspace') }.
 		{ 'adopt_changes'. 'Take in files changed on disk'. #endpoint. #(#destructive). #all. #adoptChanges:.
-			'Take into the image what changed on disk in the project''s files since the image read or wrote them — a hand edit, a checkout, your own Edit of a Tonel file, another process —, which notices name (changed on disk) and image_info lists under diverged; a notice marked returned (returned on disk) says a file is back to what the image last read or wrote, with nothing to take in. A file that does not read as Tonel (a notice marked unread) is never offered: fix it, or restart from the files. The user is asked in a dialog the image shows, with each change''s difference; only on their yes is anything taken in, through the package manager, writing nothing; a package.st''s requirements and comment are taken as define_package''s redefinition would take them, or left as they are, and said so, where they name an unknown package or make a cycle. A target changed both on disk and in the image takes the file''s version unless keep names its key (as diverged lists it: Shape >> area, class Shape), whose image version is then written over the file. Until a file is taken in, a write of its targets is refused conflict. Without paths every file that differs. Held while the workspace has notices not yet delivered.'.
-			{ writingWorkspace. #('paths' #strings 'Optional: the files, relative to the sources root (Shapes/Shape.class.st); every file that differs by default.'). #('keep' #strings 'Optional: the keys of targets changed in both whose image version stays and is written over the file.') }. #('workspace') }.
+			'Take into the image what changed on disk in the project''s files since the image read or wrote them — a hand edit, a checkout, your own Edit of a Tonel file, another process —, which notices name (changed on disk) and image_info lists under diverged; a notice marked returned (returned on disk) says a file is back to what the image last read or wrote, with nothing to take in. A file that does not read as Tonel (a notice marked unread) is never offered: fix it, or restart from the files. The user is asked in a dialog the image shows, with each change''s difference; only on their yes is anything taken in, through the package manager, writing nothing but a variable''s new name into the methods that use it; a package.st''s requirements and comment are taken as define_package''s redefinition would take them, or left as they are, and said so, where they name an unknown package or make a cycle. A target changed both on disk and in the image takes the file''s version unless keep names its key (as diverged lists it: Shape >> area, class Shape), whose image version is then written over the file. Until a file is taken in, a write of its targets is refused conflict. A class header that leaves out an instance variable in which objects have a value, or has a new one where another is missing, is refused with all the files as long as removed or renamed doesn''t say what the user wants: the refusal has the numbers and the words to send. Without paths every file that differs. Held while the workspace has notices not yet delivered.'.
+			{ writingWorkspace. #('paths' #strings 'Optional: the files, relative to the sources root (Shapes/Shape.class.st); every file that differs by default.'). #('keep' #strings 'Optional: the keys of targets changed in both whose image version stays and is written over the file.'). #('renamed' #namesByClass 'Optional: by class, the instance variables that only have another name in the file, { "Account": { "old": "new" } }, whose values stay; {} for a class says that none does.'). #('removed' #countsByClass 'Optional: by class, the instance variables whose values may go, { "Account": { "name": 412 } }, each with the number of objects that the user was told.') }. #('workspace') }.
 		{ 'notices'. 'Count notices'. #endpoint. #(#readOnly #idempotent). #read. #noticesTool:.
 			'For the plugin''s prompt hook: how many changes by other writers the workspaces a Claude Code session opened have not yet been told of, as the hook''s JSON output (counts and workspace numbers, no text); {} when none. Delivers nothing: call a tool naming the workspace to read them.'.
 			#(#('client' #string 'The Claude Code session id the workspaces were opened with.')). #('client') }
@@ -246,6 +246,11 @@ McpTools class >> schemaOfType: aType description: aString [
 						yourself);
 					yourself) ].
 			aType == #counts ifTrue: [ schema at: 'type' put: 'object'; at: 'additionalProperties' put: (Dictionary new at: 'type' put: 'integer'; yourself) ].
+			(aType == #namesByClass or: [ aType == #countsByClass ]) ifTrue: [
+				schema at: 'type' put: 'object'; at: 'additionalProperties' put: (Dictionary new
+					at: 'type' put: 'object';
+					at: 'additionalProperties' put: (Dictionary new at: 'type' put: (aType == #namesByClass ifTrue: [ 'string' ] ifFalse: [ 'integer' ]); yourself);
+					yourself) ].
 			aType == #boolean ifTrue: [ schema at: 'type' put: 'boolean' ].
 			aType == #integers ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: 'integer'; yourself) ].
 			aType == #strings ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: 'string'; yourself) ].
@@ -317,6 +322,8 @@ McpTools class >> value: anObject fits: aType [
 	aType == #items ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
 	aType == #names ifTrue: [ ^ (anObject isKindOf: Dictionary) and: [ anObject values allSatisfy: [ :each | each isKindOf: String ] ] ].
 	aType == #counts ifTrue: [ ^ (anObject isKindOf: Dictionary) and: [ anObject values allSatisfy: [ :each | (self isPlainInteger: each) and: [ each >= 0 ] ] ] ].
+	aType == #namesByClass ifTrue: [ ^ (anObject isKindOf: Dictionary) and: [ anObject values allSatisfy: [ :each | self value: each fits: #names ] ] ].
+	aType == #countsByClass ifTrue: [ ^ (anObject isKindOf: Dictionary) and: [ anObject values allSatisfy: [ :each | self value: each fits: #counts ] ] ].
 	aType == #bases ifTrue: [ ^ (anObject isKindOf: Dictionary) and: [ anObject notEmpty and: [ anObject values allSatisfy: [ :each | each isKindOf: String ] ] ] ].
 	^ false
 ]
@@ -366,6 +373,8 @@ McpTools class >> wordOf: aType [
 	aType == #items ifTrue: [ ^ 'an array of { class, side, selector } or { package } objects' ].
 	aType == #names ifTrue: [ ^ 'an object of names, { "old": "new" }' ].
 	aType == #counts ifTrue: [ ^ 'an object of numbers, { "name": 12 }' ].
+	aType == #namesByClass ifTrue: [ ^ 'an object of names by class, { "Account": { "old": "new" } }' ].
+	aType == #countsByClass ifTrue: [ ^ 'an object of numbers by class, { "Account": { "name": 12 } }' ].
 	aType == #bases ifTrue: [ ^ 'an object of at least one selector, each its base' ].
 	aType == #integer ifTrue: [ ^ 'an integer of at most 64 bits' ].
 	aType == #tasks ifTrue: [ ^ 'a count, an array or a JSON text of either' ].

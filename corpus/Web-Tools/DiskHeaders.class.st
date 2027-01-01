@@ -1,0 +1,285 @@
+"I am the class headers among the files that a session takes into the image (ToolSession, code.loadFromDisk; ADR-035
+K.8), as far as they give a class that exists other instance variables (§28.3, D274). A header in a file says neither
+whether the values of a variable that it leaves out may go, nor whether a variable it has is a missing one under
+another name. So each is classified first (PackageManager classify:package:renamed:against:, which changes nothing), and
+where somebody has to say something I have a question. As long as I have one, nothing of any file is taken in.
+
+- renamed — what the request says already: a class's name to the { old. new } of its variables that only get another
+  name, #() where none does; removed — a class's name to the { name. count } of those whose values may go, each with
+  the number of objects that somebody was told.
+- targets — the { path. target } that are to be taken in (SourcesWriter >> targetsOfFile:base:disk:).
+- headers — a class's name to { path. target. Classification. changes. saved. gone }: changes the VariableChanges whose
+  users are only the methods that no file corrects, or nil where the variables stay as they are; saved the methods of
+  the files that come along with the header, as a ClassUpdate takes them; gone the targets of those that the
+  files no longer have.
+- carried — the keys of the methods that came along, which nobody has to save again.
+- results — the CodeChangeResults of the headers that were taken in."
+Class {
+	#name : #DiskHeaders,
+	#superclass : #IdentityObject,
+	#instVars : [ 'renamed', 'removed', 'targets', 'headers', 'carried', 'results' ],
+	#category : 'Web-Tools'
+}
+
+{ #category : #'instance creation' }
+DiskHeaders class >> saidBy: aDictionary [
+	"One with what the arguments of a request say: renamed, { class: { old: new } }, and removed, { class: { name: count }
+	}; nil where either is of another form."
+	| renamed removed |
+	renamed := self pairsIn: (aDictionary at: 'renamed' ifAbsent: [ nil ]) each: [ :value | value isKindOf: String ].
+	removed := self pairsIn: (aDictionary at: 'removed' ifAbsent: [ nil ]) each: [ :value | value isInteger and: [ value >= 0 ] ].
+	(renamed isNil or: [ removed isNil ]) ifTrue: [ ^ nil ].
+	^ self new setRenamed: renamed removed: removed
+]
+
+{ #category : #private }
+DiskHeaders class >> pairsIn: anObject each: aBlock [
+	"{ class: { name: value } } as a Dictionary from a class's name to { name. value } pairs, empty for nil; nil
+	for anything else."
+	| pairs |
+	pairs := Dictionary new.
+	anObject isNil ifTrue: [ ^ pairs ].
+	(anObject isKindOf: Dictionary) ifFalse: [ ^ nil ].
+	anObject keysAndValuesDo: [ :class :names |
+		((names isKindOf: Dictionary) and: [ names values allSatisfy: aBlock ]) ifFalse: [ ^ nil ].
+		pairs at: class put: (names associations collect: [ :each | { each key asSymbol. each value } ]) asArray ].
+	^ pairs
+]
+
+{ #category : #initialization }
+DiskHeaders >> setRenamed: aDictionary removed: anotherDictionary [
+	renamed := aDictionary.
+	removed := anotherDictionary.
+	targets := #().
+	headers := Dictionary new.
+	carried := Set new.
+	results := OrderedCollection new
+]
+
+{ #category : #accessing }
+DiskHeaders >> targets: somePairs [
+	"Classify the headers among somePairs, { path. target } each."
+	targets := somePairs.
+	somePairs do: [ :pair | self classify: (pair at: 2) path: (pair at: 1) ]
+]
+
+{ #category : #accessing }
+DiskHeaders >> classify: aTarget path: aPath [
+	"Note what the header aTarget in aPath would do to the class that exists; nothing for another target, a class that is
+	new or gone, and a text that reads as no header, whose refusal the change itself has."
+	| name class definition |
+	((aTarget at: 2) == #class and: [ (aTarget at: 7) notNil ]) ifFalse: [ ^ self ].
+	name := aTarget at: 3.
+	class := Smalltalk at: name asSymbol ifAbsent: [ nil ].
+	(class ~~ nil and: [ Behavior isClass: class ]) ifFalse: [ ^ self ].
+	definition := [ ClassDefinitionReader read: ((SourcesWriter commentAndDefinitionOf: (aTarget at: 7)) at: 2) ] on: Error do: [ :error | error return: nil ].
+	definition isNil ifTrue: [ ^ self ].
+	([ PackageManager classify: definition package: nil renamed: (self renamedOf: name) against: class ] on: Error do: [ :error | error return: nil ])
+		ifNotNil: [ :classification | headers at: name put: { aPath. aTarget. classification }, (self along: classification changes) ]
+]
+
+{ #category : #private }
+DiskHeaders >> along: aVariableChangesOrNil [
+	"{ changes. saved. gone } of a header (the class comment)."
+	| saved gone missing keys |
+	aVariableChangesOrNil isNil ifTrue: [ ^ { nil. #(). #() } ].
+	saved := OrderedCollection new.
+	gone := OrderedCollection new.
+	missing := OrderedCollection new.
+	keys := Set new.
+	aVariableChangesOrNil users, aVariableChangesOrNil methods do: [ :each |
+		| key found |
+		key := self class keyOf: each.
+		found := targets select: [ :pair | (self class keyOfTarget: (pair at: 2)) = key ].
+		found isEmpty
+			ifTrue: [ each size > 3 ifTrue: [ missing add: each ] ]
+			ifFalse: [
+				(keys includes: key) ifFalse: [
+					keys add: key.
+					(found detect: [ :pair | ((pair at: 2) at: 7) notNil ] ifNone: [ nil ])
+						ifNil: [ gone add: found first ]
+						ifNotNil: [ :pair |
+							| target |
+							target := pair at: 2.
+							saved add: { (target at: 4) asSymbol. target at: 7. (target at: 8) ifNotNil: [ :category | category asSymbol ]. (target at: 3) asSymbol } ] ] ] ].
+	^ {
+		aVariableChangesOrNil
+			objects: aVariableChangesOrNil objects
+			held: aVariableChangesOrNil held
+			users: missing
+			methods: (aVariableChangesOrNil methods reject: [ :each | keys includes: (self class keyOf: each) ]).
+		saved asArray.
+		gone asArray }
+]
+
+{ #category : #accessing }
+DiskHeaders class >> keyOf: anArray [
+	"'Account instance fee' of { className. side. selector ... }."
+	^ (anArray at: 1) asString, ' ', (anArray at: 2) asString, ' ', (anArray at: 3) asString
+]
+
+{ #category : #accessing }
+DiskHeaders class >> keyOfTarget: aTarget [
+	"The same of a method's target, nil for another one."
+	^ (aTarget at: 2) == #method ifTrue: [ self keyOf: { aTarget at: 3. aTarget at: 4. aTarget at: 5 } ] ifFalse: [ nil ]
+]
+
+{ #category : #accessing }
+DiskHeaders >> strangers [
+	"The names of the classes of which the request says something and none of whose headers is here, sorted."
+	^ ((renamed keys, removed keys) reject: [ :each | headers includesKey: each ]) asSet asArray sorted
+]
+
+{ #category : #accessing }
+DiskHeaders >> renamedOf: aName [
+	"The { old. new } pairs of the class aName, or nil where the request says nothing."
+	^ renamed at: aName ifAbsent: [ nil ]
+]
+
+{ #category : #accessing }
+DiskHeaders >> removedOf: aName [
+	"The { name. count } pairs of the class aName."
+	^ removed at: aName ifAbsent: [ #() ]
+]
+
+{ #category : #accessing }
+DiskHeaders >> headerOf: aName [
+	"The header of the class aName (the class comment). One that was refused as it was classified is classified again: it may
+	go once another one is taken in."
+	| header |
+	header := headers at: aName ifAbsent: [ ^ nil ].
+	((header at: 4) isNil and: [ (header at: 3) kind == #refused ]) ifFalse: [ ^ header ].
+	self classify: (header at: 2) path: (header at: 1).
+	^ headers at: aName
+]
+
+{ #category : #accessing }
+DiskHeaders >> questions [
+	"What somebody has to say before anything is taken in: { path. className. text. VariableChanges or nil } each, in the
+	order of the files."
+	| found |
+	found := OrderedCollection new.
+	targets do: [ :pair |
+		| target |
+		target := pair at: 2.
+		((target at: 2) == #class and: [ (headers includesKey: (target at: 3)) and: [ (target at: 7) notNil ] ]) ifTrue: [
+			(self questionOf: (target at: 3)) ifNotNil: [ :text | found add: { pair at: 1. target at: 3. text. (headers at: (target at: 3)) at: 4 } ] ] ].
+	^ found asArray
+]
+
+{ #category : #accessing }
+DiskHeaders >> questionOf: aName [
+	"The question that the header of the class aName leaves open, a sentence for whoever asks the user and sends
+	the request again, or nil."
+	| header changes losses |
+	header := headers at: aName ifAbsent: [ ^ nil ].
+	changes := header at: 4.
+	changes isNil ifTrue: [
+		^ ((renamed includesKey: aName) and: [ (header at: 3) kind == #refused ]) ifTrue: [ aName, ': ', ((header at: 3) reason ifNil: [ (header at: 3) text ]) ] ifFalse: [ nil ] ].
+	losses := changes lossesBeyond: (self removedOf: aName).
+	changes isOpen ifTrue: [ ^ self textOfOpen: changes losses: losses in: (header at: 1) ].
+	"A header that is refused for its methods takes nothing away."
+	(losses isEmpty or: [ changes users notEmpty ]) ifTrue: [ ^ nil ].
+	^ aName, ' in ', (header at: 1), ' no longer has ', (VariableChanges textOfNames: (losses collect: [ :each | each at: 1 ])), '. '
+		, (VariableChanges textOfLosses: losses), ', which would be gone. Ask the user first. If they agree, send this again with '
+		, (self textOfRemoved: losses class: aName), '. If not, put the variable back into the file, or leave the file out'
+]
+
+{ #category : #private }
+DiskHeaders >> textOfOpen: changes losses: losses in: aPath [
+	"Nobody has said whether a variable that the file has is a missing one under another name."
+	| name old new |
+	name := changes className asString.
+	old := changes removed first asString.
+	new := changes added first asString.
+	^ name, ' in ', aPath, ' loses ', (VariableChanges textOfNames: changes removed), ' and gets ', (VariableChanges textOfNames: changes added)
+		, ', and nobody has said whether one of them is the same under another name. Ask the user. If `', new, '` is the new name of `', old
+		, '`, send this again with "renamed": {"', name, '": {"', old, '": "', new, '"}}, and its values stay. If none is, with "renamed": {"', name, '": {}}'
+		, (losses isEmpty
+			ifTrue: [ ': no object has a value there' ]
+			ifFalse: [ ' and ', (self textOfRemoved: losses class: name), ': ', (VariableChanges textOfLosses: losses), ', which are gone then' ])
+]
+
+{ #category : #private }
+DiskHeaders >> textOfRemoved: losses class: aName [
+	"What the request has to say of values that may go."
+	^ '"removed": {"', aName, '": {', (PackageManager textOfPairs: losses format: [ :name :count | '"', name, '": ', count ]), '}}'
+]
+
+{ #category : #accessing }
+DiskHeaders >> refusalOf: aName [
+	"Why the header of the class aName can't be taken in with what the files have, a sentence, or nil: a method that they leave
+	as it is uses what goes, or can't get a new name by itself; or what goes with it has become more meanwhile."
+	| header changes gone stuck texts |
+	header := headers at: aName ifAbsent: [ ^ nil ].
+	changes := header at: 4.
+	(changes isNil or: [ changes isOpen or: [ changes users isEmpty ] ]) ifTrue: [ ^ self questionOf: aName ].
+	gone := changes users select: [ :each | (each at: 5) isNil ].
+	stuck := changes users reject: [ :each | (each at: 5) isNil ].
+	texts := OrderedCollection new.
+	gone isEmpty ifFalse: [
+		| names methods |
+		names := (gone collect: [ :each | each at: 4 ]) asSet asArray sorted.
+		methods := (gone collect: [ :each | VariableChanges textOfMethod: each ]) asSet asArray sorted.
+		texts add: (VariableChanges textOf: methods), (methods size = 1 ifTrue: [ ' still uses ' ] ifFalse: [ ' still use ' ]), (VariableChanges textOfNames: names) ].
+	stuck do: [ :each | texts add: (VariableChanges textOfMethod: each), ' ', (each at: 5) ].
+	^ (texts inject: '' into: [ :text :each | text isEmpty ifTrue: [ each ] ifFalse: [ text, '; ', each ] ])
+		, '. Correct ', (changes users size = 1 ifTrue: [ 'it in its file too, and take both in together' ] ifFalse: [ 'them in their files too, and take all of it in together' ])
+]
+
+{ #category : #accessing }
+DiskHeaders >> plans [
+	"What taking the headers in does to the objects, for somebody who is asked about the files: { path. className. sentence.
+	whether it is taken in } for each that changes the variables."
+	| found |
+	found := OrderedCollection new.
+	targets do: [ :pair |
+		(headers at: ((pair at: 2) at: 3) ifAbsent: [ nil ]) ifNotNil: [ :header |
+			((header at: 2) == (pair at: 2) and: [ (header at: 4) notNil ]) ifTrue: [
+				| refusal |
+				refusal := self refusalOf: ((pair at: 2) at: 3).
+				found add: { pair at: 1. (pair at: 2) at: 3. refusal ifNil: [ (header at: 4) plan, (self textOfNewNames: header) ]. refusal isNil } ] ] ].
+	^ found asArray
+]
+
+{ #category : #private }
+DiskHeaders >> textOfNewNames: aHeader [
+	"Which methods get a variable's new name by themselves, and are written."
+	| methods |
+	methods := (aHeader at: 4) methods.
+	^ methods isEmpty ifTrue: [ '' ] ifFalse: [ '. The new name comes into ', (VariableChanges textOfMethods: methods), ', and into ', (methods size = 1 ifTrue: [ 'its file' ] ifFalse: [ 'their files' ]) ]
+]
+
+{ #category : #accessing }
+DiskHeaders >> changeOf: aName comment: aStringOrNil definition: aString [
+	"The change that takes the header of the class aName in, with the methods that come along."
+	| header |
+	header := headers at: aName ifAbsent: [ nil ].
+	^ ClassUpdate
+		className: aName asSymbol
+		definition: aString
+		comment: aStringOrNil
+		methods: (header isNil ifTrue: [ #() ] ifFalse: [ header at: 5 ])
+		renamed: (self renamedOf: aName)
+		removed: (self removedOf: aName)
+]
+
+{ #category : #accessing }
+DiskHeaders >> took: aName result: aCodeChangeResult [
+	"The header of the class aName is taken in."
+	(headers at: aName ifAbsent: [ nil ]) ifNotNil: [ :header |
+		(header at: 5) do: [ :each |
+			carried add: (self class keyOf: { each at: 4. each at: 1. (Parser parseMethod: (each at: 2)) selector }) ] ].
+	aCodeChangeResult changes isNil ifFalse: [ results add: aCodeChangeResult ]
+]
+
+{ #category : #testing }
+DiskHeaders >> hasTaken: aTarget [
+	"Whether the method of aTarget came along with a header."
+	^ carried includes: (self class keyOfTarget: aTarget)
+]
+
+{ #category : #accessing }
+DiskHeaders >> results [
+	^ results asArray
+]

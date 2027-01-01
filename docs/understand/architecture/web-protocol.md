@@ -595,10 +595,20 @@ or null for a file that is gone. Each target:
 | `state` | `disk`: the image still has the version that the file had. `both`: the image changed it too |
 | `disk`, `image`, `base` | the three versions, the base being what the image last read or wrote. `category` is the one on disk |
 
-`code.loadFromDisk { files: [{ path, hash, keep? }] }` takes the files' versions into the image, if they still are what
+`code.loadFromDisk { files: [{ path, hash, keep? }], renamed?, removed?, check? }` takes the files' versions into the image, if they still are what
 `hash` says: first the packages' records, then classes defined or changed, methods saved, methods removed, classes removed.
-`keep` has the keys of targets changed on both sides of which the image's version stays and is written over the file. It
-answers `{ files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }`:
+`keep` has the keys of targets changed on both sides of which the image's version stays and is written over the file.
+
+If a class header among them takes values from objects that exist, or has a new instance variable where another is missing, somebody
+has to say what they want: `renamed`, `{ class: { old: new } }`, and `removed`, `{ class: { name: count } }`, mean what they do for
+`code.defineClass`. As long as something is open, nothing of any file is taken in, and the answer is `refused` with `questions`,
+`[{ path, class, text, changes }]`: `changes` as in `code.classify`, its `users` only those that no file corrects, or null where the
+request itself is at fault, and `text` with what to send. `check: true` takes nothing in either, and answers
+`{ plans: [{ path, class, text, taken }] }`, what would become of the objects, or why the header would be left out.
+
+It answers `{ files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings, reports }`, where
+`reports`, `[{ class, text }]`, says what has happened to the objects, and `written` has the files of the methods that got a
+variable's new name by themselves beside those of `keep`:
 
 | `state` | Meaning |
 |---|---|

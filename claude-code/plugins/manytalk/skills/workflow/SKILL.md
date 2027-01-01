@@ -417,10 +417,13 @@ sandbox, and never something to get around: if one stops you, tell the user why.
 - **Files the user should accept**: when the files differ from the image (`filesChanged`, section
   9) and the user says to keep them as they are, `checkpoint` with `accept: true` asks them in a
   dialog; only their answer closes the unit over the files.
-- **Changes on disk to take in** (`adopt_changes { workspace, paths?, keep? }`): after a notice
+- **Changes on disk to take in** (`adopt_changes { workspace, paths?, keep?, renamed?, removed? }`): after a notice
   `changed on disk` or a `conflict`, and with the user's word, call it; the image asks the user in
   a dialog with each change's difference, and only their yes takes the files' versions into the
-  image (nothing is written). A method changed both on disk and by you takes the file's version
+  image (nothing is written, but for a variable's new name). If it is refused since a class header leaves
+  out a variable that has values, or has a new one where another is missing, ask the user what they want
+  and call again with `removed: { "Account": { "limit": 412 } }` or
+  `renamed: { "Account": { "ceiling": "limit" } }`, as the refusal says. A method changed both on disk and by you takes the file's version
   unless you name its key in `keep`, which keeps yours and writes it over the file — say which you
   propose, the dialog shows it. Read again what you build on afterwards: what came from disk is
   another writer's version, so your next write over it asks the user.

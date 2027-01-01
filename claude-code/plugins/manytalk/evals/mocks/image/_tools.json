@@ -1390,7 +1390,7 @@
     "readOnlyHint": false,
     "title": "Take in files changed on disk"
    },
-   "description": "Take into the image what changed on disk in the project's files since the image read or wrote them — a hand edit, a checkout, your own Edit of a Tonel file, another process —, which notices name (changed on disk) and image_info lists under diverged; a notice marked returned (returned on disk) says a file is back to what the image last read or wrote, with nothing to take in. A file that does not read as Tonel (a notice marked unread) is never offered: fix it, or restart from the files. The user is asked in a dialog the image shows, with each change's difference; only on their yes is anything taken in, through the package manager, writing nothing; a package.st's requirements and comment are taken as define_package's redefinition would take them, or left as they are, and said so, where they name an unknown package or make a cycle. A target changed both on disk and in the image takes the file's version unless keep names its key (as diverged lists it: Shape >> area, class Shape), whose image version is then written over the file. Until a file is taken in, a write of its targets is refused conflict. Without paths every file that differs. Held while the workspace has notices not yet delivered.",
+   "description": "Take into the image what changed on disk in the project's files since the image read or wrote them — a hand edit, a checkout, your own Edit of a Tonel file, another process —, which notices name (changed on disk) and image_info lists under diverged; a notice marked returned (returned on disk) says a file is back to what the image last read or wrote, with nothing to take in. A file that does not read as Tonel (a notice marked unread) is never offered: fix it, or restart from the files. The user is asked in a dialog the image shows, with each change's difference; only on their yes is anything taken in, through the package manager, writing nothing but a variable's new name into the methods that use it; a package.st's requirements and comment are taken as define_package's redefinition would take them, or left as they are, and said so, where they name an unknown package or make a cycle. A target changed both on disk and in the image takes the file's version unless keep names its key (as diverged lists it: Shape >> area, class Shape), whose image version is then written over the file. Until a file is taken in, a write of its targets is refused conflict. A class header that leaves out an instance variable in which objects have a value, or has a new one where another is missing, is refused with all the files as long as removed or renamed doesn't say what the user wants: the refusal has the numbers and the words to send. Without paths every file that differs. Held while the workspace has notices not yet delivered.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -1407,6 +1407,26 @@
        "type": "string"
       },
       "type": "array"
+     },
+     "removed": {
+      "additionalProperties": {
+       "additionalProperties": {
+        "type": "integer"
+       },
+       "type": "object"
+      },
+      "description": "Optional: by class, the instance variables whose values may go, { \"Account\": { \"name\": 412 } }, each with the number of objects that the user was told.",
+      "type": "object"
+     },
+     "renamed": {
+      "additionalProperties": {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      "description": "Optional: by class, the instance variables that only have another name in the file, { \"Account\": { \"old\": \"new\" } }, whose values stay; {} for a class says that none does.",
+      "type": "object"
      },
      "workspace": {
       "description": "The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.",

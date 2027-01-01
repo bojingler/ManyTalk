@@ -919,8 +919,9 @@ class MtBrowser extends HTMLElement {
   #classificationBox = null;
   // The question before a save, under the pane's buttons: its box, and while one is open { settle, saving }.
   #questionBox = null;
-  /** Where a question about the class pane's class is asked (#ask), and the one that is open, if any. */
+  /** Where a question about the class pane's class is asked (#ask), and the one that is open, if any; the same for a class that is loaded from disk. */
   #classPlace = null;
+  #loadPlace = null;
   /** What was written into the questions' methods and isn't saved yet: a class's name to { method: { source, base } }. */
   #corrections = new Map();
   #classFailure = null;
@@ -1268,26 +1269,60 @@ class MtBrowser extends HTMLElement {
     this.#loadApply.disabled = loadable.length === 0;
   }
 
-  /** Load from disk's Load: code.loadFromDisk of the files as the dialog read them, then the lists and the bar read again. */
+  /**
+   * Load from disk's Load: code.loadFromDisk of the files as the dialog read them, then the lists and the bar read
+   * again. Where a class header in a file would take values from objects, or has a new variable in the place of an old
+   * one, nothing is taken in before the person has answered for each such file (#askLoad; §28.3, D274). A file
+   * whose question is cancelled is left out, and stays listed; the others are loaded.
+   */
   async #applyLoad() {
     const keeps = [...this.#loadList.querySelectorAll('input[type="checkbox"]')];
-    const files = this.#loadFiles.filter((file) => !unreadFile(file)).map((file) => ({ path: file.path, hash: file.hash ?? null,
+    let files = this.#loadFiles.filter((file) => !unreadFile(file)).map((file) => ({ path: file.path, hash: file.hash ?? null,
       keep: keeps.filter((box) => box.dataset.path === file.path && box.checked).map((box) => box.dataset.key) }));
-    if (files.length === 0) {
-      return;
-    }
-    this.#loadApply.disabled = true;
-    this.#loadStatus.textContent = 'Taking the files in…';
+    const said = { renamed: {}, removed: {} };
+    const left = [];
     let result = null;
-    try {
-      result = await client.request('code.loadFromDisk', { files });
-    } catch (error) {
-      this.#loadStatus.textContent = `${error.tag ?? 'error'}: ${error.text ?? error}`;
-      this.#loadApply.disabled = false;
-      return;
+    while (result === null) {
+      if (files.length === 0) {
+        this.#loadApply.disabled = this.#loadFiles.every(unreadFile);
+        this.#loadStatus.textContent = left.length === 0 ? '' : `Nothing was loaded: ${left.join(', ')} ${left.length === 1 ? 'stays' : 'stay'} as the image has ${left.length === 1 ? 'it' : 'them'}.`;
+        return;
+      }
+      this.#loadApply.disabled = true;
+      this.#loadStatus.textContent = 'Taking the files in…';
+      try {
+        result = await client.request('code.loadFromDisk', { files, ...said });
+      } catch (error) {
+        const questions = error.details?.questions ?? [];
+        if (questions.length === 0 || questions.some(({ changes }) => changes === null)) {
+          this.#loadStatus.textContent = `${error.tag ?? 'error'}: ${error.message || error}`;
+          this.#loadApply.disabled = false;
+          return;
+        }
+        for (const { path, class: klass, changes } of questions) {
+          const answer = await this.#askLoad(path, klass, changes);
+          if (!this.#loadDialog.open) {
+            this.#setStatus('Nothing was loaded from disk.', 'idle');
+            return;
+          }
+          if (answer === null) {
+            left.push(path);
+            files = files.filter((file) => file.path !== path);
+            delete said.renamed[klass];
+            delete said.removed[klass];
+          } else {
+            Object.assign(said.renamed, answer.renamed === null ? {} : { [klass]: answer.renamed });
+            Object.assign(said.removed, answer.removed === null ? {} : { [klass]: answer.removed });
+          }
+        }
+      }
     }
-    const states = (result?.files ?? []).map((file) => `${file.path}: ${file.state === 'adopted' ? 'taken in' : file.state === 'changedAgain' ? 'changed again — read it again' : file.state}`);
-    const refused = (result?.refused ?? []).map((each) => `${each.target}: ${each.text}`);
+    const states = [
+      ...(result.files ?? []).map((file) => `${file.path}: ${file.state === 'adopted' ? 'taken in' : file.state === 'changedAgain' ? 'changed again — read it again' : file.state}`),
+      ...left.map((path) => `${path}: not loaded`),
+      ...(result.reports ?? []).map((each) => `${each.class}: ${plainNames(each.text)}`),
+    ];
+    const refused = (result?.refused ?? []).map((each) => `${each.target}: ${plainNames(each.text)}`);
     this.#loadStatus.textContent = [...states, ...refused].join('; ');
     if (refused.length === 0 && (result?.files ?? []).every((file) => file.state === 'adopted' || file.state === 'inSync' || file.state === 'returned')) {
       this.#loadDialog.close();
@@ -1295,6 +1330,29 @@ class MtBrowser extends HTMLElement {
     this.#refreshDisk();
     await this.refresh();
     this.#setStatus(`Loaded from disk: ${[...states, ...refused].join('; ')}${writtenNote(result)}`, refused.length === 0 ? 'idle' : 'error');
+    this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+  }
+
+  /**
+   * Asks about the header of the class `klass` in the file `path`, in the dialog, what Save asks about one that is
+   * written here: whether a new variable is an old one under another name, or whether values may go. Answers what
+   * code.loadFromDisk is told, { renamed, { old: new } or null; removed, { name: objects } or null }, or null
+   * when the person leaves the file out.
+   */
+  async #askLoad(path, klass, changes) {
+    const numbers = (gone) => Object.fromEntries(gone.map(({ name, objects }) => [name, objects ?? 0]));
+    const about = `\`${path}\` changes the variables of \`${klass}\`.`;
+    if (changes.open) {
+      const names = await this.#askNames(changes, this.#loadPlace, [about]);
+      return names === null ? null
+        : { renamed: names.renamed, removed: names.told ? numbers(changes.removed.filter(({ name }) => !(name in names.renamed))) : null };
+    }
+    const agreed = await this.#ask((settle) => ({
+      text: [about, lossText(changes.removed)],
+      danger: true,
+      buttons: [this.#button('Remove', 'Load the file, and take the values away', () => settle(true))],
+    }), this.#loadPlace);
+    return agreed === true ? { renamed: null, removed: numbers(changes.removed) } : null;
   }
 
   /** The bar of Load from disk… and its dialog (ADR-035 K.8), built once. */
@@ -1325,8 +1383,21 @@ class MtBrowser extends HTMLElement {
     bar.className = 'mt-toolbar mt-browser-dialog-bar';
     this.#loadApply = this.#button('Load', 'Take the files\' versions into the image', () => this.#applyLoad());
     bar.append(this.#loadApply, this.#button('Cancel', 'Close without a change (Escape)', () => this.#loadDialog.close()));
-    dialog.append(title, hint, this.#loadList, this.#loadStatus, bar);
+    const box = document.createElement('div');
+    box.className = 'mt-browser-question';
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-labelledby', 'browser-load-question');
+    box.hidden = true;
+    dialog.append(title, hint, this.#loadList, box, this.#loadStatus, bar);
     this.#loadDialog = dialog;
+    this.#loadPlace = {
+      box, pane: dialog, question: null, save: 'Load', along: 'too, in its file as well', cancelTitle: 'Leave this file out: it stays listed, and the image stays as it is',
+      opened: () => {
+        this.#loadStatus.textContent = 'Nothing is loaded yet.';
+      },
+      cancelled: () => {},
+    };
+    dialog.addEventListener('close', () => this.#closeQuestion(null, this.#loadPlace));
   }
 
   /** The dialog of Find class… or New protocol…: { mode, open, value, rows, active, status }, or null when it is closed. */
@@ -1744,17 +1815,18 @@ class MtBrowser extends HTMLElement {
    * has another: { renamed: { old: new }, told }, or null when the person cancels. One of each is a question
    * with Yes and No; several are one question with a choice for each that is missing, which also says what
    * would be gone (told), and has none made beforehand: a pairing by position would be taken for a proposal.
+   * It is asked in `place`, beneath the sentences `about`.
    */
-  #askNames(changes, place = this.#classPlace) {
+  #askNames(changes, place = this.#classPlace, about = []) {
     const removed = changes.removed;
     const added = changes.added;
     const users = [...new Set((changes.users ?? []).map(nameOfUser))];
     const count = countText(users.length, 'method');
     if (removed.length === 1 && added.length === 1) {
       const [old, name] = [removed[0].name, added[0]];
-      const note = `${count} ${users.length === 1 ? `uses \`${old}\` and gets` : `use \`${old}\` and get`} the new name in the same save: ${users.join(', ')}.`;
+      const note = `${count} ${users.length === 1 ? `uses \`${old}\` and gets` : `use \`${old}\` and get`} the new name ${place.along}: ${users.join(', ')}.`;
       return this.#ask((settle) => ({
-        text: [`Is \`${name}\` the new name of \`${old}\`?`, ...(users.length === 0 ? [] : [note])],
+        text: [...about, `Is \`${name}\` the new name of \`${old}\`?`, ...(users.length === 0 ? [] : [note])],
         buttons: [
           this.#button('Yes, its values stay', `Call ${old} ${name} from now on, in every object and in every method`, () => settle({ renamed: { [old]: name }, told: false })),
           this.#button(`No, remove ${old} and add ${name}`, `${name} is another variable and holds nil`, () => settle({ renamed: {}, told: false })),
@@ -1782,7 +1854,7 @@ class MtBrowser extends HTMLElement {
       return { name, objects, select, note, row };
     });
     const fresh = document.createElement('p');
-    const save = this.#button('Save', 'Save the class so', () => settled({
+    const save = this.#button(place.save, `${place.save} the class so`, () => settled({
       renamed: Object.fromEntries(choices.filter(({ select }) => select.value !== '').map(({ name, select }) => [name, select.value])), told: true,
     }));
     let settled = null;
@@ -1817,7 +1889,7 @@ class MtBrowser extends HTMLElement {
     return this.#ask((settle) => {
       settled = settle;
       return {
-        text: [`${namesText(removed.map(({ name }) => name))} ${removed.length === 1 ? 'is' : 'are'} missing in the header, and ${namesText(added)} ${added.length === 1 ? 'is' : 'are'} new. What becomes of ${removed.length === 1 ? 'it' : 'each'}?`],
+        text: [...about, `${namesText(removed.map(({ name }) => name))} ${removed.length === 1 ? 'is' : 'are'} missing in the header, and ${namesText(added)} ${added.length === 1 ? 'is' : 'are'} new. What becomes of ${removed.length === 1 ? 'it' : 'each'}?`],
         content: [table, fresh, ...(users.length === 0 ? [] : [this.#questionText(note)])],
         buttons: [save],
       };
@@ -2989,7 +3061,7 @@ class MtBrowser extends HTMLElement {
         return;
       }
       this.#fillPackageForm(form.name, record);
-      this.#setStatus(`${form.name} changed — changed by ${who}: reloaded.`, 'changed');
+      this.#sayReloaded(data, `${form.name} changed — changed by ${who}: reloaded.`);
       this.#heading.dataset.changed = 'elsewhere';
     } catch (error) {
       this.#setStatus(`${error.message || error}`, 'error', tagOf(error));
@@ -3037,7 +3109,7 @@ class MtBrowser extends HTMLElement {
       await this.#afterPackageChange(data, who);
     } else if (plan.source === 'reload' && this.#selection.selector === data.selector) {
       await this.selectSelector(data.selector);
-      this.#setStatus(`${data.class} >> ${data.selector} changed by ${who}: reloaded.`, 'changed');
+      this.#sayReloaded(data, `${data.class} >> ${data.selector} changed by ${who}: reloaded.`);
       this.#heading.dataset.changed = 'elsewhere';
     }
     if (this.#references !== null && (METHOD_KINDS.includes(String(data.kind ?? '')) || CLASS_KINDS.includes(String(data.kind ?? '')))) {
@@ -3088,8 +3160,18 @@ class MtBrowser extends HTMLElement {
     }
     if (this.#selection.klass === data.class && this.#selection.classHash === null) {
       await this.#reloadClassInfo();
-      this.#setStatus(`${data.class} ${changeWord(data.kind)} by ${who}: reloaded.`, 'changed');
+      this.#sayReloaded(data, `${data.class} ${changeWord(data.kind)} by ${who}: reloaded.`);
       this.#heading.dataset.changed = 'elsewhere';
+    }
+  }
+
+  /**
+   * Says that what is shown was read again after another writer's change. Load from disk… has said of its files what
+   * became of them and of the objects, which stays to be read.
+   */
+  #sayReloaded(data, text) {
+    if (data.origin !== 'disk' || !this.#status.textContent.startsWith('Loaded from disk')) {
+      this.#setStatus(text, 'changed');
     }
   }
 
@@ -5349,7 +5431,7 @@ class MtBrowser extends HTMLElement {
     this.#questionBox.setAttribute('aria-labelledby', 'browser-class-question');
     this.#questionBox.hidden = true;
     this.#classPlace = {
-      box: this.#questionBox, pane, question: null, cancelTitle: 'Change nothing and go on with the header',
+      box: this.#questionBox, pane, question: null, save: 'Save', along: 'in the same save', cancelTitle: 'Change nothing and go on with the header',
       opened: () => this.#setStatus('Not saved yet: answer the question under the header.', 'changed'),
       cancelled: (question) => {
         this.#setStatus(`Not saved: the header is as you wrote it.${this.#keptNote(question)}`, 'idle');

@@ -219,6 +219,9 @@ them, saving to these classes is refused, so that neither side is lost.
 1. Press **Load from disk…**. Each difference is shown, from the image's version (`-`) to the file's (`+`).
 2. If something was changed on both sides, tick it to keep the image's version, which is then written into the file.
 3. Press **Load**.
+4. If a file leaves out a variable in which objects have a value, or has a new name in the place of an old one, the page asks what **Save**
+   [would ask](#remove-or-rename-a-variable), one file after the other, and loads nothing before you have answered. **Cancel** leaves this file out:
+   it stays listed, and the others are loaded.
 
 If a change can't be taken in while the image runs, the page says why. Start the server again then: it reads all files anew.
 So it is with a file that can't be read as code, with a package that is new or gone, and with a change of a class that would

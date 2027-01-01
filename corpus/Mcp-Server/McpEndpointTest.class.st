@@ -1158,6 +1158,74 @@ McpEndpointTest >> testWhatNobodyTypedKeepsItsWriter [
 ]
 
 { #category : #'tests - code' }
+McpEndpointTest >> testAHeaderOnDiskIsTakenInOnTheUsersWordAlone [
+	"ADR-035 K.8, §28.3, D274: adopt_changes of a class file that calls a variable something else and leaves another out is
+	refused before the user is asked for the files, with the number of objects and the words to send; with renamed and removed
+	the dialog says what becomes of the objects, and the answer what has happened. What is taken in is the disk's: Claude
+	writes over it on the user's word alone. A file whose header takes nothing away is offered as before."
+	| files w name package path |
+	files := RecordingFiles new.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	w := self open: 'disk variables'.
+	package := (self freshName: 'McpDiskPackage') asString.
+	name := (self freshName: 'McpDisk') asString.
+	path := '/sources/', package, '/', name, '.class.st'.
+	[ | adopt kept var reply asked message arguments var base |
+	PackageManager apply: (PackageDefinition name: package asSymbol requires: #() comment: 'A scratch package of McpEndpointTest.').
+	reply := self call: 'define_class' arguments: (Dictionary new
+		at: 'workspace' put: w; at: 'package' put: package; at: 'base' put: 'absent';
+		at: 'definition' put: 'Class { #name : #', name, ', #superclass : #IdentityObject, #instVars : [ ''ceiling'', ''note'' ], #category : ''', package, ''' }';
+		at: 'methods' put: { self method: 'fee ^ ceiling' base: nil }; yourself).
+	self deny: (reply at: 'isError') description: (self text: reply).
+	kept := (Smalltalk at: name asSymbol) new instVarNamed: #ceiling put: 7; instVarNamed: #note put: 8; yourself.
+	files takeBases.
+	files at: path put: (self replace: '''ceiling'', ''note''' with: '''limit''' in: (files textAt: path)).
+	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	capabilities := self asking.
+	adopt := [ :more |
+		more at: 'workspace' put: w.
+		self call: 'adopt_changes' arguments: more ].
+	reply := adopt value: Dictionary new.
+	self assert: 'refused' equals: (self tagOf: reply).
+	self assert: ((self text: reply) includesSubstring: 'Ask the user. If `limit` is the new name of `ceiling`, send this again with "renamed": {"', name, '": {"ceiling": "limit"}}') description: (self text: reply).
+	self assert: ((self text: reply) endsWith: 'Nothing was taken in') description: (self text: reply).
+	reply := adopt value: (Dictionary new at: 'renamed' put: (Dictionary new at: name put: 'limit'; yourself); yourself).
+	self assert: ((self text: reply) includesSubstring: 'an object of names by class') description: (self text: reply).
+	reply := adopt value: (Dictionary new at: 'renamed' put: (Dictionary new at: name put: (Dictionary new at: 'ceiling' put: 'limit'; yourself); yourself); yourself).
+	self assert: ((self text: reply) includesSubstring: '1 object has a value in `note`, which would be gone. Ask the user first. If they agree, send this again with "removed": {"', name, '": {"note": 1}}') description: (self text: reply).
+	self assert: 2 equals: (Smalltalk at: name asSymbol) instSize.
+	arguments := Dictionary new
+		at: 'renamed' put: (Dictionary new at: name put: (Dictionary new at: 'ceiling' put: 'limit'; yourself); yourself);
+		at: 'removed' put: (Dictionary new at: name put: (Dictionary new at: 'note' put: 1; yourself); yourself);
+		yourself.
+	asked := adopt value: arguments.
+	self assert: 'input_required' equals: (asked at: 'resultType').
+	message := (((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message'.
+	self assert: (message includesSubstring: 'the file''s version is taken: `note` goes, and the value that 1 object has in it is gone; `ceiling` is called `limit`, and its values stay. The new name comes into ', name, '>>fee, and into its file') description: message.
+	reply := self retryTool: 'adopt_changes' arguments: arguments state: (asked at: 'requestState') decision: 'adopt'.
+	self assert: false equals: (reply at: 'isError').
+	self assert: ((self text: reply) includesSubstring: name, ': 1 object changed: `note` is gone; `ceiling` is called `limit` now') description: (self text: reply).
+	self assert: { 1. 7. 7 } equals: { (Smalltalk at: name asSymbol) instSize. kept instVarNamed: #limit. kept fee }.
+	self assert: { true. false } equals: { (files textAt: path) includesSubstring: '^ limit'. (files textAt: path) includesSubstring: '^ ceiling' }.
+	self assert: #() asArray equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'diverged').
+	"The header is the disk's now; the method, which Claude wrote and only got the new name, stays Claude's."
+	capabilities := nil.
+	base := (self structured: (self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: w; at: 'class' put: name; yourself))) at: 'base'.
+	reply := self call: 'define_class' arguments: (Dictionary new
+		at: 'workspace' put: w; at: 'package' put: package; at: 'base' put: base;
+		at: 'definition' put: 'Class { #name : #', name, ', #superclass : #IdentityObject, #instVars : [ ''limit'', ''more'' ], #category : ''', package, ''' }'; yourself).
+	self assert: 'approvalUnavailable' equals: (self tagOf: reply).
+	base := (self structured: (self call: 'method_source' arguments: (Dictionary new at: 'workspace' put: w; at: 'class' put: name; at: 'side' put: 'instance'; at: 'selector' put: 'fee'; yourself))) at: 'base'.
+	reply := self call: 'save_method' arguments: (Dictionary new at: 'workspace' put: w; at: 'class' put: name; at: 'side' put: 'instance'; at: 'source' put: 'fee ^ limit + 1'; at: 'base' put: base; yourself).
+	self assert: false equals: (reply at: 'isError') ]
+		ensure: [
+			capabilities := nil.
+			PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ].
+			PackageManager apply: (PackageRemoval name: package asSymbol) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'tests - code' }
 McpEndpointTest >> testValuesGoOnTheUsersWord [
 	"§28.3, D274 over MCP: define_class that leaves out a variable is refused as long as Claude doesn't say what the
 	user was told: how many objects have a value, that the user is to be asked, what to send, and for each method
