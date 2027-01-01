@@ -1192,11 +1192,13 @@ jit_suite() {
 }
 # jit_stress SHARD: the exit stress's run over the shard's classes (tools/suite_shards.py's
 # --filter arguments, one a line).
+# testKernelObjectsReachesTheFixpoint, 0.1 s otherwise, takes 21 s here alone and went past 60 s on a
+# machine under load (2027-01-01): the limit, which is there for a test that hangs, is 240 s.
 jit_stress() {
     read_shard "$jit_dir/stress-plan/shard-$1.args"
     step "the JIT's exit stress, shard $1 of 2 (ADR-036 B.1, A.4, B.2)"
     jit_suite "stress-$1" "$jit_release" MANYTALK_JIT_STRESS=exit MANYTALK_JIT_CODE_BUDGET=1M \
-        MANYTALK_GC_STRESS=10000 -- --parallel --gc-frozen-code off --timeout 60 "${shard_filters[@]}"
+        MANYTALK_GC_STRESS=10000 -- --parallel --gc-frozen-code off --timeout 240 "${shard_filters[@]}"
     step "done"
 }
 tail_jit_stress_1() {
