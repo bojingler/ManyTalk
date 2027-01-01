@@ -32,7 +32,7 @@ Eleven steps of 15 to 35 minutes, each building on the one before. You should kn
 
 ## Use
 
-- [Installing](use/installing.md) — the release archives, unsigned programs on macOS and Windows, where the image is found
+- [Installing](use/installing.md) — the release archives, unsigned programs on macOS and Windows, what is missing on Linux, where the image is found
 - [The language](use/language.md), beside standard Smalltalk — the differences in a table, temporaries, errors and restarts; and its pages on
   [source text](use/language/source-text.md), [classes](use/language/classes.md), [value classes](use/language/values.md),
   [class-side state](use/language/class-side.md) and [packages and files](use/language/packages.md)
@@ -90,6 +90,6 @@ These pages name work slices, decisions by number (D37) and design records (ADR-
 - [Conformance](maintain/conformance.md) — how the specification becomes tests, the statement of what is left out, and the release gate
 - [Coverage](maintain/coverage.md) — every requirement of the specification with its tests, generated
 - [Changelog](../CHANGELOG.md) · [Credits](../CREDITS.md) · [Third-party notices](../THIRD-PARTY-NOTICES.txt), the licences of what the
-  `manytalk` executable contains, for macOS arm64 and Windows x86_64 (beside [LICENSE](../LICENSE))
+  `manytalk` executable contains, for macOS arm64, Windows x86_64 and Linux x86_64 (beside [LICENSE](../LICENSE))
 - Finished studies and plans: [library audit](maintain/archive/library-audit.md),
   [size-sensitivity audit](maintain/archive/size-sensitivity-audit.md), [engine plan](maintain/archive/engine-plan.md)
