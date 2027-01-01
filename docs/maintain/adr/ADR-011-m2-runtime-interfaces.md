@@ -5404,9 +5404,9 @@ too), TESSERA's suite at 5, and the stage-6 gate's soak selection over the seeds
 repairs the tests ran in it again, with those of `serve`, `run` and `mcp` and the image's suite at 5, 15 and 127 workers; the
 soak selection and TESSERA's suite did not, nor were the times below taken again. `scripts/check.sh` runs
 the tests of the scheduler, the executor and the transactions in it. In the shipped build each event has a test that waits for
-less than the backstop, and each was seen to fail with its event switched off, but for three: the low space, which has no
-test; a pause beside a host whose time is over at the moment its last process parks, which rests on reading; and the end of the
-timer thread on Windows, whose test covers who has the deadlines then and not the wake.
+less than the backstop, or measures no time, and each was seen to fail with its event switched off, but for two: a pause beside
+a host whose time is over at the moment its last process parks, which rests on reading; and the end of the timer thread on
+Windows, whose test covers who has the deadlines then and not the wake.
 
 **What that build shows, and what it doesn't.** It shows work, a deadline or a report that nobody ever comes to. It doesn't
 show lost parallelism: a process that waits while a worker sleeps is taken in the end by a worker that has finished something

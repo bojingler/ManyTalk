@@ -3273,4 +3273,50 @@ mod tests {
         assert_eq!(category_index(ErrorCategory::OwnershipError), 0);
         assert!(format!("{:?}", Progress::Idle).contains("Idle"));
     }
+
+    /// ADR-011, "An idle worker sleeps until it is woken": the idle trigger's collection finds the
+    /// heap low, and the worker that made it announces that before it sleeps. The look at its next
+    /// scheduling decision, which announced it before, comes only when something else wakes it. No
+    /// time is measured: each wait here ends at once, and after the one that collected nobody waits
+    /// for low space any more.
+    #[test]
+    fn low_space_found_by_the_idle_collection_is_announced_before_the_worker_sleeps() {
+        use mt_heap::{HeapConfig, LowSpaceState, RootSet};
+        const BOUND: usize = 1 << 18;
+        let mut heap = Heap::new(HeapConfig::fixed(BOUND));
+        let mut interp = Interpreter::new(&heap);
+        let setting = IdleSetting::parse("1:grown10:3600000:0").unwrap();
+        let sched = Scheduler::shared(
+            Scheduler::new(mt_sched::Mode::Parallel { workers: 1 }).with_idle(setting),
+        );
+        interp.set_scheduler(Arc::clone(&sched));
+        // The one process keeps 7/8 of the heap and waits for low space. No collection has seen
+        // that yet.
+        let request = AllocRequest::new(
+            mt_core::ClassIndex::new(1).unwrap(),
+            mt_core::Format::Pointers,
+            BOUND / 8 * 7,
+        );
+        let kept = heap
+            .alloc(WorkerId(0), &mut RootSet::default(), request)
+            .unwrap();
+        let pid = Pid(sched.next_pid().unwrap());
+        let process = Process::new(pid.0, kept, mt_authority::AuthorityContext::unbound(pid.0));
+        sched.install_running(pid, process.priority, PoolId::DEFAULT);
+        sched.await_low_space(pid);
+        sched.park(pid, Box::new(process), WaitReason::LowSpace);
+        // The image had something to do and has nothing now: a gap, which the trigger decides.
+        sched.note_pick(WorkerId(0), true);
+        sched.note_pick(WorkerId(0), false);
+        let mut executor = Executor::new(&mut interp, &mut heap);
+        executor.until = Some(Instant::now());
+        while sched.idle_report().collections == 0 {
+            assert_eq!(sched.idle_report(), Default::default(), "it declined");
+            assert_eq!(sched.low_space_waiting(), 1, "nothing to announce yet");
+            executor.idle_wait();
+        }
+        assert_eq!(executor.heap.low_space().state, LowSpaceState::Low);
+        assert_eq!(sched.low_space_waiting(), 0, "it slept with the news");
+        assert_eq!(sched.runnable_count(), 1, "who waited is woken");
+    }
 }
