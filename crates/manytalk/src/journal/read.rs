@@ -628,14 +628,20 @@ fn allowed_keys(value: &Value, keys: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// The methods that came with a class's definition or change: `{ side, source, category }` each.
-fn methods_field(value: &Value) -> Result<(), String> {
+/// The methods that came with a class's definition or change: `{ side, source, category }` each. One that came
+/// with the change of a class above its own (`classUpdate`) has its `class` too.
+fn methods_field(value: &Value, of_other_classes: bool) -> Result<(), String> {
     let methods = value.as_array().ok_or("methods is no array")?;
     if methods.len() > 4096 {
         return Err("too many methods".to_string());
     }
     for method in methods {
-        allowed_keys(method, &["side", "source", "category"])?;
+        if of_other_classes && method.get("class").is_some() {
+            allowed_keys(method, &["side", "source", "category", "class"])?;
+            class_field(method, "class")?;
+        } else {
+            allowed_keys(method, &["side", "source", "category"])?;
+        }
         side_field(method)?;
         text_field(method, "source", MAX_TEXT)?;
         optional_text(method, "category", MAX_NAME)?;
@@ -695,7 +701,7 @@ fn check_change(change: &Value) -> Result<(), String> {
             if !matches!(change.get("newVersion"), Some(Value::Bool(_))) {
                 return Err("newVersion is true or false".to_string());
             }
-            methods_field(field(change, "methods")?)
+            methods_field(field(change, "methods")?, false)
         }
         "classUpdate" => {
             // `methods`: those that came with other instance variables; `renamed`: which of these only
@@ -714,7 +720,9 @@ fn check_change(change: &Value) -> Result<(), String> {
             class_field(change, "className")?;
             text_field(change, "definition", MAX_TEXT)?;
             optional_text(change, "comment", MAX_TEXT)?;
-            change.get("methods").map_or(Ok(()), methods_field)?;
+            change
+                .get("methods")
+                .map_or(Ok(()), |methods| methods_field(methods, true))?;
             change.get("renamed").map_or(Ok(()), renamed_field)
         }
         "classRemoval" => {
@@ -1098,17 +1106,20 @@ impl State {
                 // Methods that came with new instance variables: in the files, as a method's own save
                 // is, whatever an evaluation had installed under their selectors before.
                 Some("classUpdate") => {
-                    let class = class_of_change(change);
+                    let changed = class_of_change(change);
                     for method in change
                         .get("methods")
                         .and_then(Value::as_array)
                         .unwrap_or(&[])
                     {
+                        // One of a class below the changed one names its own.
+                        let own = method.get("class").and_then(Value::as_str);
+                        let class = own.map(str::to_string).or_else(|| changed.clone());
                         if let (Some(class), Some((side, selector))) =
-                            (&class, side_and_selector(method))
+                            (class, side_and_selector(method))
                         {
                             self.methods
-                                .insert((class.clone(), side, selector), MethodState::Tools);
+                                .insert((class, side, selector), MethodState::Tools);
                         }
                     }
                 }
@@ -1793,20 +1804,20 @@ pub(crate) mod tests {
                 ),
             )
         };
-        let installed = |seq: u64, selector: &str| {
+        let installed = |seq: u64, class: &str, selector: &str| {
             line(
                 seq,
                 1,
                 "installed",
                 &format!(
-                    r#""change":{{"kind":"methodAdded","className":"Shape","side":"instance","selector":"{selector}","source":"{selector} ^ 1","category":null}}"#
+                    r#""change":{{"kind":"methodAdded","className":"{class}","side":"instance","selector":"{selector}","source":"{selector} ^ 1","category":null}}"#
                 ),
             )
         };
         let lines = vec![
             closed(1, 0),
-            installed(2, "area"),
-            installed(3, "other"),
+            installed(2, "Shape", "area"),
+            installed(3, "Shape", "other"),
             update(
                 4,
                 r#","methods":[{"side":"instance","source":"area ^ width","category":null}]"#,
@@ -1814,25 +1825,38 @@ pub(crate) mod tests {
             update(5, ""),
             update(6, r#","renamed":{"width":"breadth"}"#),
             update(7, r#","methods":[],"renamed":{}"#),
-            closed(8, 1),
+            installed(8, "Square", "area"),
+            installed(9, "Square", "other"),
+            // A method of a class below comes along: that one's, and none of the changed class.
+            update(
+                10,
+                r#","methods":[{"side":"instance","source":"other ^ width","category":null,"class":"Square"}]"#,
+            ),
+            closed(11, 1),
         ];
         let reading = read(&text(&lines));
-        assert_eq!(reading.lines.len(), 8, "{:?}", reading.stopped);
+        assert_eq!(reading.lines.len(), 11, "{:?}", reading.stopped);
         let state = walk(&reading, 1).expect("the unit is closed").state;
-        let of = |selector: &str| {
+        let of = |class: &str, selector: &str| {
             let key = (
-                "Shape".to_string(),
+                class.to_string(),
                 "instance".to_string(),
                 selector.to_string(),
             );
             state.methods.get(&key)
         };
-        assert!(matches!(of("area"), Some(MethodState::Tools)));
-        assert!(matches!(of("other"), Some(MethodState::Installed { .. })));
+        let installed =
+            |state: Option<&MethodState>| matches!(state, Some(MethodState::Installed { .. }));
+        assert!(matches!(of("Shape", "area"), Some(MethodState::Tools)));
+        assert!(installed(of("Shape", "other")));
+        assert!(matches!(of("Square", "other"), Some(MethodState::Tools)));
+        assert!(installed(of("Square", "area")));
         for bad in [
             r#","methods":{}"#,
             r#","methods":[{"side":"both","source":"x ^ 1"}]"#,
             r#","methods":[{"side":"class","source":"x ^ 1","base":"b"}]"#,
+            r#","methods":[{"side":"class","source":"x ^ 1","class":""}]"#,
+            r#","methods":[{"side":"class","source":"x ^ 1","class":1}]"#,
             r#","renamed":["width","breadth"]"#,
             r#","renamed":{"width":1}"#,
             r#","renamed":{"width":""}"#,
@@ -1841,6 +1865,18 @@ pub(crate) mod tests {
             let reading = read(&text(&[closed(1, 0), update(2, bad)]));
             assert_eq!(reading.lines.len(), 1, "{bad}");
         }
+        // The methods that come with a class of their own are all of that one.
+        let save = line(
+            2,
+            1,
+            "codeChange",
+            &format!(
+                r#""change":{{"kind":"classSave","package":"Shapes","definition":"Class {{ #name : #Shape }}","comment":null,"newVersion":false,"methods":[{{"side":"class","source":"x ^ 1","class":"Square"}}]}},"prior":"absent","sequence":2,"files":[],"writer":"workspace {H}""#
+            ),
+        );
+        let reading = read(&text(&[closed(1, 0), save]));
+        let (_, why) = reading.stopped.expect("no class there");
+        assert!(why.contains("no field \"class\""), "{why}");
     }
 
     /// Slice WS-K42 (ADR-035 K.4 item 3): a package's redefinition is a `packageDefinition` code

@@ -1425,6 +1425,24 @@ fn every_field_of_every_kind_of_change_is_read_by_the_next_start() {
         journal.contains(r#""renamed":{}"#) && journal.contains(r#""renamed":{"size":"width"}"#)
     );
     assert!(journal.contains(r#""kind":"installed""#), "{journal}");
+    // A method of a class below the changed one names its class. The tools don't send one yet, so this
+    // line is made of another one here; once they do, the change belongs above.
+    let along = journal
+        .lines()
+        .find(|line| line.contains(r#""renamed":{"size":"width"}"#))
+        .expect("the change with a method");
+    let last = journal.lines().last().and_then(|line| number(line, "seq"));
+    let (seq, last) = (number(along, "seq").unwrap(), last.unwrap());
+    let along = along
+        .replacen(
+            &format!(r#""seq":{seq},"#),
+            &format!(r#""seq":{},"#, last + 1),
+            1,
+        )
+        .replacen(r#""methods":[{"#, r#""methods":[{"class":"Square","#, 1);
+    assert!(along.contains(r#""class":"Square""#), "{along}");
+    let path = project.join("build/journal/journal.jsonl");
+    std::fs::write(&path, format!("{journal}{along}\n")).unwrap();
 
     let mut mcp = Mcp::start(&project);
     let info = mcp.call("image_info", "{}");
