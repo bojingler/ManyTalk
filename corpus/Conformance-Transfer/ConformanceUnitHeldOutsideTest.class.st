@@ -158,27 +158,107 @@ ConformanceUnitHeldOutsideTest class >> envelopeWithItsMemberIn: anArray [
 	^ TransferResult root: (region allocateDuring: [ Array with: member ]) unit: (TransferUnit define: region)
 ]
 
+{ #category : #'tests - variables' }
+ConformanceUnitHeldOutsideTest >> testWhatTheResultOfAFinishedChildHolds [
+	"Outside any transaction, the second child of a collection takes the stray out of a cell that it has been lent and answers it in
+	an Array of its own. It has finished, and the first child still runs. So nothing but the record of the collection leads to the
+	stray, and this process gets it with the results."
+	| keeper region cells plan passed results |
+	keeper := self actor.
+	region := OwnedRegion create.
+	cells := region allocateDuring: [ Array with: (Array with: #first) with: (Array with: #second) ].
+	plan := BorrowRequest exclusiveEach: (cells collect: [ :cell | region control registerRangeOf: cell from: 1 length: 1 ]).
+	self class give: keeper aUnitWithItsMemberIn: (cells at: 2).
+	(keeper request: #spoil) value.
+	passed := keeper request: #after:passOnTo:thenReach: withArguments: { #finished1K. self actor. #passed1K }.
+	results := cells
+		parallelCollect: [ :cell :authority |
+			| taken |
+			taken := Array with: (cell at: 1).
+			(taken at: 1) == #first
+				ifTrue: [
+					Checkpoint await: #second1K.
+					300 timesRepeat: [ Processor yield ].
+					Checkpoint reach: #finished1K.
+					Checkpoint await: #passed1K ]
+				ifFalse: [
+					cell at: 1 put: nil.
+					Checkpoint reach: #second1K ].
+			taken ]
+		under: plan.
+	self assert: #BoundaryViolation equals: passed value.
+	self deny: ((results asArray at: 2) at: 1) isNil
+]
+
 { #category : #'tests - transactions' }
 ConformanceUnitHeldOutsideTest >> testWhatTheChildrenOfATransactionHaveIsTentative [
-	"The transaction has read the key from a weak reference and hands it to the children of a collection, which wait. Nothing
-	of that is established, so nobody holds the key, and the transfer clears it. The transaction runs again and reads that
-	it is cleared."
-	| made keeper passed answer |
-	made := self class weakArraysAndEnvelope.
-	keeper := self actor.
-	(keeper request: #receive: with: made value) value.
-	(keeper request: #spoilTheEphemeron) value.
-	passed := keeper request: #after:passOnTo:thenReach: withArguments: { #read1C. self actor. #passed1C }.
-	answer := Transaction atomic: [
-		| seen |
-		seen := (made key at: 1) at: 1.
-		(#(1 2) parallelCollect: [ :i |
-			Checkpoint reach: #read1C.
-			Checkpoint await: #passed1C.
-			seen isNil ]) asArray ].
-	self assert: #accepted equals: passed value.
-	self assert: { true. true } equals: answer.
-	self assert: ((made key at: 1) at: 1) isNil
+	"The transaction has read the key from a weak reference, and the block of a collection has captured it. Its children wait, or
+	the second one has finished already. Nothing of that is established, so nobody holds the key, and the transfer clears
+	it. The transaction runs again and reads that it is cleared."
+	#(#running #finished) do: [ :second |
+		| made keeper passed answer names |
+		names := second == #running ifTrue: [ #(#read1C #passed1C) ] ifFalse: [ #(#read2C #passed2C) ].
+		made := self class weakArraysAndEnvelope.
+		keeper := self actor.
+		(keeper request: #receive: with: made value) value.
+		(keeper request: #spoilTheEphemeron) value.
+		passed := keeper request: #after:passOnTo:thenReach: withArguments: { names at: 1. self actor. names at: 2 }.
+		answer := Transaction atomic: [
+			| seen |
+			seen := (made key at: 1) at: 1.
+			(#(1 2) parallelCollect: [ :i |
+				(i = 2 and: [ second == #finished ])
+					ifTrue: [ Checkpoint reach: #second2T ]
+					ifFalse: [
+						second == #finished ifTrue: [
+							Checkpoint await: #second2T.
+							300 timesRepeat: [ Processor yield ] ].
+						Checkpoint reach: (names at: 1).
+						Checkpoint await: (names at: 2) ].
+				seen isNil ]) asArray ].
+		self assert: { second. #accepted } equals: { second. passed value }.
+		self assert: { second. true. true } equals: { second. answer at: 1. answer at: 2 }.
+		self assert: ((made key at: 1) at: 1) isNil ]
+]
+
+{ #category : #'tests - transactions' }
+ConformanceUnitHeldOutsideTest >> testWhatAFinishedChildOfATransactionHasWritten [
+	"The second child of a collection in a transaction has been lent a weak reference to the key and a cell. It takes the key
+	out of the weak reference, or puts it into the cell as well, and has finished. The transfer clears the key. So the
+	transaction that fails then does not bring it back, and the other one runs again and writes nil."
+	#(#takenOut #written) do: [ :what |
+		| made keeper region lent plan passed names |
+		names := what == #takenOut ifTrue: [ #(#second1W #ready1W #passed1W) ] ifFalse: [ #(#second2W #ready2W #passed2W) ].
+		made := self class weakArraysAndEnvelope.
+		keeper := self actor.
+		(keeper request: #receive: with: made value) value.
+		(keeper request: #spoilTheEphemeron) value.
+		region := OwnedRegion create.
+		lent := region allocateDuring: [ {
+			{ Array with: #first }.
+			{ WeakArray with: ((made key at: 1) at: 1). Array with: #cell } } ].
+		plan := BorrowRequest exclusiveEach: (lent collect: [ :each |
+			region control registerSubregionContaining: each , { each } ]).
+		passed := keeper request: #after:passOnTo:thenReach: withArguments: { names at: 2. self actor. names at: 3 }.
+		[ Transaction atomic: [
+			lent
+				parallelDo: [ :each :authority |
+					each size = 1
+						ifTrue: [
+							Checkpoint await: (names at: 1).
+							300 timesRepeat: [ Processor yield ].
+							Checkpoint reach: (names at: 2).
+							Checkpoint await: (names at: 3) ]
+						ifFalse: [
+							what == #takenOut
+								ifTrue: [ (each at: 1) at: 1 put: nil ]
+								ifFalse: [ (each at: 2) at: 1 put: ((each at: 1) at: 1) ].
+							Checkpoint reach: (names at: 1) ] ]
+				under: plan.
+			what == #takenOut ifTrue: [ ZeroDivide signal ] ] ] on: ZeroDivide do: [ :e | e return: nil ].
+		self assert: { what. #accepted } equals: { what. passed value }.
+		self assert: { what. nil } equals: { what. ((lent at: 2) at: 1) at: 1 }.
+		what == #written ifTrue: [ self assert: (((lent at: 2) at: 2) at: 1) isNil ] ]
 ]
 
 { #category : #'tests - transactions' }

@@ -3486,6 +3486,9 @@ mod tests {
         for (released, entries) in [(0, 0), (1, 2), (2, 2), (3, 5)] {
             attempt.chain.released = released;
             assert_eq!(attempt.released_entries(), entries, "{released} released");
+            let mut displaced = 0;
+            attempt.for_each_displaced(&mut |_| displaced += 1);
+            assert_eq!(displaced, 5 - entries, "{released} released");
         }
     }
 
