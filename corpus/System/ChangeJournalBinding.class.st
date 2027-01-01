@@ -15,6 +15,15 @@ ChangeJournalBinding >> value: anObject during: aBlock [
 ]
 
 { #category : #accessing }
+ChangeJournalBinding >> trueDuring: aBlock [
+	"aBlock's value with me bound to true, which a workspace's evaluation may not do itself: SystemChangeNotifier notify:, in whichever process it runs, and nobody else. It has judged there who announces the change (ChangeJournal announcement)."
+	| notify |
+	notify := SystemChangeNotifier class compiledMethodAt: #notify: ifAbsent: [ nil ].
+	(notify notNil and: [ (self methodOfCaller: thisContext sender) == notify ]) ifFalse: [ ^ self refuse ].
+	^ super value: true during: aBlock
+]
+
+{ #category : #accessing }
 ChangeJournalBinding >> valueOfSender [
 	"In an actor's turn, what the process that sent the turn's message had me bound to when it sent it, or nil: where it had
 	nothing bound, in a child of the turn, and outside a turn. The runtime notes it as it accepts the message, so it is no
@@ -40,13 +49,21 @@ ChangeJournalBinding >> privateUnbind [
 { #category : #private }
 ChangeJournalBinding >> isBindingsOwnCaller: aContextOrNil [
 	"Whether aContextOrNil runs a method — a block's home method — of DynamicBinding or of mine, compared by identity: value:during:, which checks the value first, and the restore its ensure: block makes."
-	| var code class |
-	aContextOrNil isNil ifTrue: [ ^ false ].
-	code := aContextOrNil method.
-	(code isKindOf: CompiledMethod) ifFalse: [ code := [ code method ] on: Error do: [ :error | error return: nil ] ].
-	(code isKindOf: CompiledMethod) ifFalse: [ ^ false ].
+	| code class |
+	code := self methodOfCaller: aContextOrNil.
+	code isNil ifTrue: [ ^ false ].
 	class := code methodClass.
 	^ class == DynamicBinding or: [ class == ChangeJournalBinding ]
+]
+
+{ #category : #private }
+ChangeJournalBinding >> methodOfCaller: aContextOrNil [
+	"The method that aContextOrNil runs, a block's home method, or nil."
+	| var code |
+	aContextOrNil isNil ifTrue: [ ^ nil ].
+	code := aContextOrNil method.
+	(code isKindOf: CompiledMethod) ifFalse: [ code := [ code method ] on: Error do: [ :error | error return: nil ] ].
+	^ (code isKindOf: CompiledMethod) ifTrue: [ code ] ifFalse: [ nil ]
 ]
 
 { #category : #private }

@@ -20,7 +20,7 @@ Reading (J.4; the host reads the journal, crates/manytalk/src/journal/read.rs; t
 Class {
 	#name : #ChangeJournal,
 	#superclass : #IdentityObject,
-	#classVars : [ 'var Recorder', 'Origin', 'Tools', 'Writer' ],
+	#classVars : [ 'var Recorder', 'Origin', 'Tools', 'Writer', 'Announcement' ],
 	#category : 'System'
 }
 
@@ -30,7 +30,8 @@ ChangeJournal class >> initialize [
 	Recorder := nil.
 	Origin := ChangeJournalBinding default: nil.
 	Tools := ChangeJournalBinding default: false.
-	Writer := ChangeJournalBinding default: nil
+	Writer := ChangeJournalBinding default: nil.
+	Announcement := ChangeJournalBinding default: false
 ]
 
 { #category : #recording }
@@ -169,6 +170,12 @@ ChangeJournal class >> isEvaluation [
 	| writer |
 	writer := self writer.
 	^ (writer isKindOf: String) and: [ writer beginsWith: 'evaluation' ]
+]
+
+{ #category : #origin }
+ChangeJournal class >> announcement [
+	"The binding that is true while SystemChangeNotifier notify: hands a record over, and never otherwise, nil before the boot phase made it: what tells the service, in its own turn, a record of a change that was made from one that an evaluation sends it (ChangeJournalBinding >> trueDuring:, valueOfSender)."
+	^ Announcement
 ]
 
 { #category : #origin }

@@ -464,7 +464,8 @@ each.
 the manager stays legal. Every change the manager applies is published to `SystemChangeNotifier`
 as the direct path publishes it: the package operations as `#packageDefined` and
 `#packageRemoved` (C.7), and a package's redefinition in place (its requirements and comment,
-ADR-035 K.4 item 3) as `#packageChanged` (WS-K42).
+ADR-035 K.4 item 3) as `#packageChanged` (WS-K42). A record comes in through `notify:` alone, which an evaluation of a workspace can't get around
+([part 10](web-tools-and-mcp.md)).
 
 The class changes the manager applies — a class defined at run time, the classifier, new versions,
 removal — and the browser that sends every change are described in

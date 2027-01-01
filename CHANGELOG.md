@@ -642,7 +642,8 @@ with the version that has built it, or with a later one that has the same image 
 - **An evaluation of Claude's has no way around your approval by name any more.** `PackageManager apply:` refused it another writer's code. Sent
   with `PackageManager request: … withArguments:` instead, or through `PackageManager service`, the same change met no check, in 0.11.1 and before: it
   could replace your method, remove your class, and sign as a tab of the browser. Now `PackageManager` knows who sends, whichever way
-  the change comes, and signs it with that. The services that keep the list of changes, the journal and your approvals do the same. An
+  the change comes, and signs it with that. The services that keep the list of changes, the journal and your approvals do the same. A change that an
+  evaluation only claimed, with a message of its own to the list of changes, made Claude the last writer of your method; now nobody hears of it. An
   evaluation still runs in the image and can do harm if it means to; this way none does by mistake.
 - **What your own evaluation saves through `PackageManager apply:` is yours.** ManyTalk signed it as nobody's, so that Claude could replace it
   without asking you. Now it has the name of your tab's session, as what you save in the browser has.

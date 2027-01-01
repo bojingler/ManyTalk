@@ -10601,7 +10601,7 @@ the class, and could sign as a tab. The checks are in the turns now, which are t
 | Service | From an evaluation or a test run of a workspace |
 |---|---|
 | `PackageManager` | the form that names a writer, files or a tool is refused. The other is signed with the evaluation's writer and workspace, whatever it says, and refused where it replaces another writer's code or takes values (`applyForEvaluation:`). `apply:` signals the refusal as `CodeChangeConflict`, as before |
-| `SystemChangeNotifier` | a record is signed with the evaluation's writer; who wrote what before a start, whose workspace is whose and which packages are the application's is not taken (`hostProtocol`), nor a registration or its end in the name of another session |
+| `SystemChangeNotifier` | a record that `notify:` did not hand over is dropped, and nobody hears of it; who wrote what before a start, whose workspace is whose and which packages are the application's is not taken (`hostProtocol`), nor a registration or its end in the name of another session |
 | `McpJournal`, the recorder | takes what an evaluation says of itself (`evaluationKinds`), never a change of code: the next start goes by these lines. `ChangeJournal install:` and `uninstall` are refused |
 | `HttpServer` | nothing that asks for an approval or answers one (`approvalsProtocol`) |
 
@@ -10612,7 +10612,14 @@ What this is not: a wall. An evaluation runs in the image, with the image's refl
 method installed in a kernel class) are in its reach. It closes the doors that stand open by name, so that nobody goes through one
 unawares.
 
-Tests: `McpEndpointTest >> testNoWayToTheServicesIsUnchecked`, the journal's `an_evaluation_writes_no_line_that_says_who_changed_what`.
+*Amended the same day, after the review.* The notifier took a record that an evaluation had made itself, signed it with the evaluation's writer, and
+kept the user as the method's. But it went out to the endpoint, which notes writers on its own: it took Claude for the last one, and four tools asked
+nobody. Now `notify:` binds `ChangeJournal announcement` while it sends, and the runtime tells the service so with the message, as it tells the writer.
+Nobody else can bind it in an evaluation (`ChangeJournalBinding >> trueDuring:`), and what comes without it is dropped in the turn. And the endpoint takes an
+evaluation for a target's last writer only where the notifier does (`keysOf:writtenBy:`).
+
+Tests: `McpEndpointTest >> testNoWayToTheServicesIsUnchecked` and `testNobodyHearsOfAChangeThatAnEvaluationOnlyClaims`, the journal's
+`an_evaluation_writes_no_line_that_says_who_changed_what`.
 
 ## Note (2027-01-01): a rewind over the changes of others asks
 

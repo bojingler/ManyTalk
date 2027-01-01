@@ -56,7 +56,7 @@ SystemChangeNotifier class >> writerClientLimit [
 { #category : #constants }
 SystemChangeNotifier class >> serviceProtocol [
 	"The selectors my service takes a turn of (acceptsActorMessage:; slice WS-MV6): those my class side sends it. Every other — a private method of mine, instVarAt:put:, perform:with: — is refused before it runs, whoever holds the reference."
-	^ #(#changed: #subscribe: #subscribeCountingGaps: #unsubscribe: #flush #latestSeq #changesSince: #subscribeCountingGaps:since: #subscribeCountingGaps:since:life: #life #register:for:base:implicit: #unregister:for: #releaseDependent: #registrationsOf: #registrationOf:for: #aspectsWithOwnersBeginning: #lastWriterOf:side:selector: #isImageMethod:side:selector: #isImageName: #applicationPackages: #lastWritersOfName:methods: #isSameWriter:as: #client:ofSession: #restoreWriters: #writerNameOf: #lastChangeOf:side:selector:)
+	^ #(#changed: #subscribe: #subscribeCountingGaps: #unsubscribe: #flush #latestSeq #changesSince: #subscribeCountingGaps:since: #subscribeCountingGaps:since:life: #life #register:for:base:implicit: #unregister:for: #releaseDependent: #registrationsOf: #registrationOf:for: #aspectsWithOwnersBeginning: #lastWriterOf:side:selector: #keysOf:writtenBy: #isImageMethod:side:selector: #isImageName: #applicationPackages: #lastWritersOfName:methods: #isSameWriter:as: #client:ofSession: #restoreWriters: #writerNameOf: #lastChangeOf:side:selector:)
 ]
 
 { #category : #constants }
@@ -152,7 +152,9 @@ SystemChangeNotifier class >> notify: aSystemChange [
 		origin: ChangeJournal origin
 		tools: ChangeJournal isThroughTools.
 	record isNil ifTrue: [ ^ InvalidArgument signal: 'a change record is a SystemChange of plain data: Symbols, Strings, Integers, the kinds of SystemChange kinds' ].
-	Service send: #changed: with: record.
+	ChangeJournal announcement isNil
+		ifTrue: [ Service send: #changed: with: record ]
+		ifFalse: [ ChangeJournal announcement trueDuring: [ Service send: #changed: with: record ] ].
 	^ aSystemChange
 ]
 
@@ -282,6 +284,13 @@ SystemChangeNotifier class >> lastWriterOf: aClassName side: aSide selector: aSe
 	"The writer word of the last change the service published for the method aSelector on the side aSide of the class aClassName names — 'workspace w…', 'browser session 3', 'evaluation in …' —, or nil; a request, answered once every change notified before it has been handled (the review of slice WS-MV3, M1). nil while the service is not active."
 	self isActive ifFalse: [ ^ nil ].
 	^ (Service request: #lastWriterOf:side:selector: withArguments: (Array with: aClassName asSymbol with: aSide with: aSelector asSymbol)) value
+]
+
+{ #category : #querying }
+SystemChangeNotifier class >> keysOf: someKeys writtenBy: aWriter [
+	"Those of someKeys — { className. side. selector } of a method, { name. nil. nil } of a class or a global — whose latest writer the service keeps is aWriter: a request, answered once every change notified before it has been handled. What the MCP endpoint notes of an evaluation's change is what the service took, never what the record says."
+	self isActive ifFalse: [ ^ #() ].
+	^ (Service request: #keysOf:writtenBy: with: someKeys asReadOnlyCopy with: aWriter) value
 ]
 
 { #category : #querying }
@@ -519,14 +528,13 @@ SystemChangeNotifier >> changed: aSystemChange [
 	stage C's re-form reclaims what it replaced (SystemChange >> lightened:) —, remember a method
 	change's epoch under its method, then offer it to every subscriber and deliver it, light, to
 	the dependents of the aspects it touches."
-	| var record change light |
+	| record change light |
 	"Only a record of the notifier's own, of plain data, is taken (notify:'s copy; a record sent to
 	the service by another way is copied, or dropped, here, by its class, with no message to it)."
 	record := SystemChange plainRecordOf: aSystemChange.
 	record isNil ifTrue: [ ^ self ].
-	"A workspace's evaluation signs with its own name alone, whatever its record says and whichever way it came here."
-	(ChangeJournal isSentByWorkspaceEvaluation and: [ record isOnDisk not ]) ifTrue: [
-		record := SystemChange plainRecordOf: record writer: ChangeJournal writerOfSender origin: ChangeJournal originOfSender tools: false ].
+	"One that a workspace's evaluation sends here itself, past notify:, tells of no change that was made: nobody hears of it."
+	(ChangeJournal isSentByWorkspaceEvaluation and: [ ChangeJournal announcement valueOfSender ~~ true ]) ifTrue: [ ^ self ].
 	self account: record.
 	published := published + 1.
 	change := record published: published package: (registry packageOfChange: record).
@@ -845,6 +853,15 @@ SystemChangeNotifier >> lastWriterOf: aClassName side: aSide selector: aSelector
 	"A request: the writer word of the last change published for the method, or nil (none, or no writer named; anything that is no Symbol, slice WS-MV6)."
 	((self isPlainSymbol: aClassName) and: [ (self isPlainSymbol: aSide) and: [ self isPlainSymbol: aSelector ] ]) ifFalse: [ ^ nil ].
 	^ methodWriters at: { aClassName. aSide. aSelector } ifAbsent: [ nil ]
+]
+
+{ #category : #querying }
+SystemChangeNotifier >> keysOf: someKeys writtenBy: aWriter [
+	"A request (the class side's): the keys among someKeys whose latest writer I keep is aWriter; none for anything but plain data."
+	| keys |
+	keys := SystemChange plain: someKeys ifNot: [ ^ #() ].
+	((SystemChange isArray: keys) and: [ aWriter ~~ nil and: [ self isPlainText: aWriter ] ]) ifFalse: [ ^ #() ].
+	^ (keys select: [ :each | (methodWriters at: each ifAbsent: [ nil ]) = aWriter ]) asReadOnlyCopy
 ]
 
 { #category : #'image code' }

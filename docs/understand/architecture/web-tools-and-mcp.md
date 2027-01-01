@@ -648,6 +648,8 @@ model's repeated call find the page's answer, and `--approve-in browser` makes i
   (`SystemChange class >> isPlainData:`). Whom they let do what, and whose name a change gets, hangs on the sender, whom the runtime names
   (`ChangeJournal writerOfSender`, `isSentByWorkspaceEvaluation`; ADR-017), not on an argument or on the way the message came:
   `PackageManager` judges an evaluation's change in its own turn (`applyForEvaluation:`), and so do the notifier, the journal's recorder and the listener.
+  The notifier drops what an evaluation sends it past `notify:` (`ChangeJournal announcement`), and the endpoint notes an evaluation as a target's last
+  writer only where the notifier does (`keysOf:writtenBy:`).
 - What crosses back into the endpoint, a tab or the Transcript is a String.
 
 **Values of objects** go over MCP on the user's yes alone (§28.3, D274), whoever wrote the class. `lossesOf:in:` counts them before `define_class` asks, and

@@ -4576,13 +4576,21 @@ McpEndpoint >> refusesBase: aTokenOrNil of: aTarget for: aCall [
 McpEndpoint >> noteWriterOf: aSystemChange [
 	"A method that the system wrote anew for a variable's new name (SystemChange >> isRewritten), or that a recovery installed again, stays the one's who wrote it, and a write of it asks as before.
 	The record of latest writers (K.4 item 6: the writer of a target's latest change decides whether a write of it asks the user; K.4 item 3: a change after a base's epoch makes it stale): a method change under its method, a class change under its class, a package change under its package — its writer word, its session word, since slice WS-MV7 the writer it names (writerNameOf:, D144: a workspace's Claude Code session), seq, epoch, when I took it and who in words."
-	| key |
+	| key own along kept |
 	key := self keyOfRecord: aSystemChange.
 	key isNil ifTrue: [ ^ self ].
-	self noteWriterOf: aSystemChange at: key kind: aSystemChange kind.
 	"The methods that came along with a class are its sender's too, though no record tells of them alone; not one that nobody typed."
-	aSystemChange methodsAlong do: [ :each |
-		(each at: 4) ifFalse: [
+	along := (aSystemChange methodsAlong reject: [ :each | each at: 4 ]) collect: [ :each | { each at: 1. each at: 2. each at: 3 } asReadOnlyCopy ].
+	own := (aSystemChange isMethodChange
+		ifTrue: [ { aSystemChange className. aSystemChange side. aSystemChange selector } ]
+		ifFalse: [ { aSystemChange className. nil. nil } ]) asReadOnlyCopy.
+	"The notifier takes an evaluation for the latest writer only of what an evaluation may change: its answer counts here, not the record. It keeps no writer of a package, which is announced by PackageManager alone."
+	kept := ((SystemChange workspaceEvaluationSessionOf: aSystemChange writer) isNil or: [ aSystemChange isPackageChange ])
+		ifTrue: [ nil ]
+		ifFalse: [ SystemChangeNotifier keysOf: (along copyWith: own) writtenBy: aSystemChange writer ].
+	(kept isNil or: [ kept includes: own ]) ifTrue: [ self noteWriterOf: aSystemChange at: key kind: aSystemChange kind ].
+	along do: [ :each |
+		(kept isNil or: [ kept includes: each ]) ifTrue: [
 			self
 				noteWriterOf: aSystemChange
 				at: 'method ', (each at: 1) asString, ' ', (each at: 2) asString, ' ', (each at: 3) asString

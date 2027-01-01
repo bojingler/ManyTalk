@@ -1328,6 +1328,51 @@ McpEndpointTest >> testNoWayToTheServicesIsUnchecked [
 ]
 
 { #category : #'tests - writers' }
+McpEndpointTest >> testNobodyHearsOfAChangeThatAnEvaluationOnlyClaims [
+	"ADR-035 K.3, K.4 item 6: a record that an evaluation makes itself and sends the notifier, past notify:, tells of nothing that was done. The notifier
+	drops it, whatever it names, and the tools ask before they write over the user's code, as if it had never been sent. What an evaluation really changes is heard."
+	self withUsersClassDo: [ :package :name :ignored |
+		| w ask own seq claims arguments |
+		w := self open: 'claims'.
+		own := (name, 'Own') asSymbol.
+		ask := [ :text | self text: (self evaluate: text in: w) ].
+		#('one ^ 1' 'two ^ 2') do: [ :source | self userApplies: (MethodSave className: name side: #instance source: source category: nil epoch: nil) ].
+		ask value: 'PackageManager apply: (ClassSave package: #', package, ' definition: ', (self literal: (self usersHeaderOf: own in: package)), ' comment: nil). 0'.
+		SystemChangeNotifier flush.
+		self assert: 'evaluation in workspace ', w equals: (SystemChangeNotifier lastWritersOfName: own methods: false) first last.
+		seq := SystemChangeNotifier latestSeq.
+		claims := {
+			'SystemChange kind: #methodChanged className: #', name, ' side: #instance selector: #one epoch: 1'.
+			'SystemChange kind: #methodChanged className: #', name, ' side: #instance selector: #two epoch: 1'.
+			'SystemChange kind: #classChanged named: #', name.
+			'SystemChange kind: #packageChanged named: #', package.
+			'(SystemChange kind: #classChanged named: #', own, ') withNewMethods: #(#(#instance #one #', name, '))' }.
+		claims do: [ :each |
+			| var text |
+			text := ask value: 'SystemChangeNotifier service send: #changed: with: (', each, '). 0'.
+			self deny: (text includesSubstring: 'evaluationFailed') description: each, ': ', text.
+			#('trueDuring: [ ' 'value: true during: [ ') do: [ :way |
+				text := ask value: 'ChangeJournal announcement ', way, 'SystemChangeNotifier service send: #changed: with: (', each, ') ]'.
+				self assert: (text includesSubstring: 'CodeChangeConflict') description: way, text ] ].
+		SystemChangeNotifier flush.
+		self assert: seq equals: SystemChangeNotifier latestSeq.
+		self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+		capabilities := self asking.
+		arguments := [ :base | Dictionary new at: 'workspace' put: w; at: 'class' put: name asString; at: 'base' put: base; yourself ].
+		{ 'save_method' -> (self saveArguments: 'one ^ 11' of: #one class: name in: w).
+		'remove_method' -> ((self saveArguments: 'two' of: #two class: name in: w) removeKey: 'source'; at: 'selector' put: 'two'; yourself).
+		'define_class' -> (Dictionary new
+			at: 'workspace' put: w; at: 'package' put: package asString; at: 'definition' put: (self usersHeaderOf: name in: package);
+			at: 'comment' put: 'Claude''s.'; at: 'base' put: (self baseOfClass: name in: w); yourself).
+		'remove_class' -> (arguments value: (self baseOfClass: name in: w)) } do: [ :each |
+			| asked |
+			asked := self call: each key arguments: each value.
+			self assert: 'input_required' equals: (asked at: 'resultType' ifAbsent: [ each key, ' ', (self text: asked) ]) ].
+		capabilities := nil.
+		PackageManager apply: (ClassRemoval className: own) ]
+]
+
+{ #category : #'tests - writers' }
 McpEndpointTest >> testWhatATabsEvaluationAppliesIsTheUsers [
 	"ADR-035 K.3, K.4 item 6: a change that the user's own evaluation in a tab makes through PackageManager apply: is the user's, signed so by who
 	sends it: save_method asks before it replaces the method, and a rewind names it."
