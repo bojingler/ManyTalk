@@ -1077,7 +1077,8 @@ ConformanceUnitHoldersTest class >> rootIn: aRegion withEphemeronKeyOfABusyActor
 { #category : #support }
 ConformanceUnitHoldersTest class >> designate: aSymbol in: aRegion [
 	"{ The root of aRegion, whose weak slot or ephemeron yields something of the current process that may not go along. A weak
-	array of the process for the same. One for an object that leads to it. An ended activation with a variable for it. }"
+	array of the process for the same. One for an object that leads to it, a shared one if it can be. An ended activation with
+	a variable for it. }"
 	^ RuntimeDiagnostics withoutLevelZeroDo: [
 		| thing before root |
 		thing := aSymbol == #ownObject
@@ -1087,11 +1088,15 @@ ConformanceUnitHoldersTest class >> designate: aSymbol in: aRegion [
 				ifFalse: [ aSymbol == #readOnlyKey
 					ifTrue: [ { #a. #key } asReadOnlyCopy ]
 					ifFalse: [ SharedRegion create allocateDuring: [ Array with: #key ] ] ] ].
-		before := Array with: thing.
-		root := (aSymbol == #readOnlyKey or: [ aSymbol == #sharedKey ])
+		before := (#(#readOnlyKey #sharedKey #keyBehindAnother) includes: aSymbol)
+			ifTrue: [ SharedRegion create allocateDuring: [ Array with: thing ] ]
+			ifFalse: [ Array with: thing ].
+		root := (#(#readOnlyKey #sharedKey #keyBehindAnother) includes: aSymbol)
 			ifTrue: [ self rootIn: aRegion withEphemeronKey: thing ]
 			ifFalse: [ aRegion allocateDuring: [ Array with: #root with: (WeakArray with: thing) ] ].
-		{ root. WeakArray with: thing. WeakArray with: before. self endedActivationWith: thing } ]
+		aSymbol == #keyBehindAnother
+			ifTrue: [ { root. WeakArray new: 1. WeakArray with: before. self endedActivationWith: before } ]
+			ifFalse: [ { root. WeakArray with: thing. WeakArray with: before. self endedActivationWith: thing } ] ]
 ]
 
 { #category : #tests }
@@ -1099,7 +1104,7 @@ ConformanceUnitHoldersTest >> testNothingYieldsWhatWasCleared [
 	"§28.4, 'Clearing is final': the unit goes, since nobody holds what its weak reference designates, and that is cleared.
 	So the weak references of this process to the same object, and to one from which it can be reached, are cleared too, and
 	the variable of an activation that has ended."
-	#(#ownObject #copy #readOnlyKey #sharedKey) do: [ :way |
+	#(#ownObject #copy #readOnlyKey #sharedKey #keyBehindAnother) do: [ :way |
 		| region made |
 		region := OwnedRegion create.
 		made := self class designate: way in: region.

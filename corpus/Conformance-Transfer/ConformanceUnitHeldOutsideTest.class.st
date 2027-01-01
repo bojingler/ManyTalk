@@ -110,25 +110,28 @@ ConformanceUnitHeldOutsideTest >> testAnAttemptThatReadTheStrayFromAWeakReferenc
 ConformanceUnitHeldOutsideTest >> testAnAttemptThatReadWhatWasCleared [
 	"§28.4: the transfer clears an ephemeron of the unit, since nobody holds its key, and with it the weak references of this
 	process, one to the key and one to an object that has nothing to do with it. A transaction that has read one of them
-	runs again, and reads that it is cleared if it is."
-	#(1 2) do: [ :which |
-		| made keeper read tried passed answer |
+	runs again, and reads that it is cleared if it is. So does one that has the key in a shared object of its own alone."
+	#(1 2 3) do: [ :which |
+		| made keeper read tried passed answer shared |
 		made := self class weakArraysAndEnvelope.
+		shared := SharedRegion create.
 		keeper := self actor.
 		(keeper request: #receive: with: made value) value.
 		(keeper request: #spoilTheEphemeron) value.
-		read := #(#read1 #read2) at: which.
-		tried := #(#passed1 #passed2) at: which.
+		read := #(#read1 #read2 #read3) at: which.
+		tried := #(#passed1 #passed2 #passed3) at: which.
 		passed := keeper request: #after:passOnTo:thenReach: withArguments: { read. self actor. tried }.
 		answer := Transaction atomic: [
 			| seen |
-			seen := (made key at: which) at: 1.
+			seen := which = 3
+				ifTrue: [ shared allocateDuring: [ Array with: ((made key at: 1) at: 1) ] ]
+				ifFalse: [ { (made key at: which) at: 1 } ].
 			Checkpoint reach: read.
 			Checkpoint await: tried.
-			seen isNil ].
+			(seen at: 1) isNil ].
 		self assert: #accepted equals: passed value.
 		self assert: ((made key at: 1) at: 1) isNil.
-		self assert: { which. ((made key at: which) at: 1) isNil } equals: { which. answer } ]
+		self assert: { which. ((made key at: (which min: 2)) at: 1) isNil } equals: { which. answer } ]
 ]
 
 { #category : #support }
