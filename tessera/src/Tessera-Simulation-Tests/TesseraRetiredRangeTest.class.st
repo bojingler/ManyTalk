@@ -148,3 +148,50 @@ TesseraRetiredRangeTest >> electionTicks [
 	"Long enough for a leader under the slower timing."
 	^ 20000
 ]
+
+{ #category : #tests }
+TesseraRetiredRangeTest >> testAGroupThatWasRestartedAnswersAsBefore [
+	"Every machine of the group stops and starts again, so that each replica begins from its voter's copy: the next leader answers each key as the one before did, whatever became of it — a completion that is not retired, one that is, a session retired in a range, one retired alone, one closed, and a key never used —, and time goes on for all replicas alike."
+	| b c d settled recent var before after |
+	b := self issue: 'b'.
+	c := self issue: 'c'.
+	d := self issue: 'd'.
+	self assert: (self submit: (self attempt: #replenish: with: #(2) token: 'a0' session: alice attempt: 1) at: self leader) isCommitted.
+	self assert: (self sell: 'a1' session: alice) isCommitted.
+	self assert: (self sell: 'b1' session: b) isCommitted.
+	self assert: (self sell: 'b2' session: b) isRejected.
+	self assert: (self close: b closeRequest at: self leader) kind equals: #closed.
+	self assert: (self close: c closeRequest at: self leader) kind equals: #closed.
+	self runFor: 90000.
+	self closeAtTheAuthority: b.
+	self assert: (self certify: b session to: b session) kind equals: #closed.
+	self runFor: 90000.
+	settled := { { 'a1'. alice }. { 'b1'. b }. { 'b2'. b }. { 'b3'. b }. { 'c1'. c } }.
+	recent := { { 'd1'. d }. { 'd2'. d }. { 'o1'. bob }. { 'o2'. bob } }.
+	before := self answersTo: settled attempt: 2.
+	self assert: (self sell: 'o1' session: bob) isRejected.
+	self assert: (self sell: 'd1' session: d) isRejected.
+	self assert: (self close: d closeRequest at: self leader) kind equals: #closed.
+	before := (self answersTo: recent attempt: 2) , before.
+	self assert: (before collect: [ :each | each at: 2 ]) asSet size >= 5 description: before printString.
+	self checkpointAt: self leader.
+	self runFor: 5000.
+	#(1 2 3) do: [ :each | self fault: { #crash. each } asReadOnlyCopy ].
+	self runFor: 500.
+	#(1 2 3) do: [ :each | self fault: { #restart. each } asReadOnlyCopy ].
+	self runFor: 10000.
+	after := self answersTo: recent , settled attempt: 3.
+	before with: after do: [ :one :another | self assert: one = another description: one printString , ' and then ' , another printString ].
+	self assert: ((self ask: #log) count: [ :each | each includes: #restored ]) >= 3 description: 'each replica started from its copy'.
+	self runFor: 90000.
+	self assert: ((self answersTo: { { 'o1'. bob }. { 'd1'. d } } attempt: 4) collect: [ :each | each at: 2 ]) asArray equals: #(#retiredRequest #sessionRetired) asArray.
+	self assert: self digests asSet size equals: 1
+]
+
+{ #category : #helpers }
+TesseraRetiredRangeTest >> answersTo: somePairs attempt: anInteger [
+	"What the leader answers a lookup of each of somePairs, { a token. its session }, without the revision of the observation."
+	^ (somePairs collect: [ :each | | response |
+		response := self lookUpSale: each first session: each last attempt: anInteger.
+		{ each first. response kind. response text. response outcome. response receipt } ]) asArray
+]

@@ -167,7 +167,9 @@ terms of sale. From Phase 0b these are what another home's turn may read, staged
   change, does not put it back. A key that is only changed stays where it was
   placed at the replicas that go on, and one that is rebuilt places it anew: the two answer
   differently until then. Nothing is lost by it. Where a class's own `hash` reads other objects, a
-  change of one of these is a change of the key.
+  change of one of these is a change of the key. So is the publishing of an object that a key already names: a caller can send
+  a reference to an object that does not exist yet. So send something to an object that a caller names before it becomes part of
+  a key: where nothing is published under the reference, the request is rejected.
 - **What has no place.** A key that can no longer be placed, because it holds itself, because its class's `hash` fails, or
   because its hash reads more than a million objects and values, which no turn could do either,
   stays in its collection with its value, and is not found; a turn that makes the collection grow
