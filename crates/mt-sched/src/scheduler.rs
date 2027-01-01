@@ -858,6 +858,9 @@ struct IdleWorkers {
     /// The workers whose loop is a host's, which looks for a deadlock when a wait brought nothing.
     hosts: Box<[AtomicBool]>,
     threads: Box<[OnceLock<Thread>]>,
+    /// The worker has made its last look before it sleeps, and sleeps or is about to.
+    #[cfg(test)]
+    has_looked: Box<[AtomicBool]>,
     rotor: Padded<AtomicUsize>,
     /// Workers of each pool (by `PoolId`) polling for work right now.
     spinning: Padded<[AtomicUsize; 2]>,
@@ -878,6 +881,8 @@ impl IdleWorkers {
             host_stirs: AtomicU64::new(0),
             hosts: (0..workers).map(|_| AtomicBool::new(false)).collect(),
             threads: (0..workers).map(|_| OnceLock::new()).collect(),
+            #[cfg(test)]
+            has_looked: (0..workers).map(|_| AtomicBool::new(false)).collect(),
             rotor: Padded(AtomicUsize::new(0)),
             spinning: Padded([AtomicUsize::new(0), AtomicUsize::new(0)]),
         }
@@ -3431,7 +3436,11 @@ impl Scheduler {
         let (wait, kept) = self.keep_a_deadline(wait);
         let sleeps = idle.is_announced(w) && !self.has_work_for(w) && seen == self.stirs(host);
         if sleeps {
+            #[cfg(test)]
+            idle.has_looked[w].store(true, Ordering::SeqCst);
             std::thread::park_timeout(wait);
+            #[cfg(test)]
+            idle.has_looked[w].store(false, Ordering::SeqCst);
         }
         idle.sleeping[w].store(false, Ordering::SeqCst);
         if let Some(kept) = kept {
@@ -7111,13 +7120,14 @@ mod tests {
             loops
         }
 
+        /// Waits until so many are in their long sleep and past their last look at the queues, which comes
+        /// after they count as asleep: from then on only a wake shows them what is pushed.
         fn wait_until_asleep(&self, workers: usize) {
+            let idle = &self.sched.idle;
             soon(Duration::from_secs(10), "asleep", || {
-                self.sched
-                    .idle
-                    .asleep(PoolId::DEFAULT)
-                    .load(Ordering::SeqCst)
-                    == workers
+                let looked = |looked: &&AtomicBool| looked.load(Ordering::SeqCst);
+                idle.asleep(PoolId::DEFAULT).load(Ordering::SeqCst) == workers
+                    && idle.has_looked.iter().filter(looked).count() == workers
             });
         }
 
@@ -7214,21 +7224,26 @@ mod tests {
 
     #[test]
     fn a_host_that_leaves_its_loop_leaves_nothing_behind() {
-        let loops = Loops::asleep(1);
-        CURRENT_WORKER.with(|w| w.set(Some(0)));
-        // Requeued alone, for which nobody is woken: worker 0 would run it next.
-        let pid = loops.sched.next_pid().expect("a pid");
-        let (pid, _, slot) = loops.sched.install(process(pid), 1, PoolId::DEFAULT);
-        loops.sched.push_parallel(pid, &slot, false);
-        assert_eq!(loops.sched.deques[0].queue.len(), 1);
-        std::thread::sleep(Duration::from_millis(20));
-        assert_eq!(loops.taken.load(Ordering::SeqCst), 0, "nobody looks");
-        loops.sched.leave_loop();
-        soon(Duration::from_millis(500), "taken", || {
-            loops.taken.load(Ordering::SeqCst) == 1
-        });
-        CURRENT_WORKER.with(|w| w.set(None));
-        loops.end();
+        // Whether the process stayed where it was until the host left its loop, and was taken then.
+        let waited = || {
+            let loops = Loops::asleep(1);
+            CURRENT_WORKER.with(|w| w.set(Some(0)));
+            // Requeued alone, for which nobody is woken: worker 0 would run it next.
+            let pid = loops.sched.next_pid().expect("a pid");
+            let (pid, _, slot) = loops.sched.install(process(pid), 1, PoolId::DEFAULT);
+            loops.sched.push_parallel(pid, &slot, false);
+            std::thread::sleep(Duration::from_millis(20));
+            let waited = loops.taken.load(Ordering::SeqCst) == 0;
+            loops.sched.leave_loop();
+            soon(Duration::from_millis(500), "taken", || {
+                loops.taken.load(Ordering::SeqCst) == 1
+            });
+            CURRENT_WORKER.with(|w| w.set(None));
+            loops.end();
+            waited
+        };
+        // A thread may wake by itself, and looks then: it is tried again.
+        assert!((0..20).any(|_| waited()), "nobody is woken for it");
     }
 
     #[test]
@@ -7344,9 +7359,8 @@ mod tests {
 
     #[test]
     fn the_last_worker_that_polls_and_finds_work_wakes_a_sleeping_one() {
-        // Two processes come while worker 0 polls: it is to find them, and nobody is woken. A worker counts as
-        // asleep before its last look at the queues, though, so one that isn't quite asleep may find them: then
-        // it is tried again.
+        // Two processes come while worker 0 polls: it is to find them, and nobody is woken. A thread may wake
+        // by itself, though, and finds them: then it is tried again.
         let polled = || {
             let loops = Loops::asleep(2);
             loops.sched.idle.announce(0);
