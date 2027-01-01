@@ -4,7 +4,7 @@
 Exact rules: [specification §11](../../../spec/foundation_specification.md).*
 
 *This page is a beginning: what isn't here may exist all the same. Not covered yet: `parallelReduceFixed:initial:`.
-Choosing for a child at its error: [Exceptions](exceptions.md#choices-for-another-process).*
+Choosing for a child at its error: [Answer plans](answer-plans.md).*
 
 One child process for each element, and the results in the order of the elements.
 
@@ -110,4 +110,4 @@ Examples: [a transaction that discards an inserted node](../../understand/progra
 [a failure that waits for its predecessors](../../understand/programming-model/24-failure-awaits-predecessor.md),
 [failures that depend on the schedule](../../understand/programming-model/25-schedule-dependent-failures.md).
 
-**See also:** [TaskScope](task-scope.md), [Plans](plans.md), [Transactions](transactions.md)
+**See also:** [Which one do I take?](which-one.md), [TaskScope](task-scope.md), [Plans](plans.md), [Transactions](transactions.md)

@@ -3,7 +3,7 @@
 *Library reference. Learn it first: [9. Actors](../../learn/09-actors.md).
 Exact rules: [specification §13 to §15](../../../spec/foundation_specification.md).*
 
-*This page is a beginning: what isn't here may exist all the same. Not covered yet: priorities and pools, a reporter of your own for
+*This page is a beginning: what isn't here may exist all the same. Not covered yet: a reporter of your own for
 failed messages, an actor that closes itself.*
 
 An object that takes one message after the other, and that nobody else touches.
@@ -41,7 +41,8 @@ log := (Actor
 "=> 100"
 ```
 
-`spec unbounded` takes away the limit of its own; what the whole image can hold remains one.
+`spec unbounded` takes away the limit of its own; what the whole image can hold remains one. `spec priority: 2` and `spec pool: #secondary` say
+[how soon and where](futures.md#priority-and-pool) it works. `spec name: 'log'` names it, for [whoever looks](runtime-diagnostics.md).
 
 ## Errors
 
@@ -55,5 +56,5 @@ log := (Actor
 Two actors that wait for each other's reply wait for ever:
 [how to avoid it](../../understand/programming-model/06-actor-wait-cycle.md).
 
-**See also:** [Transactions](transactions.md),
+**See also:** [Which one do I take?](which-one.md), [Transactions](transactions.md),
 [Work over a receiver](../../understand/programming-model/work-over-a-receiver.md)

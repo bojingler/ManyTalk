@@ -520,7 +520,9 @@ with the version that has built it, or with a later one that has the same image 
   the command line and the browser tools. The language has pages on source text, classes, value classes, class-side state and packages, each
   rule with an example and with what ManyTalk says when it is broken. The library has new pages on
   collections, numbers, text, streams and JSON, exceptions, reflection, time and randomness, files and the network. They name what somebody
-  from Pharo meets otherwise. `scripts/check.sh` runs every
+  from Pharo meets otherwise. For several processes there are new pages too: [which one do I take?](docs/use/library/which-one.md), shared
+  collections, answer plans and a look at the running program. Those on plans, task scopes and futures now cover lending parts,
+  lending on, `ChildAuthority`, `nextSettled`, priorities and pools. `scripts/check.sh` runs every
   example of the steps and the references (`tools/page_examples.py`), and `tools/docs_check.py` keeps dates, decision numbers and the
   like out of them.
 - **Four pages say why ManyTalk works as it does** (D264): [Ownership](docs/understand/ownership.md),

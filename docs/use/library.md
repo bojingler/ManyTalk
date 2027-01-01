@@ -33,16 +33,22 @@ behind `=>`, and `…` stands for more text.
 
 ## Several things at once
 
+Not sure which? [Which one do I take?](library/which-one.md) compares them.
+
 | You want to | Look at |
 |---|---|
 | start something and get its result later | [Futures and tasks](library/futures.md) |
 | do the same for each element of a list | [Parallel collections](library/parallel-collections.md) |
 | start different things that belong together | [TaskScope](library/task-scope.md) |
-| give a child something that you own | [Plans](library/plans.md) |
-| decide about a child's error | [choices for another process](library/exceptions.md#choices-for-another-process) |
+| take whichever result comes first | [`nextSettled`](library/task-scope.md#whichever-comes-first) |
+| give a child something that you own, or a part of it | [Plans](library/plans.md) |
+| decide in advance about a child's error | [Answer plans](library/answer-plans.md) |
+| decide about it when it happens | [choices for another process](library/exceptions.md#choices-for-another-process) |
+| let some work go before other work | [Priority and pool](library/futures.md#priority-and-pool) |
 | change several shared things together, or none | [Transactions](library/transactions.md) |
-| keep a state that many processes use | [Actors](library/actors.md), or [what can be shared](library/transactions.md#what-can-be-shared) |
+| keep a state that many processes use | [Shared collections](library/shared-collections.md), or [Actors](library/actors.md) |
 | compute elements only when somebody reads them | [`Generator`](library/collections.md#elements-on-demand) |
+| see what waits, how much memory is in use, which version of Unicode there is | [Looking at the running program](library/runtime-diagnostics.md) |
 
 ## What isn't there
 

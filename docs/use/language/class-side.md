@@ -182,7 +182,7 @@ Say in the class's comment who writes it.
 | a cache or a helper that need not be shared | `local` |
 | something that holds for a piece of work and its children | `dynamic` |
 | a counter or a switch | `var` |
-| a cache that several processes fill | a constant with a `SharedCache` |
+| a dictionary or a cache that several processes fill | a constant with the `reference` of [a shared collection](../library/shared-collections.md#one-for-the-whole-program) |
 | state that many processes change, or that has effects | an [actor](../library/actors.md) that a constant names |
 
 `manytalk inspect corpus` lists the forms that a source tree declares. `manytalk convert` marks the variables that classic code assigns outside

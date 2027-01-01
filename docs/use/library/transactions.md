@@ -3,9 +3,6 @@
 *Library reference. Learn it first: [8. Transactions](../../learn/08-transactions.md).
 Exact rules: [specification §16 to §20](../../../spec/foundation_specification.md).*
 
-*This page is a beginning: what isn't here may exist all the same. Not covered yet: `SharedCache`,
-lending parts of a shared storage.*
-
 A block whose changes become visible all at once, or not at all.
 
 ```smalltalk
@@ -127,10 +124,11 @@ was sent. A variable of the handler has the value from before the transaction. F
 | `SharedStorage size: 2 initial: 0` | a fixed number of places | each access is atomic by itself |
 | `SharedDictionary new: 32` | keys and values | each change is a transaction of its own, or part of yours |
 | `SharedQueue new: 16 producers: #many consumers: #many` | elements on their way | the same |
+| `SharedCache new: 64` | results that can be computed again | a new one waits for the end of the transaction |
 | `SharedRegion create` | ordinary objects with their methods | each access to a variable is atomic by itself |
 
 A `SharedStorage` and the objects of a `SharedRegion` go into other processes as they are. A `SharedDictionary` and a `SharedQueue` don't, but their
-`reference` does: [an example](collections.md#in-several-processes).
+`reference` does. What each of them can do: [Shared collections](shared-collections.md).
 
 A change that reads and then writes needs a transaction in every case:
 `Transaction atomic: [ counts at: #hits put: (counts at: #hits ifAbsent: [ 0 ]) + 1 ]`.
@@ -154,4 +152,4 @@ workers do: [ :each | each value ].
 
 The class comments of `Transaction` and `SharedRegion` say the rest.
 
-**See also:** [Actors](actors.md), [Futures](futures.md), [Exceptions](exceptions.md)
+**See also:** [Which one do I take?](which-one.md), [Shared collections](shared-collections.md), [Actors](actors.md), [Futures](futures.md), [Exceptions](exceptions.md)

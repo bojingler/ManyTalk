@@ -280,7 +280,7 @@ what its arguments may be. `ZeroDivide` offers `#resume` so by itself.
 `on:` takes a class or several, as in a handler. `onExactly:choose:with:` leaves out the classes below it, and `onEveryExceptionChoose:with:` takes
 everything. `… times: 3` makes an entry serve three times, where it serves once otherwise, for each block. `firstPlan , secondPlan` is a plan with
 the entries of both, tried in their order. A future takes a plan with `futureAnswering:`, a `Task` with `execute:answering:`, a scope with
-`fork:answering:`, a transaction with `atomic:answering:`.
+`fork:answering:`, a transaction with `atomic:answering:`. More about them: [Answer plans](answer-plans.md).
 
 **When it happens:** a *supervised* child waits at its error until the process that made it has chosen. `RestartOffered` is signalled there:
 

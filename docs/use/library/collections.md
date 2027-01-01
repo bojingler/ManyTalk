@@ -301,7 +301,8 @@ visits at: #home
 "=> 2"
 ```
 
-They take only what can be shared. A change that reads and writes needs a [transaction](transactions.md#what-can-be-shared).
+They take only what can be shared. A change that reads and writes needs a [transaction](transactions.md#what-can-be-shared). What each of them is for, and its messages:
+[Shared collections](shared-collections.md).
 
 ## If you come from Pharo
 
