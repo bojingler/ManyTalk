@@ -344,10 +344,10 @@ impl Representations {
     /// One look at `value`: its record where it is known or has no fields.
     fn look(&mut self, heap: &Heap, value: Oop, fresh: &mut Fresh) -> Result<Look, Refusal> {
         match value.kind() {
-            OopKind::Null | OopKind::Deferred | OopKind::SmallFloat => {
+            OopKind::Null | OopKind::Deferred => {
                 return Ok(Look::Part(NO_RECORD));
             }
-            OopKind::SmallInteger | OopKind::Character => {}
+            OopKind::SmallInteger | OopKind::Character | OopKind::SmallFloat => {}
             OopKind::Reference => {
                 if let Some(&record) = self.places.get(&value) {
                     return Ok(Look::Part(record));
@@ -603,6 +603,8 @@ fn content_bytes(known: Option<&KnownClasses>, heap: &Heap, value: Oop) -> Optio
 pub fn number_bytes(known: Option<&KnownClasses>, heap: &Heap, value: Oop) -> Option<usize> {
     let bits = if value.is_small_integer() {
         integer_bits(heap, value)
+    } else if value.is_small_float() {
+        64
     } else {
         let known = known?;
         if !value.is_reference() || !heap.is_completed(value) {

@@ -1114,3 +1114,13 @@ every start, for what the one writer of images has refused already, would be pai
 
 Bytecode version (2), image format and runtime layout are unchanged: no image has the new opcodes, and every image that
 there is means what it meant.
+
+## Note (runtime layout version 17 and image format 5: immediate Floats; slice WS-SP5, 2027-01-01)
+
+A Float that fits is an immediate (ADR-001's amendment on SmallFloats). In an image of format 4 every Float is an object:
+in literal frames, in values and in the objects of a program. Opened as it is, its `1.5` would not be `==` to a `1.5` that is computed.
+To convert it would mean to look at every slot, and to complete every value with a Float in it anew. An image can be built again from its
+sources, so it is refused, by the format and by the layout, with the remedy.
+
+The file's structure, the bytecode and every slot of the runtime's objects stay. The class index for SmallFloats, which the metadata
+always had room for, is now that of `Float`.

@@ -312,7 +312,7 @@ impl ImageBuilder for LiveHeap<'_> {
         &mut self,
         _small_integer: Option<ClassIndex>,
         _character: Option<ClassIndex>,
-        _small_float: Option<ClassIndex>,
+        _float: Option<ClassIndex>,
     ) -> Result<(), HeapBuildError> {
         Self::not_at_run_time("set_immediate_classes")
     }
@@ -341,6 +341,13 @@ impl ImageBuilder for LiveHeap<'_> {
     fn character(&mut self, value: char) -> Result<Handle, HeapBuildError> {
         let oop = Oop::character(u32::from(value)).expect("every char is a scalar value");
         Ok(self.handle(oop))
+    }
+
+    fn float(&mut self, class: ClassIndex, value: f64) -> Result<Handle, HeapBuildError> {
+        match Oop::small_float(value) {
+            Some(oop) => Ok(self.handle(oop)),
+            None => self.value_words(class, &[mt_values::canonical_float_bits(value)]),
+        }
     }
 
     fn intern_symbol(&mut self, name: &str) -> Result<Handle, HeapBuildError> {

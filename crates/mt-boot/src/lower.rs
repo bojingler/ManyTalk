@@ -14,8 +14,8 @@
 //! `Branch::Identity`, the class object's slot count, and its superclass is the superclass's
 //! metaclass — for the root class the record of `Class` (or none without a `Class`). The
 //! record's `name_symbol` is the class name, or `#'Foo class'` for a metaclass.
-//! `ClassTable::set_immediates` names `SmallInteger`, `Character` and `SmallFloat` when the
-//! corpus declares them with `#type : #immediate`.
+//! `ClassTable::set_immediates` names `SmallInteger` and `Character` when the corpus declares them
+//! with `#type : #immediate`, and `Float`, of which some are immediates and some objects.
 //!
 //! # Objects and their tags
 //!
@@ -686,7 +686,7 @@ pub fn lower_plan<B: ImageBuilder>(
     builder.set_immediate_classes(
         core.immediate(plan, &positions, &indices, "SmallInteger"),
         core.immediate(plan, &positions, &indices, "Character"),
-        core.immediate(plan, &positions, &indices, "SmallFloat"),
+        core.float,
     )?;
     let known = builder.install_well_known_objects(&CoreClasses {
         undefined_object: core.undefined_object,
@@ -2407,9 +2407,7 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
             Literal::Float { value, .. } => {
                 let class = required(self.classes.float, "Float", "float literals")?;
                 self.stats.floats += 1;
-                Ok(self
-                    .b
-                    .value_words(class, &[mt_values::canonical_float_bits(*value)])?)
+                Ok(self.b.float(class, *value)?)
             }
             Literal::ScaledDecimal { text, scale } => {
                 // §1.8.4 as D175 revised it: the literal's exact value and scale.

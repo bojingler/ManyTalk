@@ -168,6 +168,9 @@ mod reform_tests;
 // platform.
 #[cfg(test)]
 mod copy_tests;
+// Immediate Floats, whose words look like any address but for the tag (slice WS-SP5).
+#[cfg(test)]
+mod float_tests;
 #[cfg(feature = "gc-census")]
 pub mod gc_census;
 #[cfg(feature = "gc-log")]

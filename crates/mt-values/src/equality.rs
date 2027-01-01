@@ -15,7 +15,7 @@ use crate::{Ctx, Values};
 /// What an oop is to the equality relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Member {
-    /// The null word, the deferred pattern or the reserved SmallFloat: never equal to anything
+    /// The null word or the deferred pattern: never equal to anything
     /// but the same word.
     Opaque,
     /// An identity object: equal only to itself.
@@ -183,7 +183,7 @@ impl Values {
         self.ctx().semantic_equal(heap, a, b)
     }
 
-    /// The semantic hash (`semanticHash`, §1.7.5): a SmallInteger hashes as a number, a
+    /// The semantic hash (`semanticHash`, §1.7.5): a SmallInteger and a SmallFloat hash as numbers, a
     /// Character by scalar, a heap object answers its header hash, which for a completed value
     /// is the semantic hash cached at completion (`identityHash = hash`, §1.1) and for an
     /// identity object the definitive identity hash (§2.2). Construction storage answers its
@@ -235,7 +235,7 @@ impl Values {
         self.ctx().integer_of(heap, oop)
     }
 
-    /// The `f64` a completed Float holds.
+    /// The `f64` a Float holds, an immediate or a completed object.
     pub fn float_of(&self, heap: &Heap, oop: Oop) -> Option<f64> {
         self.ctx().float_of(heap, oop)
     }
@@ -244,7 +244,12 @@ impl Values {
 impl Ctx {
     pub(crate) fn classify(&self, heap: &Heap, oop: Oop) -> Member {
         match oop.kind() {
-            OopKind::Null | OopKind::Deferred | OopKind::SmallFloat => Member::Opaque,
+            OopKind::Null | OopKind::Deferred => Member::Opaque,
+            OopKind::SmallFloat => Member::Value {
+                class: self.known.float,
+                repr: Repr::Float,
+                completed: true,
+            },
             OopKind::SmallInteger => Member::SmallInteger,
             OopKind::Character => Member::Character,
             OopKind::Reference => {
@@ -309,6 +314,9 @@ impl Ctx {
     }
 
     pub(crate) fn float_of(&self, heap: &Heap, oop: Oop) -> Option<f64> {
+        if let Some(value) = oop.small_float_value() {
+            return Some(value);
+        }
         (oop.is_reference()
             && heap.class_index(oop) == self.known.float
             && heap.format(oop) == Format::Words
@@ -490,8 +498,11 @@ impl Ctx {
                 mixer.word(oop.character_value().expect("character") as u64);
                 mixer.finish()
             }
+            OopKind::SmallFloat => {
+                crate::numeric::float_hash(oop.small_float_value().expect("small float"), self.salt)
+            }
             OopKind::Reference => heap.ident_hash(oop),
-            OopKind::Null | OopKind::Deferred | OopKind::SmallFloat => 0,
+            OopKind::Null | OopKind::Deferred => 0,
         }
     }
 }

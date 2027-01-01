@@ -610,7 +610,8 @@ fn weak_store_refusal(
 /// (`footprint_descriptor_object::COVERED`).
 pub(super) fn indexed_size(interp: &Interpreter, heap: &Heap, oop: Oop) -> usize {
     if !oop.is_reference() {
-        return 0;
+        // An immediate Float has the one word of its datum, as the object of another has.
+        return usize::from(oop.is_small_float());
     }
     let len = interp.logical_len(heap, oop);
     match heap.format(oop) {
@@ -663,6 +664,11 @@ fn read_element<M: Mode>(
 ) -> Result<Oop, Unmade> {
     let receiver = call.receiver(process);
     let index = int_arg(call, process, 0).ok_or(Unmade::Fails)?;
+    if let Some(value) = receiver.small_float_value() {
+        return Some(word_element(value.to_bits()))
+            .filter(|element| index == 1 && !element.is_null())
+            .ok_or(Unmade::Fails);
+    }
     if !receiver.is_reference()
         || index < 1
         || index as usize > indexed_size(interp, heap, receiver)
@@ -678,7 +684,7 @@ fn read_element<M: Mode>(
             Format::Bytes => mt_authority::read_byte(access, tables, authority, heap, receiver, i)
                 .map(|b| small(i64::from(b))),
             Format::Words => mt_authority::read_word(access, tables, authority, heap, receiver, i)
-                .map(|w| Oop::small_integer(w as i64).unwrap_or(Oop::NULL)),
+                .map(word_element),
             _ => {
                 let slot = instance_size(heap, receiver) + i;
                 mt_authority::read_slot(access, tables, authority, heap, receiver, slot)
@@ -696,6 +702,11 @@ fn read_element<M: Mode>(
     }
 }
 
+/// A word of an object of words as a program reads it; null where no SmallInteger holds it.
+fn word_element(word: u64) -> Oop {
+    Oop::small_integer(word as i64).unwrap_or(Oop::NULL)
+}
+
 /// Stores `call`'s second argument into the indexed slot of its receiver that the first names,
 /// through the barrier in mode `M` (ADR-019 C.5; see [`inst_var_at_put`]): a byte or word write is
 /// logged by its 64-bit unit. Since slice WS-W2.1 a slot of a weak object refuses a value before any
@@ -711,6 +722,13 @@ fn store_element<M: Mode>(
     let receiver = call.receiver(process);
     let value = call.arg(process, 1);
     let index = int_arg(call, process, 0).ok_or(Unmade::Fails)?;
+    if receiver.is_small_float() && index == 1 {
+        let word = value.small_integer_value();
+        word.and_then(|w| u64::try_from(w).ok())
+            .ok_or(Unmade::Fails)?;
+        // What the barrier answers for the object of another Float, a completed value.
+        return Err(Unmade::Fault(AccessFault::Immutable));
+    }
     if !receiver.is_reference()
         || index < 1
         || index as usize > indexed_size(interp, heap, receiver)
@@ -1412,12 +1430,8 @@ pub fn behavior_instance_shape(
         .class_index_of_class(heap, class)
         .ok()
         .is_some_and(|index| {
-            [
-                immediates.small_integer,
-                immediates.character,
-                immediates.small_float,
-            ]
-            .contains(&Some(index))
+            // Not Float, of which some are objects of words: a program sees them all as these.
+            [immediates.small_integer, immediates.character].contains(&Some(index))
         });
     let name: &[u8] = if immediate {
         b"immediate"

@@ -115,7 +115,7 @@ impl Fx {
         heap.classes_mut().set_immediates(ImmediateClasses {
             small_integer: Some(known.small_integer),
             character: Some(known.character),
-            small_float: None,
+            small_float: Some(known.float),
         });
         let values = Values::new(&heap, known);
         let mut fx = Fx {
@@ -1037,8 +1037,31 @@ fn numeric_representations_agree() {
         Oop::small_integer(Oop::SMALL_INTEGER_MAX).unwrap(),
         fx.integer(&Integer::from_i64(Oop::SMALL_INTEGER_MAX + 1)),
         fx.float(2f64.powi(62)),
+        // Floats on both sides of where the immediates end, and the integer that one of them is.
+        fx.float(2f64.powi(129)),
+        fx.integer(&Integer::pow2(129)),
+        fx.float(f64::from_bits(2f64.powi(129).to_bits() - 1)),
+        fx.float(2f64.powi(-127)),
+        fx.float(-(2f64.powi(-127))),
+        fx.float(f64::from_bits(2f64.powi(-127).to_bits() + 1)),
+        fx.float(5e-324),
     ];
     assert_eq!(fx.heap.class_index(reps[4]), fx.known.large_integer);
+    for &o in &reps {
+        let Some(value) = fx.values.float_of(&fx.heap, o) else {
+            continue;
+        };
+        assert_eq!(fx.heap.class_index_of(o), Some(fx.known.float));
+        assert_eq!(
+            o.is_reference(),
+            Oop::small_float(value).is_none(),
+            "{value:?}"
+        );
+        assert_eq!(
+            mt_values::number_bytes(Some(&fx.known), &fx.heap, o),
+            Some(8)
+        );
+    }
     assert_eq!(fx.heap.class_index(reps[2]), fx.known.fraction);
     assert_eq!(fx.heap.class_index(reps[20]), fx.known.large_integer);
     let number = |fx: &Fx, o: Oop| fx.values.number_of(&fx.heap, o).unwrap();
@@ -1077,6 +1100,8 @@ fn numeric_representations_agree() {
     assert!(!fx.eq(reps[13], reps[15]) && !fx.eq(reps[15], reps[16]));
     assert!(fx.eq(reps[17], reps[18]));
     assert!(!fx.eq(reps[19], reps[20]) && fx.eq(reps[20], reps[21]));
+    assert!(fx.eq(reps[22], reps[23]), "2^129 = 2^129 asFloat");
+    assert!(!fx.eq(reps[22], reps[24]) && !fx.eq(reps[25], reps[27]));
     let nan = fx.values.float_of(&fx.heap, reps[13]).unwrap();
     assert!(!ieee_equal(nan, nan));
     assert!(ieee_equal(
@@ -1093,10 +1118,42 @@ fn numeric_representations_agree() {
     // The numeric hash of an integral Float is the hash of the Integer, of a dyadic Float the
     // hash of the reduced Fraction (checked through the equal pairs above) and immediates hash
     // without any allocation.
-    assert_eq!(
-        fx.hash(Oop::small_integer(4).unwrap()),
-        fx.heap.ident_hash(reps[1])
-    );
+    assert_eq!(fx.hash(Oop::small_integer(4).unwrap()), fx.hash(reps[1]));
+}
+
+/// ADR-001's amendment on SmallFloats: no Float that fits an immediate is ever completed as an object,
+/// so that a value has one form and `==` sees one representation (§1.8.4).
+#[test]
+fn a_float_that_an_immediate_holds_is_never_an_object() {
+    let mut fx = Fx::new(9);
+    let float = fx.known.float;
+    for value in [
+        0.0,
+        -0.0,
+        1.5,
+        2f64.powi(128),
+        f64::MAX,
+        f64::NAN,
+        2f64.powi(-127),
+        5e-324,
+    ] {
+        let made = fx.float(value);
+        let object = fx.indexed_storage(float, Format::Words, 1);
+        fx.heap.set_word(object, 0, value.to_bits());
+        let completed = fx.values.complete(&mut fx.heap, object);
+        if made.is_reference() {
+            assert_eq!(completed, Ok(()), "{value:?}");
+            assert_eq!(
+                mt_values::representation_identical(&fx.heap, made, object),
+                Ok(true)
+            );
+            assert!(fx.eq(made, object));
+            assert_eq!(fx.hash(made), fx.hash(object));
+        } else {
+            assert_eq!(completed, Err(CompletionError::InvalidFloat), "{value:?}");
+            assert_eq!(fx.float(value), made);
+        }
+    }
 }
 
 /// D175 (§1.8.4 as revised; F-34.3-231, F-34.3-232, F-34.3-233): a ScaledDecimal is a member of
@@ -1564,7 +1621,7 @@ fn hashes_survive_collection_and_image_round_trip() {
     let mut specimens = Vec::new();
     let s = fx.string("hello");
     specimens.push(fx.keep(s));
-    let f = fx.float(0.5);
+    let f = fx.float(1e300);
     specimens.push(fx.keep(f));
     let q = fx.fraction(1, 2);
     specimens.push(fx.keep(q));
@@ -1576,6 +1633,11 @@ fn hashes_survive_collection_and_image_round_trip() {
     specimens.push(fx.keep(b));
     let bb = fx.make(boxed, &[p]).unwrap();
     specimens.push(fx.keep(bb));
+    let hb = fx.float(0.5);
+    let hb = fx.make(boxed, &[hb]).unwrap();
+    specimens.push(fx.keep(hb));
+    let qb = fx.make(boxed, &[q]).unwrap();
+    specimens.push(fx.keep(qb));
     let nil = fx.heap.nil();
     let n = fx.make(point, &[nil, big]).unwrap();
     specimens.push(fx.keep(n));
@@ -1594,7 +1656,10 @@ fn hashes_survive_collection_and_image_round_trip() {
         r
     };
     let relation_before = relation(&fx, &specimens);
-    assert!(relation_before[2 * specimens.len() + 1], "(1/2) = 0.5");
+    assert!(
+        relation_before[7 * specimens.len() + 8],
+        "(1/2) = 0.5, in a value each"
+    );
     let descriptors_before = (fx.descriptor(point), fx.descriptor(boxed));
     for round in 0..4 {
         if round == 2 {
@@ -1683,8 +1748,10 @@ fn hashes_survive_collection_and_image_round_trip() {
         fx2.descriptor(new_class).domain.raw() >= state.next_domain,
         "no domain id is reused after a restore"
     );
-    let q2 = fx2.fraction(1, 2);
-    assert!(fx2.eq(q2, fx2.get(specimens[1])));
+    let (q2, half) = (fx2.fraction(1, 2), fx2.float(0.5));
+    assert!(fx2.eq(q2, half) && fx2.eq(q2, fx2.get(specimens[2])));
+    let again = fx2.make(boxed, &[half]).unwrap();
+    assert!(fx2.eq(again, fx2.get(specimens[7])));
     // A privileged declaration in the restored runtime creates its domain symbol afresh.
     let d = fx2
         .declare(
@@ -1789,7 +1856,10 @@ fn allocation_helpers_normalise_and_round_trip() {
         fx.values.float_of(&fx.heap, f).map(f64::to_bits),
         Some((-0.0f64).to_bits())
     );
-    assert_eq!(fx.heap.format(f), Format::Words);
+    assert!(f.is_small_float());
+    let large = fx.float(-1e300);
+    assert_eq!(fx.values.float_of(&fx.heap, large), Some(-1e300));
+    assert_eq!(fx.heap.format(large), Format::Words);
     let q = fx.number(&Number::rational(Integer::pow2(65), Integer::from_i64(6)).unwrap());
     assert_eq!(fx.heap.class_index(q), fx.known.fraction);
     assert!(fx.heap.is_completed(q));

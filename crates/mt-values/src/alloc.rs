@@ -117,7 +117,8 @@ impl Values {
         Ok(oop)
     }
 
-    /// A completed Float holding `value`, every NaN as the canonical NaN (§1.8.4).
+    /// The Float `value`, every NaN as the canonical NaN (§1.8.4): an immediate where it fits one,
+    /// else a completed object. Nothing else makes a Float at run time.
     pub fn alloc_float(
         &self,
         heap: &mut Heap,
@@ -125,6 +126,9 @@ impl Values {
         roots: &mut dyn Roots,
         value: f64,
     ) -> Result<Oop, AllocError> {
+        if let Some(immediate) = Oop::small_float(value) {
+            return Ok(immediate);
+        }
         let oop = heap.alloc(
             worker,
             roots,

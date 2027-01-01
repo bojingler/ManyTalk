@@ -73,8 +73,15 @@ scheme is Spur-style:
 | bit 0 set | SmallInteger (63-bit) |
 | `000` | reference |
 | `010` | Character |
-| `100` | SmallFloat (reserved) |
+| `100` | SmallFloat |
 | `110` | deferred reference (§25), internal to Level 0 |
+
+**A Float has one of two forms** (ADR-001's amendment on SmallFloats; runtime layout 17). Zero, and every Float of
+a magnitude above 2⁻¹²⁷ and below 2¹²⁹, is an immediate; the others, among them the infinities and NaN, are
+objects of one word. Which one it is follows from the number alone. `Oop::small_float` decides, and whoever makes a
+Float asks it: `Values::alloc_float` at run time, the image builder for a literal. Completion and the heap verifier
+refuse the object of one that fits. So two words tell whether two Floats are `==`, unless both are objects. Both forms
+have the class `Float`, and a program sees no difference: `basicSize` is 1 and `basicAt: 1` the datum, as of an object.
 
 A deferred reference (`Oop::deferred`, M8) holds a slot and a generation of the issuing process's
 attempt table. It is never an address and never appears in a heap slot or an image

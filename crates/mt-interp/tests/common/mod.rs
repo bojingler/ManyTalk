@@ -449,7 +449,7 @@ impl World {
         self.heap.classes_mut().set_immediates(ImmediateClasses {
             small_integer: Some(find("SmallInteger").1),
             character: Some(find("Character").1),
-            small_float: None,
+            small_float: Some(find("Float").1),
         });
         // nil, true, false first: nil is the fill word of every later pointer object.
         let nil =

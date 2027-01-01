@@ -160,7 +160,13 @@ use crate::Format;
 /// and would answer `nil` for an object that is there. The loader compares the format, so that such
 /// an image, whose format is 3, is refused with the remedy. No header bit, format kind or
 /// well-known class is new; the bytecode version stays 2.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 16;
+///
+/// 17 since a Float that fits is an immediate ([`crate::Oop::small_float`]; ADR-001's amendment on
+/// SmallFloats), with **image format 5**. An object of class `Float` holds one that doesn't fit, and the
+/// class is the class table's for the immediates of that tag too. The loader compares the format, so
+/// that an image of format 4, in which every Float is an object, is refused with the remedy. No slot,
+/// header bit, format kind or well-known class changed; the bytecode version stays 2.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 17;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -2513,7 +2519,7 @@ mod tests {
     fn layout_version_16_appends_what_the_ranges_of_a_shared_storage_need() {
         // §4.14.1: slots at the end of what is there, and nothing else moves. A control's list of
         // registrations lies where a region's control has its own, for the code that both share.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 16);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 16) };
         assert_eq!(
             [
                 footprint_descriptor_object::COVERED,

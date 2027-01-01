@@ -233,7 +233,7 @@ pub trait ImageBuilder {
         &mut self,
         small_integer: Option<ClassIndex>,
         character: Option<ClassIndex>,
-        small_float: Option<ClassIndex>,
+        float: Option<ClassIndex>,
     ) -> Result<(), Self::Error>;
 
     /// Installs the completer with the core classes ([`crate::ValueCompleter::install`]),
@@ -262,6 +262,9 @@ pub trait ImageBuilder {
 
     /// A Character immediate.
     fn character(&mut self, value: char) -> Result<Self::Handle, Self::Error>;
+
+    /// The Float `value` of the class `class`: an immediate, or an object where none fits it.
+    fn float(&mut self, class: ClassIndex, value: f64) -> Result<Self::Handle, Self::Error>;
 
     /// The unique Symbol value with this name: the same object for the same name, created
     /// and completed on first use.

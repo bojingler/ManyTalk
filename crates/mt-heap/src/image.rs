@@ -32,8 +32,10 @@ pub const MAGIC: [u8; 8] = *b"MTIMAGE\0";
 /// it) there is the header bit of a stand-in, which a binary that reads format 3 does not know: it would
 /// take one for an ordinary object of its class. And the runtime fills the slots of a
 /// `FootprintDescriptor` otherwise (runtime layout 16; ADR-005's note on it): the kernel in an image of
-/// format 3 reads the object of a range from a slot that is `nil` now.
-pub const FORMAT_VERSION: u64 = 4;
+/// format 3 reads the object of a range from a slot that is `nil` now. 5 since most Floats are
+/// immediates (runtime layout 17; ADR-001's amendment on SmallFloats): a Float has one form, and an
+/// image of format 4 has objects of Floats that are immediates now.
+pub const FORMAT_VERSION: u64 = 5;
 const SEGMENT_METADATA: u64 = 1;
 const SEGMENT_HEAP: u64 = 2;
 const SEGMENT_SYMBOLS: u64 = 3;

@@ -2156,8 +2156,12 @@ pub fn basic_resize(
     let Some(n) = int_arg(call, process, 0) else {
         return Ok(PrimResult::Fail);
     };
-    if n < 0 || !receiver.is_reference() {
+    if n < 0 || !(receiver.is_reference() || receiver.is_small_float()) {
         return Ok(PrimResult::Fail);
+    }
+    // A Float has a slot for its datum, whether or not it is an object.
+    if receiver.is_small_float() {
+        return Ok(fault(interp, heap, process, call, AccessFault::Immutable));
     }
     let tag = heap.tag(receiver);
     if tag == Tag::VALUE || heap.branch(receiver) == Branch::Value {

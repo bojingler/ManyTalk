@@ -94,13 +94,15 @@ fn build_inspect_verify_the_corpus() {
     // version 15, with image format 4 (ADR-T01 D.1, slice tessera-hood-standin): H0.6 marks a
     // stand-in, and the well-known classes 80-81 are RemoteObject and RemoteStandIn;
     // version 16, with image format 4 (§4.14.1, §4.11.2): slots for the registered ranges of a shared
-    // storage, and another one for what a footprint's descriptor covers.
+    // storage, and another one for what a footprint's descriptor covers;
+    // version 17, with image format 5 (ADR-001's amendment on SmallFloats): a Float that fits is an
+    // immediate.
     assert!(
         out.contains("well-known classes: 82 of 82 present"),
         "{out}"
     );
-    assert!(out.contains("layout version:   16"), "{out}");
-    assert!(out.contains("format version:   4"), "{out}");
+    assert!(out.contains("layout version:   17"), "{out}");
+    assert!(out.contains("format version:   5"), "{out}");
     assert!(out.contains("of the ASCII kind"), "{out}");
     assert!(out.contains("segment 2 (heap)"), "{out}");
     assert!(out.contains("descriptors:      "), "{out}");
@@ -144,20 +146,20 @@ fn build_inspect_verify_the_corpus() {
     assert!(stdout(&verified).contains("ok:"), "{}", stdout(&verified));
 
     // ADR-039 G, D201 (1) (slice WS-S1): an image of another image format is refused by every
-    // command that reads one, the message naming the image and the remedy: one of format 3, 0.10's,
-    // whose kernel reads the slots of a footprint's descriptor as the runtime filled them then
-    // (ADR-005's note on layout 16), and one of the first format. By the same
-    // field 0.10's binary refuses an image of today, in which it would take a stand-in for an ordinary
-    // object (ADR-005's note on layout 15).
+    // command that reads one, the message naming the image and the remedy: one of format 4, 0.11's,
+    // in which every Float is an object (ADR-005's note on layout 17), one of format 3, 0.10's, whose
+    // kernel reads the slots of a footprint's descriptor as the runtime filled them then (the note on
+    // layout 16), and one of the first format. By the same field 0.11's binary refuses an image of
+    // today, whose Floats it would take for nothing.
     let other = dir.join("other.mtimage");
     let mut bytes = std::fs::read(&image).unwrap();
     assert_eq!(
         bytes[8..16],
-        4u64.to_le_bytes(),
-        "the image records format 4"
+        5u64.to_le_bytes(),
+        "the image records format 5"
     );
     let other_text = other.to_str().unwrap();
-    for format in [3u64, 1] {
+    for format in [4u64, 3, 1] {
         bytes[8..16].copy_from_slice(&format.to_le_bytes());
         std::fs::write(&other, &bytes).unwrap();
         for args in [
@@ -174,7 +176,7 @@ fn build_inspect_verify_the_corpus() {
             assert!(
                 err.contains(&format!(
                     "{other_text}: unsupported image format version {format}: this ManyTalk reads \
-                     format 4; rebuild it with `manytalk build` (or `build --project`)"
+                     format 5; rebuild it with `manytalk build` (or `build --project`)"
                 )),
                 "{args:?}: {err}"
             );
@@ -209,7 +211,7 @@ fn build_inspect_verify_the_corpus() {
     std::fs::remove_file(&other).unwrap();
 
     // ADR-023 D.2, G.8 (slice WS-W2.1, and as amended): an image of another runtime layout than
-    // this build's — an older one, 15, and a newer one, 17: the same image with the flags' low
+    // this build's — an older one, 16, and a newer one, 18: the same image with the flags' low
     // sixteen bits saying so — or of another bytecode version is refused by every command that
     // would run it, with the remedy, as one of another format is; by `verify` with the mismatch,
     // which names both versions; and `inspect` still reads it and notes the versions this build
@@ -223,24 +225,24 @@ fn build_inspect_verify_the_corpus() {
             fresh[bytecode_at..][..2].to_vec(),
             fresh[flags_at..][..2].to_vec()
         ),
-        (vec![2, 0], vec![16, 0]),
-        "the image records bytecode version 2 and runtime layout 16"
+        (vec![2, 0], vec![17, 0]),
+        "the image records bytecode version 2 and runtime layout 17"
     );
     for (at, number, refusal, reads, compares, mismatch) in [
         (
             flags_at,
-            15u8,
-            "unsupported runtime layout version 15: this ManyTalk has runtime layout 16",
-            "layout version:   15",
-            "layout version:   image 15, this build 16",
+            16u8,
+            "unsupported runtime layout version 16: this ManyTalk has runtime layout 17",
+            "layout version:   16",
+            "layout version:   image 16, this build 17",
             "mismatch: runtime layout version",
         ),
         (
             flags_at,
-            17,
-            "unsupported runtime layout version 17: this ManyTalk has runtime layout 16",
-            "layout version:   17",
-            "layout version:   image 17, this build 16",
+            18,
+            "unsupported runtime layout version 18: this ManyTalk has runtime layout 17",
+            "layout version:   18",
+            "layout version:   image 18, this build 17",
             "mismatch: runtime layout version",
         ),
         (
@@ -283,7 +285,7 @@ fn build_inspect_verify_the_corpus() {
         let out = stdout(&inspected);
         assert!(out.contains(reads), "{out}");
         assert!(
-            out.contains("note: this build expects bytecode version 2 and layout version 16"),
+            out.contains("note: this build expects bytecode version 2 and layout version 17"),
             "{out}"
         );
     }
@@ -384,12 +386,13 @@ fn usage_and_unimplemented_commands() {
     }
     // ADR-021 G.2 (slice M7.0): the release version with the image format, bytecode and runtime
     // layout versions beside it, from `version` and from `--version` alike (ADR-005 says what each
-    // runtime layout brought; 15 the stand-in of ADR-T01 D.1, 16 the ranges of a shared storage).
+    // runtime layout brought; 15 the stand-in of ADR-T01 D.1, 16 the ranges of a shared storage, 17 the
+    // immediate Floats).
     let version = manytalk(&["version"]);
     assert!(version.status.success());
     assert_eq!(
         stdout(&version),
-        "manytalk 0.11.0 (image format 4, bytecode 2, runtime layout 16)\n"
+        "manytalk 0.11.0 (image format 5, bytecode 2, runtime layout 17)\n"
     );
     let flag = manytalk(&["--version"]);
     assert!(flag.status.success());

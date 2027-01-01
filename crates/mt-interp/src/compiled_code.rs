@@ -529,6 +529,15 @@ fn read_from_heap(
     flat_from_heap(interp, heap, oop, is_binding).map(Read::Flat)
 }
 
+/// A Float, whichever of its two forms it has.
+fn float_literal(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<Literal> {
+    let value = interp.numeric_values(heap)?.float_of(heap, oop)?;
+    Some(Literal::Float {
+        text: format!("{value:?}"),
+        value,
+    })
+}
+
 /// A literal in which none nests.
 fn flat_from_heap(
     interp: &Interpreter,
@@ -544,6 +553,9 @@ fn flat_from_heap(
     }
     if let Some(c) = oop.character_value().and_then(char::from_u32) {
         return Ok(Literal::Character(c));
+    }
+    if let Some(literal) = float_literal(interp, heap, oop) {
+        return Ok(literal);
     }
     if is_nil(interp, oop) {
         return Ok(Literal::Nil);
@@ -571,13 +583,6 @@ fn flat_from_heap(
         return Ok(Literal::ByteArray(
             rt_bytes(heap, oop).map_err(layout)?.to_vec(),
         ));
-    }
-    if known(well_known_classes::FLOAT) && heap.format(oop) == Format::Words && heap.len(oop) > 0 {
-        let value = f64::from_bits(heap.word(oop, 0));
-        return Ok(Literal::Float {
-            text: format!("{value:?}"),
-            value,
-        });
     }
     if known(well_known_classes::LARGE_INTEGER) && heap.format(oop) == Format::Bytes {
         let (text, value) = large_integer_text(rt_bytes(heap, oop).map_err(layout)?);
@@ -1360,6 +1365,9 @@ fn flat_from_model(
     if let Some(c) = oop.character_value().and_then(char::from_u32) {
         return Ok(Literal::Character(c));
     }
+    if let Some(literal) = float_literal(interp, heap, oop) {
+        return Ok(literal);
+    }
     if is_nil(interp, oop) {
         return Ok(Literal::Nil);
     }
@@ -1411,13 +1419,6 @@ fn flat_from_model(
         return Ok(Literal::ByteArray(
             rt_bytes(heap, oop).map_err(layout)?.to_vec(),
         ));
-    }
-    if known(well_known_classes::FLOAT) && heap.format(oop) == Format::Words && heap.len(oop) > 0 {
-        let value = f64::from_bits(heap.word(oop, 0));
-        return Ok(Literal::Float {
-            text: format!("{value:?}"),
-            value,
-        });
     }
     if known(well_known_classes::LARGE_INTEGER) && heap.format(oop) == Format::Bytes {
         return Ok(large_integer_literal(rt_bytes(heap, oop).map_err(layout)?));

@@ -95,7 +95,7 @@ SipHash (also supports ADR-007), and the table is double-buffered like the semis
 - **Oop tags** (Spur-style, low three bits): `xx1` SmallInteger (63-bit two's complement);
   `000` heap reference (the all-zero word `Oop::NULL` is a physical "no reference", never an
   object); `010` Character (scalar in bits 3–23); `100` SmallFloat, reserved with a documented
-  encoding and no constructor yet; `110` deferred reference (§25), reserved — only a predicate
+  encoding and no constructor until the amendment on SmallFloats at the end; `110` deferred reference (§25), reserved — only a predicate
   exists and the physical store debug-asserts it is never written.
 - **FORMAT byte**: bits 8–14 hold the kind (Pointers 0, Bytes 1, Words 2, CompiledCode 3,
   Weak 4; bits 8–13 once ADR-016's reference-free mark takes bit 14, see the amendment below);
@@ -673,3 +673,32 @@ the time of floating-point programs.
   both signs, against the definition; `an_integer_is_absorbed_as_its_bytes_are`: every length of an integer
   at every place in a word. Before the change was kept, the new function was compared with the old one over
   2 billion numbers: any 64 bits, every shape of a mantissa with every exponent, and integers. All were alike.
+
+## Amendment (SmallFloats: a Float in the reference itself; runtime layout 17; slice WS-SP5, 2027-01-01)
+
+Every Float was an object of three words, hashed when it was made. It is the last of the five steps of D276 that most
+Floats are immediates now, under the tag that this record had set aside.
+
+- **Which.** The 64 bits of the datum are rotated left by one, so that the sign is lowest, and 896 is taken off the exponent.
+  What is left of 256 of the 2,048 exponents fits into the 61 bits above the tag (`Oop::small_float`). These are the
+  magnitudes above 2⁻¹²⁷ and below 2¹²⁹, about 1.5e-39 to 6.8e38. Zero would not be among them; 0.0 and -0.0 take the two
+  words that ±2⁻¹²⁷ would have. Everything else stays an object of one word: numbers that are smaller or larger, with the
+  denormalized ones, both infinities, and the one NaN.
+- **One form for each Float.** All 2⁶¹ words are Floats, each another one, and no Float that fits is ever an object. That is the
+  rule of a LargeInteger, and it is held in the same places: whoever makes a number asks (`Values::alloc_float`, the image
+  builder), completion refuses the other form (`CompletionError::InvalidFloat`), and the heap verifier looks for it
+  (`HeapFault::Float`).
+- **`==`, `=` and `hash` answer what they did.** Representation identity (§1.1) never was the allocation: `1.5 == (1.5 + 0.0)` was true
+  for two objects, by their bits. It is true now because the words are the same; two different words are two Floats; an
+  immediate and an object are two Floats too. An immediate's hash is computed when it is asked for, from the same bits.
+- **One class.** The class table names `Float` for the immediates of the tag. `instanceShape` answers `#words` as before,
+  `basicSize` 1, and `basicAt: 1` the datum where a SmallInteger holds it. Size limits count 64 bits (§1.4).
+- **Who walks references** asks `Oop::is_reference`, in the collections, the walks of a transfer, a change of a layout and the
+  barrier, or tests the three bits of the tag, in compiled code. Characters went the same way before. An access to an object through
+  `SharedHeap::locate` or `Space::index` asserts it in every build.
+- *Rejected:* **a boxed form beside the immediate one**, for a Float in an old image or a copy. Every comparison of two words would
+  have to ask whether one of them is a Float in the other form.
+- *Rejected:* **NaN boxing**, which has room for every Float and costs every reference and every SmallInteger a longer test.
+
+Tests: `a_float_that_fits_has_one_word_and_every_word_one_float` (`mt-core`); `a_float_that_an_immediate_holds_is_never_an_object`,
+`numeric_representations_agree` (`mt-values`); `float_tests.rs` in `mt-heap`, with Floats whose words are addresses but for the tag.

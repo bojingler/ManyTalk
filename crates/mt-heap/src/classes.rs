@@ -46,7 +46,7 @@ pub struct ImmediateClasses {
     pub small_integer: Option<ClassIndex>,
     /// Class of Character immediates.
     pub character: Option<ClassIndex>,
-    /// Class of SmallFloat immediates (reserved).
+    /// Class of SmallFloat immediates, which is that of every Float.
     pub small_float: Option<ClassIndex>,
 }
 

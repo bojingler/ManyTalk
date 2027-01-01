@@ -234,7 +234,12 @@ impl Ctx {
                 if format != Format::Words || heap.len(oop) != 1 {
                     return Err(CompletionError::InvalidFloat);
                 }
-                float_hash(f64::from_bits(heap.word(oop, 0)), self.salt)
+                // One form for each Float, as for each integer above (`Oop::small_float`).
+                let value = f64::from_bits(heap.word(oop, 0));
+                if Oop::small_float(value).is_some() {
+                    return Err(CompletionError::InvalidFloat);
+                }
+                float_hash(value, self.salt)
             }
             Some(_) => {
                 return Err(CompletionError::RepresentationMismatch {
@@ -291,9 +296,7 @@ impl Ctx {
             })
         };
         match constraint {
-            Constraint::Number => {
-                v.is_small_integer() || (v.is_reference() && numeric_class(class))
-            }
+            Constraint::Number => v.is_small_integer() || numeric_class(class),
             Constraint::Integer => {
                 v.is_small_integer()
                     || (v.is_reference() && class == Some(self.known.large_integer))

@@ -9,7 +9,8 @@
 //! the carved words with no discarded chunk left; every header valid — an assigned format kind,
 //! neither GC bit, the object within its chunk's top, `REMOTE` (ADR-T01 D.1) on a stand-in's shape
 //! alone, an instance with at least the named slots that its class's record tells (§28.3; slice
-//! WS-LY1: what a change of a class's layout that misses an instance breaks) —; every reference slot of every object that
+//! WS-LY1: what a change of a class's layout that misses an instance breaks), no Float that an
+//! immediate holds (ADR-001's amendment on SmallFloats: each Float has one form) —; every reference slot of every object that
 //! holds oops at an object's first word below the active semispace's top; the heap's own roots
 //! (`nil`, the image root, the class table) so too; and the `IdTable` naming exactly the objects
 //! whose header says they have an ID.
@@ -69,6 +70,16 @@ pub enum HeapFault {
         /// The named slots by the record.
         named: usize,
     },
+    /// The object at `at`, in the frozen region or not, is the Float `value`, which an immediate
+    /// holds: the two would be one value and not `==`.
+    Float {
+        /// The word index of the object's first word.
+        at: usize,
+        /// Whether it lies in the frozen region.
+        region: bool,
+        /// Its bits.
+        bits: u64,
+    },
     /// A reference slot — word `slot` of the object at `holder`, or a root of the heap's own when
     /// `holder` is `None` — refers to `target`, which is no object's first word below the active
     /// semispace's top: `what` says why.
@@ -111,6 +122,14 @@ impl std::fmt::Display for HeapFault {
                     "the object at word {at}{place}, of class {}, has {slots} slots, fewer slots \
                      than its class's record names: {named}",
                     class.get()
+                )
+            }
+            HeapFault::Float { at, region, bits } => {
+                let place = if *region { " in the frozen region" } else { "" };
+                let value = f64::from_bits(*bits);
+                write!(
+                    f,
+                    "the object at word {at}{place} is the Float {value:?}, which is an immediate"
                 )
             }
             HeapFault::Reference {
@@ -392,6 +411,29 @@ impl SharedHeap {
         })
     }
 
+    /// Whether the object of shape `shape` at `at`, whose first slot is `word`, is a Float that has to be
+    /// an immediate.
+    fn float_form(
+        &self,
+        at: usize,
+        region: bool,
+        shape: &crate::space::Shape,
+        word: impl FnOnce() -> u64,
+    ) -> Result<(), HeapFault> {
+        if shape.format != mt_core::Format::Words
+            || shape.len != 1
+            || !shape.header.completed()
+            || self.classes.immediates().small_float != Some(shape.header.class_index())
+        {
+            return Ok(());
+        }
+        let bits = word();
+        match Oop::small_float(f64::from_bits(bits)) {
+            None => Ok(()),
+            Some(_) => Err(HeapFault::Float { at, region, bits }),
+        }
+    }
+
     /// Whether every object of the semispace's chunks has the named slots that its class's record
     /// names, at any moment of a stop: a collection need not have gone before.
     pub(crate) fn verify_slots(&self) -> Result<(), HeapFault> {
@@ -488,6 +530,7 @@ impl SharedHeap {
                     return Err(fault("carries REMOTE on an object that is not a stand-in"));
                 }
                 self.named_slots(at, false, &shape)?;
+                self.float_form(at, false, &shape, || space.load(at + shape.body_offset))?;
                 starts.set(at);
                 done.objects += 1;
                 with_id += usize::from(header.has_id());
@@ -521,6 +564,7 @@ impl SharedHeap {
                     return Err(fault("in the frozen region ends past its top"));
                 }
                 self.named_slots(at, true, &shape)?;
+                self.float_form(at, true, &shape, || region.load(at + shape.body_offset))?;
                 region_starts.set(at);
                 with_id += usize::from(header.has_id());
                 at += shape.total_words();

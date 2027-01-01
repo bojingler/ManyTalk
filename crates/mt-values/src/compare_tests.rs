@@ -209,7 +209,7 @@ impl Fx {
         heap.classes_mut().set_immediates(ImmediateClasses {
             small_integer: Some(known.small_integer),
             character: Some(known.character),
-            small_float: None,
+            small_float: Some(known.float),
         });
         let values = Values::new(&heap, known);
         let mut fx = Fx {

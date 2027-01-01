@@ -336,12 +336,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     of a footprint is `InvalidFootprint` there. In 0.11.0 the operation that used the request failed so, often in a child. Move a
     handler to where the request is made.
 
+31. **Rebuild your images, from the `corpus/` that comes with this version.** *With an error:* the image format is 5 and the
+    runtime layout 17. Every command refuses an image of 0.11 and names the remedy, `manytalk build`, and 0.11 refuses an
+    image of this version. Most Floats are no objects any more, and no program can tell.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
-
-The program of 0.11.0 still accepts an image that this version has built, but there `isNested` always signals
-`CannotReturn`, since that program lacks its primitive, and `isLetter`, `asUppercase` and their like fail. Run an image
-with the version that has built it, or with a later one that has the same image format and runtime layout.
 
 ### Performance
 

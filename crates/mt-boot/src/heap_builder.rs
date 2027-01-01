@@ -278,12 +278,12 @@ impl ImageBuilder for HeapImageBuilder {
         &mut self,
         small_integer: Option<ClassIndex>,
         character: Option<ClassIndex>,
-        small_float: Option<ClassIndex>,
+        float: Option<ClassIndex>,
     ) -> Result<(), HeapBuildError> {
         self.heap.classes_mut().set_immediates(ImmediateClasses {
             small_integer,
             character,
-            small_float,
+            small_float: float,
         });
         Ok(())
     }
@@ -340,6 +340,13 @@ impl ImageBuilder for HeapImageBuilder {
     fn character(&mut self, value: char) -> Result<Handle, HeapBuildError> {
         let oop = Oop::character(u32::from(value)).expect("every char is a scalar value");
         Ok(self.push(oop))
+    }
+
+    fn float(&mut self, class: ClassIndex, value: f64) -> Result<Handle, HeapBuildError> {
+        match Oop::small_float(value) {
+            Some(oop) => Ok(self.push(oop)),
+            None => self.value_words(class, &[mt_values::canonical_float_bits(value)]),
+        }
     }
 
     fn intern_symbol(&mut self, name: &str) -> Result<Handle, HeapBuildError> {

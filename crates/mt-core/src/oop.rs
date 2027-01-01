@@ -11,7 +11,7 @@ use std::fmt;
 /// | `xx1` | SmallInteger | bits 63–1, two's complement (63-bit range) |
 /// | `000` | heap reference | the 8-byte-aligned address of the object's H0 word; the all-zero word is [`Oop::NULL`], never an object |
 /// | `010` | Character | Unicode scalar value in bits 23–3 (bits 63–24 zero) |
-/// | `100` | SmallFloat | reserved for a later slice: a 64-bit IEEE double whose exponent is rotated into the low bits so that doubles with exponents in roughly ±127 fit in 61 bits; nothing produces it yet |
+/// | `100` | SmallFloat | a Float of zero or of a magnitude above 2⁻¹²⁷ and below 2¹²⁹ ([`Oop::small_float`]) |
 /// | `110` | deferred reference (§25) | reserved; never produced before stage 7 (ADR-006). Only [`Oop::is_deferred`] exists |
 ///
 /// Immediates belong to the value branch (§1). A reference carries no information about the
@@ -31,7 +31,7 @@ pub enum OopKind {
     SmallInteger,
     /// A Character immediate.
     Character,
-    /// The reserved SmallFloat pattern (not produced in this slice).
+    /// A Float that fits an immediate.
     SmallFloat,
     /// The reserved deferred-reference pattern (never produced before stage 7).
     Deferred,
@@ -46,7 +46,7 @@ impl Oop {
     pub const TAG_SMALL_INTEGER: u64 = 0b001;
     /// Tag of a Character.
     pub const TAG_CHARACTER: u64 = 0b010;
-    /// Reserved tag of a SmallFloat.
+    /// Tag of a SmallFloat.
     pub const TAG_SMALL_FLOAT: u64 = 0b100;
     /// Reserved tag of an internal deferred reference (§25, ADR-006 hook 2).
     pub const TAG_DEFERRED: u64 = 0b110;
@@ -174,7 +174,47 @@ impl Oop {
         self.tag() == Self::TAG_CHARACTER
     }
 
-    /// `true` for the reserved SmallFloat pattern.
+    /// What a SmallFloat's exponent lacks: 896 in the place where the rotated datum has it.
+    pub const SMALL_FLOAT_OFFSET: u64 = 896 << 53;
+
+    /// The Float `value` as an immediate, or `None` where it doesn't fit and is an object.
+    ///
+    /// The datum is rotated left by one, which puts the sign below the fraction and the exponent on top.
+    /// Of the 2,048 exponents the 256 from 896 on leave the three highest bits 0 once 896 is taken off,
+    /// and there the tag goes. Zero has no exponent of these, and takes the two words of ±2⁻¹²⁷ instead,
+    /// which are objects. So every word with the tag is one Float, and no Float has both forms: whoever
+    /// makes one asks here first (ADR-001's amendment on SmallFloats; §1.8.4).
+    #[inline]
+    pub const fn small_float(value: f64) -> Option<Oop> {
+        let rotated = value.to_bits().rotate_left(1);
+        let payload = if rotated <= 1 {
+            rotated
+        } else {
+            let payload = rotated.wrapping_sub(Self::SMALL_FLOAT_OFFSET);
+            if payload <= 1 || payload >> 61 != 0 {
+                return None;
+            }
+            payload
+        };
+        Some(Oop((payload << 3) | Self::TAG_SMALL_FLOAT))
+    }
+
+    /// The value of a SmallFloat; `None` for any other word.
+    #[inline]
+    pub const fn small_float_value(self) -> Option<f64> {
+        if !self.is_small_float() {
+            return None;
+        }
+        let payload = self.0 >> 3;
+        let rotated = if payload <= 1 {
+            payload
+        } else {
+            payload + Self::SMALL_FLOAT_OFFSET
+        };
+        Some(f64::from_bits(rotated.rotate_right(1)))
+    }
+
+    /// `true` for a SmallFloat.
     #[inline]
     pub const fn is_small_float(self) -> bool {
         self.tag() == Self::TAG_SMALL_FLOAT
@@ -259,7 +299,13 @@ impl fmt::Debug for Oop {
             OopKind::Reference => write!(f, "Oop(ref {:#x})", self.0),
             OopKind::SmallInteger => write!(f, "Oop(int {})", (self.0 as i64) >> 1),
             OopKind::Character => write!(f, "Oop(char U+{:04X})", self.0 >> 3),
-            OopKind::SmallFloat => write!(f, "Oop(small-float {:#x})", self.0),
+            OopKind::SmallFloat => {
+                write!(
+                    f,
+                    "Oop(float {:?})",
+                    self.small_float_value().unwrap_or_default()
+                )
+            }
             OopKind::Deferred => write!(f, "Oop(deferred {:#x})", self.0),
         }
     }
@@ -361,6 +407,78 @@ mod tests {
         assert_eq!(
             format!("{:?}", Oop::deferred(2, 1)),
             format!("Oop(deferred {:#x})", (1u64 << 11) | (2 << 3) | 0b110)
+        );
+    }
+
+    /// ADR-001's amendment on SmallFloats: a Float fits where its magnitude is zero, or above 2⁻¹²⁷ and
+    /// below 2¹²⁹, comes back bit for bit, and every word with the tag is one.
+    #[test]
+    fn a_float_that_fits_has_one_word_and_every_word_one_float() {
+        let (low, high) = (2f64.powi(-127), 2f64.powi(129));
+        let fits = |v: f64| v == 0.0 || (v.abs() > low && v.abs() < high);
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut immediates = 0;
+        let mut see = |bits: u64| {
+            let value = f64::from_bits(bits);
+            let word = Oop::small_float(value);
+            assert_eq!(word.is_some(), fits(value), "{value:?} {bits:#x}");
+            if let Some(word) = word {
+                assert_eq!(word.kind(), OopKind::SmallFloat);
+                assert!(word.is_immediate() && !word.is_reference() && !word.is_small_integer());
+                assert!(!word.is_character() && !word.is_deferred() && !word.is_null());
+                assert_eq!(word.small_float_value().map(f64::to_bits), Some(bits));
+                immediates += 1;
+            }
+        };
+        const FRACTION: u64 = (1 << 52) - 1;
+        for exponent in 0..2048u64 {
+            for fraction in [
+                0,
+                1,
+                2,
+                1 << 51,
+                FRACTION - 1,
+                FRACTION,
+                random() & FRACTION,
+            ] {
+                for sign in [0, 1 << 63] {
+                    see(sign | exponent << 52 | fraction);
+                }
+            }
+        }
+        for _ in 0..100_000 {
+            see(random());
+        }
+        // ±0, all of the 255 whole exponents, and of 896 what is above 2⁻¹²⁷.
+        assert!(immediates >= 2 + 255 * 14 + 12, "{immediates}");
+        for payload in (0..64).chain((1 << 61) - 64..1 << 61) {
+            let word = Oop::from_raw(payload << 3 | Oop::TAG_SMALL_FLOAT);
+            let value = word.small_float_value().expect("every word is a Float");
+            assert!(fits(value), "{value:?}");
+            assert_eq!(Oop::small_float(value), Some(word));
+        }
+        for _ in 0..100_000 {
+            let word = Oop::from_raw(random() & !Oop::TAG_MASK | Oop::TAG_SMALL_FLOAT);
+            let value = word.small_float_value().expect("every word is a Float");
+            assert_eq!(Oop::small_float(value), Some(word));
+        }
+        assert_ne!(Oop::small_float(0.0), Oop::small_float(-0.0));
+        for other in [
+            Oop::NULL,
+            Oop::from_address(0x1000),
+            Oop::small_integer(2).unwrap(),
+        ] {
+            assert_eq!(other.small_float_value(), None);
+        }
+        assert_eq!(
+            format!("{:?}", Oop::small_float(1.5).unwrap()),
+            "Oop(float 1.5)"
         );
     }
 

@@ -124,9 +124,9 @@ places it looked, rather than writing a kernel image into whatever directory it 
 binary there takes the `kernel.mtimage` beside it and writes nothing.
 
 `inspect` and `verify` take their image as an argument. Every command refuses an image of another
-image format, with the remedy: format 4 is read, and 0.10 wrote format 3. Within a format, `run`,
+image format, with the remedy: format 5 is read, and 0.11 wrote format 4. Within a format, `run`,
 `test`, `serve` and `mcp` refuse an image of another runtime layout or bytecode version in the same
-way, older or newer (`unsupported runtime layout version 15: this ManyTalk has runtime layout 16;
+way, older or newer (`unsupported runtime layout version 16: this ManyTalk has runtime layout 17;
 rebuild it with …`). Their refusal says when `$MANYTALK_IMAGE` named the image, and has the whole
 command that rebuilds it where it lies, with its paths quoted as
 [above](#where-the-image-comes-from): `manytalk build --project` for a project's image, and for any
@@ -1047,8 +1047,8 @@ kernel's.
 `manytalk verify <corpus-dir> <image>` recompiles the corpus and compares its content hash, the
 bytecode version and the runtime layout version with the image's header: exit 1 on any mismatch
 (`mismatch: runtime layout version`). An image of another image format is refused before that, by
-every command that reads one, with the remedy — `unsupported image format version 3: this ManyTalk
-reads format 4; rebuild it with …` —; before 1.0 no older format is read
+every command that reads one, with the remedy — `unsupported image format version 4: this ManyTalk
+reads format 5; rebuild it with …` —; before 1.0 no older format is read
 (ADR-039 G). Kernel sources of another runtime layout are refused too
 ([above](#where-the-image-comes-from)). `manytalk verify <corpus-dir> <root>… <image>` and `manytalk
 verify --project <dir> [<image>]` compare an application's image with the hash over both roots

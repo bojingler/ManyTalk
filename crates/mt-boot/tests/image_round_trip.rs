@@ -636,7 +636,17 @@ fn builds_and_reloads_a_small_kernel() {
         Some(small_integer_index)
     );
     assert!(heap.classes().immediates().character.is_some());
-    assert!(heap.classes().immediates().small_float.is_none());
+    // One class for the immediate Floats and the others.
+    let float = view
+        .class_named("Float")
+        .and_then(|class| view.integer(view.slot(class, class_object::CLASS_INDEX).unwrap()));
+    assert_eq!(
+        heap.classes()
+            .immediates()
+            .small_float
+            .map(|c| i64::from(c.get())),
+        float
+    );
 
     // Class variables and class-instance variables.
     let counter = view.class_named("Counter").unwrap();
@@ -771,11 +781,7 @@ fn builds_and_reloads_a_small_kernel() {
     assert_eq!(items[6], nil);
     assert_eq!(items[7], t);
     assert_eq!(items[8], f);
-    assert_eq!(heap.format(items[9]), Format::Words);
-    assert_eq!(heap.len(items[9]), 1);
-    assert_eq!(heap.word(items[9], 0), 1.5f64.to_bits());
-    assert!(heap.is_completed(items[9]));
-    assert_eq!(heap.tag(items[9]), Tag::VALUE);
+    assert_eq!(items[9].small_float_value(), Some(1.5));
     assert_eq!(
         class_of(&view, items[9]),
         view.class_named("Float").unwrap()
