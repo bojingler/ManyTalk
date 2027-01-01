@@ -4094,46 +4094,62 @@ impl Host for HeldHost {
 /// was stolen, so it ended on the other worker, during the call.
 /// Without the mark (`Scheduler::mark_stalled`) nobody takes it: a worker steals only once its
 /// own deque is empty.
+///
+/// On a loaded machine the other worker takes the caller itself now and then. Its host holds no call,
+/// so nothing is noted, and the case is set up again.
 #[test]
 fn a_process_queued_behind_a_host_call_runs_during_the_call() {
-    for call in [
+    let calls = [
         "TranscriptStream basicNew primWrite: 'a line'",
         "SystemClock monotonicMillis",
         "Error signal: 'a report'",
-    ] {
-        let (mut s, pool) = open_parallel(2);
-        let (behind, ended) = (Arc::new(OnceLock::new()), Arc::new(Mutex::new(Vec::new())));
-        s.interp.set_host(Box::new(HeldHost {
-            sched: Arc::clone(&s.sched),
-            behind: Arc::clone(&behind),
-            ended: Arc::clone(&ended),
-        }));
-        let caller = s.admit(&format!("Checkpoint await: #released. {call}. 1"));
-        until_parked(&mut s, caller);
-        let second = s.admit("Checkpoint await: #released. 2");
-        until_parked(&mut s, second);
-        let endless = s.admit("[ true ] whileTrue: [ Processor yield ]");
-        let sched = Arc::clone(&s.sched);
-        s.heap.idle(&mut [&mut s.interp], || {
-            while sched.worker_runs()[1].pid != Some(endless) {
-                std::thread::yield_now();
-            }
-        });
-        behind.set(second).expect("named once");
-        s.sched
-            .pass(second, "released", None, &mt_sched::FrameContext::none())
-            .expect("no script is installed");
-        let steals = s.sched.steals();
-        let limit = Some(std::time::Instant::now() + Duration::from_secs(120));
-        let run = Executor::new(&mut s.interp, &mut s.heap).run_until(caller, None, limit);
-        assert!(
-            matches!(run, Run::Done(_) | Run::Terminated(_)),
-            "{call}: {run:?}"
-        );
-        assert_eq!(*ended.lock().unwrap(), [true], "{call}");
-        assert!(s.sched.steals() > steals, "{call}: not stolen");
-        drop(pool);
+    ];
+    for call in calls {
+        let held = (0..20).any(|_| a_call_was_held_beside_an_endless_process(call));
+        assert!(held, "{call}: the other worker took the caller each time");
     }
+}
+
+/// One case of the test above: whether the host of worker 0 held `call`.
+fn a_call_was_held_beside_an_endless_process(call: &str) -> bool {
+    let (mut s, pool) = open_parallel(2);
+    let (behind, ended) = (Arc::new(OnceLock::new()), Arc::new(Mutex::new(Vec::new())));
+    s.interp.set_host(Box::new(HeldHost {
+        sched: Arc::clone(&s.sched),
+        behind: Arc::clone(&behind),
+        ended: Arc::clone(&ended),
+    }));
+    let caller = s.admit(&format!("Checkpoint await: #released. {call}. 1"));
+    until_parked(&mut s, caller);
+    let second = s.admit("Checkpoint await: #released. 2");
+    until_parked(&mut s, second);
+    let endless = s.admit("[ true ] whileTrue: [ Processor yield ]");
+    let sched = Arc::clone(&s.sched);
+    s.heap.idle(&mut [&mut s.interp], || {
+        while sched.worker_runs()[1].pid != Some(endless) {
+            std::thread::yield_now();
+        }
+    });
+    behind.set(second).expect("named once");
+    s.sched
+        .pass(second, "released", None, &mt_sched::FrameContext::none())
+        .expect("no script is installed");
+    let steals = s.sched.steals();
+    let limit = Some(std::time::Instant::now() + Duration::from_secs(120));
+    let run = Executor::new(&mut s.interp, &mut s.heap).run_until(caller, None, limit);
+    assert!(
+        matches!(run, Run::Done(_) | Run::Terminated(_)),
+        "{call}: {run:?}"
+    );
+    let (noted, stolen) = (ended.lock().unwrap().clone(), s.sched.steals() > steals);
+    drop(pool);
+    if noted.is_empty() {
+        println!("{call}: the other worker took the caller: again");
+        return false;
+    }
+    assert_eq!(noted, [true], "{call}");
+    assert!(stolen, "{call}: not stolen");
+    true
 }
 
 impl Session {
