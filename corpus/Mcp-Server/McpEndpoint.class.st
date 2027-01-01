@@ -36,7 +36,7 @@ An evaluation that waits at its error (the administrator's decisions D243 and D2
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits', 'approvalsDue', 'backstop', 'wakes', 'missedWakes', 'suspect', 'backstopEnds', 'lowSpaceSeen', 'lowSpaceStub', 'cancelGrace' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'journalSetAside', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits', 'approvalsDue', 'backstop', 'wakes', 'missedWakes', 'suspect', 'backstopEnds', 'lowSpaceSeen', 'lowSpaceStub', 'cancelGrace' ],
 	#category : 'Mcp-Server'
 }
 
@@ -2727,6 +2727,8 @@ McpEndpoint >> startJournal [
 	previousRecorder := ChangeJournal install: journal.
 	unit := info at: 'nextUnit'.
 	self restoreWriters: (info at: 'writers' ifAbsent: [ #() ]).
+	journalSetAside := info at: 'setAside' ifAbsent: [ nil ].
+	self linesSetAside > 0 ifTrue: [ journalNote := self textOfLinesSetAside ].
 	(info at: 'failed' ifAbsent: [ nil ]) ifNotNil: [ :reason | journalNote := 'rewind_image could not recover (', reason asString, '): the image was built from the files as they were' ].
 	(info at: 'recovered' ifAbsent: [ nil ])
 		ifNil: [ self closeUnitWith: ((info at: 'failed' ifAbsent: [ nil ]) isNil ifTrue: [ #('start') ] ifFalse: [ #('restart') ]) label: nil ]
@@ -3035,7 +3037,7 @@ McpEndpoint >> textOfOffer: anOffer [
 
 { #category : #journal }
 McpEndpoint >> journalInformation [
-	"image_info's journal: whether one is kept, the open unit, its size and whether it closed at its cap, the entries still offered, since slice WS-MC5 the session's last closed units with their labels and times (closedUnitsListed), and a note (a unit that could not close, a rewind that could not recover)."
+	"image_info's journal: whether one is kept, the open unit, its size and whether it closed at its cap, the entries still offered, since slice WS-MC5 the session's last closed units with their labels and times (closedUnitsListed), the lines that no reading took, which no rewind and no replay offers, with the files that they lie in (linesSetAside, setAsideIn), and a note (a unit that could not close, a rewind that could not recover)."
 	| status |
 	status := self journalStatus.
 	^ Dictionary new
@@ -3045,8 +3047,30 @@ McpEndpoint >> journalInformation [
 		at: 'closed' put: (status ifNotNil: [ :each | each at: 6 ]);
 		at: 'offered' put: (offered keys reject: [ :each | replayed includes: each ]) size;
 		at: 'units' put: self closedUnitsListed;
+		at: 'linesSetAside' put: self linesSetAside;
+		at: 'setAsideIn' put: self filesSetAside;
 		at: 'note' put: journalNote;
 		yourself
+]
+
+{ #category : #journal }
+McpEndpoint >> linesSetAside [
+	"How many lines of the project's change journal a start could not read and set aside, 0 for none."
+	^ journalSetAside isNil ifTrue: [ 0 ] ifFalse: [ journalSetAside at: 'lines' ]
+]
+
+{ #category : #journal }
+McpEndpoint >> filesSetAside [
+	"Where they lie, relative to the project's directory."
+	^ journalSetAside isNil ifTrue: [ #() ] ifFalse: [ journalSetAside at: 'files' ]
+]
+
+{ #category : #journal }
+McpEndpoint >> textOfLinesSetAside [
+	"What the first reply says of them."
+	^ self linesSetAside printString, ' line(s) of the change journal could not be read and were set aside in ',
+		(self filesSetAside inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]),
+		': the changes in them are in the project''s files as far as they were written, but no rewind and no replay offers them'
 ]
 
 { #category : #journal }

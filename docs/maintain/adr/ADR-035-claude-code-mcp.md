@@ -3592,7 +3592,8 @@ skills' recovery units — waits for WS-CC1's merge. Begun 2026-11-24 09:40; the
   journal **without** its `stop` — a crash, a kill, a stop that did not finish — continues that
   session (same id, numbers going on) after recovering it to its last closed unit; a torn last
   line is set aside, and so is everything from a line that does not validate (`journal.rest-<ms>`),
-  so that nothing is appended after it. `manytalk mcp --project` and `serve --project --mcp` open
+  so that nothing is appended after it. *Since 2027-01-01* `image_info` and the first reply say how many whole lines lie
+  there and where (`linesSetAside`, `setAsideIn`): until then standard error alone did. `manytalk mcp --project` and `serve --project --mcp` open
   the journal before their build (`journal::open_for`); `rewind_image` is a recovery within the
   session.
 - **Six host primitives** (`corpus/Web-Server/PRIMITIVES.md`; `SystemJournal`), the CLI host's as

@@ -495,7 +495,8 @@ Snapshots and the change journal recover a session (ADR-035 J; D122; WS-RJ1):
   untrusted data at a start that finds a session without its clean stop. It restores the image's
   own writes since the last unit from the store and builds the image. The image installs again the
   methods evaluations installed and offers what followed (`replay_entry`, `replay_unit`, each
-  checked against its target's prior state).
+  checked against its target's prior state). A line that the host doesn't know ends the reading. It is set aside with what
+  follows, and `image_info` tells how many lines lie where.
 - **Rewind.** The host follows every write into the sources root, so that a comparison before each
   call finds files that no longer match — Claude Code's rewind. `rewind_image` rebuilds the image
   from a unit's files in the same process, the channel kept. The objects of the image before are

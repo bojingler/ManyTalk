@@ -673,6 +673,10 @@ one that has the same image format and runtime layout.
   loaded, its result or its error could arrive before the workspace was there, which then said "Evaluating" or nothing at all.
   And an outcome that is lost with the connection is told as lost; the reloaded page stayed at "Evaluating".
 
+- **A change journal that could not be read to its end says so** (ADR-035 J.3). A start that finds a line that it doesn't know sets it aside
+  with all that follow, and no rewind and no replay offers them. Only standard error said that. Now the first reply does, and
+  `image_info`'s `journal` has `linesSetAside` and `setAsideIn`.
+
 ### Known limits
 
 The limits of 0.11.0 below hold here too, but for these two:

@@ -516,6 +516,15 @@ fn a_line_that_does_not_validate_stops_the_reading_and_the_journal_is_owner_only
     let mut mcp = Mcp::start(&project);
     let info = mcp.call("image_info", "{}");
     assert!(info.contains(r#""reason":"crash""#), "{info}");
+    // What no rewind and no replay offers any more is told: in the first reply, and in each image_info.
+    assert!(
+        info.contains("line(s) of the change journal could not be read"),
+        "{info}"
+    );
+    let info = mcp.call("image_info", "{}");
+    let aside = r#""setAsideIn":["build/journal/journal.rest-"#;
+    assert_eq!(number(&info, "linesSetAside"), Some(2), "{info}");
+    assert!(info.contains(aside), "{info}");
     let errors = mcp.stop();
     assert!(errors.contains("did not read"), "{errors}");
     assert!(errors.contains("set aside"), "{errors}");
@@ -534,6 +543,23 @@ fn a_line_that_does_not_validate_stops_the_reading_and_the_journal_is_owner_only
             assert_eq!(mode(&entry.unwrap().path()), 0o600);
         }
     }
+    // The next session has nothing of that; and a journal whose first line already doesn't read is
+    // kept as the session before's, all its lines counted.
+    let mut mcp = Mcp::start(&project);
+    let info = mcp.call("image_info", "{}");
+    assert_eq!(number(&info, "linesSetAside"), Some(0), "{info}");
+    mcp.save("isSmall ^ self < 30");
+    mcp.checkpoint();
+    mcp.kill();
+    let text = read(&journal);
+    std::fs::write(&journal, format!("{{}}\n{text}")).unwrap();
+    let mut mcp = Mcp::start(&project);
+    let info = mcp.call("image_info", "{}");
+    let lines = 1 + text.lines().count() as u64;
+    assert_eq!(number(&info, "linesSetAside"), Some(lines), "{info}");
+    let aside = r#""setAsideIn":["build/journal/previous/1/journal.jsonl"]"#;
+    assert!(info.contains(aside), "{info}");
+    mcp.stop();
     let _ = std::fs::remove_dir_all(&project);
 }
 

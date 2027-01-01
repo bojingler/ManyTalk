@@ -35,7 +35,8 @@
 //! by the numbers the agent saw. A rewind (`rewind_image`, J.7) is a recovery within the session
 //! too. A torn last line is dropped before anything is appended; a line that fails validation
 //! stops the reading at it, and the journal from it on is moved aside (`journal.rest-<ms>`) and
-//! reported.
+//! reported: on standard error, and in the start's record (`setAside`), from which `image_info` tells
+//! how many lines lie there and where.
 //!
 //! # The primitives (`corpus/Web-Server/PRIMITIVES.md`)
 //!
@@ -440,6 +441,9 @@ struct State {
     written: BTreeMap<String, String>,
     record: String,
     offsets: BTreeMap<u64, Vec<(u64, usize)>>,
+    /// The journal of the session before, when its reading stopped and it was not continued: the lines
+    /// that were not read, and where it lies.
+    unread: Option<(usize, String)>,
 }
 
 /// Why a recovery runs.
@@ -568,6 +572,7 @@ impl Journal {
             Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
         };
         let mut set_aside = false;
+        let mut unread = None;
         let continued = match &existing {
             None => None,
             Some(bytes) => {
@@ -576,6 +581,8 @@ impl Journal {
                     notes.push(format!(
                         "the journal's line {line} did not read ({reason}): the reading stopped there"
                     ));
+                    let lines = whole_lines(bytes) - reading.lines.len();
+                    unread = Some((lines, format!("{SET_ASIDE}/{JOURNAL_FILE}")));
                 }
                 let ended_by_take_over = start == Start::TakeOver
                     && !reading.ended_cleanly()
@@ -598,6 +605,8 @@ impl Journal {
                     }
                     None
                 } else {
+                    // What follows the line is set aside beside the journal, which goes on.
+                    unread = None;
                     Some(reading)
                 }
             }
@@ -653,7 +662,10 @@ impl Journal {
             sources,
             path_text,
             file: Mutex::new(file),
-            state: Mutex::new(State::default()),
+            state: Mutex::new(State {
+                unread,
+                ..State::default()
+            }),
             tokens: AtomicU64::new(1),
         });
         match continued {
@@ -1005,12 +1017,46 @@ impl Journal {
                 "notes",
                 Value::Array(notes.iter().map(Value::str).collect()),
             ),
+            ("setAside", self.lines_set_aside()),
             ("recovered", recovered.unwrap_or(Value::Null)),
             ("pending", pending),
             // The latest writer of each target (`read::last_writers`; the review of slice
             // WS-MV3, m5), which the endpoint's record of latest writers starts from.
             ("writers", Value::Array(writers)),
         ]))
+    }
+
+    /// The lines of this session's journal, or of the one before it, that no reading took, and the
+    /// files that they lie in, relative to the project's directory: `{ lines, files }`. They are what a
+    /// rewind and a replay do not offer, so every start says so as long as the files are there. A last
+    /// line that a crash cut is none of them.
+    fn lines_set_aside(&self) -> Value {
+        let unread = lock(&self.state).unread.clone();
+        let mut lines = unread.as_ref().map_or(0, |(lines, _)| *lines);
+        let mut files: Vec<String> = unread.into_iter().map(|(_, file)| file).collect();
+        let mut rests: Vec<PathBuf> = fs::read_dir(self.layout.dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(REST))
+            .map(|entry| entry.path())
+            .collect();
+        rests.sort();
+        for rest in rests {
+            let whole = fs::read(&rest).map_or(0, |bytes| whole_lines(&bytes));
+            if whole > 0 {
+                lines += whole;
+                let name = rest.file_name().unwrap_or_default().to_string_lossy();
+                files.push(format!("build/journal/{name}"));
+            }
+        }
+        Value::object([
+            ("lines", Value::count(lines)),
+            (
+                "files",
+                Value::Array(files.iter().map(Value::str).collect()),
+            ),
+        ])
     }
 
     /// J.4 item 1 over the sources root against `manifest`: a file that differs is restored when
@@ -1759,6 +1805,14 @@ fn offer_of(reading: &Reading, line: &read::Line, untracked: bool) -> Value {
     Value::Object(members)
 }
 
+/// What the name of a file begins with that holds what was cut from a journal.
+const REST: &str = "journal.rest-";
+
+/// How many lines of `bytes` end in a line feed.
+fn whole_lines(bytes: &[u8]) -> usize {
+    bytes.iter().filter(|byte| **byte == b'\n').count()
+}
+
 /// Moves the bytes of `path` after `valid` — a torn line, or the lines from one that failed — to
 /// `journal.rest-<ms>` beside it and cuts the journal there, so that nothing is appended after
 /// them (J.3).
@@ -1770,7 +1824,7 @@ fn set_aside_rest(path: &Path, valid: u64, notes: &mut Vec<String>) -> Result<()
     if start == bytes.len() {
         return Ok(());
     }
-    let aside = path.with_file_name(format!("journal.rest-{}", now_millis()));
+    let aside = path.with_file_name(format!("{REST}{}", now_millis()));
     write_private(&aside, &bytes[start..])?;
     let file = File::options()
         .write(true)
@@ -1838,7 +1892,7 @@ fn rotate(layout: &Layout) -> Result<(), String> {
     }
     for entry in fs::read_dir(layout.dir()).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("journal.rest-") {
+        if name.starts_with(REST) {
             let _ = fs::rename(entry.path(), first.join(name));
         }
     }
