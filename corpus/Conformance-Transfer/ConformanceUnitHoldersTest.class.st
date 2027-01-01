@@ -679,26 +679,46 @@ ConformanceUnitHoldersTest >> testARefusedTransferClearsNothing [
 	self assert: 1 equals: stray size
 ]
 
-{ #category : #tests }
-ConformanceUnitHoldersTest >> testAUnitWithoutALimit [
-	"100,000 objects one behind the other, in a message and as the result of a process, and one object with 300,000 slots.
-	A stop of another process can come in between, and a collection, which moves what has been seen."
-	| region list receiver large collector done |
-	region := OwnedRegion create.
-	list := region allocateDuring: [ self class listOf: 100000 ].
+{ #category : #support }
+ConformanceUnitHoldersTest >> whileOthersCollect: aBlock [
+	"The value of aBlock. Beside it another process stops everybody again and again with a collection, which moves what a
+	walk has seen."
+	| collector done |
 	done := SharedStorage size: 1 initial: false.
 	collector := [ (1 to: 20) detect: [ :i |
 		RuntimeDiagnostics collectGarbage.
 		200 timesRepeat: [ Processor yield ].
 		done at: 1 ] ifNone: [ nil ] ] future.
-	self assert: #accepted equals: (self send: list of: region).
+	^ [ aBlock value ] ensure: [
+		done at: 1 put: true.
+		collector value ]
+]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testAUnitWithoutALimitInAMessage [
+	"100,000 objects one behind the other."
+	| region list |
+	region := OwnedRegion create.
+	list := region allocateDuring: [ self class listOf: 100000 ].
+	self assert: #accepted equals: (self whileOthersCollect: [ self send: list of: region ])
+]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testAUnitWithoutALimitAsTheResultOfAProcess [
+	| receiver |
 	receiver := TransferReceiver new.
-	[ TransferResult build: [ ConformanceUnitHoldersTest listOf: 100000 ] ] futureTransferTo: receiver.
-	self assert: #root equals: (receiver claim at: 1).
-	large := OwnedRegion create.
-	self assert: #accepted equals: (self send: (large allocateDuring: [ Array new: 300000 withAll: #root ]) of: large).
-	done at: 1 put: true.
-	collector value
+	self assert: #root equals: (self whileOthersCollect: [
+		[ TransferResult build: [ ConformanceUnitHoldersTest listOf: 100000 ] ] futureTransferTo: receiver.
+		receiver claim at: 1 ])
+]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testAUnitWithOneLargeObject [
+	"300,000 slots."
+	| region |
+	region := OwnedRegion create.
+	self assert: #accepted equals: (self whileOthersCollect: [
+		self send: (region allocateDuring: [ Array new: 300000 withAll: #root ]) of: region ])
 ]
 
 { #category : #tests }
@@ -1012,10 +1032,23 @@ ConformanceUnitHoldersTest >> check: answers of: aPlan held: held seed: seed [
 ConformanceUnitHoldersTest >> testRandomGraphsGoByTheRule [
 	<conforms: 'F-34.3-271'>
 	<conforms: 'F-34.3-285'>
-	"A few hundred graphs; both outcomes come up often."
+	self sendTheGraphsFrom: 1 to: 200
+]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testMoreRandomGraphsGoByTheRule [
+	"In a test of its own, since a run that forces many collections takes long for each graph."
+	<conforms: 'F-34.3-271'>
+	<conforms: 'F-34.3-285'>
+	self sendTheGraphsFrom: 201 to: 400
+]
+
+{ #category : #'random graphs' }
+ConformanceUnitHoldersTest >> sendTheGraphsFrom: first to: last [
+	"Both outcomes come up often."
 	| accepted |
-	accepted := (1 to: 400) inject: 0 into: [ :sum :seed | sum + (self sendTheGraphOf: seed) ].
-	self assert: (accepted between: 100 and: 300) description: accepted printString
+	accepted := (first to: last) inject: 0 into: [ :sum :seed | sum + (self sendTheGraphOf: seed) ].
+	self assert: (accepted between: 50 and: 150) description: accepted printString
 ]
 
 { #category : #'random graphs' }

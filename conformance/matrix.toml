@@ -714,7 +714,7 @@ text = "the same transfer being rejected when the producer keeps an alias to the
 source = "spec/foundation_specification.md:14836"
 class = "B"
 stage = 1
-tests = ["Conformance-Transfer.ConformanceTransferUnitTest>>testAStrayThatItsOwnerHoldsIsAMember", "Conformance-Transfer.ConformanceTransferUnitTest>>testWhatACallbackLinkedInItsInvokersStorage", "Conformance-Transfer.ConformanceUnitHeldOutsideTest>>testWhatAnotherActorHolds", "Conformance-Transfer.ConformanceUnitHoldersTest>>testRandomGraphsGoByTheRule"]
+tests = ["Conformance-Transfer.ConformanceTransferUnitTest>>testAStrayThatItsOwnerHoldsIsAMember", "Conformance-Transfer.ConformanceTransferUnitTest>>testWhatACallbackLinkedInItsInvokersStorage", "Conformance-Transfer.ConformanceUnitHeldOutsideTest>>testWhatAnotherActorHolds", "Conformance-Transfer.ConformanceUnitHoldersTest>>testMoreRandomGraphsGoByTheRule", "Conformance-Transfer.ConformanceUnitHoldersTest>>testRandomGraphsGoByTheRule"]
 status = "passing"
 
 [[requirement]]
@@ -871,7 +871,7 @@ text = "an allocation of the unit with an inadmissible outgoing reference design
 source = "spec/foundation_specification.md:14851"
 class = "B"
 stage = 1
-tests = ["Conformance-Transfer.ConformanceTransferUnitTest>>testAStrayThatAWeakReferenceDesignates", "Conformance-Transfer.ConformanceTransferUnitTest>>testAStrayThatAWeakReferenceOfTheUnitDesignates", "Conformance-Transfer.ConformanceUnitHeldOutsideTest>>testRandomUnitsThatGoOn", "Conformance-Transfer.ConformanceUnitHoldersTest>>testRandomGraphsGoByTheRule"]
+tests = ["Conformance-Transfer.ConformanceTransferUnitTest>>testAStrayThatAWeakReferenceDesignates", "Conformance-Transfer.ConformanceTransferUnitTest>>testAStrayThatAWeakReferenceOfTheUnitDesignates", "Conformance-Transfer.ConformanceUnitHeldOutsideTest>>testRandomUnitsThatGoOn", "Conformance-Transfer.ConformanceUnitHoldersTest>>testMoreRandomGraphsGoByTheRule", "Conformance-Transfer.ConformanceUnitHoldersTest>>testRandomGraphsGoByTheRule"]
 status = "passing"
 
 [[requirement]]
