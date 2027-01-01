@@ -760,7 +760,8 @@ impl Interpreter {
         loop {
             self.scratch.truncate(mark);
             if std::mem::replace(&mut again, true) {
-                gate.get_or_insert_with(|| heap.hold_the_gate());
+                gate.get_or_insert_with(|| heap.hold_the_gate())
+                    .send_the_others(heap);
             }
             let layouts = self.layout_epoch();
             let mut plan = match plan_of(self, heap)? {

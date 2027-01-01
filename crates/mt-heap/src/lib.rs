@@ -1495,7 +1495,10 @@ impl SharedHeap {
     ///
     /// It waits for a round in progress to end. A thread that holds a running handle already
     /// attaches the others' before any of their workers may lead a round: such a round waits for
-    /// the held handle, which polls nothing meanwhile, and neither would end.
+    /// the held handle, which polls nothing meanwhile, and neither would end. Nor does any worker
+    /// attach while another one leads round after round: the next round may open between the two
+    /// steps here, count this slot and wait for it to park, while this thread waits for that round
+    /// to end. A session attaches all of its workers before the first round.
     ///
     /// # Panics
     ///

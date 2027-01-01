@@ -78,6 +78,16 @@ impl Drop for Asking {
 /// The gate asked for beyond one stop ([`Heap::hold_the_gate`]), until this is dropped.
 pub struct HeldGate(Arc<SharedHeap>);
 
+impl HeldGate {
+    /// Sends every worker but `heap`'s to the gate, once more before each preparation: one that was
+    /// leaving it while the gate was asked for has cleared its own bit and runs on.
+    pub fn send_the_others(&self, heap: &Heap) {
+        let slots = self.0.slots();
+        let others = slots.iter().filter(|slot| slot.id() != heap.worker.0);
+        others.for_each(|slot| slot.send_to_the_gate());
+    }
+}
+
 impl Drop for HeldGate {
     fn drop(&mut self) {
         self.0.handshake.has_got();
@@ -92,10 +102,9 @@ impl Heap {
     /// a stop: nothing opens the gate for it.
     pub fn hold_the_gate(&self) -> HeldGate {
         self.shared.handshake.asks();
-        let slots = self.shared.slots();
-        let others = slots.iter().filter(|slot| slot.id() != self.worker.0);
-        others.for_each(|slot| slot.send_to_the_gate());
-        HeldGate(Arc::clone(&self.shared))
+        let gate = HeldGate(Arc::clone(&self.shared));
+        gate.send_the_others(self);
+        gate
     }
 
     /// The executor's safepoint (ADR-011 A.2): [`safepoint`](Self::safepoint) for a worker that
