@@ -1399,6 +1399,22 @@ impl RuntimeOptions {
     }
 }
 
+/// The status of a program whose main thread panics, and of one that [`ending_with_a_panic`] ends.
+const PANICKED: i32 = 101;
+
+/// Runs `worker`, a pool worker's whole life, and ends the program by `end` if it panics, as a panic of the
+/// main thread's worker does. The panic has lost the process that ran there: nobody settles it, and what it
+/// held stays held, so whoever waits for it waits for ever, and the program would go on with wrong
+/// answers or none. The message and the place are printed by then.
+fn ending_with_a_panic(end: impl FnOnce(i32), worker: impl FnOnce()) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(worker)).is_err() {
+        errln!(
+            "manytalk: a worker thread ended by the panic above, a fault of the runtime: the program ends"
+        );
+        end(PANICKED);
+    }
+}
+
 /// The worker threads of a parallel session (ADR-011 A.2): each runs
 /// `Executor::pool_worker(..).run_worker()` over its own interpreter and heap handle until the
 /// pool is dropped, which sets their stop bits, wakes them and joins them.
@@ -2055,7 +2071,12 @@ impl Session {
                     .name(format!("mt-worker-{i}"))
                     .spawn(move || {
                         let (mut interp, mut heap) = (worker_interp, worker_heap);
-                        Executor::pool_worker(&mut interp, &mut heap).run_worker();
+                        ending_with_a_panic(
+                            |status| std::process::exit(status),
+                            || {
+                                Executor::pool_worker(&mut interp, &mut heap).run_worker();
+                            },
+                        );
                     })
                     .expect("a worker thread can be spawned");
                 #[cfg(all(windows, feature = "worker-groups"))]
@@ -2732,6 +2753,17 @@ use mt_interp::Executor;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A worker that panics ends the program with the status of a panic, one that returns does not.
+    #[test]
+    fn a_worker_that_panics_ends_the_program() {
+        let ended = std::cell::Cell::new(None);
+        ending_with_a_panic(|status| ended.set(Some(status)), || {});
+        assert_eq!(ended.get(), None);
+        let end = |status| ended.set(Some(status));
+        ending_with_a_panic(end, || panic!("a fault that this test makes"));
+        assert_eq!(ended.get(), Some(101));
+    }
 
     /// ADR-005's note on runtime layout 16: the kernel's sources of this checkout name the layout of
     /// this checkout's binary, so that no binary of another layout builds them without a word.

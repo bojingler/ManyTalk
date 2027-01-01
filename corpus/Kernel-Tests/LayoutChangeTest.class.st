@@ -124,6 +124,154 @@ LayoutChangeTest >> testARefusedPartRefusesTheWhole [
 	self assert: 2 equals: class instSize
 ]
 
+{ #category : #support }
+LayoutChangeTest class >> try: names of: aClass methods: sources in: aTwin and: pairs [
+	"primReshape: with the methods of sources, compiled in aTwin. How many code objects of aClass got other
+	numbers, or the class of what refused it."
+	^ [ | answer |
+		answer := Behavior primReshape: {
+			#layoutEpoch -> RuntimeDiagnostics layoutEpoch.
+			#renamed -> #().
+			#classes -> { { aClass. names } }.
+			#methods -> (sources collect: [ :each | { aClass. (MethodCompiler modelFor: each in: aTwin). each. #accessing } ]) asArray } , pairs.
+		(answer first) at: 3 ] on: Error do: [ :e | e return: e class name asSymbol ]
+]
+
+{ #category : #tests }
+LayoutChangeTest >> testCodeThatNoChangeInstalledIsNobodys [
+	"What a check brought, and what a refused change brought, was compiled for a layout that never came: its
+	numbers are of no variable of the class, or of another one. The next changes don't see it. One that took it for
+	code of the class ended the program."
+	| name class twin instance |
+	name := self freshName: 'LayoutLeft'.
+	class := self define: name instVars: #(#alpha) classVars: #().
+	twin := self define: name instVars: #(#alpha #beta #gamma) classVars: #().
+	self install: 'alpha ^ [ alpha ] value' in: class.
+	instance := class new instVarNamed: #alpha put: 7; yourself.
+	self assert: 0 equals: (self class try: #(#alpha #beta #gamma) of: class methods: #('beta ^ [ beta ] value' 'gamma: x gamma := x') in: twin and: { #check -> true }).
+	self assert: 1 equals: (self class try: #(#zero #alpha) of: class methods: #() in: twin and: #()).
+	self assert: 7 equals: instance alpha.
+	"A second method that doesn't fit the change, and a selector that no class may define: the first is made by then."
+	self assert: #CompilationError equals: (self class try: #(#alpha #beta) of: class methods: #('beta ^ beta' 'gamma ^ gamma') in: twin and: #()).
+	self assert: 1 equals: (self class try: #(#alpha) of: class methods: #() in: twin and: #()).
+	self assert: #InvalidDeclaration equals: (self class try: #(#alpha #beta #gamma) of: class methods: #('gamma ^ [ gamma ]' '= other ^ self identityHash') in: twin and: { #update -> { { class. { #name -> #Other } } } }).
+	self assert: 1 equals: (self class try: #(#zero #alpha) of: class methods: #() in: twin and: #()).
+	self assert: { 7. nil. 2 } equals: { instance alpha. instance instVarNamed: #zero. class instSize }
+]
+
+{ #category : #tests }
+LayoutChangeTest >> testCodeThatNoChangeInstalledTakesNoEntry [
+	"Its numbers exist, and mean other variables: a variable that goes would be looked for by name on its account,
+	and a class has room for 256 of these. Only the code that the class has is counted."
+	| name class twin |
+	name := self freshName: 'LayoutEntries'.
+	class := self define: name instVars: #(#alpha #omega) classVars: #().
+	twin := self define: name instVars: #(#omega #alpha) classVars: #().
+	self install: 'omega ^ omega' in: class.
+	self assert: 1 equals: (self class try: #(#omega #alpha) of: class methods: #('alpha ^ alpha' 'both ^ [ omega -> alpha ]') in: twin and: { #check -> true }).
+	self assert: 1 equals: (self class try: #(#omega) of: class methods: #() in: twin and: #()).
+	self assert: nil equals: class new omega
+]
+
+{ #category : #tests }
+LayoutChangeTest >> testCodeThatAProgramKeepsFollowsItsClass [
+	"A method that was compiled and never installed is code of its class as it was then. Whoever keeps it may
+	install it after any changes: it means the variables that it meant, and a block that it made too. Where its
+	variable has gone it signals."
+	| name class twin kept instance block |
+	name := self freshName: 'LayoutKept'.
+	class := self define: name instVars: #(#alpha #omega) classVars: #().
+	twin := self define: name instVars: #(#alpha #omega) classVars: #().
+	kept := #('omega ^ omega' 'block ^ [ omega ]' 'alpha ^ alpha') collect: [ :each | MethodCompiler compile: each in: class ].
+	instance := class new instVarNamed: #alpha put: 1; instVarNamed: #omega put: 2; yourself.
+	self assert: 3 equals: (self class try: #(#zero #alpha #omega) of: class methods: #() in: twin and: #()).
+	kept do: [ :each | class addSelector: each selector withMethod: each ].
+	block := instance block.
+	self assert: { 1. 2. 2 } equals: { instance alpha. instance omega. block value }.
+	self assert: 3 equals: (self class try: #(#omega) of: class methods: #() in: twin and: #()).
+	self assert: { 2. 2 } equals: { instance omega. block value }.
+	self should: [ instance alpha ] raise: FieldRemoved
+]
+
+{ #category : #tests }
+LayoutChangeTest >> testChecksAndRefusalsBesideChanges [
+	"Several processes at once: two that only check, and two whose change is refused, each with methods for its own idea of the
+	class, beside one that moves the variables again and again and one that saves methods. What one of them has prepared is
+	nobody's code while the event of another comes."
+	| name class first second instance stop rounds answers others |
+	name := self freshName: 'LayoutBeside'.
+	class := self define: name instVars: #(#alpha) classVars: #().
+	first := self define: name instVars: #(#alpha #beta #gamma) classVars: #().
+	second := self define: name instVars: #(#beta #gamma #alpha) classVars: #().
+	self install: 'alpha ^ [ alpha ] value' in: class.
+	instance := SharedRegion create allocateDuring: [ class new instVarNamed: #alpha put: 7; yourself ].
+	stop := SharedStorage size: 1 initial: false.
+	rounds := SharedStorage size: 5 initial: 0.
+	others := (1 to: 5) collect: [ :index |
+		Task execute: [
+			| seen twin names |
+			twin := index odd ifTrue: [ first ] ifFalse: [ second ].
+			names := twin instanceVariableNames.
+			seen := Set new.
+			[ stop at: 1 ] whileFalse: [
+				| answer |
+				answer := index = 5
+					ifTrue: [ class addSelector: #again withMethod: (MethodCompiler compile: 'again ^ [ alpha ]' in: class). 0 ]
+					ifFalse: [
+						LayoutChangeTest
+							try: names
+							of: class
+							methods: (index <= 2 ifTrue: [ #('gamma ^ [ gamma ]' 'beta: x beta := x') ] ifFalse: [ #('gamma ^ [ gamma ]' 'delta ^ self') ])
+							in: twin
+							and: (index <= 2 ifTrue: [ { #check -> true } ] ifFalse: [ { #update -> { { class. { #name -> #Other } } } } ]) ].
+				seen add: (answer isSymbol ifTrue: [ answer ] ifFalse: [ #checked ]).
+				rounds at: index put: (rounds at: index) + 1.
+				Processor yield ].
+			seen asArray asReadOnlyCopy ] ].
+	answers := (1 to: 12) collect: [ :index |
+		| var done |
+		"Each of the others has been round once more."
+		[ (1 to: 5) allSatisfy: [ :each | (rounds at: each) >= index ] ] whileFalse: [ Processor yield ].
+		[ done := self class try: (index odd ifTrue: [ #(#zero #alpha) ] ifFalse: [ #(#alpha) ]) of: class methods: #() in: first and: #().
+		done == #CodeChangeConflict ] whileTrue.
+		self assert: 7 equals: instance alpha.
+		done isInteger ].
+	stop at: 1 put: true.
+	others do: [ :each |
+		each observation value do: [ :seen |
+			self assert: (#(#checked #CodeChangeConflict #InvalidDeclaration) includes: seen) description: seen ] ].
+	self assert: (answers allSatisfy: [ :each | each ]).
+	self assert: { 1. 7 } equals: { class instSize. instance alpha }
+]
+
+{ #category : #tests }
+LayoutChangeTest >> testMethodsSavedBesideChanges [
+	"Two processes save a method of the class all the time, while another one moves its variable. The code that is replaced
+	lies about until the next collection, and every event finds some that it hadn't seen: it comes to an end all the same.
+	It went round for ever, and every other process waited for it."
+	| name class instance stop rounds savers |
+	name := self freshName: 'LayoutSaved'.
+	class := self define: name instVars: #(#alpha) classVars: #().
+	instance := class new instVarNamed: #alpha put: 7; yourself.
+	stop := SharedStorage size: 1 initial: false.
+	rounds := SharedStorage size: 2 initial: 0.
+	savers := (1 to: 2) collect: [ :index |
+		Task execute: [
+			[ stop at: 1 ] whileFalse: [
+				class addSelector: #again withMethod: (MethodCompiler compile: 'again ^ [ alpha ] value' in: class).
+				rounds at: index put: (rounds at: index) + 1 ].
+			true ] ].
+	1 to: 30 do: [ :index |
+		| before |
+		before := rounds at: index \\ 2 + 1.
+		[ (rounds at: index \\ 2 + 1) > before ] whileFalse: [ Processor yield ].
+		[ (self class try: (index odd ifTrue: [ #(#zero #alpha) ] ifFalse: [ #(#alpha) ]) of: class methods: #() in: class and: #()) isInteger ] whileFalse.
+		self assert: 7 equals: instance again ].
+	stop at: 1 put: true.
+	savers do: [ :each | self assert: each observation value ].
+	self assert: 1 equals: class instSize
+]
+
 { #category : #tests }
 LayoutChangeTest >> testEachClassAndMethodIsAnnouncedWithWhatChanged [
 	"A class with new variables, one whose header alone changes, one with both, and a method of a class

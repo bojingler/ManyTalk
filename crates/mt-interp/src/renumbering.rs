@@ -14,7 +14,7 @@
 //! 1. Before the stop: [`Interpreter::code_of`] finds the code that the class table reaches, and
 //!    [`Interpreter::prepare_code`] makes its new bytecodes. It allocates, so it is a GC point.
 //! 2. In the stop: the heap's walk finds all other code of the affected classes, by what
-//!    [`CodeReader::class_of`] says. [`PreparedCode::missing`] tells which of it nobody has
+//!    [`CodeReader::class_of`] says. [`PreparedCode::misses_any_of`] tells whether some of it nobody has
 //!    prepared; where there is some, the stop is given up and step 1 done again with that code
 //!    beside the first. So what is stored covers **all** code of the affected classes.
 //! 3. [`Interpreter::store_code`] stores the bytecodes, in the frozen region too, and the lists of
@@ -25,6 +25,15 @@
 //!
 //! The bytecodes are a completed `ByteArray`, which a program may hold: nobody writes into it. The
 //! code object gets a new one.
+//!
+//! # Code that is not yet anyone's
+//!
+//! What holds of every method and block that a walk finds: it has the numbers of the layout that its
+//! class has now. A method that comes with a change is compiled for the layout **after** it. Until
+//! the event installs it, or for ever where the change is only checked or refused, its numbers mean
+//! nothing, or other variables. So it has no class until then ([`Interpreter::disown`]), no walk takes it
+//! for code of one, whoever holds it, and the install gives it its class
+//! (`primitives::MethodGroup::install`).
 //!
 //! # Access by name
 //!
@@ -208,6 +217,16 @@ impl CodeReader {
     }
 }
 
+/// Why the code of a class can't be prepared for a change. Nothing has changed then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Unprepared {
+    /// It would have to find more than 256 variables of this class by their names.
+    Names(ClassIndex),
+    /// The numbers in the code of this method, `Class>>selector`, are not those of its class's layout. No
+    /// such code is known to come into being.
+    Numbers(String),
+}
+
 /// The new bytecodes of the code of the affected classes, made before the stop. The code and its
 /// bytecodes lie in the interpreter's scratch, which the caller truncates to where it was before
 /// [`Interpreter::prepare_code`].
@@ -224,18 +243,15 @@ pub(crate) struct PreparedCode {
 }
 
 impl PreparedCode {
-    /// Of `found`, all code of the affected classes that the stop's walk found, what was not given
-    /// to [`Interpreter::prepare_code`]. What is stored is right only where this answers nothing:
-    /// else the stop is given up, and everything prepared again with these beside the code of the
-    /// dictionaries. They stay where they are until this worker's next GC point.
-    pub(crate) fn missing(&self, interp: &Interpreter, found: &[Oop]) -> Vec<Oop> {
+    /// Whether `found`, all code of the affected classes that the stop's walk found, has some that was not
+    /// given to [`Interpreter::prepare_code`]. Then the stop is given up, and everything prepared again with
+    /// all of `found` beside the code of the dictionaries. It stays where it is until this worker's next GC
+    /// point.
+    pub(crate) fn misses_any_of(&self, interp: &Interpreter, found: &[Oop]) -> bool {
         let mut given: Vec<u64> = self.given(interp).iter().map(|code| code.raw()).collect();
         given.sort_unstable();
-        found
-            .iter()
-            .copied()
-            .filter(|code| given.binary_search(&code.raw()).is_err())
-            .collect()
+        let is_missing = |code: &Oop| given.binary_search(&code.raw()).is_err();
+        found.iter().any(is_missing)
     }
 
     fn given<'i>(&self, interp: &'i Interpreter) -> &'i [Oop] {
@@ -450,15 +466,15 @@ impl Interpreter {
     /// plan doesn't affect, and a code object twice. Nothing is changed yet, and on an error
     /// nothing is left behind. A GC point: `code`'s addresses are not used after it.
     ///
-    /// [`VmError::NamesExhausted`] refuses the change: a class would need more than 256 variables
-    /// that its code has to find by name.
+    /// [`Unprepared`] refuses the change. The code that it names may be one that nothing reaches any
+    /// more: the caller collects first, and asks again.
     pub(crate) fn prepare_code(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         plan: &ReshapePlan,
         code: Vec<Oop>,
-    ) -> Result<PreparedCode, VmError> {
+    ) -> Result<Result<PreparedCode, Unprepared>, VmError> {
         let reader = self.code_reader();
         let mut code: Vec<(ClassIndex, Oop)> = code
             .into_iter()
@@ -506,17 +522,13 @@ impl Interpreter {
                 let variable = Entry::of(map, slot).after(heap, plan);
                 entry_of(lists.entry(class).or_default(), variable)
             };
-            let new =
-                renumber(self.bytecodes(heap, code)?, map, &mut by_name).map_err(|error| {
-                    match error {
-                        RenumberError::NoEntry { .. } => VmError::NamesExhausted(class),
-                        // No verified code has either.
-                        RenumberError::Decode { .. } | RenumberError::NoSuchVariable { .. } => {
-                            VmError::Layout("bytecodes that name no variable of their class")
-                        }
-                    }
-                })?;
-            renumbered.extend(new.map(|new| (k, class, new)));
+            match renumber(self.bytecodes(heap, code)?, map, &mut by_name) {
+                Ok(new) => renumbered.extend(new.map(|new| (k, class, new))),
+                Err(RenumberError::NoEntry { .. }) => return Ok(Err(Unprepared::Names(class))),
+                Err(RenumberError::Decode { .. } | RenumberError::NoSuchVariable { .. }) => {
+                    return Ok(Err(Unprepared::Numbers(self.called(heap, class, code))));
+                }
+            }
         }
 
         // From here on allocations: everything lies in the scratch, which is traced.
@@ -545,17 +557,33 @@ impl Interpreter {
                 }
             }
         }
-        Ok(PreparedCode {
+        Ok(Ok(PreparedCode {
             first,
             count,
             changed,
             lists,
-        })
+        }))
+    }
+
+    /// `Class>>selector` of `code`, a method of `class` or a block of one.
+    fn called(&self, heap: &Heap, class: ClassIndex, code: Oop) -> String {
+        let is_block = self.is_runtime_block(heap, code);
+        let home = is_block.then(|| heap.slot(code, block::HOME_METHOD));
+        let selector = heap.slot(home.unwrap_or(code), method::SELECTOR);
+        let selector = rt_bytes(heap, selector).map(String::from_utf8_lossy);
+        let selector = selector.unwrap_or("a method without a name".into());
+        format!("{}>>{selector}", self.name_of(heap, class))
+    }
+
+    /// Takes the class from `method`, fresh from the assembler and compiled for a layout that its class
+    /// doesn't have yet (see the module documentation).
+    pub(crate) fn disown(&self, heap: &Heap, method: Oop) {
+        heap.set_slot(method, method::CLASS, self.nil);
     }
 
     /// Stores what was prepared, with the world stopped: the new bytecodes of every code object that
     /// changes, those of the frozen region too, and the lists of the variables that go by an entry.
-    /// Allocates nothing and cannot fail. The caller has asked [`PreparedCode::missing`], drops the
+    /// Allocates nothing and cannot fail. The caller has asked [`PreparedCode::misses_any_of`], drops the
     /// machine code ([`drop_compiled`](Self::drop_compiled)), has every frame visited, and advances
     /// the code epoch.
     pub(crate) fn store_code(&self, stop: &mut WorldStop<'_>, prepared: &PreparedCode) {

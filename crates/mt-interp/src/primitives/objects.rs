@@ -2009,8 +2009,8 @@ impl MethodGroup {
         })
     }
 
-    /// Installs them all, with the world stopped and nothing allocated. [`fits`](Self::fits) has said
-    /// that it can't fail.
+    /// Installs them all, with the world stopped and nothing allocated, and makes each a method of the class
+    /// ([`Interpreter::disown`]). [`fits`](Self::fits) has said that it can't fail.
     pub(crate) fn install(&self, interp: &Interpreter, heap: &Heap) {
         const FITS: &str = "the dictionary was asked in this stop";
         let class = interp.scratch[self.class];
@@ -2028,6 +2028,7 @@ impl MethodGroup {
         }
         for &method in &self.methods {
             let method = interp.scratch[method];
+            heap.set_slot(method, method::CLASS, class);
             let selector = heap.slot(method, method::SELECTOR);
             match dictionary.insert(heap, selector, method).expect(FITS) {
                 Inserted::Added => interp.world.methods_added(1),

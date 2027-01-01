@@ -690,6 +690,9 @@ with the version that has built it, or with a later one that has the same image 
 
 ### Fixed
 
+- **A fault of the runtime in a worker thread ends the program,** with the message of the panic and the status 101, as one in the main
+  thread does. Until now it ended the thread alone: the process that ran there was lost, whoever waited for it waited for ever, and `manytalk
+  test` could report success all the same. This holds for `serve` too.
 - **A cancelled consumer leaves the element in the queue.** With several consumers at a `SharedQueue`, one that was cancelled could take an
   element with it that `next` had not answered yet. Now it has the element or hasn't taken it. Whoever is cancelled with an element in its hand
   still loses that: [what to do](docs/use/library/shared-collections.md#sharedqueue-one-after-the-other).

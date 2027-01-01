@@ -1,9 +1,9 @@
 //! Compiled code after a change of its class's layout (§28.3; slice WS-LY2): a program goes on with
 //! the variables that it had, whatever number they have now — running activations, blocks that
 //! exist, doits, methods that only the program holds, processes that wait, machine code —, and an
-//! access to a variable that is gone signals `FieldRemoved` before effect. At the end two tests of the
-//! event itself (slice WS-LY3): what it does to an open attempt, and what another worker may change
-//! while it waits for its stop.
+//! access to a variable that is gone signals `FieldRemoved` before effect. At the end tests of the
+//! event itself (slices WS-LY3 and WS-LY9): what it does to an open attempt, what another worker may
+//! change while it waits for its stop, and which code it must not take for the class's.
 //!
 //! The changes are events as `classReshape` makes them, asked for by a primitive of the test's
 //! (`mt_interp::layouts_by_hand`), so that a method may use what is removed. The image is the corpus
@@ -17,7 +17,7 @@ use std::sync::{Arc, OnceLock};
 
 use mt_boot::{
     BootOptions, BootPlan, ValuesCompleter, assemble_method_into_image, build_image_bytes,
-    compile_doit_into_image, open_image_bytes_with,
+    compile_doit_into_image, compile_method_into_image, open_image_bytes_with,
 };
 use mt_bytecode::{EffectCategory, Literal};
 use mt_core::reshape::ClassAfter;
@@ -1265,4 +1265,152 @@ fn what_another_worker_changes_while_the_event_waits_is_seen_in_its_stop() {
         assert_eq!(answer, expected, "{what}");
         assert_eq!(counted.get(), stops, "{what}");
     }
+}
+
+/// Runs `program` in a session of its own, with `other` in place of another worker's doings before the
+/// world stop number `at` of its changes: the answer, and how many stops there were.
+fn beside(
+    at: usize,
+    program: &str,
+    mut other: impl FnMut(&mut Interpreter, &mut Heap, &mut Process, &Values) + 'static,
+) -> (String, usize) {
+    use mt_interp::primitives::before_code_stops;
+    let mut session = open(REFERENCE);
+    session.interp.set_load_step(true);
+    let values = Arc::clone(&session.values);
+    let counted = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = counted.clone();
+    before_code_stops(Some(Box::new(move |interp, heap, process| {
+        count.set(count.get() + 1);
+        if count.get() == at {
+            other(interp, heap, process, &values);
+        }
+    })));
+    let program = format!(
+        "| change |
+        change := [ :names :methods | [ Behavior privateReshape: {{
+            #layoutEpoch -> RuntimeDiagnostics layoutEpoch.
+            #renamed -> #().
+            #classes -> {{ {{ EventChanged. names }} }}.
+            #methods -> methods }}.
+            #done ] on: Error do: [ :e | e return: e class name asSymbol ] ].
+        {program}"
+    );
+    let (answer, _) = session.eval(&program, Vec::new(), None);
+    before_code_stops(None);
+    (answer, counted.get())
+}
+
+/// `by_hand::change` of EventChanged alone.
+fn change_event_class(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    names: &[&str],
+) -> Result<Changed, String> {
+    let class = by_hand::layout(heap, "EventChanged").0;
+    let names = names.iter().map(|name| name.to_string()).collect();
+    by_hand::change(interp, heap, process, vec![(class, names)], Vec::new())
+        .expect("no error of the interpreter")
+}
+
+/// §28.3: a change holds its methods, compiled for the layout after it, while it waits for its stop. The
+/// event of another worker, which comes first, doesn't take them for code of the class: one of them has a
+/// number that no variable of the class has, which ended the program, the other one of another variable.
+#[test]
+fn what_a_waiting_change_brings_is_nobodys_code_to_another() {
+    let program = "[ :first :third | | both |
+        change value: #(#a #b #c) value: #().
+        both := { first value. third value }.
+        change value: #(#x #y) value: #().
+        { change value: #(#a #b #c) value: both. EventChanged instSize.
+        EventChanged includesSelector: #b } ]
+            value: [ { EventChanged. (MethodCompiler modelFor: 'b ^ b' in: EventChanged). nil. nil } ]
+            value: [ { EventChanged. (MethodCompiler modelFor: 'c ^ [ c ]' in: EventChanged). nil. nil } ]";
+    let (answer, stops) = beside(3, program, |interp, heap, process, _| {
+        let done = change_event_class(interp, heap, process, &["z", "x", "y"]).unwrap();
+        assert_eq!((done.code, done.elsewhere, done.renumbered), (0, 0, 0));
+    });
+    assert_eq!((&*answer, stops), ("#(#CodeChangeConflict 3 false)", 3));
+}
+
+/// §28.3: a method that no dictionary has is found in the stop, and the event prepares it for the next
+/// one. Where another comes up in between, the next stop finds both, and the one after it changes the
+/// class. The two were missing by turns, for ever.
+#[test]
+fn code_that_comes_up_between_two_stops_is_found_beside_what_was_found_before() {
+    struct Both<'a>(&'a mut Interpreter, &'a mut Process);
+    impl mt_heap::Roots for Both<'_> {
+        fn trace(&mut self, visit: mt_heap::Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+            self.0.trace(visit, visitor);
+            self.1.trace(visit, visitor);
+        }
+    }
+    let program = "[ :object :kept | | done |
+        done := change value: #(#z #a) value: #().
+        EventChanged addSelector: #a withMethod: kept value.
+        { done. EventChanged instSize. object value a } ]
+            valueWithArguments: ([ | object kept |
+                change value: #(#a) value: #().
+                object := EventChanged new instVarAt: 1 put: 7; yourself.
+                kept := MethodCompiler compile: 'a ^ a' in: EventChanged.
+                { [ object ]. [ kept ] } ] value)";
+    let (answer, stops) = beside(3, program, |interp, heap, process, values| {
+        let class = by_hand::layout(heap, "EventChanged").0;
+        let class = heap.classes().get(class).unwrap().class_object;
+        let source = "between ^ [ a ]";
+        let mut roots = Both(interp, process);
+        compile_method_into_image(
+            heap,
+            &mut roots,
+            values,
+            source,
+            class,
+            None,
+            &effects(),
+            true,
+        )
+        .expect("it compiles");
+    });
+    // One for the first change, three for the second, one for the method.
+    assert_eq!((&*answer, stops), ("#(#done 2 7)", 5));
+}
+
+/// Code whose numbers are not those of its class's layout is known to come into being nowhere. Where
+/// there is some, a change is refused and says which method it is, and the program goes on.
+#[test]
+fn code_that_does_not_fit_its_class_refuses_the_change() {
+    use mt_bytecode::layout::method;
+    use mt_heap::method_dictionary::MethodDictionary;
+    fn installed(heap: &Heap, class: &str, selector: &str) -> Oop {
+        let class = by_hand::layout(heap, class).0;
+        let class = heap.classes().get(class).unwrap().class_object;
+        let dictionary = MethodDictionary::of_class(heap, class).ok().flatten();
+        let dictionary = dictionary.expect("a dictionary");
+        let mut entries = dictionary.entries(heap);
+        let named = entries.find(|(name, _)| heap.bytes(*name) == selector.as_bytes());
+        named.expect("the method").1
+    }
+    let program = "change value: #(#a) value: #().
+        [ :object |
+            EventChanged addSelector: #a withMethod: (MethodCompiler compile: 'a ^ a' in: EventChanged).
+            { change value: #(#x #a) value: #(). EventChanged instSize. object a } ]
+                value: (EventChanged new instVarAt: 1 put: 7; yourself)";
+    let (answer, stops) = beside(3, program, |interp, heap, process, _| {
+        let set = |heap: &mut Heap, code: Oop| {
+            let changed = installed(heap, "EventChanged", "a");
+            heap.set_slot(changed, method::BYTECODES, code);
+        };
+        let high = installed(heap, "RenumberedWide", "high");
+        let foreign = heap.slot(high, method::BYTECODES);
+        set(heap, foreign);
+        let refusal = change_event_class(interp, heap, process, &["z", "a"]).unwrap_err();
+        let expected = "the compiled code of EventChanged>>a doesn't fit the variables that its class has: save this method again";
+        assert!(refusal.contains(expected), "{refusal}");
+        assert_eq!(by_hand::layout(heap, "EventChanged").2.len(), 1);
+        let low = installed(heap, "Renumbered", "a");
+        let own = heap.slot(low, method::BYTECODES);
+        set(heap, own);
+    });
+    assert_eq!((&*answer, stops), ("#(#done 2 7)", 3));
 }

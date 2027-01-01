@@ -64,7 +64,7 @@ use mt_process::Process;
 
 use crate::placeholders::{footprint_descriptor_object as fd, global_names};
 use crate::primitives::{MethodGroup, PreparedUpdate};
-use crate::renumbering::{CodeReader, moving};
+use crate::renumbering::{CodeReader, Unprepared, moving};
 use crate::runtime::{rt_bytes, rt_slot, small};
 use crate::{Interpreter, VmError};
 
@@ -154,6 +154,16 @@ pub(crate) enum ReshapeRefusal {
 impl ReshapeRefusal {
     fn change(text: impl Into<String>) -> ReshapeRefusal {
         ReshapeRefusal::Change(text.into())
+    }
+
+    /// The refusal for an error that came while a change was prepared. An error would end the process that
+    /// asks, and a host's with the whole program; the change alone fails instead.
+    pub(crate) fn unprepared(error: &VmError) -> ReshapeRefusal {
+        let text = format!("the change can't be prepared, and nothing has changed: {error}");
+        match error {
+            VmError::Allocation(_) | VmError::AllocFault(_) => ReshapeRefusal::Room(text),
+            _ => ReshapeRefusal::Change(text),
+        }
     }
 }
 
@@ -735,7 +745,7 @@ impl Interpreter {
         request: &LayoutRequest,
         groups: &mut [MethodGroup],
         updates: &[PreparedUpdate],
-    ) -> Result<Result<Oop, ReshapeRefusal>, VmError> {
+    ) -> Result<Oop, ReshapeRefusal> {
         debug_assert!(
             process.txn.is_none(),
             "§28.3: no change of code in an attempt"
@@ -744,24 +754,24 @@ impl Interpreter {
         let plan = |interp: &Interpreter, heap: &Heap| interp.plan_of(heap, request);
         let result = self.reshape_prepared(heap, process, &plan, request, groups, updates, true);
         let result = match result {
-            Ok(Ok(done)) => self.filled(heap, &done).map(Ok),
-            Ok(Err(refusal)) => Ok(Err(refusal)),
-            Err(error) => Err(error),
+            Ok(Ok(done)) => Ok(self.filled(heap, &done)),
+            Ok(Err(refusal)) => Err(refusal),
+            // Every error comes before the event.
+            Err(error) => Err(ReshapeRefusal::unprepared(&error)),
         };
         self.scratch.truncate(mark);
         result
     }
 
-    /// The image's answer, filled. Allocates nothing.
-    fn filled(&self, heap: &Heap, done: &Reshaped) -> Result<Oop, VmError> {
-        let answer = done.answer.ok_or(VmError::Layout("an answer prepared"))?;
+    /// The image's answer, filled: the change has happened, so nothing here can fail or allocates.
+    fn filled(&self, heap: &Heap, done: &Reshaped) -> Oop {
+        let answer = done.answer.expect("an answer was asked for");
         let answer = self.scratch[answer];
         for (k, each) in done.classes.iter().enumerate() {
-            let class = self.class_object(heap, each.class)?;
             let counts = [each.instances as i64, each.renumbered as i64].map(small);
             let entry = heap.slot(answer, k);
-            for (slot, value) in [class, counts[0], counts[1]].into_iter().enumerate() {
-                heap.set_slot(entry, slot, value);
+            for (slot, value) in counts.into_iter().enumerate() {
+                heap.set_slot(entry, 1 + slot, value);
             }
             if let Some(held) = done.held.get(k) {
                 let counts = heap.slot(entry, 3);
@@ -770,7 +780,7 @@ impl Interpreter {
                 }
             }
         }
-        Ok(answer)
+        answer
     }
 
     /// The Arrays of an answer about the classes of `plan` onto the scratch, the whole one at the place
@@ -788,6 +798,8 @@ impl Interpreter {
         for k in 0..plan.maps().len() {
             let entry = self.new_array(heap, process, if held.is_some() { 4 } else { 3 })?;
             heap.set_slot(self.scratch[at], k, entry);
+            let class = self.class_object(heap, plan.maps()[k].class())?;
+            heap.set_slot(entry, 0, class);
             if let Some(held) = held {
                 let counts = self.new_array(heap, process, held.lost[k].len())?;
                 heap.set_slot(heap.slot(self.scratch[at], k), 3, counts);
@@ -812,18 +824,32 @@ impl Interpreter {
     ) -> Result<Result<Reshaped, ReshapeRefusal>, VmError> {
         let mark = self.scratch.len();
         let mut collected = false;
-        // The code that the last stop found and nobody had prepared: good until the next GC point,
-        // which is in `prepare_code`.
+        // All the code that the last stop found, where some of it nobody had prepared: good until the next GC
+        // point, which is in `prepare_code`. All of it, or what was prepared for that stop would be missing in the
+        // next one, and so by turns for ever.
         let mut elsewhere: Vec<Oop> = Vec::new();
-        // From the second time on the others wait while this is prepared, or they could put it out of
-        // date again and again.
-        let mut gate = None;
-        let mut again = false;
+        // From the second time on the others wait at the gate while this is prepared, or they could put it
+        // out of date again and again. So it has an end: whatever makes a stop vain but the one collection
+        // was done by another worker since the stop before, and with the gate held each of them ends the
+        // operation that it is in and begins no other, unless the gate is opened for a step. What a stop
+        // finds is kept for the next ones, so nothing makes two of them vain.
+        let mut gate: Option<mt_heap::HeldGate> = None;
+        let mut turn = 0;
         loop {
             self.scratch.truncate(mark);
-            if std::mem::replace(&mut again, true) {
-                gate.get_or_insert_with(|| heap.hold_the_gate())
-                    .send_the_others(heap);
+            turn += 1;
+            if turn > 1 {
+                let gate = gate.get_or_insert_with(|| heap.hold_the_gate());
+                gate.send_the_others(heap);
+                if cfg!(any(debug_assertions, feature = "reshape-stress")) {
+                    // A test without other workers makes one change in their place.
+                    let others = gate.operations_of_others(heap).max(1);
+                    let most = 2 + u64::from(collected) + others;
+                    assert!(
+                        turn <= most,
+                        "the event of a changed layout goes round for ever"
+                    );
+                }
             }
             let layouts = self.layout_epoch();
             let mut plan = match plan_of(self, heap)? {
@@ -836,15 +862,15 @@ impl Interpreter {
             let code = if plan.moves_numbers() {
                 let mut code = self.code_of(heap, &plan);
                 code.append(&mut elsewhere);
-                match self.prepare_code(heap, process, &plan, code) {
+                match self.prepare_code(heap, process, &plan, code)? {
                     Ok(code) => Some(code),
                     // The walk finds code too that nothing reaches any more, as it does instances.
-                    Err(VmError::NamesExhausted(_)) if !collected => {
+                    Err(_) if !collected => {
                         heap.collect(&mut [process, self]);
                         collected = true;
                         continue;
                     }
-                    Err(VmError::NamesExhausted(class)) => {
+                    Err(Unprepared::Names(class)) => {
                         refuse!(
                             "older code of {} uses more than 256 variables that are removed or stand behind the 256th place then. \
                              Let go of the blocks and end the processes that still have such code, save the methods that use these \
@@ -852,7 +878,12 @@ impl Interpreter {
                             self.name_of(heap, class)
                         )
                     }
-                    Err(error) => return Err(error),
+                    Err(Unprepared::Numbers(method)) => {
+                        refuse!(
+                            "the compiled code of {method} doesn't fit the variables that its class has: save this method again, \
+                             or let go of what still holds its code, then make the change again"
+                        )
+                    }
                 }
             } else {
                 None
@@ -952,18 +983,10 @@ impl Interpreter {
                 if stop.region_code_was_replaced() {
                     found.extend(stop.walk_region(&|heap, oop| looks.is_code(heap, oop)));
                 }
-                // The methods that come with the change have the new numbers.
-                let mut new = Vec::new();
-                for group in groups.iter() {
-                    for method in group.methods(self) {
-                        self.push_with_blocks(&stop, method, &mut new);
-                    }
-                }
-                let mut new: Vec<u64> = new.into_iter().map(Oop::raw).collect();
-                new.sort_unstable();
-                found.retain(|code| new.binary_search(&code.raw()).is_err());
-                elsewhere = code.missing(self, &found);
-                if !elsewhere.is_empty() {
+                // The methods that come with the change, or with another one, are not among it: they have no
+                // class yet.
+                if code.misses_any_of(self, &found) {
+                    elsewhere = found;
                     continue;
                 }
                 counts = code.counts(self, &stop, &plan);

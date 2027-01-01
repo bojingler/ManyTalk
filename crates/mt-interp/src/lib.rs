@@ -330,9 +330,6 @@ pub enum VmError {
     Allocation(AllocError),
     /// A runtime structure did not have the expected layout (which slot or object).
     Layout(&'static str),
-    /// A changed class layout is refused before effect (§28.3): code of this class would have to
-    /// find more than 256 variables by their names.
-    NamesExhausted(mt_core::ClassIndex),
     /// A selector the runtime needs is not in the symbol table.
     MissingSelector(&'static str),
     /// A well-known class is not in the special-objects array.
@@ -424,11 +421,6 @@ impl std::fmt::Display for VmError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             VmError::Decode(e) => write!(f, "bytecode decoding failed: {e}"),
-            VmError::NamesExhausted(class) => write!(
-                f,
-                "the code of class {} would have to find more than 256 variables by name",
-                class.get()
-            ),
             VmError::Allocation(e) => write!(f, "allocation failed: {e}"),
             VmError::Layout(what) => write!(f, "unexpected object layout: {what}"),
             VmError::MissingSelector(s) => write!(f, "selector #{s} is not in the symbol table"),

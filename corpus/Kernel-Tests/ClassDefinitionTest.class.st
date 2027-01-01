@@ -1743,7 +1743,10 @@ ClassDefinitionTest >> testALayoutChangeIsMadeWholeOrNotAtAll [
 	self assert: 'defined by ClassDefinitionTest' equals: class comment.
 	refusal := self refusalOf: (ClassUpdate className: name definition: (self header: name keys: keys , ' ]') comment: 'changed' methods: { { #instance. 'alpha ^ alpha'. nil } }).
 	self assert: { #refused. #(#methods) asArray } equals: { refusal tag. refusal properties asArray }.
-	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch.
+	"Nor does the next save meet what the refused ones had made by then: here it puts a variable before the others."
+	PackageManager apply: (ClassUpdate className: name definition: (self header: name keys: ', #superclass : #' , base name , ', #instVars : [ ''zero'', ''alpha'' ]') comment: nil methods: { { #instance. 'zero ^ zero'. nil } }).
+	self assert: { 2. nil } equals: { class instSize. class new zero }
 ]
 
 { #category : #'tests - layout' }

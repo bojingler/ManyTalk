@@ -402,11 +402,19 @@ impl Interpreter {
         let plan = |interp: &Interpreter, heap: &Heap| {
             let paused = interp.world.stress.paused.load(Ordering::Acquire) > 0;
             let mut own = HashMap::new();
+            // Another worker may have changed what a class declares since the orders were made.
+            let fits = |order: &Order, vars: &[Var]| {
+                let declared = order.iter().flatten().count();
+                declared == vars.len()
+            };
             for (&class, order) in orders
                 .iter()
                 .filter(|(_, order)| changes && (!paused || order.is_none()))
             {
                 let vars = interp.declared_variables(heap, class)?;
+                if order.as_ref().is_some_and(|order| !fits(order, &vars)) {
+                    continue;
+                }
                 let vars = in_order(class, vars, order.as_deref());
                 let names = vars.into_iter().map(|var| var.name.into_string());
                 own.insert(class, names.collect::<Vec<String>>());

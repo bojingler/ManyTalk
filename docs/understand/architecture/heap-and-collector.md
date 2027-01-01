@@ -292,7 +292,8 @@ An allocation that finds the space above the threshold leads a round of the safe
   of them. So each finishes the operation that it is in and begins no other. An asker that finds another
   worker leading waits at the gate too, and never runs against a worker for the lead: one that collects without
   pause would win each time. `Heap::hold_the_gate` keeps the others there while an asker prepares anew what it
-  found out of date. Whoever waits
+  found out of date. Its answer
+  says how many operations the others can have done since, one each and one more for each opening, by which the asker knows that it comes to an end. Whoever waits
   for a clean stop counts as between, and checks inside it what it prepared. A worker at the gate parks
   through several rounds without running between them, and one of them may collect: what it has made
   known for other workers to read and holds an oop has to be a root, as the process that it runs is

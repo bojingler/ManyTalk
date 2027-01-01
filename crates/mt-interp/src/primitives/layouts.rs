@@ -213,7 +213,11 @@ pub fn class_reshape(
     };
     let answer = reshape(interp, heap, process, call, parsed);
     interp.scratch.truncate(mark);
-    answer
+    // Every error comes before any effect: nobody's process ends for a change that could not be prepared.
+    answer.or_else(|error| {
+        let refusal = ReshapeRefusal::unprepared(&error);
+        refused(interp, heap, process, call, &refusal)
+    })
 }
 
 fn invalid(
@@ -350,6 +354,8 @@ fn reshape(
             }
             Err(_) => return Ok(PrimResult::Fail),
         };
+        // It has the numbers of the layout after the change, which may never come.
+        interp.disown(heap, method);
         let at = interp.scratch.len();
         interp.scratch.push(method);
         let behavior = interp.scratch[new.at];
@@ -364,10 +370,11 @@ fn reshape(
         let Some(class) = class else {
             return Ok(PrimResult::Fail);
         };
+        interp.disown(heap, interp.scratch[method]);
         add_method(&mut groups, class, behavior, method);
     }
     let mut groups: Vec<MethodGroup> = groups.into_iter().map(|(_, group)| group).collect();
-    match interp.reshape(heap, process, &request, &mut groups, &updates)? {
+    match interp.reshape(heap, process, &request, &mut groups, &updates) {
         Ok(answer) => Ok(PrimResult::Return(answer)),
         Err(refusal) => refused(interp, heap, process, call, &refusal),
     }

@@ -1277,3 +1277,31 @@ fn a_changed_layout_is_told_or_not_made() {
         assert_eq!(text.trim(), "#(true 1 1000 true)", "{executor:?}");
     }
 }
+
+/// §28.3: a change of a class's layout that the heap has no room for is refused, and leaves nothing behind that
+/// the next one could meet: the methods that came with it ended the program there (slice WS-LY9).
+#[test]
+fn a_change_of_a_layout_without_room_is_refused_and_the_next_one_is_made() {
+    let Some(image) = kernel() else { return };
+    let program = "| t class twin one var kept change answers |
+        t := LayoutChangeTest new.
+        class := t define: #NoRoom instVars: #(#alpha) classVars: #().
+        twin := t define: #NoRoom instVars: #(#alpha #beta #gamma) classVars: #().
+        one := class new instVarNamed: #alpha put: 7; yourself.
+        kept := (1 to: 1500000) collect: [ :i | class new ].
+        change := [ :names :sources |
+            LayoutChangeTest try: names of: class methods: sources in: twin and: #() ].
+        answers := OrderedCollection new.
+        answers add: (change value: #(#alpha #beta #gamma) value: #('gamma ^ [ gamma ]')).
+        kept := nil.
+        answers add: (change value: #(#zero #alpha) value: #()).
+        answers add: (one instVarNamed: #alpha); add: class instSize.
+        answers asArray";
+    let output = limited(image, ["--heap-limit", "120M"], program, &[]);
+    let text = stdout(&output);
+    assert!(
+        text.contains("#(#ResourceExhausted 0 7 2)"),
+        "{text}{}",
+        stderr(&output)
+    );
+}

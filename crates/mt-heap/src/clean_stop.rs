@@ -76,13 +76,26 @@ impl Drop for Asking {
 }
 
 /// The gate asked for beyond one stop ([`Heap::hold_the_gate`]), until this is dropped.
-pub struct HeldGate(Arc<SharedHeap>);
+pub struct HeldGate {
+    shared: Arc<SharedHeap>,
+    /// How often the gate had been opened when this was asked for.
+    openings: u64,
+}
 
 impl HeldGate {
+    /// How many operations the other workers can have begun or ended, at most, since this was asked for: each of
+    /// them the one on its way to the gate, and one more for each opening.
+    pub fn operations_of_others(&self, heap: &Heap) -> u64 {
+        let others = self.shared.slots().len().saturating_sub(1) as u64;
+        let opened = self.shared.handshake.openings() - self.openings;
+        debug_assert!(heap.worker.0 as usize <= others as usize);
+        others * (1 + opened)
+    }
+
     /// Sends every worker but `heap`'s to the gate, once more before each preparation: one that was
     /// leaving it while the gate was asked for has cleared its own bit and runs on.
     pub fn send_the_others(&self, heap: &Heap) {
-        let slots = self.0.slots();
+        let slots = self.shared.slots();
         let others = slots.iter().filter(|slot| slot.id() != heap.worker.0);
         others.for_each(|slot| slot.send_to_the_gate());
     }
@@ -90,7 +103,7 @@ impl HeldGate {
 
 impl Drop for HeldGate {
     fn drop(&mut self) {
-        self.0.handshake.has_got();
+        self.shared.handshake.has_got();
     }
 }
 
@@ -102,7 +115,10 @@ impl Heap {
     /// a stop: nothing opens the gate for it.
     pub fn hold_the_gate(&self) -> HeldGate {
         self.shared.handshake.asks();
-        let gate = HeldGate(Arc::clone(&self.shared));
+        let gate = HeldGate {
+            shared: Arc::clone(&self.shared),
+            openings: self.shared.handshake.openings(),
+        };
         gate.send_the_others(self);
         gate
     }

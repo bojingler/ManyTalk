@@ -443,11 +443,14 @@ One change may carry several classes, methods compiled for the new layout, and h
    which these are, so classes that no name is bound to are among them: a removed one, a retired version,
    one whose definition was given up. What the change may not do is refused here. Then everything is allocated: lists of names,
    methods, larger dictionaries, bindings, and new bytecodes for all code whose slot numbers move
-   ([part 2](syntax-sources-image.md)).
+   ([part 2](syntax-sources-image.md)). The methods that come with the change have the numbers of the layout after it. Until the event
+   installs them they have no class, so the event of another worker, or a later one where this one is only checked or refused, doesn't
+   take them for code of the class. An error of the interpreter on the way refuses the change and ends nothing.
 2. **In a clean stop** ([part 5](heap-and-collector.md#collection-rounds)) the plan is made again if code has changed
    meanwhile, and the rest compared: room in the dictionaries, the updated classes. Then the walk counts, and the heap's room is tested.
    Where it isn't enough, the event collects once and asks again. If the walk finds code that nobody had prepared, the event begins
-   again with it.
+   again with all the code that it found. From the second turn on the other workers wait at the gate, and none of them begins another
+   operation unless the gate is opened for a step. So the turns come to an end, and test builds count them.
 3. **The stores**: methods, headers, names, class records, the renumbered bytecodes. All machine code goes.
 4. **Every root is visited** with the plan open. The undo logs of open attempts ([part 6](transactions.md#conflicts-and-retry))
    and the grants over named variables ([part 3](ownership-and-authority.md)) take their new numbers.

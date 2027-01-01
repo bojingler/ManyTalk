@@ -90,6 +90,8 @@ line names (`RuntimeOptions::heap_setting_text`; ADR-032 E.11.4 part 1, WS-LS1;
 session's episodes (`low_space`). `RuntimeDiagnostics lowSpace` is a diagnostics primitive of
 `mt_interp` (`lowSpaceStats`); the feature `count-up-knobs` of `mt_interp` puts the probe's record
 in `copyThreads`' thirteenth field since WS-LS2.
+The session also starts the workers of the parallel executor, a thread each, and ends the program with status 101 if one of
+them panics, as the main thread's worker does: the process that ran there is lost, and whoever waited for it would wait for ever.
 
 Above the crates, the image carries the kernel written in ManyTalk, built from `corpus/`
 ([part 9](bootstrap-and-corpus.md)). Among it are the in-image compiler
