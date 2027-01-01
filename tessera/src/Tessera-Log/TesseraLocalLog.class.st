@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraLocalLog,
 	#superclass : #IdentityObject,
-	#instVars : [ 'group', 'term', 'entries', 'stopped' ],
+	#instVars : [ 'group', 'term', 'entries', 'stopped', 'named' ],
 	#category : 'Tessera-Log'
 }
 
@@ -67,6 +67,7 @@ TesseraLocalLog >> setGroup: aGroupIdentity [
 	group := aGroupIdentity.
 	term := 0.
 	entries := OrderedCollection new.
+	named := Dictionary new.
 	stopped := false
 ]
 
@@ -76,4 +77,18 @@ TesseraLocalLog >> beginTerm [
 	self checkServing.
 	term := term + 1.
 	^ term
+]
+
+{ #category : #proposing }
+TesseraLocalLog >> propose: aTypeSymbol home: aHome payload: someBytes term: aTermOrNil [
+	"propose:home:payload: for the replica that began that term; nil where another replica of the home proposed in a later one since, and for an entry that names none. Replicas of other homes, which begin terms of their own here, take nobody's lead."
+	(aTermOrNil notNil and: [ self leads: aHome in: aTermOrNil ]) ifFalse: [ ^ nil ].
+	named at: aHome put: aTermOrNil.
+	^ self propose: aTypeSymbol home: aHome payload: someBytes
+]
+
+{ #category : #terms }
+TesseraLocalLog >> leads: aHome in: aTerm [
+	"Whether the replica of aHome that began aTerm leads still: none of that home proposed in a later one since."
+	^ aTerm >= (named at: aHome ifAbsent: [ 0 ])
 ]

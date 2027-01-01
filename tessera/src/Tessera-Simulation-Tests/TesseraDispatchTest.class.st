@@ -207,3 +207,20 @@ TesseraDispatchTest >> testALeaderDispatchesWhatItsPredecessorAnsweredLast [
 	self assert: (self ordersOf: (self effectIdsOf: sale) first) size equals: 1.
 	self assert: self digests asSet size equals: 1
 ]
+
+{ #category : #tests }
+TesseraDispatchTest >> testAnAttemptThatWaitsForTheLeaseIsFound [
+	"The journal authorized an attempt, and its Dispatching entry waits for the lease of its leader's voter: the attempt is held unsent, and the operator has to hear of it (TesseraWorld proposesDispatchingOf:; §6.4.2 L1649)."
+	| effect leader |
+	self assert: (self replenish: 5 token: 'r') isCommitted.
+	leader := self leader.
+	self deliver: (self attempt: #sellOneFor: with: #('a') token: 'a' session: alice attempt: 1) operation: #submit: at: leader after: 1.
+	self runUntil: #journal answered: #authorize:.
+	effect := (self statesAt: leader) first first.
+	self assert: ((self statesAt: leader) first at: 2) equals: #registered.
+	self fault: #(#authority #stop).
+	self fault: #(#endLeases).
+	self runFor: 40.
+	self assert: self codesOfControls equals: #(1) asArray.
+	self assert: ((world request: #proposesDispatchingOf: with: effect) observation value)
+]

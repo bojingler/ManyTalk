@@ -399,3 +399,28 @@ TesseraLeaseTest >> answerTo: aToken at: aNode [
 	self deny: replies isEmpty description: 'an answer to ' , aToken.
 	^ { self now - began. replies next }
 ]
+
+{ #category : #tests }
+TesseraLeaseTest >> testWhatWaitedForTheLeaseNamesItsRevision [
+	"A strict query waits for its voter's lease, and ticks fall due as it comes back: the query's observation names the revision at which it stands."
+	| var revision wrong leader |
+	self assert: (self commits: 'r1' at: self leader).
+	self probe: true.
+	self runFor: 100.
+	leader := self leader.
+	1 to: 6 do: [ :round |
+		self fault: #(#authority #stop).
+		self fault: #(#endLeases).
+		self runFor: 1.
+		self deliver: (TesseraTce encode: (TesseraRecords queryReceiver: (TesseraQualifiedReference timeline: 1 oid: root oid) operation: (TesseraRecords sendOperation: #count) arguments: #() declared: #())) operation: #query: at: leader after: 1.
+		self runFor: 500 * round.
+		self fault: #(#authority #start).
+		self runFor: 20000 ].
+	revision := 0.
+	wrong := OrderedCollection new.
+	(self ask: #committedLog) do: [ :each | | entry |
+		entry := TesseraTce decode: each payload.
+		entry first = 72 ifFalse: [ revision := revision + 1 ].
+		(entry first = 66 and: [ ((TesseraTce decode: (entry at: 2)) at: 4) ~= revision ]) ifTrue: [ wrong add: { each index. revision. (TesseraTce decode: (entry at: 2)) at: 4 } ] ].
+	self assert: wrong isEmpty
+]

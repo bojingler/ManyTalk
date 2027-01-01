@@ -713,3 +713,40 @@ TesseraRaftNodeTest >> check: committed seed: aSeed step: aStep [
 				index > store base ifTrue: [
 					self assert: (index <= store lastIndex and: [ (store termAt: index) = entry first ]) description: 'seed ' , aSeed printString , ', step ' , aStep printString , ': the leader ' , id printString , ' lacks the committed entry ' , index printString ] ] ] ]
 ]
+
+{ #category : #tests }
+TesseraRaftNodeTest >> testAProposalOfAnotherTermIsNotAppended [
+	"Node 1 leads term 1, loses the lead to node 2, and leads term 3: what its home made ready in term 1 rests on a log that node 2 has written in since (§2.1)."
+	| propose |
+	propose := [ :term | | actions position |
+		actions := OrderedCollection new.
+		position := (nodes at: 1) propose: #mutationCompletion home: 2 payload: #[9] term: term into: actions.
+		self dispatch: actions from: 1.
+		position ].
+	self elect: 1.
+	self assert: (propose value: 1) asArray equals: #(1 1) asArray.
+	self deliverAll.
+	self elect: 2.
+	self propose: #[2] at: 2.
+	self deliverAll.
+	self elect: 1.
+	self assert: (nodes at: 1) term equals: 3.
+	self assert: (propose value: 1) isNil.
+	self assert: (propose value: 2) isNil.
+	self assert: (nodes at: 1) store lastIndex equals: 2.
+	self assert: (propose value: 3) asArray equals: #(3 3) asArray.
+	self assert: (propose value: nil) isNil.
+	self assert: (nodes at: 1) store lastIndex equals: 3
+]
+
+{ #category : #tests }
+TesseraRaftNodeTest >> testAStoppedVoterTakesNoProposal [
+	"A voter that has stopped leads nobody: it answers nil, and does not ask its store for the term, which may have stopped it."
+	| node |
+	self elect: 1.
+	node := nodes at: 1.
+	node stopInto: OrderedCollection new.
+	self damageVoteOf: 1.
+	self assert: node role equals: #stopped.
+	self assert: (node propose: #noOp home: 1 payload: #[1] term: 1 into: OrderedCollection new) isNil
+]

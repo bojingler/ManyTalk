@@ -8574,3 +8574,24 @@ Arrays of 376 nils, within every bound, held its home for 10 s, and one with 9,0
 - **Measured** on a Mac, two workers, requests at a home with the one-replica log, once or twice each: 200 Arrays of 376 nils kept 1.55 to 1.75 s before and 0.32 to 0.40 s after, frozen 2.2 to 2.3 s and 0.43 to 0.55 s; 2,200 frozen 23 s and 4.7 s; 9,000 57 s and 7.8 s.
 - **What is left:** the work is still not counted, and the longest request within the bounds holds its home for some 8 s. A home finds the objects of a frozen graph three times and compares their fields once more; that could be one pass. A text costs some 30 µs, since it is written twice and read once.
 
+## Implementation note on the term of a proposal (2027-01-01)
+
+What a leader evaluates rests on the state that it was made ready with in one term (§2.1, §1.2). Until now a proposal did not say which, and a home did not notice that it had not applied an entry of its own. So an entry could rest on a state of before.
+
+- **The causes,** all forced:
+  - the voter lost the lead during an evaluation and had it back before the proposal;
+  - the turn ended by itself after its entry was committed and before it was applied, as the kernel ends one that runs out of memory;
+  - an observation of publication was lost with the lead, and the entry after it named no term;
+  - an answer of the journal, and a report of a reconciliation, were compared with the state first, and the home was made ready again after that;
+  - a request of the home's own image took a due observation before the home was ready;
+  - a turn ended in the middle of a readiness, after its block: the home passed for ready, with the dispatcher, the certifier and the ledger's schedule of an earlier term;
+  - a turn ended after the voter had appended a tick and before the home had noted where: the next observation named a revision too low.
+- **What came of it:** a replica compares the versions of the objects that a transition depends on (L923) and not whether its key is answered. With nothing read that changed since, a second completion for one key was applied, with another receipt. With an object changed since, every replica found the conflict, which is a consistency fault and quarantines it, and a restart reads the same entry again.
+- **One rule.** A turn is ready first and looks at the state then. Every entry of a home names the term in which it was made ready (`commit:type:`, `TesseraRaftNode propose:home:payload:term:into:`), and the voter refuses one of another term and one that names none. The NoOp and the fence that come before a home is ready name the term in which it has caught up (`caughtUpIn`). Work that an earlier turn began asks first whether the home is ready still (`isReadyStill`).
+- **A turn that ended.** `isSettled` is false from a proposal until its entry is applied, and while a tick or an inclusion is appended until its place is noted; `readyIn` names the term once a readiness has come to its end. Where either says otherwise the home is made ready anew, with a block of its own in the same term, which brings everything before it.
+- **Not through `commit:type:`** go a tick and the record of a checkpoint's inclusion: the voter makes them itself in the term that it leads. A cut that is older than the one that counts is passed over.
+- **No record and no message between voters has changed,** so nodes of both versions make one group and apply the same. An ordinary run commits the same log as before: 363 simulated cases, compared entry by entry, with 903 blocks in either (compared before the last two causes were closed).
+- **The search** (`TesseraEveryStepTest` and its subclasses, `TesseraEveryStepOfARestorationTest` and its own among them): a home learns and commits nothing except through the port to its log. So the messages to the port are all the moments at which another leader can matter to a turn, and its state changes between them only by what they answered. Each is tried, with another leader's work there, with the end of the turn, with both, and with a log without room. What the log holds then is judged entry by entry on the state before it, by the specification and not by the home's own checks; `TesseraStepJudgeTest` plants wrong entries for that judge. It works with replicas over the one-replica log, which refuses a proposal that names an earlier term than one of the same home did.
+- **Not searched:** an inclusion, a retirement of more than 1,024 keys, and more than two things in one turn.
+- **Left as it is:** applying does not compare keys. An entry of this kind that stands in a log already is applied or refused as before, since nodes of an earlier version in the group would decide otherwise.
+- **In the simulated world** what waited for a lease was proposed at the voter's next timer, behind ticks that fell due in between, and an observation named an earlier revision than it stood at. It goes with the lease now, as a node's loop has done all along.

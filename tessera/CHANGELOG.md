@@ -11,6 +11,21 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### A request that could run twice, or end its home (2027-01-01)
+
+Either of two rare things was enough, with a second request to the same home in the same moment, in every version until now, 0.11 among them:
+
+- **A node lost the lead while it evaluated a request, and had it back before the request was committed:** some seconds at least, as after a network that was gone for a moment.
+- **A node ran out of memory at the end of a request,** after its entry was committed and before the home had applied it.
+
+What the home did next rested on a state of before. If an object had changed meanwhile, every node refused the entry for good, also after a restart, and the home with it. If not, a request that the caller had sent again was carried out a second time. An instruction whose effect was done already could be sent to its recipient again.
+
+- **Now a home commits only what it read after it was made ready, in the term in which it was, and a node's voter refuses everything else.** A caller then hears that the outcome is not known, or for a question that the home is unavailable, and asks again, as ever.
+  It holds at a node that runs this version. In a group in which others still run 0.11 it can happen while one of those leads.
+- **A search by machine keeps it so:** for each kind of work that a home does, and at every single contact of the home with its log, another leader steps in, the memory ends, both, or the log has no room. Every entry is then judged on the state before it.
+  It finds each cause that we know of where its repair is taken out, and found two that nobody knew.
+- We know of no deployment in which any of it happened.
+
 ### What storing a field costs (2027-01-01)
 
 - **A request that stores or publishes many fields holds its home five times shorter than before.** Each field was asked for its class's superclasses at every pass, in ManyTalk code that runs uncompiled inside a request.

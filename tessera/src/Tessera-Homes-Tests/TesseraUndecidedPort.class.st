@@ -35,12 +35,12 @@ TesseraUndecidedPort >> holdsEntryOf: aHome after: anIndex except: someTypes [
 ]
 
 { #category : #log }
-TesseraUndecidedPort >> propose: aType home: aHome payload: someBytes whileWaiting: aBlock [
+TesseraUndecidedPort >> propose: aType home: aHome payload: someBytes term: aTermOrNil whileWaiting: aBlock [
 	| position refused |
 	refused := refusal.
 	refusal := nil.
 	refused notNil ifTrue: [ ^ refused new signal: 'as the test has it' ].
-	position := super propose: aType home: aHome payload: someBytes whileWaiting: aBlock.
+	position := super propose: aType home: aHome payload: someBytes term: aTermOrNil whileWaiting: aBlock.
 	decided := position first.
 	^ position
 ]

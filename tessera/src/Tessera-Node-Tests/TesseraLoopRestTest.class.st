@@ -280,7 +280,7 @@ TesseraLoopRestTest >> testALeaseThatEndsInARestServesNothing [
 	self quieten.
 	propose := [ | cell |
 		cell := SharedQueue new: 1.
-		loop propose: { #mutationCompletion. 1. #[1 2 3] } reply: cell reference into: OrderedCollection new.
+		loop propose: { #mutationCompletion. 1. #[1 2 3]. loop raft term } reply: cell reference into: OrderedCollection new.
 		{ cell isEmpty. loop raft store lastIndex } ].
 	timer at: 1 put: 999999.
 	self assert: propose value last equals: 1.

@@ -797,3 +797,10 @@ TesseraRaftNode >> support: aMessage from: aSender into: someActions [
 	"PreVote, { #preVote. the next term. id. last index. last term }: whether I, who hear no leader, would vote for aSender in a term that I am not in yet. { #preVoted. my term. id. the term asked about. yes or no }: my term, so that one that is behind learns of it. I promise nothing by it, write nothing and stay in my term, so nothing of it is to be validated."
 	someActions add: { #send. aSender. { #preVoted. self term. id. aMessage at: 2. ((aMessage at: 2) > self term and: [ store isRestoring not ]) and: [ self isUpToDate: aMessage ] } }
 ]
+
+{ #category : #replication }
+TesseraRaftNode >> propose: aType home: aHome payload: someBytes term: aTermOrNil into: someActions [
+	"propose:home:payload:into: in that term alone, the one in which the home read what the entry rests on; nil in any other, as where I do not lead, and for an entry that names none (§2.1: what a leader evaluated in one term stands for that term)."
+	(role = #leader and: [ aTermOrNil = self term ]) ifFalse: [ ^ nil ].
+	^ self propose: aType home: aHome payload: someBytes into: someActions
+]

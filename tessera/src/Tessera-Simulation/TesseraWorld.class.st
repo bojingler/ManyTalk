@@ -158,7 +158,10 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #validate ifTrue: [ ^ self endStall: anEvent ].
 	anEvent first = #releaseEligibility ifTrue: [ ^ self endEligibilityHold: anEvent ].
 	(dispatch notNil and: [ anEvent first = #dispatchCall ]) ifTrue: [ ^ dispatch handle: anEvent ].
-	(leases notNil and: [ #(#leaseRequest #leasePropose #leaseGrants #leaseGrant #leaseDue #rangeRequest #certificationRequest #lookupRequest) includes: anEvent first ]) ifTrue: [ ^ leases handle: anEvent ].
+	(leases notNil and: [ #(#leaseRequest #leasePropose #leaseGrants #leaseGrant #leaseDue #rangeRequest #certificationRequest #lookupRequest) includes: anEvent first ]) ifTrue: [
+		leases handle: anEvent.
+		"As a node's loop does in the pass in which its lease comes: a tick that falls due later stands behind what waited, which names a revision that does not count it."
+		^ anEvent first = #leaseGrant ifTrue: [ self proposePausedOn: (anEvent at: 2) ] ifFalse: [ self ] ].
 	^ log add: { time. #unknownEvent. anEvent }
 ]
 
@@ -1053,14 +1056,14 @@ TesseraWorld >> invoke: aRequest operation: aSelector node: aNode home: aHome at
 ]
 
 { #category : #ports }
-TesseraWorld >> propose: aType home: aHome payload: someBytes replica: aReplica incarnation: anIncarnation replyTo: aQueue [
+TesseraWorld >> propose: aType home: aHome payload: someBytes term: aTermOrNil replica: aReplica incarnation: anIncarnation replyTo: aQueue [
 	"A replica's proposal: its voter appends and replicates it as leader, and the replica yields the baton until the world answers { index. term } or #lost; a voter that does not lead answers #lost at once, the replica keeping the baton; one whose store has no room for the entry's storage class answers #exhausted at once, nothing appended (§2.4; noted in the log { time. node. #exhausted. type }); a replica whose incarnation is gone is answered #crashed. A hold armed for the entry's record fires as it is appended, before any message carries it (fireHoldFor:payload:at:; TM6's slice 6d2b). While a voter that leads has no live lease the proposal waits, nothing appended (TesseraRaftNode isPaused; §6.4.3; TM7's slice 7z), among the others at an index that no commit reaches, until proposePausedOn: proposes it."
 	| node actions position |
 	node := aReplica first.
 	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ (SharedQueue on: aQueue) nextPut: #crashed ].
 	leases ifNotNil: [ leases advance: node ].
 	actions := OrderedCollection new.
-	position := [ [ (nodes at: node) propose: aType home: aHome payload: someBytes into: actions ]
+	position := [ [ (nodes at: node) propose: aType home: aHome payload: someBytes term: aTermOrNil into: actions ]
 			on: TesseraLogExhausted
 			do: [ :e |
 				log add: { time. node. #exhausted. aType }.
@@ -1071,7 +1074,7 @@ TesseraWorld >> propose: aType home: aHome payload: someBytes replica: aReplica 
 	position ifNil: [
 		(nodes at: node) isPaused ifFalse: [ ^ (SharedQueue on: aQueue) nextPut: #lost ].
 		busy := nil.
-		paused at: aReplica put: { aType. aHome. someBytes }.
+		paused at: aReplica put: { aType. aHome. someBytes. aTermOrNil }.
 		pending at: aReplica put: { SmallInteger maxVal. 0. aQueue }.
 		^ self pump ].
 	self fireHoldFor: node payload: someBytes at: position first.
@@ -1083,14 +1086,14 @@ TesseraWorld >> propose: aType home: aHome payload: someBytes replica: aReplica 
 
 { #category : #ports }
 TesseraWorld >> proposePausedOn: aNode [
-	"Propose what the replicas on aNode wanted appended while its voter led without a live lease (propose:home:payload:replica:incarnation:replyTo:), once it waits for none any more; what was answered meanwhile, #lost as the voter stepped down, is forgotten."
+	"Propose what the replicas on aNode wanted appended while its voter led without a live lease (propose:home:payload:term:replica:incarnation:replyTo:), once it waits for none any more; what was answered meanwhile, #lost as the voter stepped down, is forgotten."
 	(paused isEmpty or: [ (nodes at: aNode) isPaused ]) ifTrue: [ ^ self ].
 	(self replicasOf: aNode) do: [ :replica | | wanted proposal |
 		wanted := paused removeKey: replica ifAbsent: [ nil ].
 		proposal := pending at: replica ifAbsent: [ nil ].
 		(wanted notNil and: [ proposal notNil and: [ proposal size = 3 ] ]) ifTrue: [ | actions position |
 			actions := OrderedCollection new.
-			position := [ (nodes at: aNode) propose: wanted first home: (wanted at: 2) payload: wanted last into: actions ]
+			position := [ (nodes at: aNode) propose: wanted first home: (wanted at: 2) payload: (wanted at: 3) term: wanted last into: actions ]
 				on: TesseraLogExhausted, TesseraStoreRefused
 				do: [ :e |
 					(e isKindOf: TesseraLogExhausted) ifTrue: [ log add: { time. aNode. #exhausted. wanted first } ].
@@ -1098,7 +1101,7 @@ TesseraWorld >> proposePausedOn: aNode [
 			(position isNil or: [ position = #exhausted ])
 				ifTrue: [ self answerProposalOf: replica with: (position ifNil: [ #lost ]) ]
 				ifFalse: [
-					self fireHoldFor: aNode payload: wanted last at: position first.
+					self fireHoldFor: aNode payload: (wanted at: 3) at: position first.
 					pending at: replica put: { position first. position last. proposal at: 3 }.
 					self perform: actions from: aNode ] ] ]
 ]
@@ -1511,7 +1514,7 @@ TesseraWorld >> raiseFloor: someFloorBytes [
 
 { #category : #homes }
 TesseraWorld >> wakeWaiting: aReplica token: aToken [
-	"A wake of the ledger's schedule, { epoch. offset }, for a replica whose turn waits for its proposal: handed to the waiting turn on the proposal's reply cell, with the baton, since a tick may be proposed while an entry of the home is unresolved (§1.2, §1.5; TesseraWorldLogPort propose:home:payload:whileWaiting:; TM5's slice 5e5a). The baton comes back by yieldWaitingFrom:incarnation:, the proposal still waiting. Whether it went: no other wake goes so, nor one to a proposal already answered, whose answer is due."
+	"A wake of the ledger's schedule, { epoch. offset }, for a replica whose turn waits for its proposal: handed to the waiting turn on the proposal's reply cell, with the baton, since a tick may be proposed while an entry of the home is unresolved (§1.2, §1.5; TesseraWorldLogPort propose:home:payload:term:whileWaiting:; TM5's slice 5e5a). The baton comes back by yieldWaitingFrom:incarnation:, the proposal still waiting. Whether it went: no other wake goes so, nor one to a proposal already answered, whose answer is due."
 	| proposal |
 	(aToken first isKindOf: Symbol) ifTrue: [ ^ false ].
 	proposal := pending at: aReplica.
@@ -1790,7 +1793,7 @@ TesseraWorld >> proposesDispatchingOf: anEffectId [
 				entry := (nodes at: replica first) store entryAt: proposal first.
 				{ entry type. nil. entry payload } ] on: Error do: [ :e | e return: nil ] ].
 		(wanted notNil and: [ wanted first = #outboxControl ]) ifTrue: [ | record |
-			record := [ TesseraTce decode: wanted last ] on: Error do: [ :e | e return: #(0) ].
+			record := [ TesseraTce decode: (wanted at: 3) ] on: Error do: [ :e | e return: #(0) ].
 			(record first = 93 and: [ (record at: 3) anySatisfy: [ :change | change first = anEffectId and: [ (change at: 2) = 2 ] ] ]) ifTrue: [ ^ true ] ] ].
 	^ false
 ]
