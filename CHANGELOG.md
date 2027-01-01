@@ -18,6 +18,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   another session, wrote last. For a method that was defined together with its class, or with a new version of it, ManyTalk noted nobody,
   so another session could replace it without asking, by a tool or in an evaluation. This was so in every version from 0.6.0 to 0.11.1. Now it
   notes whoever sent the class. A class stays one entry in Changes, and one notice for a session that listens, however many methods it has.
+- **What the runtime notes about the storage of a child goes with that storage** (§4.3; ADR-022). If a child of a parallel operation that had
+  children itself settled, and the process that had started it ended at the same moment on another worker, the note could stay a little
+  longer than the storage. Its number was then free for the storage of another process, and the late note took away what the runtime knew of
+  that. By reading, a program would have got `OwnershipError` for storage of its own; no run has shown it. This was so in every version from
+  0.2.0 to 0.11.1.
 
 ## [0.11.1] - 2027-01-01
 

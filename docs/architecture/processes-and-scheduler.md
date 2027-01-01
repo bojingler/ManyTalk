@@ -785,7 +785,10 @@ context.
 
 **Escape and retirement.** The boundary engine marks a default subdivision escaped when it admits an
 object of it for a target outside it, and the retirement batch retires the default subdivisions that
-never escaped, so a long-lived destination keeps only the storage that joined its graph.
+never escaped, so a long-lived destination keeps only the storage that joined its graph. A worker forgets a
+settled child after it has published the outcome, so a batch can take the invoker, or the region, before the
+child: the child's default lease record then goes with the subdivision
+(`AuthorityTables::forget_ended_default`), and the child's own batch finds nothing.
 
 **Redelegation** has no depth limit: an owner restricts a lease with `AllocationRequest >>
 nondelegable`, through which a descendant request is `OwnershipError`.

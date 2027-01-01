@@ -4884,10 +4884,15 @@ holds until the tag is issued again: the collector copies H1 verbatim, an alloca
 selection's tag, `set_tag` a live subdivision's (a registration, a consolidation) and completion
 tag 1, so nothing writes a retired tag into an object. No structure names a freed tag: grants and
 leases name live subdivisions only (a region a grant names never retires, `retirable`; a default
-subdivision retires with its forgotten holder, whose grants returned first, D.6), a pending
+subdivision retires with its forgotten holder, whose grants returned first, D.6, or before that with the
+storage of its invoker or the region of its owner, and then its lease record goes with it,
+`forget_ended_default`: several workers can forget a child after its invoker), a pending
 registration names a footprint or a storage, and the batch's range and the lists of children are
-handled above; debug builds assert it over every grant, lease record and record's parent
-(`assert_unnamed`). No cache admits a freed tag: the processes the scheduler holds are flushed in
+handled above; debug builds assert it over every grant, lease record, valid footprint and record's parent
+(`assert_unnamed`, which says who names the tag). An allocation lease's record comes and goes with its grant, and the
+footprints of a region are freed before its subdivisions. Beneath a default subdivision that never escaped only the
+subdivisions of settled children hang: whoever registers a subregion there, or lends one, has reached an object of it.
+`retire_defaults` retires a subdivision only if its record is still that child's. No cache admits a freed tag: the processes the scheduler holds are flushed in
 the round, and a running process — the leader's own, a worker's parked inside an allocation, whose
 caches J.6's shared epoch reaches for shared verdicts — caches only tags it holds authority over,
 none of which retires while it lives (ADR-018 G.3: a retired tag is one nobody can hold authority

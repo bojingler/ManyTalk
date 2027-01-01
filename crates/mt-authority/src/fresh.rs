@@ -100,7 +100,9 @@ pub enum FreshHolder {
 /// subdivision exists (ADR-018 A9.1): created at the child's first allocation in its default
 /// domain, `live` until the child settles, kept until the retirement batch that forgets the child
 /// decides between retiring its storage (it never escaped) and leaving it a subdivision of its
-/// destination (it did).
+/// destination (it did). It goes earlier where the subdivision retires earlier, with the storage of
+/// an invoker or the region of an owner whom a batch before the child's has forgotten
+/// (`AuthorityTables::forget_ended_default`).
 #[derive(Debug)]
 pub struct DefaultLeaseRecord {
     /// The fresh subdivision (`SubdivisionKind::Default(pid)`).
@@ -991,7 +993,10 @@ impl AuthorityTables {
                     self.fresh.defaults.insert(*pid, record);
                     continue;
                 }
-                if !record.escaped.load(Ordering::Acquire) {
+                // The subdivision is still this child's: a tag is another's once it has been issued again.
+                let theirs = (self.subdivision(record.sub.tag()))
+                    .is_some_and(|s| s.kind == SubdivisionKind::Default(Pid(*pid)));
+                if theirs && !record.escaped.load(Ordering::Acquire) {
                     let actor = matches!(
                         self.region(record.region).map(|r| r.domain),
                         Some(Domain::Actor(_))
@@ -1002,6 +1007,21 @@ impl AuthorityTables {
         }
         // The records a batch holds whose parent retired above (ADR-021 E.4 f).
         retired + self.retire_orphaned_batched(&Default::default())
+    }
+
+    /// The record of an ended default lease goes with its subdivision `sub`, whose record of `kind` has
+    /// just left the map. A child's worker publishes the outcome before it forgets the child, so a batch can
+    /// forget the child's invoker, or the owner of the region, first. What the child's own batch then found
+    /// would name a tag that may be another's by now (ADR-022 J row 5). A record in a worker's batch has
+    /// no lease record here ([`retire_orphaned_batched`](Self::retire_orphaned_batched)).
+    pub(crate) fn forget_ended_default(&mut self, sub: SubdivisionId, kind: SubdivisionKind) {
+        if let SubdivisionKind::Default(holder) = kind
+            && let Some(record) = self.fresh.defaults.get_mut(&holder.0)
+            && record.sub == sub
+            && !*record.live.get_mut()
+        {
+            self.fresh.defaults.remove(&holder.0);
+        }
     }
 
     /// Marks the default allocation leases an identity object tagged `object` escapes from
