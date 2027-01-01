@@ -68,7 +68,8 @@ adopt: argument
 ```
 
 `root` is enough for using the object. Dissolve the unit, as the last line does, if the actor wants to allocate more in the region. To
-hand it on, make a new argument: each goes once. Until a message has been accepted, all of it is yours, and after a refusal you
+hand it on, make a new argument: each goes once. A reference into the region that you have kept is no use to you any more. You may send it to
+the same actor in a later message, `shop send: #reprice: with: anItem`, and the actor can use it. Until a message has been accepted, all of it is yours, and after a refusal you
 can send the same argument again.
 
 ## Errors

@@ -11,8 +11,8 @@
 //! A weak slot and an ephemeron's count like any other here. What they designate in the region goes along, and
 //! what they designate elsewhere, if it may not go, leaves the decision to the walks.
 
-use mt_authority::boundary::{Member, judge_member};
-use mt_authority::{AuthorityTables, Domain, RegionId};
+use mt_authority::boundary::{Member, Receiving, judge_member};
+use mt_authority::{AuthorityTables, RegionId};
 use mt_core::{Oop, Tag};
 use mt_heap::{Heap, Roots, StretchWalk};
 use mt_process::Process;
@@ -41,7 +41,7 @@ struct RegionLook {
     /// two.
     own: Tag,
     other: Tag,
-    recipient: Domain,
+    recipient: Receiving,
     lying: StretchWalk,
     /// The object of the region whose slots are being judged, and the next of them. A long one takes several steps.
     at: Option<(Oop, usize)>,
@@ -77,7 +77,7 @@ impl RegionLook {
             return Ok(());
         }
         match judge_member(heap, tables, oop, self.region, self.recipient) {
-            Ok(Member::Whole) => Ok(()),
+            Ok(Member::Whole | Member::Theirs) => Ok(()),
             Ok(Member::Inside) => self.values.add(oop).map(drop).map_err(|_| Undecided),
             Err(_) => Err(Undecided),
         }
@@ -133,7 +133,7 @@ impl Interpreter {
         process: &mut Process,
         root: usize,
         region: RegionId,
-        recipient: Domain,
+        recipient: Receiving,
     ) -> Look {
         let look = {
             let tables = self.authority.read();

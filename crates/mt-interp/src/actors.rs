@@ -64,7 +64,7 @@
 
 use std::sync::Arc;
 
-use mt_authority::boundary::{Mode, Recipient, validate};
+use mt_authority::boundary::{Mode, Receiving, Recipient, Violation, validate};
 use mt_authority::{
     AuthorityContext, Carried, Domain, MessageWalk, Principal, RegionId, SubdivisionId, UnitId,
     validate_message,
@@ -1723,11 +1723,15 @@ pub fn prim_send(
     // where another process can put something else into it that nobody has looked at.
     interp.scratch.push(call.arg(process, 0));
     interp.scratch.extend_from_slice(&values);
-    let walk = MessageWalk::new(&process.authority);
+    let mut walk = MessageWalk::new(&process.authority);
     for argument in values {
-        if let Err(violation) =
-            validate_message(heap, &interp.authority, argument, aid, &walk).verdict
-        {
+        let mut verdict = validate_message(heap, &interp.authority, argument, aid, &walk).verdict;
+        // Who the sender is matters only where something is an actor's. That is rare, and costs more to tell.
+        if verdict == Err(Violation::ActorOwned) && interp.sends_from_outside(process, aid) {
+            walk.admit_kept(aid);
+            verdict = validate_message(heap, &interp.authority, argument, aid, &walk).verdict;
+        }
+        if let Err(violation) = verdict {
             return interp.refuse_send(
                 heap,
                 process,
@@ -1984,6 +1988,20 @@ impl Interpreter {
         })
     }
 
+    /// Whether `process` is neither a turn of `aid` nor a structured child of one. What such a process has of the actor's
+    /// storage it has kept from the time before the actor owned it, and may send it there (§15.11.4). The
+    /// actor's own references stay where they are (ADR-017, open question 2).
+    fn sends_from_outside(&self, process: &Process, aid: ActorId) -> bool {
+        if process.authority.actor == Some(aid) {
+            return false;
+        }
+        let turn = (self.ledger).with_actor(aid, |r| r.active.as_ref().map(|turn| turn.pid));
+        turn.flatten().is_none_or(|turn| {
+            let ancestry = self.ledger.structured_ancestry(Pid(process.pid));
+            !ancestry.contains(&turn)
+        })
+    }
+
     /// The units that go along with a message to `aid`: those of the transfer arguments in `carried`, each
     /// fit to go by itself ([`check_unit`](Self::check_unit)), none named twice, and all of them that the
     /// other arguments refer into.
@@ -2134,14 +2152,11 @@ impl Interpreter {
                 .push(parts.map_or(Oop::NULL, |parts| parts.root));
         }
         let regions: Vec<_> = units.iter().map(|unit| unit.region).collect();
-        let judged = self.judge_units(
-            heap,
-            process,
-            mark,
-            &regions,
-            Domain::Actor(aid),
-            Afterwards::GoesOn,
-        );
+        let to = Receiving {
+            domain: Domain::Actor(aid),
+            kept: self.sends_from_outside(process, aid),
+        };
+        let judged = self.judge_units(heap, process, mark, &regions, to, Afterwards::GoesOn);
         self.scratch.truncate(mark);
         judged.map_err(|why| UnitRefusal::Unit(Refusal::Boundary(why)))?;
         let outcome = {

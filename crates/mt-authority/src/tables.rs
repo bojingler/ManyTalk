@@ -3456,6 +3456,16 @@ impl AuthorityTables {
         found
     }
 
+    /// Whether somebody may hold an object of a region that is not `owner`'s and not shared ([`Region::held_outside`]), one
+    /// in escrow included.
+    pub fn others_are_held_outside(&self, owner: Domain) -> bool {
+        (self.regions.values())
+            .map(|entry| &entry.region)
+            .any(|region| {
+                region.held_outside && region.domain != owner && region.domain != Domain::Shared
+            })
+    }
+
     /// Puts `region` into the list of its owner, if it belongs there and is in none.
     fn list(&mut self, region: u64) {
         let Some(entry) = self.regions.get_mut(&region) else {

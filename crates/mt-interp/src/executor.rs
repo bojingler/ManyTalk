@@ -2684,7 +2684,7 @@ impl<'vm> Executor<'vm> {
             process,
             mark,
             &[region],
-            recipient_domain,
+            recipient_domain.into(),
             Afterwards::Ends,
         );
         let root = self.interp.scratch[mark];

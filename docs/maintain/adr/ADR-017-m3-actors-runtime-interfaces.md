@@ -2050,6 +2050,8 @@ Tests: `MessageSenderTest`; the services' in ADR-035's note.
 2. **Actor-owned data in a message to the same actor?** Default: refused, as for any recipient
    (restricted stage, §34.1); a later relaxation would let continuations carry actor-owned state.
    *Closed:* refused, as built; a relaxation would be an amendment.
+   *Since 2027-01-01* (amendment "a reference that the sender has kept"): refused if the actor or a child of its turn sends it.
+   §15.11.4 lets everybody else send it.
 3. **Supervision** (§15.4)? Default: none; an actor stays available after any turn failure, an init
    failure closes it.
    *Closed:* none in the baseline; a supervision policy would be a later `ActorSpec` element.
@@ -2106,3 +2108,38 @@ order now: it told a previous owner whether the unit had been dissolved.
 
 **The acceptance** is B.4's: inside the stop the message is accepted, each argument becomes `Accepted`, and the regions move, all or
 none. What refuses a message has written nothing, so every argument is what it was.
+
+## Amendment (a reference that the sender has kept, 2027-01-01)
+
+§15.11.4: "The sender may pass a retained alias to the actor in a later message. It is then a reference into the actor's own storage
+(§7.5)." Up to now such a message was refused like any with an actor-owned object (B.2, open question 2).
+
+**Who may send one.** Whoever is neither the actor nor a structured child of its turn (`Interpreter::sends_from_outside`). Such a process can have
+a reference into the actor's storage only from the time before the actor owned it, since no boundary lets one out. So nothing else has to be
+asked: not which region it is, and not whether an earlier owner is noted for it. The actor's own references, and what it lends to
+a child, stay refused as open question 2 has it.
+
+**What it costs.** Nothing where nothing is an actor's: the walk refuses first, and only then is the sender looked at and the argument judged again.
+
+**In a unit** it is an outgoing reference that is admissible for this recipient (§15.11.3; `Receiving::kept`). It passes and is not
+looked into, as it is not the sender's to hand over. But the actor's object may hold a member of the unit, from the time when the unit was the
+actor's, and the actor gets at that member then. `Member::Theirs` tells it from a shared object: where everybody is asked, the walk
+goes on behind it. Where the owner alone is asked, nobody else holds anything of the unit, so nothing behind it can lead back.
+
+**Who else gets at my regions** is asked now and then (ADR-011, "asked everybody"). The sender's own references into the storage of others
+count there (`kept_by_the_owner`): the actor may have dropped such an object, and it gets at the sender's member by it as soon as the object comes
+back to it. And so do the messages that wait for the asking actor, which can hold a member of its own units.
+
+**Every holder has a name.** What others hold and what the asker holds are two lists, and the walks begin with them. What an actor holds is written down
+once for both (`held_by_actor`), with every field of its record, so that a new field does not compile before it has a place. And the
+build that compares every decision goes through the collector's own roots at each question: one that leads to anybody's storage and is in
+neither list stops the program. Weak tables of the runtime are left aside, since nobody gets a reference out of them.
+
+`MANYTALK_TRANSFER_ASKS=always` and `=never` order the question in the build that compares every decision; the same program
+has to come to the same decisions with both.
+
+**Between the look and the acceptance** the actor may hand the object on. Then the message holds a reference into somebody else's
+storage, as it would if the actor had done so after the acceptance, and using it is `OwnershipError`. The sender has held the object all the
+while, so a transfer by the actor has counted it as a member.
+
+**A result by transfer** (§4.18) has no such rule in the specification, and is judged as before.

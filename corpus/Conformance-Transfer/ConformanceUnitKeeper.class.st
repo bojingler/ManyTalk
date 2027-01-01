@@ -363,3 +363,91 @@ ConformanceUnitKeeper >> send: aCount unitsFilledByChildrenTo: anActorReference 
 		filled := region allocateDuring: [ #(1 2 3) parallelCollect: [ :i | Array with: i ] ].
 		(anActorReference request: #hold: with: (TransferArgument root: filled unit: (TransferUnit define: region))) value ]
 ]
+
+{ #category : #changing }
+ConformanceUnitKeeper >> write: anObject into: aMember [
+	"aMember has come in a message of its own. Answers what it is now, and whether the first slot of my root holds it."
+	aMember at: 1 put: anObject.
+	^ { aMember at: 1. aMember == (root at: 1) } asLiteralArray
+]
+
+{ #category : #changing }
+ConformanceUnitKeeper >> writeInto: anArray [
+	"The same for a member that lies in a read-only Array."
+	^ self write: #inAnArray into: (anArray at: 1)
+]
+
+{ #category : #changing }
+ConformanceUnitKeeper >> followTheSecondSlot [
+	"What my root leads to in its second slot, and from there on, once I have written there."
+	| found |
+	found := root at: 2.
+	found at: 2 put: #mine.
+	^ { found at: 2. (found at: 1) at: 1 } asLiteralArray
+]
+
+{ #category : #passing }
+ConformanceUnitKeeper >> sendMyselfWhatIsMine [
+	"My state, a member of the unit that I have received, and from a child of my turn what I lend it. Answers what refuses each."
+	| mine received myself region lent |
+	mine := OrderedCollection with: 1.
+	received := root at: 1.
+	myself := Actor current.
+	region := OwnedRegion create.
+	lent := region allocateDuring: [ Array new: 1 ].
+	^ { self class nameOf: [ myself send: #hold: with: mine ].
+		self class nameOf: [ myself send: #hold: with: received ].
+		self class
+			nameFromAChildSending: lent
+			to: myself
+			under: (BorrowRequest readOnly: (region registerRangeOf: lent from: 1 length: 1)) } asLiteralArray
+]
+
+{ #category : #passing }
+ConformanceUnitKeeper >> waitUntil: aCell thenSpoilAndPassOnTo: anActorReference [
+	"What is sent to me while I wait stays in my mailbox."
+	[ (aCell at: 1) = 1 ] whileFalse: [ Processor yield ].
+	self spoil.
+	^ self passOnTo: anActorReference
+]
+
+{ #category : #passing }
+ConformanceUnitKeeper >> waitUntil: aCell send: anInteger to: aSink thenSpoilAndPassOnTo: anActorReference [
+	"The same with so many units of my own to aSink in between."
+	[ (aCell at: 1) = 1 ] whileFalse: [ Processor yield ].
+	ConformanceKeptReferenceTest sendUnitsTo: aSink times: anInteger.
+	self spoil.
+	^ self passOnTo: anActorReference
+]
+
+{ #category : #producing }
+ConformanceUnitKeeper >> linkFromTheFirstUnit [
+	"member is the root of a unit that I received first, and my root is that of the second. The first refers to the member of the
+	second then, whose root doesn't any more; and the second is my answer."
+	| answer |
+	member at: 1 put: (root at: 1).
+	root at: 1 put: nil.
+	member := nil.
+	answer := TransferResult root: root unit: unit.
+	root := unit := nil.
+	^ answer
+]
+
+{ #category : #changing }
+ConformanceUnitKeeper >> keepMyRoot [
+	member := root
+]
+
+{ #category : #support }
+ConformanceUnitKeeper class >> nameOf: aBlock [
+	^ [ aBlock value. #accepted ] on: Error do: [ :e | e return: e class name asSymbol ]
+]
+
+{ #category : #support }
+ConformanceUnitKeeper class >> nameFromAChildSending: anObject to: anActorReference under: aBorrowRequest [
+	"What refuses the message if a structured child sends it, which may read anObject by aBorrowRequest."
+	^ (TaskScope run: [ :scope |
+		(scope
+			fork: [ self nameOf: [ anActorReference send: #hold: with: anObject ] ]
+			under: aBorrowRequest) value ])
+]

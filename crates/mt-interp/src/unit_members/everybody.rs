@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
+use mt_authority::Domain;
 use mt_core::ActorId;
 use mt_heap::Stretches;
 
@@ -49,6 +50,20 @@ pub(crate) struct TransferStops {
 /// there as the question may take, with so many for the stop itself.
 const PAYS: u64 = 10;
 const STOP: u64 = 1000;
+
+/// Whether `MANYTALK_TRANSFER_ASKS` says `always` or `never`, in the build that compares every decision: the same program has to come to
+/// the same decisions with both.
+#[cfg(feature = "heap-verify")]
+fn asks_by_order() -> Option<bool> {
+    static ORDER: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *ORDER.get_or_init(
+        || match std::env::var("MANYTALK_TRANSFER_ASKS").as_deref() {
+            Ok("always") => Some(true),
+            Ok("never") => Some(false),
+            _ => None,
+        },
+    )
+}
 
 impl TransferStops {
     /// One that has begun then, and ends now.
@@ -128,7 +143,7 @@ impl Interpreter {
         process: &mut Process,
         root: usize,
         region: RegionId,
-        recipient: Domain,
+        recipient: Receiving,
         after: Afterwards,
     ) -> Result<(), String> {
         #[cfg(feature = "heap-verify")]
@@ -163,7 +178,7 @@ impl Interpreter {
         process: &Process,
         root: usize,
         region: RegionId,
-        recipient: Domain,
+        recipient: Receiving,
         after: Afterwards,
     ) -> (UnitWalk, Option<Refused>) {
         let mut asked = None;
@@ -186,7 +201,7 @@ impl Interpreter {
         process: &Process,
         root: usize,
         region: RegionId,
-        recipient: Domain,
+        recipient: Receiving,
         after: Afterwards,
         shared_too: bool,
     ) -> (UnitWalk, Option<Refused>) {
@@ -236,7 +251,8 @@ impl Interpreter {
         #[cfg(feature = "heap-verify")]
         let pays = {
             let count = self.world.transfer_stops.turns.fetch_add(1, Relaxed);
-            !regions.is_empty() && (pays || count.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 62 == 0)
+            let one_in_four = count.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 62 == 0;
+            !regions.is_empty() && asks_by_order().unwrap_or(pays || one_in_four)
         };
         if pays {
             self.ask_about(heap, process, regions);
@@ -253,6 +269,8 @@ impl Interpreter {
         let authority = Arc::clone(&self.authority);
         let stop = self.stop_world(heap, process);
         let begun = Instant::now();
+        #[cfg(feature = "heap-verify")]
+        self.assert_every_root_is_named(&stop, process);
         let (reached, objects) = self.reached_by_others(&stop, process, regions);
         let mut tables = authority.write();
         regions.retain(|region| {
@@ -268,8 +286,9 @@ impl Interpreter {
 
     /// Those of `regions`, of `process` or its actor, of which anybody else can get at an object, and how many objects it took
     /// to find out. Whatever leads there counts, whether it holds anything or not: weak references, the variables of
-    /// activations that have ended, and what an open attempt has displaced and what it has written. `None` without
-    /// room for the walk.
+    /// activations that have ended, and what an open attempt has displaced and what it has written. So does an object of
+    /// somebody else's that only `process` has a reference to ([`kept_by_the_owner`](Self::kept_by_the_owner)). `None`
+    /// without room for the walk.
     fn reached_by_others(
         &mut self,
         stop: &WorldStop<'_>,
@@ -277,7 +296,7 @@ impl Interpreter {
         regions: &[RegionId],
     ) -> (Option<HashSet<RegionId>>, u64) {
         let owner = Principal::of(&process.authority).domain();
-        let mut from = UnitWalk::new(regions[0], owner, Holders::Everybody);
+        let mut from = UnitWalk::new(regions[0], owner.into(), Holders::Everybody);
         self.held_by_others(stop, &mut from, process.authority.actor);
         let tables = self.authority.read();
         let theirs = |r: &RegionId| tables.region(*r).is_some_and(|r| r.domain != owner);
@@ -303,9 +322,14 @@ impl Interpreter {
             .chain(members)
             .chain(old);
         let (mut found, mut reached) = (Found::default(), HashSet::new());
-        for oop in begin {
+        let (kept, own) = self.kept_by_the_owner(&at, process, owner);
+        let looked_at = own.order.len() as u64;
+        let Some(kept) = kept else {
+            return (None, looked_at);
+        };
+        for oop in begin.chain(kept) {
             if oop.is_reference() && found.add(oop).is_err() {
-                return (None, found.order.len() as u64);
+                return (None, looked_at + found.order.len() as u64);
             }
         }
         let mut next = 0;
@@ -321,11 +345,111 @@ impl Interpreter {
             for i in 0..stop.len(oop) {
                 let referent = stop.slot(oop, i);
                 if referent.is_reference() && found.add(referent).is_err() {
-                    return (None, next as u64);
+                    return (None, looked_at + next as u64);
                 }
             }
         }
-        (Some(reached), next as u64)
+        (Some(reached), looked_at + next as u64)
+    }
+
+    /// Compares the two lists that every question begins with, what others hold and what `process` and its actor hold, with the
+    /// collector's own list of what the runtime keeps. A root of the collector that leads to anybody's storage has to be in one of
+    /// them. So a holder that nobody has thought of stops the program, and isn't taken for nobody.
+    ///
+    /// Not among them: what the processes themselves say ([`Process::for_each_held`], beside the collector's list there), since
+    /// they hold less than the collector keeps (§4.12.4).
+    #[cfg(feature = "heap-verify")]
+    fn assert_every_root_is_named(&mut self, stop: &WorldStop<'_>, process: &Process) {
+        let owner = Principal::of(&process.authority).domain();
+        let mut names = UnitWalk::new(RegionId(0), owner.into(), Holders::Everybody);
+        self.held_by_others(stop, &mut names, process.authority.actor);
+        self.held_by_owner(stop, process, Afterwards::GoesOn, &mut names);
+        let old = names.displaced.values().map(|&(_, old)| old);
+        let mut named: HashSet<Oop> = (names.activations.iter().copied())
+            .chain(names.owner_holds.iter().copied())
+            .chain(names.others_activations.iter().copied())
+            .chain(names.others_hold.iter().copied())
+            .chain(old)
+            .collect();
+        // What a creator offers an actor to declare is no holder (`held_by_actor`).
+        (self.ledger).each_actor(&mut |_, record| {
+            named.insert(record.environment);
+        });
+        let mut roots = Vec::new();
+        (self.world).trace(Visit::Read, &mut |oop| roots.push((*oop, "the world")));
+        (self.ledger).trace_roots(&mut |oop| roots.push((*oop, "the ledger")));
+        let tables = self.authority.read();
+        let at = At {
+            interp: self,
+            heap: stop,
+            tables: &tables,
+        };
+        let (mut seen, mut next) = (HashSet::new(), 0);
+        while let Some(&(oop, by)) = roots.get(next) {
+            next += 1;
+            if !oop.is_reference() || named.contains(&oop) || !seen.insert(oop) {
+                continue;
+            }
+            let region = tables.region_of_tag(stop.tag(oop));
+            let domain = region.and_then(|r| tables.region(r)).map(|r| r.domain);
+            assert!(
+                !matches!(domain, Some(Domain::Process(_) | Domain::Actor(_))),
+                "{by} keeps {oop:?}, an object of {domain:?}, and no list of what somebody holds names it"
+            );
+            // Further on by way of the runtime's own objects, like a message with its arguments. Its weak tables hold nothing, and
+            // nobody gets a reference out of them: they answer whether something is in there.
+            let weak = matches!(stop.format(oop), Format::Weak | Format::Ephemeron);
+            if is_made_by_the_runtime(&at, oop) && stop.format(oop).holds_oops() && !weak {
+                roots.extend((0..stop.len(oop)).map(|i| (stop.slot(oop, i), by)));
+            }
+        }
+    }
+
+    /// The objects in the storage of others that `process` or its actor, `owner`, has references to, and what it has gone
+    /// through to find them: something that was its own before (§15.11.4). Such an object may hold one of the owner's regions, from the
+    /// time when that was the other's, and the other need not hold the object any more. But if the owner sends it back to the
+    /// other, or in a unit, the other gets there by it. `None` without room for the walk.
+    fn kept_by_the_owner(
+        &self,
+        at: &At<'_>,
+        process: &Process,
+        owner: Domain,
+    ) -> (Option<Vec<Oop>>, Found) {
+        let (mut kept, mut found) = (Vec::new(), Found::default());
+        if !at.tables.others_are_held_outside(owner) {
+            return (Some(kept), found);
+        }
+        let mut own = UnitWalk::new(RegionId(0), owner.into(), Holders::Everybody);
+        self.held_by_owner(at.heap, process, Afterwards::GoesOn, &mut own);
+        let begin = own.activations.iter().chain(&own.owner_holds).copied();
+        let mut room = begin
+            .filter(|oop| oop.is_reference())
+            .all(|oop| found.add(oop).is_ok());
+        let mut next = 0;
+        while room && let Some(&oop) = found.order.get(next) {
+            next += 1;
+            let region = at.tables.region_of_tag(at.heap.tag(oop));
+            let domain = region.and_then(|r| at.tables.region(r)).map(|r| r.domain);
+            let others = domain.is_some_and(|domain| {
+                domain != owner && domain != Domain::Shared && domain != Domain::Runtime
+            });
+            if others {
+                kept.push(oop);
+                continue;
+            }
+            if domain != Some(owner)
+                && own.holding(at, oop) == Holding::Foreign
+                && !is_made_by_the_runtime(at, oop)
+                || !at.heap.format(oop).holds_oops()
+            {
+                continue;
+            }
+            for i in 0..at.heap.len(oop) {
+                let referent = at.heap.slot(oop, i);
+                room &= !referent.is_reference() || found.add(referent).is_ok();
+            }
+        }
+        (room.then_some(kept), found)
     }
 
     /// Gives `walk` what everybody but the process that transfers holds, and the actor `but`, and what open attempts have
@@ -370,12 +494,7 @@ impl Interpreter {
                 return;
             }
             self.held_by_actor(stop, record, held);
-            let messages = record.queue.iter().map(|queued| queued.message);
-            held.extend(messages.chain(record.active.as_ref().map(|active| active.message)));
-            // A message that waits holds its target, and a turn can ask for its actor.
-            if record.active.is_some() || !record.queue.is_empty() {
-                held.push(record.reference);
-            }
+            held.extend(record.active.as_ref().map(|active| active.message));
         });
         held.retain(|oop| oop.is_reference());
         activations.retain(|oop| oop.is_reference());
@@ -453,7 +572,7 @@ impl Interpreter {
         process: &mut Process,
         root: usize,
         region: RegionId,
-        recipient: Domain,
+        recipient: Receiving,
         after: Afterwards,
         outcome: &Result<(), String>,
     ) {

@@ -56,7 +56,9 @@
 //!    [`Violation::Exception`]: inside the unit too it belongs to the execution that created it, as
 //!    a block and a `Context` do (§4.17.4). The class table's superclass chain tells it; no other
 //!    recipient asks, because an exception elsewhere is what its storage is. `Actor(_)` fails
-//!    with [`Violation::ActorOwned`] (F-34.3-146); `Escrow` and `Discarded` fail; `Shared`
+//!    with [`Violation::ActorOwned`] (F-34.3-146), but for what the receiving actor of a message owns
+//!    already and the sender has kept a reference to (§15.11.4; [`MessageWalk::admit_kept`],
+//!    [`Receiving::kept`]), which passes and stops the walk; `Escrow` and `Discarded` fail; `Shared`
 //!    passes. [`Recipient::Assessment`] answers [`Violation::Indeterminate`] for a reference
 //!    owned by another process and, in transfer mode, for the assessing process's own objects,
 //!    because deciding would need authority or the publication itself (Companion §5: the
@@ -188,9 +190,10 @@ pub enum Recipient {
     Child(Pid),
     /// The arguments of a message to an actor (`actorSend`, `actorSpawn`; ADR-017 B.2 step 2):
     /// the verdicts of [`Recipient::Child`] — deeply shareable values, actor references and the
-    /// protocol objects pass; process-owned and actor-owned identity objects (even the
-    /// receiving actor's own, ADR-017 open question 2), ordinary blocks, contexts and
-    /// owner-bound handles fail (§15.1, §34.1).
+    /// protocol objects pass; process-owned and actor-owned identity objects, ordinary blocks, contexts
+    /// and owner-bound handles fail (§15.1, §34.1). So does what the receiving actor owns, where the
+    /// actor itself sends it (ADR-017, open question 2); a reference that somebody else has kept passes
+    /// ([`MessageWalk::admit_kept`]; §15.11.4).
     Actor(ActorId),
     /// A shared-storage cell or a globally accessible slot (region 0).
     Shared,
@@ -201,7 +204,7 @@ pub enum Recipient {
         /// The sealed region being published; references into it move with the unit.
         unit: RegionId,
         /// The receiving domain.
-        recipient: Domain,
+        recipient: Receiving,
     },
     /// A preliminary shareability assessment by the process `by` (`boundaryAssess`, Companion
     /// §5): no grant, no reservation, and [`Violation::Indeterminate`] wherever a verdict would
@@ -369,11 +372,32 @@ impl Violation {
     }
 }
 
+/// Who a transfer unit goes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Receiving {
+    /// The receiving domain.
+    pub domain: Domain,
+    /// Whether a member may refer to what that domain owns already: a reference that the sender of a
+    /// message has kept, to something that is the receiving actor's by now (§15.11.4).
+    pub kept: bool,
+}
+
+impl From<Domain> for Receiving {
+    fn from(domain: Domain) -> Receiving {
+        Receiving {
+            domain,
+            kept: false,
+        }
+    }
+}
+
 /// What the arguments of a message carry along (§15.11.2, §15.11.3), noted by [`validate_message`].
 #[derive(Debug)]
 pub struct MessageWalk {
     /// Who sends it.
     sender: Principal,
+    /// The receiving actor, if references into its storage pass.
+    kept: Option<ActorId>,
     carried: RefCell<Carried>,
 }
 
@@ -393,8 +417,16 @@ impl MessageWalk {
     pub fn new(sender: impl Into<Principal>) -> MessageWalk {
         MessageWalk {
             sender: sender.into(),
+            kept: None,
             carried: RefCell::default(),
         }
+    }
+
+    /// From now on a reference into the storage of `actor`, who receives the message, passes. For a sender that is
+    /// neither the actor nor a structured child of its turn: such a one can have it only from the time before
+    /// the actor became the owner, and it gives the actor nothing that it doesn't own (§15.11.4, §7.5).
+    pub fn admit_kept(&mut self, actor: ActorId) {
+        self.kept = Some(actor);
     }
 
     /// What has been found.
@@ -683,6 +715,12 @@ fn extra_admits(
         Extra::None | Extra::Store(_) => false,
         Extra::Message(walk) => tables.region_of_tag(tag).is_some_and(|region| {
             let owner = tables.region(region).map(|r| r.domain);
+            if walk
+                .kept
+                .is_some_and(|actor| owner == Some(Domain::Actor(actor)))
+            {
+                return true;
+            }
             let otherwise = match owner {
                 Some(Domain::Actor(_)) => Violation::ActorOwned,
                 _ => Violation::ProcessOwned { tag },
@@ -848,6 +886,13 @@ fn classify(
     {
         return Ok(Next::Stop);
     }
+    // What the receiving actor owns already, and the sender of the unit has kept a reference to (§15.11.4).
+    if let Recipient::Transfer { recipient, .. } = recipient
+        && recipient.kept
+        && domain == Some(recipient.domain)
+    {
+        return Ok(Next::Stop);
+    }
     match domain {
         Some(Domain::Shared) => Ok(Next::Stop),
         Some(Domain::Process(owner)) => {
@@ -900,6 +945,9 @@ fn classify(
 pub enum Member {
     /// It may go along as a whole: a shared or a protocol object, which holds nothing of the unit.
     Whole,
+    /// An object that the recipient owns already ([`Receiving::kept`]). Nothing behind it is judged, but it may hold
+    /// something of the unit, from the time when the unit was the recipient's.
+    Theirs,
     /// An object of the unit, a completed value or a read-only object: what it refers to is judged too.
     Inside,
 }
@@ -912,9 +960,12 @@ pub fn judge_member(
     tables: &AuthorityTables,
     oop: Oop,
     unit: RegionId,
-    recipient: Domain,
+    to: Receiving,
 ) -> Result<Member, Violation> {
-    let recipient = Recipient::Transfer { unit, recipient };
+    let recipient = Recipient::Transfer {
+        unit,
+        recipient: to,
+    };
     let kinds = tables.boundary_kinds();
     match classify(
         heap,
@@ -925,8 +976,16 @@ pub fn judge_member(
         Mode::Transfer,
         Extra::None,
     )? {
-        Next::Stop => Ok(Member::Whole),
         Next::Descend => Ok(Member::Inside),
+        Next::Stop if to.kept => {
+            let region = tables.region_of_tag(heap.tag(oop));
+            let owner = region.and_then(|id| tables.region(id)).map(|r| r.domain);
+            Ok(match owner == Some(to.domain) {
+                true => Member::Theirs,
+                false => Member::Whole,
+            })
+        }
+        Next::Stop => Ok(Member::Whole),
     }
 }
 
@@ -1846,7 +1905,7 @@ mod tests {
         let outside = w.object(THING, tag_b, &[]);
         let transfer = Recipient::Transfer {
             unit,
-            recipient: Domain::Process(2),
+            recipient: Domain::Process(2).into(),
         };
         assert_eq!(w.check(inside, transfer, Mode::Transfer), Ok(()));
         assert_eq!(
@@ -1895,7 +1954,7 @@ mod tests {
             let tag = w.tables.root_tag(unit);
             let transfer = Recipient::Transfer {
                 unit,
-                recipient: Domain::Process(2),
+                recipient: Domain::Process(2).into(),
             };
             for (kind, violation) in [
                 (CLOSURE, Violation::OrdinaryClosure),
@@ -2104,7 +2163,7 @@ mod tests {
                 (
                     Recipient::Transfer {
                         unit,
-                        recipient: Domain::Process(2),
+                        recipient: Domain::Process(2).into(),
                     },
                     Mode::Transfer,
                 ),
@@ -2663,7 +2722,7 @@ mod tests {
         // An envelope outside the unit stays behind with its owner; the runtime's own is read-only.
         let publication = Recipient::Transfer {
             unit: w.b,
-            recipient: Domain::Process(9),
+            recipient: Domain::Process(9).into(),
         };
         let in_unit = w.object(THING, tag_b, &[]);
         let envelope = w.object(RESULT, Tag::VALUE, &[in_unit]);
@@ -2715,7 +2774,7 @@ mod tests {
         let owner_bound = |i| Err(Violation::OwnerBound(class(i)));
         let transfer = Recipient::Transfer {
             unit: w.b,
-            recipient: Domain::Process(9),
+            recipient: Domain::Process(9).into(),
         };
         for (recipient, mode) in [
             (Recipient::Child(Pid(9)), Mode::RepeatedSharing),

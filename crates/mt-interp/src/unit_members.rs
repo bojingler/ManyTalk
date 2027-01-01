@@ -23,6 +23,11 @@
 //! would yield it to the new owner: if the owner holds it, the unit is refused on its account, and otherwise the
 //! reference is cleared. A refused transfer clears nothing.
 //!
+//! **What is the recipient's already** (§15.11.4). The unit of a message may refer to an object that the actor owns by
+//! now and that the sender has kept a reference to. Nothing behind it is judged. But it can hold an object of the
+//! unit, if the unit was the actor's before, and then the actor gets at that one through it. In that case somebody
+//! else than the owner can hold something of the unit, so everybody is asked, and the walk goes on behind the object.
+//!
 //! **No collection decides** (§4.17.4, "Collection independence"). The collector follows more than what somebody
 //! holds: registrations, for example, and the variables of activations that have ended. So whether somebody holds an
 //! object is told by a walk, in the first of three that can tell it:
@@ -51,8 +56,8 @@
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
-use mt_authority::boundary::{Holders, Holding, Member, Violation, judge_member};
-use mt_authority::{AuthorityTables, Domain, IdHasher, Principal, RegionId};
+use mt_authority::boundary::{Holders, Holding, Member, Receiving, Violation, judge_member};
+use mt_authority::{AuthorityTables, IdHasher, Principal, RegionId};
 use mt_core::layout::{block_closure, context};
 use mt_core::{Format, Oop, Tag};
 use mt_heap::{Heap, Held, Reached, Roots, StretchWalk, Visit, WorldStop};
@@ -170,7 +175,7 @@ enum Phase {
 #[derive(Debug)]
 pub(crate) struct UnitWalk {
     region: RegionId,
-    recipient: Domain,
+    recipient: Receiving,
     /// Whose storage is looked through.
     holders: Holders,
     /// Whether shared storage is as well, where everybody's is. Then the walk tells of every object whether
@@ -233,6 +238,8 @@ pub(crate) struct UnitWalk {
     lost: bool,
     /// Whether the owner has a reference to an object of the unit, a weak one included.
     held: bool,
+    /// Whether the unit refers to an object that the recipient owns already, and that has been looked into.
+    behind_theirs: bool,
     /// Weak slots, and ephemerons by their first slot, of which the walks can't tell whether somebody holds what
     /// they designate.
     untold: Vec<Weak>,
@@ -304,7 +311,7 @@ impl Roots for UnitWalk {
 }
 
 impl UnitWalk {
-    fn new(region: RegionId, recipient: Domain, holders: Holders) -> UnitWalk {
+    fn new(region: RegionId, recipient: Receiving, holders: Holders) -> UnitWalk {
         UnitWalk {
             region,
             recipient,
@@ -341,6 +348,7 @@ impl UnitWalk {
             gone_through: 0,
             lost: false,
             held: false,
+            behind_theirs: false,
             untold: Vec::new(),
             uncertain: false,
             bound: Addresses::default(),
@@ -351,7 +359,7 @@ impl UnitWalk {
 
     /// A decision that has been carried out, or needs nothing more: `held` says whether somebody other than the new
     /// owner may hold an object of the unit.
-    fn decided(region: RegionId, recipient: Domain, held: bool) -> UnitWalk {
+    fn decided(region: RegionId, recipient: Receiving, held: bool) -> UnitWalk {
         UnitWalk {
             decided: Some(held),
             ..UnitWalk::new(region, recipient, Holders::Everybody)
@@ -428,6 +436,12 @@ impl UnitWalk {
         }
         match judge_member(at.heap, at.tables, oop, self.region, self.recipient)? {
             Member::Whole => self.look_behind(at, oop)?,
+            // Where the owner's storage alone is looked through, nobody else can hold anything of the unit.
+            Member::Theirs if self.holders == Holders::Everybody => {
+                self.behind_theirs = true;
+                self.keep(oop)?;
+            }
+            Member::Theirs => {}
             Member::Inside => {
                 if self.members.add(oop)? {
                     self.release(oop);
@@ -1022,7 +1036,7 @@ impl Interpreter {
         process: &mut Process,
         roots: usize,
         regions: &[RegionId],
-        recipient: Domain,
+        recipient: Receiving,
         after: Afterwards,
     ) -> Result<(), String> {
         for &root in &self.scratch[roots..roots + regions.len()] {
@@ -1045,7 +1059,7 @@ impl Interpreter {
         process: &mut Process,
         root: usize,
         region: RegionId,
-        recipient: Domain,
+        recipient: Receiving,
         after: Afterwards,
     ) -> Result<(), String> {
         let others = self.others_can_hold(process, region, after);
@@ -1086,7 +1100,7 @@ impl Interpreter {
         process: &mut Process,
         root: usize,
         region: RegionId,
-        recipient: Domain,
+        recipient: Receiving,
         after: Afterwards,
         besides: Vec<RegionId>,
     ) -> Result<(), (String, bool)> {
@@ -1204,18 +1218,55 @@ impl Interpreter {
         }
     }
 
-    /// What an actor holds between its turns: its receiver, its policy, and the bindings of its environment. What
-    /// its creator has offered for that, an Array of odd length (`prim_spawn`), is no holder: nobody gets a value out
-    /// of it who hasn't got it already.
+    /// What an actor holds (§4.12.4): its receiver, its policy, the bindings of its environment, and the messages that wait for
+    /// it. What its creator has offered for the environment, an Array of odd length (`prim_spawn`), is no holder: nobody gets
+    /// a value out of it who hasn't got it already.
+    ///
+    /// Both use it, the walk that asks an owner what it holds and the one that asks everybody else. So there is no second list in
+    /// which something could be missing, and a new field of the record has to be given its place here.
     fn held_by_actor(&self, heap: &Heap, record: &ActorRecord, held: &mut Vec<Oop>) {
-        held.extend([record.behaviour, record.reporter]);
-        let environment = record.environment;
+        let ActorRecord {
+            reference,
+            name,
+            behaviour,
+            reporter,
+            environment,
+            queue,
+            active,
+            // No references, and the processes of the senders that wait hold what they send themselves.
+            state: _,
+            initialized: _,
+            regions: _,
+            capacity: _,
+            admission: _,
+            pool: _,
+            band: _,
+            spawner: _,
+            pending: _,
+            handed: _,
+            turns: _,
+            failures: _,
+            discarded: _,
+            reports_dropped: _,
+            holds: _,
+        } = record;
+        held.extend([*behaviour, *reporter, *name]);
         if environment.is_reference()
-            && environment != heap.nil()
-            && heap.len(environment).is_multiple_of(2)
+            && *environment != heap.nil()
+            && heap.len(*environment).is_multiple_of(2)
         {
-            held.push(environment);
+            held.push(*environment);
         }
+        // A message is nobody's storage, and the walks of an owner don't look into it. So what it carries is named too.
+        for queued in queue {
+            held.push(queued.message);
+            held.extend((0..heap.len(queued.message)).map(|i| heap.slot(queued.message, i)));
+        }
+        // A message that waits holds its target, and a turn can ask for its actor.
+        if active.is_some() || !queue.is_empty() {
+            held.push(*reference);
+        }
+        // The message of the active turn is asked for where the turn runs: that holds the arguments as long as it needs them.
     }
 
     /// Puts `what` into the one of the two lists that it belongs to.
@@ -1245,6 +1296,12 @@ impl Interpreter {
                 "an object of the unit that its root does not reach cannot go along, and somebody other than its \
                  owner still holds it, an instance of {what}: a process or an actor that had the unit before, for \
                  example. It has to let go of it first. The reason: {why}"
+            );
+        }
+        if walk.behind_theirs {
+            return format!(
+                "an object of the unit cannot go along, an instance of {what}: its owner still holds it, or the unit leads to \
+                 it through an object that the receiving actor owns already. The reason: {why}"
             );
         }
         format!(

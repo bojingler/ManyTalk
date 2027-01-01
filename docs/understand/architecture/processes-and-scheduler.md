@@ -518,6 +518,9 @@ runtime of milestone M3; WS-A4 built its core.
   there and whether something of it is lent (`Interpreter::check_unit`), before the message is made and once more in the
   stop. A member that may not go along is a `BoundaryViolation`
   ([the members of a unit](ownership-and-authority.md#the-quiescence-handshake)).
+- **A reference that the sender has kept** into what the receiving actor owns by now may come in a message, by itself, in
+  a value or in a unit (§15.11.4; `Interpreter::sends_from_outside`). The actor and the children of its turn can't
+  send what is the actor's.
 - **Mailboxes** reject (`MailboxFull`) or let senders wait with a FIFO hand-off (Companion §3).
 - **Requests** answer a `Task`. **Closing** runs the seven steps of §15.7.
 - **Diagnostics.** `RuntimeDiagnostics actors` and `waitChains` present known wait edges and cycles

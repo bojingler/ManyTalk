@@ -767,6 +767,9 @@ them now: rename yours.
 
 ### Fixed
 
+- **A reference into a region that you have handed over may be sent to its new owner,** if that is an actor (§15.11.4): in a message of its
+  own, in a value, or in another unit. To you it is no use any more, and the actor can use it like everything that it owns. Until now
+  the message was refused with `BoundaryViolation`. Any other actor still gets none.
 - **`-0.0 abs` is `0.0`,** `rounded` of a `Float` is the nearest integer for every number, and `Float nan sign` is 0, as its comment says.
   See "What to change in a program of 0.11", 33.
 - **A fault of the runtime in a worker thread ends the program,** with the message of the panic and the status 101, as one in the main
