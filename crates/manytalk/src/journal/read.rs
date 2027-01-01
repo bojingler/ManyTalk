@@ -643,6 +643,23 @@ fn methods_field(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// The instance variables that only got another name, `{ old: new }`.
+fn renamed_field(value: &Value) -> Result<(), String> {
+    let names = value.as_object().ok_or("renamed is no object")?;
+    if names.len() > 4096 {
+        return Err("too many names".to_string());
+    }
+    let is_name = |name: &str| {
+        !name.is_empty() && name.len() <= MAX_NAME && !name.chars().any(char::is_control)
+    };
+    let pairs = |(old, new): &(String, Value)| is_name(old) && new.as_str().is_some_and(is_name);
+    if names.iter().all(pairs) {
+        Ok(())
+    } else {
+        Err("renamed gives names their new ones".to_string())
+    }
+}
+
 /// A code change's request (`MethodSave` and its kin, ADR-021 C.1) as the journal writes it.
 fn check_change(change: &Value) -> Result<(), String> {
     let kind = text_field(change, "kind", 32)?;
@@ -681,15 +698,24 @@ fn check_change(change: &Value) -> Result<(), String> {
             methods_field(field(change, "methods")?)
         }
         "classUpdate" => {
-            // `methods`: those that came with new instance variables, absent for any other change.
+            // `methods`: those that came with other instance variables; `renamed`: which of these only
+            // got another name. Absent for any other change.
             allowed_keys(
                 change,
-                &["kind", "className", "definition", "comment", "methods"],
+                &[
+                    "kind",
+                    "className",
+                    "definition",
+                    "comment",
+                    "methods",
+                    "renamed",
+                ],
             )?;
             class_field(change, "className")?;
             text_field(change, "definition", MAX_TEXT)?;
             optional_text(change, "comment", MAX_TEXT)?;
-            change.get("methods").map_or(Ok(()), methods_field)
+            change.get("methods").map_or(Ok(()), methods_field)?;
+            change.get("renamed").map_or(Ok(()), renamed_field)
         }
         "classRemoval" => {
             allowed_keys(change, &["kind", "className"])?;
@@ -1751,7 +1777,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// The methods that came with new instance variables (§28.3) are read with the header change, and
+    /// The methods that came with other instance variables (§28.3) are read with the header change, as are
+    /// the names of those that only got another one. The methods
     /// are the tools' from then on: a recovery does not install an evaluation's earlier version
     /// again. A method of another shape stops the reading.
     #[test]
@@ -1785,10 +1812,12 @@ pub(crate) mod tests {
                 r#","methods":[{"side":"instance","source":"area ^ width","category":null}]"#,
             ),
             update(5, ""),
-            closed(6, 1),
+            update(6, r#","renamed":{"width":"breadth"}"#),
+            update(7, r#","methods":[],"renamed":{}"#),
+            closed(8, 1),
         ];
         let reading = read(&text(&lines));
-        assert_eq!(reading.lines.len(), 6, "{:?}", reading.stopped);
+        assert_eq!(reading.lines.len(), 8, "{:?}", reading.stopped);
         let state = walk(&reading, 1).expect("the unit is closed").state;
         let of = |selector: &str| {
             let key = (
@@ -1804,6 +1833,10 @@ pub(crate) mod tests {
             r#","methods":{}"#,
             r#","methods":[{"side":"both","source":"x ^ 1"}]"#,
             r#","methods":[{"side":"class","source":"x ^ 1","base":"b"}]"#,
+            r#","renamed":["width","breadth"]"#,
+            r#","renamed":{"width":1}"#,
+            r#","renamed":{"width":""}"#,
+            r#","renamed":{"wi\u0000dth":"breadth"}"#,
         ] {
             let reading = read(&text(&[closed(1, 0), update(2, bad)]));
             assert_eq!(reading.lines.len(), 1, "{bad}");
