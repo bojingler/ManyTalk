@@ -849,29 +849,47 @@ pub fn element_at_put<M: Mode>(
     Ok(PrimResult::Fail)
 }
 
-/// Classes whose instances take `basicAt:` and `basicAt:put:` for the primitives of these names, as
-/// the code epoch `epoch` has them: some of those last asked for, by the low bits of the class index,
-/// each index plus one. Every installation of a method moves the epoch.
+/// For some of the classes last asked for, whether their instances take `basicAt:` and `basicAt:put:`
+/// for the primitives of these names, as the code epoch `epoch` has them: every installation of a
+/// method moves the epoch.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PlainElements {
     epoch: u64,
-    classes: [u32; 4],
+    /// By [`place`](Self::place): a class as [`plain`](Self::plain) writes it, with the low bit set
+    /// where it has an access of its own; 0 where none is known.
+    classes: [u32; 16],
 }
 
 impl PlainElements {
+    /// Spread by multiplication, for classes that are used together lie at regular distances: the
+    /// well-known `Array` and `LiteralArray` 64 apart.
     #[inline]
-    fn has(&self, class: ClassIndex, epoch: u64) -> bool {
-        let class = class.get();
-        self.epoch == epoch && self.classes[class as usize % self.classes.len()] == class + 1
+    fn place(class: ClassIndex) -> usize {
+        (class.get().wrapping_mul(0x9E37_79B1) >> 28) as usize
     }
 
-    fn add(&mut self, class: ClassIndex, epoch: u64) {
+    #[inline]
+    fn plain(class: ClassIndex) -> u32 {
+        (class.get() + 1) << 1
+    }
+
+    /// Whether `class` is known to be plain.
+    #[inline]
+    fn has(&self, class: ClassIndex, epoch: u64) -> bool {
+        self.epoch == epoch && self.classes[Self::place(class)] == Self::plain(class)
+    }
+
+    /// Whether `class` is known to have an access of its own.
+    fn has_own(&self, class: ClassIndex, epoch: u64) -> bool {
+        self.epoch == epoch && self.classes[Self::place(class)] == Self::plain(class) | 1
+    }
+
+    fn add(&mut self, class: ClassIndex, epoch: u64, plain: bool) {
         if self.epoch != epoch {
             *self = PlainElements::default();
             self.epoch = epoch;
         }
-        let class = class.get();
-        self.classes[class as usize % self.classes.len()] = class + 1;
+        self.classes[Self::place(class)] = Self::plain(class) | u32::from(!plain);
     }
 }
 
@@ -890,26 +908,27 @@ impl Interpreter {
     #[cold]
     #[inline(never)]
     fn find_plain_elements(&mut self, heap: &Heap, class: ClassIndex, epoch: u64) -> bool {
-        let selectors = [
-            (self.selectors.basic_at, "basicAt"),
-            (self.selectors.basic_at_put, "basicAtPut"),
-        ];
+        if self.plain_elements.has_own(class, epoch) {
+            return false;
+        }
         let Ok(object) = self.class_object(heap, class) else {
             return false;
         };
-        for (selector, primitive) in selectors {
+        let plain = [
+            (self.selectors.basic_at, "basicAt"),
+            (self.selectors.basic_at_put, "basicAtPut"),
+        ]
+        .into_iter()
+        .all(|(selector, primitive)| {
             // An image without the Symbol has no such method.
-            if selector.is_null() {
-                return false;
-            }
-            match self.lookup_cached(heap, object, selector) {
-                Ok(Some((_, Resolved::Primitive(id))))
-                    if self.registry.entry(id).name == primitive => {}
-                _ => return false,
-            }
-        }
-        self.plain_elements.add(class, epoch);
-        true
+            !selector.is_null()
+                && matches!(
+                    self.lookup_cached(heap, object, selector),
+                    Ok(Some((_, Resolved::Primitive(id)))) if self.registry.entry(id).name == primitive
+                )
+        });
+        self.plain_elements.add(class, epoch, plain);
+        plain
     }
 }
 
@@ -3653,20 +3672,36 @@ mod tests {
     use super::{MODIFY_OF, PlainElements, READ_OF};
     use crate::primitives::{EscapeClass, PRIMITIVES, PrimitiveEntry};
 
-    /// A class whose `basicAt:` is `Object`'s is known for its epoch alone, and for its own sake.
+    /// What is known of a class holds for its epoch alone, and for no other class.
     #[test]
-    fn a_class_with_plain_elements_is_asked_again_under_another_epoch() {
+    fn a_class_is_asked_again_about_its_elements_under_another_epoch() {
         let class = |k: u32| ClassIndex::new(k).unwrap();
-        let mut plain = PlainElements::default();
-        assert!(!plain.has(class(0), 0));
-        for k in 0..4 {
-            plain.add(class(k), 7);
-        }
-        assert!((0..4).all(|k| plain.has(class(k), 7) && !plain.has(class(k), 8)));
-        plain.add(class(5), 7);
-        assert!(plain.has(class(5), 7) && !plain.has(class(1), 7) && plain.has(class(2), 7));
-        plain.add(class(5), 8);
-        assert!(plain.has(class(5), 8) && !plain.has(class(2), 8) && !plain.has(class(2), 7));
+        let mut known = PlainElements::default();
+        assert!(!known.has(class(0), 0) && !known.has_own(class(0), 0));
+        known.add(class(3), 7, true);
+        known.add(class(4), 7, false);
+        assert!(known.has(class(3), 7) && !known.has_own(class(3), 7));
+        assert!(!known.has(class(4), 7) && known.has_own(class(4), 7));
+        assert!(!known.has(class(3), 8) && !known.has_own(class(4), 8));
+        // Two classes of one place: the later one.
+        let twin = (5..)
+            .map(class)
+            .find(|c| PlainElements::place(*c) == PlainElements::place(class(3)));
+        let twin = twin.unwrap();
+        known.add(twin, 7, true);
+        assert!(known.has(twin, 7) && !known.has(class(3), 7) && !known.has_own(class(3), 7));
+        known.add(class(3), 8, true);
+        assert!(known.has(class(3), 8) && !known.has(twin, 8) && !known.has_own(class(4), 8));
+    }
+
+    /// The well-known classes with elements keep out of each other's way.
+    #[test]
+    fn the_collections_of_the_kernel_have_places_of_their_own() {
+        use mt_core::layout::well_known_classes as w;
+        let mut places = [w::ARRAY, w::LITERAL_ARRAY, w::BYTE_ARRAY]
+            .map(|k| PlainElements::place(ClassIndex::new(k as u32).unwrap()));
+        places.sort_unstable();
+        assert!(places.windows(2).all(|two| two[0] != two[1]), "{places:?}");
     }
 
     #[test]

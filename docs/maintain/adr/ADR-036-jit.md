@@ -4913,8 +4913,8 @@ which meets the same refusal. No refusal has an effect, which is why an access m
 the stack that it had, `basicAt:` over `at:`, a process waits at the same place, and what resumes or retries goes on there.
 
 **A class may define `basicAt:` for itself,** and the body of an inherited `at:` has to send it. The primitive asks whether `basicAt:` and
-`basicAt:put:` are `Object`'s for the receiver's class, and fails otherwise. Each worker remembers the answer for four classes and one
-code epoch, which every installation of a method moves.
+`basicAt:put:` are `Object`'s for the receiver's class, and fails otherwise. Each worker remembers the answer, yes or no, for up to
+sixteen classes and one code epoch, which every installation of a method moves.
 
 | | Steps | Ways out of compiled code | Instructions, compiled | Instructions, interpreted |
 |---|---|---|---|---|
