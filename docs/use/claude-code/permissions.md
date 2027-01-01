@@ -128,9 +128,19 @@ manytalk serve --project . --mcp --approve-in browser --port 8796
 This helps only if Claude can't open the page. Start the server in a terminal of your own, not through Claude, and don't leave its
 address in a file that Claude may read.
 
-**What none of this does.** These questions protect you from mistakes: from an agent that works with an old idea of your
-code. They don't stop an agent that means to get around them. An evaluation runs in the same image as the question. Against
-that, only Claude Code's permissions help.
+### What none of this does
+
+These questions protect you from mistakes: from an agent that works with an old idea of your code. They don't stop an agent that
+means to get around them. An evaluation runs in the same image as the question. Against that, only Claude Code's permissions help.
+Nobody asks you about the following:
+
+- **Files.** Claude's own editor and its shell write into your project without ManyTalk. You see it in `git diff`, and the image asks before it
+  takes them in.
+- **The contents of your objects.** An evaluation may change every object that it reaches. Only if a changed class loses a variable are you
+  asked about its values.
+- **Code that somebody calls later.** A method that Claude has added runs with the rights of whoever calls it, yours too. The same holds for a block that
+  Claude sends to an actor of yours that runs blocks.
+- **A rewind with `force`** where nobody can be asked: without a dialog of Claude Code's and without an open page.
 
 ## An image that Claude can only read
 
