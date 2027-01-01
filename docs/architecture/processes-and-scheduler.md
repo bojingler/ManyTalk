@@ -163,6 +163,10 @@ a stop. `--reference` replaces this with one deterministic seedable worker and n
 - **`--reference`** stays the default.
 - **`--parallel`/`--workers N`** select the parallel executor, and with it the JIT, on by default
   (ADR-036 F; WS-J5a; `--jit off` the opt-out).
+- **The end of a program.** `manytalk run` stops the workers when the evaluation has ended and then asks for
+  the result's text and drains the Transcript on its own thread, each within a budget of its own steps
+  (`Session::send_with`, `Session::drain_transcript`). What waits in the deques of the ended workers goes to
+  the injection queue (`Scheduler::gather_deques`).
 - **What a command sets for a process** it sets before it admits it (`Session::eval_process`): once
   admitted, the process may run on another worker at once.
 - **On Windows** the default is one processor group's processors less one, and Windows places the

@@ -37,6 +37,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   outermost failure they are at most sixteen, and a description that lacks some says so. `isTruncated` is also true now where
   a failure of the operation itself is left out, and in what `FailureDescription of:` answers for a failure with children,
   which it leaves out.
+- **`manytalk run` loses no output beside processes that go on** (ADR-011's amendment). With `--parallel`, a program whose
+  evaluation ended while other processes never did could lose the last lines of its Transcript, with exit status 0, when
+  their reader was slow. A large result could be printed as `an Array`, without `--parallel` too. And with `--parallel`
+  other processes could still write after the result; they stop before it now, as they always did without it.
 
 ## [0.11.0] - 2026-12-31
 

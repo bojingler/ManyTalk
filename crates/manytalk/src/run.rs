@@ -250,11 +250,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
     } else {
         session.run_own_bounded(pid)
     };
-    let printed = match &outcome {
-        Outcome::Step(Step::Done(value)) => Some(session.print_string(pid, *value)),
-        _ => None,
-    };
-    // Described before the drain below, which may collect.
+    // Described before the stop and the drain below, which may collect.
     let unreported = match &outcome {
         Outcome::Step(Step::Terminated(Termination::Unhandled(mt_process::Failed {
             exception,
@@ -264,6 +260,18 @@ pub fn run(args: &RunArgs) -> ExitCode {
         }
         _ => None,
     };
+    // The program is over with its evaluation: processes that still run stop here, as they do
+    // under the reference executor, whose one worker is this thread. So nothing is written after
+    // the result, and what the drain and the result's text need runs on this thread. The result is
+    // pinned meanwhile: another worker may collect before it stops.
+    let pinned = session.interp.pinned().len();
+    if let Outcome::Step(Step::Done(value)) = &outcome {
+        session.interp.pinned().push(*value);
+    }
+    session.stop_workers();
+    let value = session.interp.pinned().get(pinned).copied();
+    session.interp.pinned().truncate(pinned);
+    let printed = value.map(|value| session.print_string(pid, value));
     // `Transcript` output is a one-way send to the service actor (ADR-017 J): drain the service,
     // so everything the evaluation wrote is on the terminal before the result line.
     session.drain_transcript(None);
@@ -307,6 +315,5 @@ pub fn run(args: &RunArgs) -> ExitCode {
         }
     };
     session.interp.host_mut().transcript_flush();
-    session.stop_workers();
     code
 }

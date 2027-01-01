@@ -1399,7 +1399,8 @@ impl WorkerPool {
         self.threads.len()
     }
 
-    /// Sets the pool workers' stop bits, wakes them and joins them.
+    /// Sets the pool workers' stop bits, wakes them and joins them. What waited in their deques is
+    /// left to the host's worker then (`Scheduler::gather_deques`).
     fn stop_and_join(&mut self) {
         for i in 1..=self.threads.len() {
             if let Some(slot) = self.heap.worker_slot_of(WorkerId(i as u32)) {
@@ -1410,6 +1411,7 @@ impl WorkerPool {
         for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
+        self.sched.gather_deques();
     }
 }
 
@@ -2274,7 +2276,9 @@ impl Session {
         self.send_with(pid, receiver, selector, args, Some(STEP_BUDGET), None)
     }
 
-    /// [`send`](Self::send) with an explicit budget and deadline.
+    /// [`send`](Self::send) with an explicit budget and deadline. The budget counts the process's own
+    /// steps: what other processes run on this worker meanwhile, one that never ends for instance,
+    /// spends none of it.
     pub fn send_with(
         &mut self,
         pid: Pid,
@@ -2285,7 +2289,7 @@ impl Session {
         deadline: Option<Instant>,
     ) -> Result<Outcome, VmError> {
         self.rearm(pid, receiver, selector, args)?;
-        Ok(self.run(pid, budget, deadline))
+        Ok(self.executor().run_until_own(pid, budget, deadline).into())
     }
 
     /// [`send_with`](Self::send_with) whose step budget counts the quanta of `pid` and of every
@@ -2493,7 +2497,9 @@ impl Session {
     /// Drains the `Transcript` service (ADR-017 J) before the command reads the transcript
     /// device: `Transcript flush` — a request the service answers only after every message
     /// accepted before it, so after everything written so far has reached the device — runs in a
-    /// fresh process until it settles, `deadline` passes or the step budget is spent. Quiet: an
+    /// fresh process until it settles or `deadline` passes. The step budget counts the flush's own
+    /// steps: with every step this worker ran it was spent by processes that never end, and the
+    /// lines still on their way were lost without a word. Quiet: an
     /// image without the service (pre-boot) only flushes the device, and a drain that cannot
     /// finish reports nothing and leaves the device as it is. Answers the flush's process, settled
     /// or not, or `None` when there was none: the service's turn that answers the request carries
@@ -2509,7 +2515,8 @@ impl Session {
         self.reports.quiet.set(true);
         let pid = self.spawn_send(transcript, flush, &[]).ok();
         if let Some(pid) = pid {
-            self.run(pid, Some(STEP_BUDGET), deadline);
+            self.executor()
+                .run_until_own(pid, Some(STEP_BUDGET), deadline);
             self.forget(pid);
         }
         self.reports.quiet.set(quiet);

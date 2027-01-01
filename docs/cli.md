@@ -982,7 +982,8 @@ fresh process and prints the result's `printString` from inside that process. `m
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 `Transcript` output is drained before the result is printed, so it comes first, complete and
-ordered per sender. An unhandled exception prints its report on standard error and exits 1; so does
+ordered per sender. The program is over with its evaluation: other processes that still run stop there,
+with `--parallel` as without it, and nothing is written after the result. An unhandled exception prints its report on standard error and exits 1; so does
 a deadlock (every process parked), with `deadlock: parked at #x waiting for #y` and the seed; so
 does an expression that does not finish, `step budget exhausted` after 200 million steps of its own
 process (`session::STEP_BUDGET`) — the work its worker runs for others while it waits, a

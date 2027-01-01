@@ -796,6 +796,90 @@ fn without_the_step_limit_run_answers_as_before() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
+/// Processes that never end spend none of the steps that the command takes for the result's text and
+/// for the lines still on their way to standard output. Both are whole: on one worker that has to run
+/// all of them, and on several, whose processes are left to the first one at the end.
+#[test]
+fn a_result_and_the_lines_before_it_are_whole_beside_processes_that_never_end() {
+    use std::io::Read;
+    let Some(image) = kernel("beside-endless") else {
+        return;
+    };
+    let run = |options: &[&str], expression: &str, reads_after: Duration| {
+        let expression =
+            format!("(1 to: 20) do: [ :k | [ [ true ] whileTrue: [ ] ] future ]. {expression}");
+        let mut program = common::manytalk_command()
+            .args(["run", "--image"])
+            .arg(&image)
+            .args(options)
+            .args(["--eval", &expression])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("the manytalk binary runs");
+        std::thread::sleep(reads_after);
+        let mut text = String::new();
+        let mut out = program.stdout.take().unwrap();
+        out.read_to_string(&mut text).unwrap();
+        assert!(program.wait().unwrap().success(), "{options:?}");
+        text
+    };
+    for options in [
+        &["--reference"][..],
+        &["--workers", "1"],
+        &["--workers", "2"],
+        &["--workers", "5"],
+    ] {
+        let text = run(options, "(1 to: 100000) asArray", Duration::ZERO);
+        assert!(
+            text.starts_with("#(1 2 3 ") && text.ends_with(" 99999 100000)\n"),
+            "{options:?}: {text:.40}"
+        );
+        // More than a pipe holds, for a reader that comes late: most of it waits in the service
+        // when the evaluation ends.
+        let written = "1 to: 100 do: [ :i | \
+             Transcript show: (String new: 2000 withAll: $x), String cr ]. 7";
+        let text = run(options, written, Duration::from_millis(700));
+        let lines = text.lines().filter(|line| line.len() == 2000).count();
+        assert_eq!(lines, 100, "{options:?}");
+        assert!(text.ends_with("\n7\n"), "{options:?}");
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// Nothing stands after the result, whatever other processes still write: they stop before it is
+/// printed. A program that leaves its line open has the result in it, as ever.
+#[test]
+fn nothing_is_written_after_the_result() {
+    let Some(image) = kernel("last-line") else {
+        return;
+    };
+    let image = image.to_str().unwrap();
+    let run = |options: &[&str], expression: &str| {
+        let mut args = vec!["run", "--image", image];
+        args.extend(options);
+        args.extend(["--eval", expression]);
+        let output = manytalk(&args);
+        assert!(output.status.success(), "{}", stderr(&output));
+        stdout(&output)
+    };
+    for options in [&["--parallel"][..], &["--workers", "1"], &["--reference"]] {
+        for _ in 0..8 {
+            let text = run(
+                options,
+                "(1 to: 4) do: [ :k | \
+                     [ [ true ] whileTrue: [ Transcript show: 'c117'; cr ] ] future ]. \
+                 SystemClock sleepMillis: 50. 7",
+            );
+            let last = text.lines().last().unwrap_or_default();
+            // The writers stop anywhere, also between their text and its line's end.
+            assert_eq!(last.replace("c117", ""), "7", "{options:?}: {last}");
+            assert!(text.ends_with("7\n"), "{options:?}");
+        }
+        assert_eq!(run(options, "Transcript show: 'abc'. 7"), "abc7\n");
+    }
+    let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
+}
+
 /// ADR-T01 F row H12 (T28): an evaluation that serves runs until the process is stopped, its
 /// Transcript on standard output while it runs; `SIGTERM` and `SIGINT` stop it with their default
 /// action (`run` installs no handler), under either executor.

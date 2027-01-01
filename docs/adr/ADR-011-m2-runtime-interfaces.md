@@ -5242,3 +5242,30 @@ No layout changes. An export without such a cause allocates nothing more.
 Tests: `ChildFailureExportTest`, in the outcome of a process, after a transaction and after a closed child: what a
 cause keeps, the bound and its marks, a reference that the recipient may not have, a failure of the operation itself,
 and a fault at every allocation of the reporting.
+
+## Amendment (the end of a program of several workers, 2026-12-31)
+
+`manytalk run` ends a program of the parallel executor as one of the reference executor's, whose one worker is the command's
+own thread. Three things were not so.
+
+- **The command's own sends count their own steps.** Before it prints the result the command sends it `printString` and drains
+  the Transcript service. Both had the budget of 200 million steps, counted over everything that the host's worker ran. Beside
+  processes that never end it was spent by them, compiled in some 40 ms: the lines still on their way were lost, with exit
+  status 0 and no word, and an Array printed as `an Array`, this with one worker too. Both use `Executor::run_until_own`
+  now, whose budget others don't spend.
+- **The workers stop before the result is asked for its text.** The program is over with its evaluation, so processes that still
+  run stop there, as they always did under the reference executor. Nothing is written after the result then, and the host's
+  worker counts every step of the two sends. The result is pinned while the workers stop, since one may collect before.
+- **What waits in the deques of the ended workers goes to the injection queues** (`Scheduler::gather_deques`). Another worker takes
+  from a deque only while its own is empty. The host's worker, left alone beside processes that never end, would never have come
+  to what the others left behind, the Transcript's turn among them, and the drain would have waited for ever. The session
+  gathers them once it has joined all workers, a panicked one as well, and not each as it ends: a spawn claims a
+  polling worker first and fills its deque then, which may have ended meanwhile.
+
+The result stands where it stood: a program that leaves its line open has the result in that line.
+
+Tests: `a_result_and_the_lines_before_it_are_whole_beside_processes_that_never_end`, whose reader comes late,
+`nothing_is_written_after_the_result`, and for the deques
+`a_spawn_into_the_deque_of_a_worker_that_ends_at_that_moment_is_not_left_behind`,
+`nothing_is_left_behind_however_the_workers_end` and
+`what_waits_in_the_deques_of_ended_workers_runs_beside_an_endless_process`.
