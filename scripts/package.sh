@@ -209,8 +209,14 @@ if [[ -n $windows ]]; then
         || fail "cannot write $archive"
     "$python" -B "$tools/package_zip.py" sha256 "$archive" > /dev/null || fail "cannot write the SHA-256"
 else
-    COPYFILE_DISABLE=1 tar -c -z -f "$archive" --no-xattrs --no-acls --no-mac-metadata \
-        --uid 0 --gid 0 --uname root --gname root -C "$stage" "$name" || fail "cannot write $archive"
+    # The packer's ownership replaced by root's: macOS's tar and GNU's say it with different options,
+    # and only macOS's has metadata of its own to leave out.
+    case $(tar --version) in
+        *"GNU tar"*) plain=( --owner root:0 --group root:0 ) ;;
+        *) plain=( --no-mac-metadata --uid 0 --gid 0 --uname root --gname root ) ;;
+    esac
+    COPYFILE_DISABLE=1 tar -c -z -f "$archive" --no-xattrs --no-acls "${plain[@]}" \
+        -C "$stage" "$name" || fail "cannot write $archive"
     (cd "$out_abs" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256") || fail "cannot write the SHA-256"
 fi
 size=$(wc -c < "$archive" | tr -d ' ')

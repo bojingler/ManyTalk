@@ -443,21 +443,29 @@ lane_l() {
 
     step "cargo clippy and cargo doc for Windows, x86_64 and ARM64 (ADR-024 A.5)"
     windows_targets=(x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
+    windows_missing=()
     sysroot="$(rustc --print sysroot)"
     for target in "${windows_targets[@]}"; do
-        if [[ ! -d "$sysroot/lib/rustlib/$target" ]]; then
-            echo "check.sh: the target $target is not installed; contributors install both with" >&2
-            echo "    rustup target add ${windows_targets[*]}" >&2
-            exit 1
-        fi
+        [[ -d "$sysroot/lib/rustlib/$target" ]] || windows_missing+=("$target")
     done
-    for target in "${windows_targets[@]}"; do
-        # Default features and all features: an arm under `cfg(not(feature = …))` compiles only
-        # without the feature.
-        ${low[@]+"${low[@]}"} cargo clippy --workspace --all-targets --target "$target" --quiet -- -D warnings
-        ${low[@]+"${low[@]}"} cargo clippy --workspace --all-targets --all-features --target "$target" --quiet -- -D warnings
-    done
-    RUSTDOCFLAGS="-D warnings" ${low[@]+"${low[@]}"} cargo doc --workspace --no-deps --target "${windows_targets[0]}" --quiet
+    if [[ ${#windows_missing[@]} -gt 0 && $(uname -s) == Linux ]]; then
+        # Linux is no system that a release is made for, so its contributors may lack the targets;
+        # the push to main is checked where both are installed.
+        echo "check.sh: not run on this system: clippy and rustdoc for Windows (ADR-024 A.5): not installed:" \
+            "${windows_missing[*]} (rustup target add ${windows_targets[*]})"
+    elif [[ ${#windows_missing[@]} -gt 0 ]]; then
+        echo "check.sh: the target ${windows_missing[0]} is not installed; contributors install both with" >&2
+        echo "    rustup target add ${windows_targets[*]}" >&2
+        exit 1
+    else
+        for target in "${windows_targets[@]}"; do
+            # Default features and all features: an arm under `cfg(not(feature = …))` compiles only
+            # without the feature.
+            ${low[@]+"${low[@]}"} cargo clippy --workspace --all-targets --target "$target" --quiet -- -D warnings
+            ${low[@]+"${low[@]}"} cargo clippy --workspace --all-targets --all-features --target "$target" --quiet -- -D warnings
+        done
+        RUSTDOCFLAGS="-D warnings" ${low[@]+"${low[@]}"} cargo doc --workspace --no-deps --target "${windows_targets[0]}" --quiet
+    fi
 
     step "cargo doc (warnings are errors)"
     RUSTDOCFLAGS="-D warnings" ${low[@]+"${low[@]}"} cargo doc --workspace --no-deps --quiet

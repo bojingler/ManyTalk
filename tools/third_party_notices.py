@@ -978,16 +978,33 @@ def check(args: argparse.Namespace) -> int:
 
 # --- the repository's notice (D161) -------------------------------------------------------------
 
+def sysroot_commit(sysroot: Path) -> str | None:
+    """The commit that the toolchain's own rustc names, or None where the sysroot has none that
+    answers."""
+    compiler = sysroot / "bin" / ("rustc.exe" if os.name == "nt" else "rustc")
+    try:
+        said = subprocess.run([str(compiler), "-vV"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = re.search(r"^commit-hash: ([0-9a-f]{40})$", said.stdout, re.MULTILINE)
+    return found.group(1) if said.returncode == 0 and found else None
+
+
 def generate_combined(listing: Listing, sysroot: Path) -> str:
     """The repository's THIRD-PARTY-NOTICES.txt for every target of the list. The toolchain must
-    be the list's: the rlibs of every target installed are checked first (ToolchainChanged), and
-    with none installed its commit cannot be told."""
+    be the list's: the rlibs of every target installed are checked first (ToolchainChanged); with
+    none installed, as on Linux, for which no release is made, its rustc names its commit, and
+    where that does not answer the commit cannot be told."""
     targets = [listing.targets[triple] for triple in sorted(listing.targets)]
     installed = [target for target in targets
                  if (sysroot / "lib" / "rustlib" / target.triple / "lib").is_dir()]
     if not installed:
-        raise ToolchainUnknown("no target of the list is installed, so the toolchain's commit cannot be told: "
-                               f"rustup target add {targets[0].triple}")
+        commit = sysroot_commit(sysroot)
+        if commit is None:
+            raise ToolchainUnknown("no target of the list is installed, so the toolchain's commit cannot be told: "
+                                   f"rustup target add {targets[0].triple}")
+        if commit != listing.commit:
+            raise ToolchainChanged("the toolchain is of", {commit}, listing)
     problems: list[str] = []
     for target in installed:
         check_sysroot(listing, target, sysroot, problems)
