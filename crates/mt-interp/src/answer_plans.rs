@@ -311,6 +311,96 @@ pub(crate) fn of_operation(interp: &Interpreter, heap: &Heap, plan: Oop) -> Oop 
     heap.slot(plan, capture_plan::ANSWERING)
 }
 
+/// Why `plan`, the one of a parallel operation, or `nil`, did not answer the failure that
+/// `description` tells of, for the text of the operation's failure: the first entry that selects the
+/// exception names a restart that was not on offer, or brings what that restart does not take. `None`
+/// where no entry selects it, which the plan says itself, and where the class is not known. Reads
+/// descriptions alone; nothing is sent.
+pub(crate) fn why_unanswered(
+    interp: &Interpreter,
+    heap: &Heap,
+    plan: Oop,
+    description: Oop,
+) -> Result<Option<String>, VmError> {
+    let Some(rows) = rows(interp, heap, plan) else {
+        return Ok(None);
+    };
+    let word =
+        |oop: Oop| rt_bytes(heap, oop).map(|bytes| format!("#{}", String::from_utf8_lossy(bytes)));
+    let offer = rt_slot(heap, description, failure_description::LAPSED_OFFER)?;
+    let offer = interp
+        .is_instance_of_well_known(heap, offer, well_known_classes::OFFER_DESCRIPTION)
+        .then_some(offer);
+    let (class, offered) = match offer {
+        Some(offer) => {
+            let summary = rt_slot(heap, offer, offer_description::SUMMARY)?;
+            let listed = rt_slot(heap, offer, offer_description::ROWS)?;
+            let class = rt_slot(heap, summary, failure_description::EXCEPTION_CLASS)?;
+            let rows = (0..heap.len(listed)).map(|i| heap.slot(listed, i));
+            (Some(class), rows.collect::<Vec<Oop>>())
+        }
+        None => {
+            let name = rt_slot(heap, description, failure_description::CLASS_NAME)?;
+            let name = rt_bytes(heap, name).map(String::from_utf8_lossy)?;
+            (interp.global_class_object(heap, &name), Vec::new())
+        }
+    };
+    let Some(class) = class.filter(|&class| is_exception_class(interp, heap, class)) else {
+        return Ok(None);
+    };
+    let mut served = None;
+    for entry in 0..heap.len(rows) {
+        let row = heap.slot(rows, entry);
+        if !selects(interp, heap, row, class)? {
+            continue;
+        }
+        let name = heap.slot(row, answer_plan_row::RESTART);
+        let chosen = word(name)?;
+        let same =
+            |&&each: &&Oop| interp.same_name(heap, heap.slot(each, offered_restart::NAME), name);
+        let Some(&restart) = offered.iter().find(same) else {
+            let names = (offered.iter())
+                .map(|&each| word(heap.slot(each, offered_restart::NAME)))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(Some(if names.is_empty() {
+                format!("the answer plan chooses {chosen}, and nothing was offered")
+            } else {
+                let names = names.join(", ");
+                format!("the answer plan chooses {chosen}, and offered was {names}")
+            }));
+        };
+        let arguments = heap.slot(row, answer_plan_row::ARGUMENTS);
+        let arguments = (0..heap.len(arguments)).map(|i| heap.slot(arguments, i));
+        // As an offer lists it, for `#resume` too: a pair of name and kind for each parameter.
+        let declared = heap.slot(restart, offered_restart::DECLARATION);
+        let kinds: Vec<Oop> = (0..heap.len(declared))
+            .map(|i| heap.slot(heap.slot(declared, i), 1))
+            .collect();
+        if kinds.len() != arguments.len() {
+            return Ok(Some(format!(
+                "the answer plan chooses {chosen} with {} argument(s), and it takes {}",
+                arguments.len(),
+                kinds.len()
+            )));
+        }
+        let wrong = (kinds.iter().zip(arguments).enumerate())
+            .find(|&(_, (&kind, argument))| !satisfies(interp, heap, kind, argument));
+        if let Some((at, (&kind, _))) = wrong {
+            // A compound kind, an Array, is told by its place alone.
+            let kind = word(kind)
+                .map(|kind| format!(" {kind}"))
+                .unwrap_or_default();
+            return Ok(Some(format!(
+                "the answer plan chooses {chosen}, and its argument {} is not of the declared kind{kind}",
+                at + 1
+            )));
+        }
+        // It fits, so it had served as often as it may. A later entry may say more.
+        served.get_or_insert(chosen);
+    }
+    Ok(served.map(|chosen| format!("the answer plan's {chosen} had served as often as it may")))
+}
+
 /// What `plan` passes with it: every argument of every entry, with the name of the restart it is for.
 /// Nothing for `nil`. The oops are valid until the next allocation.
 pub(crate) fn arguments(interp: &Interpreter, heap: &Heap, plan: Oop) -> Vec<(Oop, Oop)> {

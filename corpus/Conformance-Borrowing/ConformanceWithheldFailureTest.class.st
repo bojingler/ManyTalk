@@ -142,7 +142,7 @@ ConformanceWithheldFailureTest >> testATextThatIsNone [
 ConformanceWithheldFailureTest >> testTheFailureOfAScope [
 	"§19.11.5: 'otherwise the safe type name (§19.8)', since the class has no schema. The exception retains descriptions of
 	the scope's children, which are told beside its causes. Nobody asks for them where it may not be read."
-	#(true false) with: #('ScopeFailure -!' 'ScopeFailure the task scope failed: 1 child failure(s), 0 operation failure(s)<Error of a child') do: [ :returning :row | | region theirs failure |
+	#(true false) with: #('ScopeFailure -!' 'ScopeFailure the task scope failed: 1 child failure(s), 0 operation failure(s); in child 1: Error: of a child<Error of a child') do: [ :returning :row | | region theirs failure |
 		region := self newRegion.
 		theirs := ConformanceWithheldFailureTest leftIn: region of: ScopeFailure.
 		failure := self
@@ -222,7 +222,7 @@ ConformanceWithheldFailureTest >> testWhatEndsWithTheScopeIsStillTold [
 			Transaction atomic: [
 				(#(1) parallelCollect: [ :each | KeyNotFound new messageText: 'of a child'; yourself ]) first signal ] ]).
 	self
-		assert: 'CollectionFailure the parallel collection failed: 1 child failure(s), 0 operation failure(s)<KeyNotFound grown'
+		assert: 'CollectionFailure the parallel collection failed: 1 child failure(s), 0 operation failure(s); in child 1: KeyNotFound: grown<KeyNotFound grown'
 		equals: (ConformanceWithheldFailureTest leaving: [
 			Transaction atomic: [
 				#(1)
@@ -287,9 +287,9 @@ ConformanceWithheldFailureTest >> testTheFailureOfAScopesBody [
 	{ #inside -> { #OwnershipError. 'ConformanceToldFailure -!'. 'secret'. false.
 			'ScopeFailure the task scope failed: ConformanceToldFailure<ConformanceToldFailure -!'. 'secret' }.
 		#after -> { #OwnershipError. 'ConformanceToldFailure secret<KeyNotFound its cause'. 'secret'. false.
-			'ScopeFailure the task scope failed: ConformanceToldFailure<ConformanceToldFailure secret'. 'secret' }.
+			'ScopeFailure the task scope failed: ConformanceToldFailure: secret<ConformanceToldFailure secret'. 'secret' }.
 		#kept -> { #ok. 'ConformanceToldFailure secret<KeyNotFound its cause'. 'secret'. false.
-			'ScopeFailure the task scope failed: ConformanceToldFailure<ConformanceToldFailure secret<KeyNotFound its cause'.
+			'ScopeFailure the task scope failed: ConformanceToldFailure: secret<ConformanceToldFailure secret<KeyNotFound its cause'.
 			'secret' } } do: [ :row | | region theirs way |
 				region := self newRegion.
 				theirs := ConformanceWithheldFailureTest leftIn: region of: ConformanceToldFailure.

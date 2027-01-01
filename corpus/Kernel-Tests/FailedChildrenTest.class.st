@@ -341,7 +341,8 @@ FailedChildrenTest >> testInTheProgramItStaysAScopeFailure [
 	scope := [ FailedChildrenFixture new setUp; aForkFails ].
 	handled := [ [ scope value ] on: TestFailure do: [ :e | e return: #taken ] ] on: ScopeFailure do: [ :e | e return: e ].
 	self assert: ScopeFailure equals: handled class.
-	self assert: 'the task scope failed: 1 child failure(s), 0 operation failure(s)' equals: handled messageText.
+	self assert: 'the task scope failed: 1 child failure(s), 0 operation failure(s)' equals: handled outline.
+	self assert: handled messageText equals: handled outline , '; in child 1: TestFailure: the fork'.
 	handled := [ self should: scope raise: TestFailure. #taken ] on: ScopeFailure do: [ :e | e return: e ].
 	self assert: ScopeFailure equals: handled class.
 	handled := [ self shouldnt: scope raise: TestFailure. #passed ] on: ScopeFailure do: [ :e | e return: e ].

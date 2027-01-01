@@ -8,7 +8,7 @@ Ten thousand lines are read, each in a process of its own, and one of them is no
 ```smalltalk
 #('12' 'x' '30') parallelCollect: [ :line |
     line asInteger ifNil: [ Error signal: 'no number: ' , line ] ]
-"=> CollectionFailure: the parallel collection failed: 1 child failure(s), 0 operation failure(s)"
+"=> CollectionFailure: the parallel collection failed: 1 child failure(s), 0 operation failure(s); in child 2: Error: no number: x"
 ```
 
 An *answer plan* decides in advance. The work offers a way to go on, and the plan chooses it:
@@ -33,7 +33,8 @@ here**: the plan. The same work can run with another plan elsewhere, or with non
 |---|---|
 | `[ … ] withRestart: #skip offering: #() do: [ nil ]` | `#skip`, with nothing |
 | `[ … ] withRestart: #useValue offering: { #value -> #scalar } do: [ :value \| … ]` | `#useValue` with a number, a character, `true`, `false` or `nil` |
-| the same with `#value -> #immutableText` | with a text or a symbol |
+| the same with `#value -> #immutableText` | with a text or a symbol, and not with `nil` |
+| the same with `#value -> #(#optional #immutableText)` | with a text, a symbol or `nil` |
 | the same with `#value -> #completedValue` | with any value, such as `#(1 2)` |
 | `[ … ] withRestart: #skip do: [ nil ]` | nothing: without `offering:` the restart is for handlers in the same process alone |
 
@@ -90,7 +91,20 @@ rates := region allocateDuring: [ Array with: 2 with: 0 ].
 
 ## When it does nothing
 
-A plan that doesn't fit isn't an error. The work fails as if there were none. So if a plan seems to be passed over, look for one of these:
+A plan that doesn't fit isn't an error. The work fails as if there were none. But the failure of a parallel collection or reduction says why:
+
+```smalltalk
+#('12' 'x' '30')
+    parallelCollect: [ :line |
+        [ line asInteger ifNil: [ Error signal: 'no number' ] ]
+            withRestart: #useValue
+            offering: { #value -> #scalar }
+            do: [ :value | value ] ]
+    answering: (AnswerPlan on: Error choose: #value with: { 0 })
+"=> CollectionFailure: the parallel collection failed: 1 child failure(s), 0 operation failure(s); in child 2: Error: no number; the answer plan chooses #value, and offered was #useValue"
+```
+
+A future, a task and a fork deliver the error itself. There the description tells what was offered: `aFuture awaitOutcome failureDescription`. It can be one of these:
 
 | | |
 |---|---|

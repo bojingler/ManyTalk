@@ -213,9 +213,26 @@ FailureDescription >> reconstruct [
 
 { #category : #printing }
 FailureDescription >> printOn: aStream [
-	"One that basicNew made prints as any object (§28.2): nothing it holds is looked at."
+	"With the restarts that the program had on offer, which an answer plan could have chosen; not with #resume,
+	which a ZeroDivide always offers. One that basicNew made prints as any object (§28.2): nothing it holds is
+	looked at."
 	self isReadOnly ifFalse: [ ^ super printOn: aStream ].
 	aStream nextPutAll: 'a FailureDescription('; nextPutAll: delivery; space; print: tag.
 	messageText ifNotNil: [ :text | aStream nextPutAll: ': '; nextPutAll: text ].
+	self printOfferOn: aStream.
 	aStream nextPut: $)
+]
+
+{ #category : #private }
+FailureDescription >> printOfferOn: aStream [
+	| offered |
+	self lapsedOffer isNil ifTrue: [ ^ self ].
+	offered := self lapsedOffer restarts reject: [ :each | each isStandard ].
+	offered isEmpty ifTrue: [ ^ self ].
+	aStream nextPutAll: '; offered: '.
+	offered
+		do: [ :each |
+			aStream print: each name.
+			each parameters do: [ :pair | aStream space; nextPutAll: (pair at: 1); space; print: (pair at: 2) ] ]
+		separatedBy: [ aStream nextPutAll: ', ' ]
 ]

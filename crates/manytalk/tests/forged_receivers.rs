@@ -1054,7 +1054,7 @@ fn an_allocation_request_for_a_shared_region_is_refused_as_not_owned() {
     check_everywhere(
         "| into | into := [ :destination | [ TaskScope run: [ :scope | \
              (scope fork: [ 1 ] under: (AllocationRequest into: destination named: #x)) value ] ] \
-             on: Error do: [ :e | e return: (e messageText substrings: ' ') last ] ]. \
+             on: Error do: [ :e | e return: e cause class name asString ] ]. \
          (OrderedCollection new) add: (into value: SharedRegion create); \
              add: (into value: SharedRegion create descriptor); \
              add: (into value: (SharedRegion basicNew: 8)); add: (into value: 5); asArray",

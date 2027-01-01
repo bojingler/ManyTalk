@@ -24,6 +24,10 @@ runtime instantiates when it delivers a failed outcome. I am an Error and not re
   a cancellation, with the cancellation recorded) as a CancellationDescription, or nil — row
   7's stand-in too, with the description preallocated beside it.
 
+messageText tells how many children failed, and the class and the text of the first one's failure, or
+those of the error of a scope's body; for a parallel collection or reduction also why its answer plan,
+where it has an entry for that exception, did not answer (§19.12.6). outline is the text without the first failure.
+
 A scope failure signalled at exit because the scope's body failed has that error as its cause
 (§10.8), and may hold a description of it (ScopeFailure >> bodyFailure; bodyFailure is true where there was
 no memory for one, false where a program has given me another cause). My layout is mt_core::layout::structured_failure."
@@ -47,6 +51,22 @@ StructuredFailure >> kind [
 	"The structured operation that failed (#scope, #collect, #do, #collectTransfer, #fixedTree
 	or #associative)."
 	^ kind
+]
+
+{ #category : #accessing }
+StructuredFailure >> outline [
+	"What failed and how many, without the first failure, which messageText tells of too: for a reader that
+	tells of all of them (SUnit). The text itself where a program made me, with one of its own."
+	| noun |
+	kind isNil ifTrue: [ ^ self messageText asString ].
+	noun := kind == #scope
+		ifTrue: [ 'task scope' ]
+		ifFalse: [ (#(#fixedTree #associative) includes: kind) ifTrue: [ 'parallel reduction' ] ifFalse: [ 'parallel collection' ] ].
+	^ 'the ' , noun , ' failed: ' , ((cause isNil or: [ bodyFailure == false ])
+		ifTrue: [
+			(self failures size + self omitted) printString , ' child failure(s), ' , self operationFailures size printString
+				, ' operation failure(s)' ]
+		ifFalse: [ cause class name asString ])
 ]
 
 { #category : #accessing }

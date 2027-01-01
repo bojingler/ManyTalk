@@ -2112,7 +2112,7 @@ impl Interpreter {
     /// four classes of the kernel make from a field of theirs, as their `description` does. No method runs
     /// for it, of the kernel's or of the program's: the process is ending, and what it called could fail or
     /// wait. So the report of an exception whose class makes its text itself has the class alone.
-    fn text_of_exception(
+    pub(crate) fn text_of_exception(
         &self,
         heap: &Heap,
         process: &mut Process,

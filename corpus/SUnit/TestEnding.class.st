@@ -64,6 +64,12 @@ TestEnding >> tearDown: aBlock [
 ]
 
 { #category : #private }
+TestEnding >> outlineOf: anException [
+	"The text before that of the reader, which tells of every child: a combined failure's own tells of the first."
+	^ (anException isKindOf: StructuredFailure) ifTrue: [ anException outline ] ifFalse: [ anException messageText ]
+]
+
+{ #category : #private }
 TestEnding >> isPlain: anException [
 	^ (anException isKindOf: TestFailure) or: [ anException isKindOf: TestSkipped ]
 ]
@@ -84,7 +90,7 @@ TestEnding >> tell: anException after: earlierOrNil [
 	(reader isCombined or: [ earlierOrNil notNil ]) ifTrue: [
 		"One that lies in storage the process may not write any more keeps the text it has."
 		AllocationDomain reporting: [
-			[ anException messageText: anException messageText , '; ' , text ]
+			[ anException messageText: (self outlineOf: anException) , '; ' , text ]
 				on: Error
 				do: [ :error | error return: nil ] ] ].
 	^ anException pass

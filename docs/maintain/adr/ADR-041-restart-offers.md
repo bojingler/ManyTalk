@@ -339,6 +339,14 @@ aPlan , anotherPlan
   constructing one, and nothing has been chosen yet. The runtime compares the arguments with the
   declaration in the offer's row, by the function that the offer point uses.
 
+*A plan that did not answer* (slice WS-SQ, 2027-01-01). §19.12.6 makes no error of an entry that does not
+apply, and there can be a good reason for it, so nothing warns. But the failure of a parallel collection or
+reduction, whose record keeps the plan, says in its text why the first entry that selects the exception of its
+first failed child did not answer: the restart was not on offer, the number of arguments, the kind of one, or
+the bound was reached (`answer_plans::why_unanswered`, from the description's lapsed offer alone). A future, a
+task and a fork keep no plan, and deliver the error itself; a `FailureDescription` therefore prints the
+restarts that were on offer, but for `#resume`.
+
 ### G. How an operation takes a plan or a channel
 
 ADR-013 gives each operation one optional argument, `under:`. It stays the one: `CapturePlan` gains

@@ -511,6 +511,11 @@ with the version that has built it, or with a later one that has the same image 
   `mcp` goes on. A `Generator` waits for its next element in the same way. With `new:` two processes that put at the same time could
   lose an element. Now each operation is a transaction, unless you say `producers: #one consumers: #one`. Inside a transaction of
   yours a queue still looks again and again. See "What to change in a program of 0.11".
+- **The failure of a group of processes says what failed first.** `the parallel collection failed: 1 child failure(s), 0 operation
+  failure(s)` goes on `; in child 2: Error: no number: x`, and a `ScopeFailure` for the block of the scope itself has the text of its error
+  too. If a parallel collection or reduction had an answer plan for this error that didn't fit, the text says why: `the answer plan
+  chooses #value, and offered was #useValue`, the wrong number of arguments, the wrong kind, or that the entry had served already. A
+  `FailureDescription` prints the restarts that were on offer.
 - **No message has a section of the specification any more**, as `a task's priority is an Integer from 0 to 2 (§8.11.6)` had. The
   documents say which rule it is. What is refused inside a transaction is called by the message that the program sent:
   `#new: is not available inside a transaction`, for `SharedDictionary new: 4`, and not `#managedSize:initial:`.

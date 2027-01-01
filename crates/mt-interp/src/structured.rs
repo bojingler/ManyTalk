@@ -2631,6 +2631,35 @@ impl Interpreter {
         Ok(described.unwrap_or(self.true_object))
     }
 
+    /// The first of the `count` child failures of `scope` for the text of its failure: "; in child 2:
+    /// Error: no number", and why the operation's answer plan had no answer for it
+    /// (`answer_plans::why_unanswered`). A task scope's record has no plan, since each fork brings its
+    /// own. Nothing for a failure without a description. Allocates nothing in the heap.
+    fn first_failure(&self, heap: &Heap, scope: ScopeIdx, count: usize) -> Result<String, VmError> {
+        let first = self.ledger.with_scope(scope, |r| {
+            let first = r.aggregate.failures().first()?;
+            Some((first.minimal.position, first.description, r.plan))
+        });
+        let Some((position, description, plan)) = first.flatten().filter(|f| !f.1.is_null()) else {
+            return Ok(String::new());
+        };
+        let text = |at: usize| -> Result<Option<String>, VmError> {
+            let oop = rt_slot(heap, description, at)?;
+            Ok(crate::declarations::is_text(self, heap, oop)
+                .then(|| String::from_utf8_lossy(heap.bytes(oop)).into_owned()))
+        };
+        let Some(class) = text(failure_description::CLASS_NAME)? else {
+            return Ok(String::new());
+        };
+        let told = told_failure(&class, text(failure_description::MESSAGE_TEXT)?);
+        let which = if count > 1 { "the first, in" } else { "in" };
+        let child = position.saturating_add(1);
+        let plan = answer_plans::of_operation(self, heap, plan);
+        let why = answer_plans::why_unanswered(self, heap, plan, description)?;
+        let why = why.map(|why| format!("; {why}")).unwrap_or_default();
+        Ok(format!("; {which} child {child}: {told}{why}"))
+    }
+
     /// Allocates and fills the full failure (see [`Self::structured_failure`]); the cause is at
     /// `self.scratch[cause_slot]`, and the description of the body's failure behind it. Every allocation comes first; the aggregate is read after the
     /// last one, so its descriptions are current when they are stored.
@@ -2663,15 +2692,19 @@ impl Interpreter {
         let cause = self.scratch[cause_slot];
         let message = if cause.is_reference() {
             let mut text = format!("the {} failed: ", kind_noun(kind));
-            text.push_str(&self.class_name_of(heap, cause));
+            let told = self.text_of_exception(heap, process, cause);
+            text.push_str(&told_failure(&self.class_name_of(heap, cause), told));
             text
         } else {
-            format!(
-                "the {} failed: {} child failure(s), {} operation failure(s)",
+            let count = failures + omitted as usize;
+            let mut text = format!(
+                "the {} failed: {count} child failure(s), {operations} operation failure(s)",
                 kind_noun(kind),
-                failures + omitted as usize,
-                operations
-            )
+            );
+            if children {
+                text.push_str(&self.first_failure(heap, scope, count)?);
+            }
+            text
         };
         let base = self.scratch.len();
         let failure = self.new_exception(heap, process, class, &message)?;
@@ -2814,6 +2847,18 @@ impl Interpreter {
             rt_set_slot(heap, failure, slot, value)?;
         }
         Ok(failure)
+    }
+}
+
+/// `class: text` for the text of another failure, a long text cut.
+fn told_failure(class: &str, text: Option<String>) -> String {
+    const MOST: usize = 300;
+    let Some(text) = text.filter(|text| !text.is_empty()) else {
+        return class.to_owned();
+    };
+    match text.char_indices().nth(MOST) {
+        Some((cut, _)) => format!("{class}: {}…", &text[..cut]),
+        None => format!("{class}: {text}"),
     }
 }
 
