@@ -349,14 +349,16 @@ Object >> basicNamedSlotsAfter: aClassOrNil names: aBoolean [
 ]
 
 { #category : #reflection }
-Object >> basicReplaceNamedSlots: someObjects by: others after: aClassOrNil [
-	"Where one of my instance variables, those alone that the classes below aClassOrNil declare, all
-	for nil, holds an element of the Array someObjects, store the element of others at the same place: all
-	in one step, through the access barrier. So I find the place of each by what lies there, whatever
-	its variable is called by now and wherever it stands. An element that none of them holds any more is passed
-	over: its variable was removed meanwhile, or somebody has stored something else."
+Object >> basicReplaceNamedSlots: someObjects by: others from: first to: last after: aClassOrNil [
+	"someObjects, an Array, is what my instance variables held, those alone that the classes below
+	aClassOrNil declare, all for nil (basicNamedSlotsAfter:names:), and others what is to take its place, known from
+	first to last and not stored yet. Store each of these where its old one lies, in one step, through the access
+	barrier, and answer true. So the place is found whatever its variable is called by now and wherever it
+	stands, among the variables of aClassOrNil too if it is found nowhere else, for the change may have moved it up. An object that no variable holds any more is passed over: its variable was removed
+	meanwhile, or somebody has stored something else. No variable is stored into twice: where a new object is itself an
+	old one behind last, whose own turn would find it, nothing is stored yet, and the answer is false."
 	<primitive: #namedSlotsReplace>
-	^ InvalidArgument signal: 'basicReplaceNamedSlots:by:after: takes two Arrays of one size and a class or nil'
+	^ InvalidArgument signal: 'basicReplaceNamedSlots:by:from:to:after: takes two Arrays of one size, two places in them, and a class or nil'
 ]
 
 { #category : #reflection }

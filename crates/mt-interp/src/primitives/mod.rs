@@ -2355,13 +2355,24 @@ pub(crate) fn read_arguments(
     array: Oop,
     n: usize,
 ) -> Result<Vec<Oop>, AccessFault> {
+    read_elements(interp, heap, process, array, 0..n)
+}
+
+/// As [`read_arguments`], the elements `range` alone.
+pub(crate) fn read_elements(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    array: Oop,
+    range: std::ops::Range<usize>,
+) -> Result<Vec<Oop>, AccessFault> {
     // ADR-022 C.4 (slice WS-L1.1): a speculative attempt's shell reads through the guarded
     // barrier — tag 1 and its own chunks —, never the attempt's TL2 view.
     let shell = process.kind.is_shell();
     let Process {
         attempt, authority, ..
     } = process;
-    (0..n)
+    range
         .map(|i| {
             if shell {
                 return mt_authority::read_slot_resolving(

@@ -9881,9 +9881,13 @@ removals, other names, and classes below with variables of their own.
   between. `instVarNamed` and `instVarNamedPut` do both in one primitive.
 - **A walk with sends in between keeps neither names nor numbers.** A deep copy sends `deepCopyIn:` to each part, and a class may change
   meanwhile. Its first form here went by the names: after a renaming it found no variable, stored nothing, and the copy shared the original's part;
-  after an exchange of names it took one part for the other, without an error. Now it reads all variables in one step, makes the copies, and stores them in one step, each where the object lies that it
+  after an exchange of names it took one part for the other, without an error. Now it reads all variables in one step, and stores each copy as soon as it is made, where the object lies that it
   is the copy of. That needs no identity of a variable, and holds for every change: a place is known by what is in it. What lies
-  nowhere any more belonged to a removed variable. The records of parts that `DeepCopies` puts off do the same (`#slot` with nil). The
+  nowhere any more belonged to a removed variable.
+  A second form stored all copies at the end. It was wrong without any change of a class: a Set that holds its owner files the owner's unfinished
+  copy by its hash, which then went by the original's key. So an unfinished copy has the copies made so far, in the order in which the
+  variables are declared, as in 0.11. No variable is stored into twice: a part may answer another part of the same object as its copy, and
+  what was stored for the one would be found as the original of the other. Such a store waits until the other's turn. The records of parts that `DeepCopies` puts off do the same (`#slot` with nil). The
   inspector reads names and contents in one step. Rejected: the layout epoch compared at each part, with the names translated, since it needs
   a history of renamings; and the walk begun again, since it would copy parts twice.
 - **Loops by number** stay as they are. `instVarAt:` in a loop sees each variable at the place that it has at that moment; after a change in the middle of

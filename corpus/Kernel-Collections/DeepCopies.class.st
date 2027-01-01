@@ -131,7 +131,7 @@ DeepCopies >> store: anObject for: aReferent inSlot: aNumberOrNil of: aCopy [
 	"Store anObject in the place of aCopy that a #slot record of aReferent with the extra aNumberOrNil
 	names: the indexed slot of that number, or the instance variable that holds aReferent."
 	aNumberOrNil isNil
-		ifTrue: [ aCopy basicReplaceNamedSlots: { aReferent } by: { anObject } after: nil ]
+		ifTrue: [ aCopy basicReplaceNamedSlots: { aReferent } by: { anObject } from: 1 to: 1 after: nil ]
 		ifFalse: [ aCopy basicAt: aNumberOrNil put: anObject ]
 ]
 

@@ -675,14 +675,7 @@ fn losses() -> Vec<(&'static str, Vec<Step>, &'static str)> {
             vec![without_b.clone(), with_b],
             "#(#gone 2 1 #gone #gone nil 20 #gone #(2 20 3 4 5))",
         ),
-        // Another variable gets b's name: in the change that removes b, and in a later one.
-        (
-            "| r kept | r := Renumbered new. r fill. kept := (r blocks) at: 2. Renumbered change: 0. { \
-             [ kept value ] on: FieldRemoved do: [ :e | e return: #gone ]. Compiler evaluate: '{ a. \
-             b. d. e }' for: r }",
-            vec![c_as_b.clone()],
-            "#(#gone #(1 3 4 5))",
-        ),
+        // Another variable gets b's name, in a later change: in the one that removes b it is refused.
         (
             "| r kept | r := Renumbered new. r fill. kept := (r blocks) at: 2. Renumbered change: 0. \
              Renumbered change: 1. { [ kept value ] on: FieldRemoved do: [ :e | e return: #gone ]. \
@@ -978,7 +971,8 @@ impl Known {
     }
 
     /// The change from `was` to this, `None` where the layouts can't say it: a name twice in one,
-    /// or two variables that only the name could tell apart, which makes them one.
+    /// or two variables that only the name could tell apart, which makes them one; and where it is refused, since
+    /// a variable takes the name of another one that goes unsaid.
     fn step_from(&self, was: &Known) -> Option<Step> {
         let renamed = |id: usize| {
             was.names
@@ -992,6 +986,10 @@ impl Known {
             for &id in self.own[class].iter().filter(|id| renamed(**id)) {
                 // A change of this test states a name for one class.
                 if !was.own[class].contains(&id) {
+                    return None;
+                }
+                let mut others = was.own[class].iter().filter(|&&other| !renamed(other));
+                if others.any(|&other| was.names[other] == self.names[id]) {
                     return None;
                 }
                 step = step.renaming(CLASSES[class], was.names[id], self.names[id]);

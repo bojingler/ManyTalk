@@ -191,7 +191,7 @@ const SAFE_PROBES: &[(&str, &str)] = &[
     ),
     (
         "namedSlotsReplace",
-        "(OrderedCollection new) basicReplaceNamedSlots: { 1. 0 } by: { Array new: 2. 3 } after: nil",
+        "(OrderedCollection new) basicReplaceNamedSlots: { 1. 0 } by: { Array new: 2. 3 } from: 1 to: 2 after: nil",
     ),
     ("basicAt", "(Array with: (Array new: 1)) basicAt: 1"),
     (

@@ -455,7 +455,7 @@ and brings another has to say (`#renamed`) whether they are the same. It can't g
 | undo logs, grants, temporary footprints | translated in the event; a grant over a removed variable covers nothing |
 | machine code, inline caches | dropped |
 | `instVarNamed:` | looks the name up at each access, in one step with it; a name that is no variable's is an error |
-| deep copies | read all variables in one step, and store the copies in one step where the objects lie that they are copies of (`basicNamedSlotsAfter:names:`, `basicReplaceNamedSlots:by:after:`): neither names nor numbers last over the sends in between |
+| deep copies | read all variables in one step, and store each copy as soon as it is made, where the object lies that it is the copy of (`basicNamedSlotsAfter:names:`, `basicReplaceNamedSlots:by:from:to:after:`): neither names nor numbers last over the sends in between |
 | the inspector | reads all variables in one step, with their names |
 | an export projection | refuses a change that takes away or renames a variable that it names |
 | a compiler at work | the layout epoch under which it read the class is compared when its method is made |

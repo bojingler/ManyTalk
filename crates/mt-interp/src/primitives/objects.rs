@@ -404,6 +404,21 @@ fn variables_behind(
     Some(first.min(all)..all)
 }
 
+/// The slot of the receiver's variable `number`, from 0, and what it holds.
+fn variable_at<M: Mode>(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    receiver: Oop,
+    number: usize,
+) -> Result<(usize, Oop), AccessFault> {
+    let slot = interp.slot_of_number(heap, heap.class_index(receiver), number);
+    let access = &mut M::access(&mut process.attempt);
+    let authority = &mut process.authority;
+    read_slot_resolving(access, &interp.authority, authority, heap, receiver, slot)
+        .map(|held| (slot, held))
+}
+
 /// `Object >> basicNamedSlotsAfter:names:` (§28.1, §28.3; slice WS-LY5): what the receiver's variables
 /// hold behind those of a class of its line, all for `nil`, in one step: a fresh Array, in the order of the
 /// variables, and with a true second argument each after its name. A loop that reads them one by one
@@ -426,17 +441,8 @@ pub fn named_slots<M: Mode>(
         Vec::new()
     };
     for number in numbers {
-        let slot = interp.slot_of_number(heap, heap.class_index(receiver), number);
-        let read = read_slot_resolving(
-            &mut M::access(&mut process.attempt),
-            &interp.authority,
-            &mut process.authority,
-            heap,
-            receiver,
-            slot,
-        );
-        match read {
-            Ok(value) => {
+        match variable_at::<M>(interp, heap, process, receiver, number) {
+            Ok((_, value)) => {
                 interp.scratch.extend(names.get(number));
                 interp.scratch.push(value);
             }
@@ -457,12 +463,16 @@ pub fn named_slots<M: Mode>(
     ret(array?)
 }
 
-/// `Object >> basicReplaceNamedSlots:by:after:` (§28.3; slice WS-LY5): where one of the receiver's
-/// variables behind those of a class of its line, all for `nil`, holds an element of the first Array, the
-/// element of the second at its place is stored, in one step for all of them. What goes over an object's
-/// variables with sends in between finds its place again by what lies there: a name or a number may mean
-/// another variable by then. An element that no variable holds any more is passed over, for its variable
-/// was removed, or has been stored into meanwhile.
+/// `Object >> basicReplaceNamedSlots:by:from:to:after:` (§28.3; slice WS-LY5): a walk that read the
+/// receiver's variables behind those of a class of its line, all for `nil`, into the first Array, and sends
+/// in between, stores what it has made for each. Entries `from` to `to` are made and not yet stored: where a
+/// variable holds one of the first Array, that of the second is stored, in one step for all of them. A
+/// name or a number may mean another variable by then, so the place is found by what lies there.
+///
+/// Each variable is stored into once. Where a new element is itself an old one behind `to`, its turn
+/// would find it again, so nothing is stored, and the answer is `false`: the entries wait for that
+/// one's turn. An element that no variable holds any more is passed over, for its variable was removed, or has been
+/// stored into meanwhile.
 pub fn replace_named_slots<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -470,57 +480,85 @@ pub fn replace_named_slots<M: Mode>(
     call: &PrimCall,
 ) -> Out {
     let [olds, news] = [call.arg(process, 0), call.arg(process, 1)];
-    if !interp.is_array(heap, olds)
-        || !interp.is_array(heap, news)
-        || interp.logical_len(heap, olds) != interp.logical_len(heap, news)
-    {
+    if !interp.is_array(heap, olds) || !interp.is_array(heap, news) {
         return Ok(PrimResult::Fail);
     }
-    let Some(numbers) = variables_behind(interp, heap, process, call, 2) else {
+    let count = interp.logical_len(heap, olds);
+    let range = [2, 3].map(|i| int_arg(call, process, i).and_then(|at| usize::try_from(at).ok()));
+    let [Some(from @ 1..), Some(to)] = range else {
         return Ok(PrimResult::Fail);
     };
-    let count = interp.logical_len(heap, olds);
+    if interp.logical_len(heap, news) != count || from > to || to > count {
+        return Ok(PrimResult::Fail);
+    }
+    let Some(numbers) = variables_behind(interp, heap, process, call, 4) else {
+        return Ok(PrimResult::Fail);
+    };
     let mut arrays = Vec::with_capacity(2);
-    for array in [olds, news] {
-        match super::read_arguments(interp, heap, process, array, count) {
+    for (array, range) in [(olds, from - 1..count), (news, from - 1..to)] {
+        match super::read_elements(interp, heap, process, array, range) {
             Ok(elements) => arrays.push(elements),
             Err(f) => return Ok(fault(interp, heap, process, call, f)),
         }
     }
+    let (made, still_to_come) = arrays[0].split_at(to + 1 - from);
+    let news = &arrays[1];
+    let comes_again = |(new, old): (&Oop, &Oop)| new != old && still_to_come.contains(new);
+    if news.iter().zip(made).any(comes_again) {
+        return ret(interp.boolean(false));
+    }
     let receiver = call.receiver(process);
     // All of them are looked up before the first store, for a new one may be another's old one.
     let mut stores = Vec::new();
-    for (k, number) in numbers.enumerate() {
-        let slot = interp.slot_of_number(heap, heap.class_index(receiver), number);
-        let read = read_slot_resolving(
-            &mut M::access(&mut process.attempt),
-            &interp.authority,
-            &mut process.authority,
-            heap,
-            receiver,
-            slot,
-        );
-        let held = match read {
-            Ok(held) => held,
+    let mut found = vec![false; made.len()];
+    // One entry at its place still, which is the rule: then no other variable is asked. An object that
+    // several variables held has as many entries.
+    let own = numbers.start + from - 1;
+    if from == to && own < numbers.end {
+        match variable_at::<M>(interp, heap, process, receiver, own) {
+            Ok((slot, held)) if held == made[0] => {
+                found[0] = true;
+                stores.push((slot, held, 0));
+            }
+            Ok(_) => {}
             Err(f) => return Ok(fault(interp, heap, process, call, f)),
-        };
-        // At its place, as long as nothing has changed.
-        let at = if arrays[0].get(k) == Some(&held) {
-            Some(k)
-        } else {
-            arrays[0].iter().position(|&old| old == held)
-        };
-        if let Some(new) = at.map(|at| arrays[1][at]).filter(|&new| new != held) {
-            stores.push((slot, new));
         }
     }
-    for (slot, new) in stores {
-        match write_variable::<M>(interp, heap, process, call, slot, new)? {
+    // Then those in front too, for the changed class may have given a variable to the one above.
+    for number in numbers.clone().chain(0..numbers.start) {
+        let behind = number >= numbers.start;
+        if found.iter().all(|found| *found) && (from == to || !behind) {
+            break;
+        }
+        let (slot, held) = match variable_at::<M>(interp, heap, process, receiver, number) {
+            Ok(read) => read,
+            Err(f) => return Ok(fault(interp, heap, process, call, f)),
+        };
+        let own = number
+            .checked_sub(numbers.start + from - 1)
+            .filter(|_| behind);
+        if own.is_some_and(|at| at >= made.len() && arrays[0].get(at) == Some(&held)) {
+            continue; // its own turn comes
+        }
+        let at = own.filter(|&at| made.get(at) == Some(&held)).or_else(|| {
+            let mut entries = (0..made.len()).filter(|&at| behind || !found[at]);
+            entries.find(|&at| made[at] == held)
+        });
+        if let Some(at) = at {
+            found[at] = true;
+            stores.push((slot, held, at));
+        }
+    }
+    for (slot, held, at) in stores {
+        if news[at] == held {
+            continue;
+        }
+        match write_variable::<M>(interp, heap, process, call, slot, news[at])? {
             PrimResult::Return(_) => {}
             other => return Ok(other),
         }
     }
-    ret(receiver)
+    ret(interp.boolean(true))
 }
 
 /// The refusal of a store of `value` into a slot of the weak object `receiver` (the owner's

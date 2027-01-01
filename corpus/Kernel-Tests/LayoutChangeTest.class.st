@@ -470,11 +470,7 @@ LayoutChangeTest >> copyWhile: newNames and: pairs expecting: contents [
 	class := self define: (self freshName: 'LayoutCopied') instVars: #(#first #second #third) classVars: #().
 	original := class new.
 	#(#first #second #third) do: [ :each | original instVarNamed: each put: (LayoutChangePart named: each) ].
-	(original instVarNamed: #first) whenCopied: [
-		Behavior primReshape: {
-			#layoutEpoch -> RuntimeDiagnostics layoutEpoch.
-			#classes -> { { class. newNames } }.
-			#renamed -> (pairs collect: [ :pair | { class. pair at: 1. pair at: 2 } ]) asArray } ].
+	(original instVarNamed: #first) whenCopied: [ self reshape: class to: newNames and: pairs ].
 	copy := original deepCopy.
 	self assert: newNames asArray equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
 	1 to: contents size do: [ :index |
@@ -484,6 +480,72 @@ LayoutChangeTest >> copyWhile: newNames and: pairs expecting: contents [
 		self assert: (contents at: index) equals: (part isNil ifTrue: [ nil ] ifFalse: [ part name ]).
 		self assert: (contents at: index) equals: (its isNil ifTrue: [ nil ] ifFalse: [ its name ]).
 		self assert: (part isNil or: [ (part == its) not ]) description: newNames printString , ': ' , (contents at: index) printString , ' is the original''s' ]
+]
+
+{ #category : #'tests - deep copies' }
+LayoutChangeTest >> testAPartThatHasAnotherPartAsItsCopyIsStoredOnce [
+	"One part answers the next one as its copy, this one the third, and that one is copied: each variable
+	gets what its own part answers, and what is stored in one is not taken for the original of another. So it is
+	with the variables as they are, and where they change their places and names while the second is asked."
+	| names |
+	names := #(#first #second #third).
+	{ [ :class | nil ].
+		[ :class | self reshape: class to: #(#third #first #second) and: #() ].
+		[ :class | self reshape: class to: #(#first #third #second) and: #(#(#second #third) #(#third #second)) ].
+		[ :class | self reshape: class to: #(#other #second #third) and: #(#(#first #other)) ] } do: [ :change |
+		| class original parts copy |
+		class := self define: (self freshName: 'LayoutPassed') instVars: names classVars: #().
+		original := class new.
+		parts := (names collect: [ :each | LayoutChangePart named: each ]) asArray.
+		names with: parts do: [ :name :part | original instVarNamed: name put: part ].
+		(parts at: 1) copiedAs: (parts at: 2).
+		(parts at: 2) copiedAs: (parts at: 3); whenCopied: [ change value: class ].
+		copy := original deepCopy.
+		1 to: 3 do: [ :index |
+			| part its |
+			part := original instVarAt: index.
+			its := copy instVarAt: index.
+			part == (parts at: 1) ifTrue: [ self assert: its == (parts at: 2) ].
+			part == (parts at: 2) ifTrue: [ self assert: its == (parts at: 3) ].
+			part == (parts at: 3) ifTrue: [
+				self deny: its == part.
+				self assert: #third equals: its name ] ] ]
+]
+
+{ #category : #support }
+LayoutChangeTest >> reshape: aClass to: names and: pairs [
+	"Give aClass the variables names, with the pairs { old. new } renamed."
+	Behavior primReshape: {
+		#layoutEpoch -> RuntimeDiagnostics layoutEpoch.
+		#classes -> { { aClass. names } }.
+		#renamed -> (pairs collect: [ :pair | { aClass. pair at: 1. pair at: 2 } ]) asArray }
+]
+
+{ #category : #'tests - deep copies' }
+LayoutChangeTest >> testAVariableMovesUpWhileItsClassIsCopied [
+	"A class that copies its own state and leaves the variables of the classes below it to
+	deepCopyNamedSlotsAfter:in: gets one of these while that is under way. The variable holds a copy all the same."
+	| above below original copy copies |
+	above := self define: (self freshName: 'LayoutAbove') instVars: #(#one) classVars: #().
+	below := Behavior primDefine: {
+		#name -> (self freshName: 'LayoutBelow').
+		#superclass -> above.
+		#instVars -> #(#first #second #third).
+		#category -> #'Layout-Changes'.
+		#package -> #'Layout-Changes' }.
+	original := below new.
+	#(#first #second #third) do: [ :each | original instVarNamed: each put: (LayoutChangePart named: each) ].
+	(original instVarNamed: #first) whenCopied: [
+		Behavior primReshape: {
+			#layoutEpoch -> RuntimeDiagnostics layoutEpoch.
+			#classes -> { { above. #(#one #third) }. { below. #(#second #first) } } } ].
+	copy := original shallowCopy.
+	copies := DeepCopies new.
+	copies at: original put: copy.
+	copy deepCopyNamedSlotsAfter: above in: copies.
+	#(#first #second #third) do: [ :each |
+		self assert: each equals: (copy instVarNamed: each) name.
+		self deny: (copy instVarNamed: each) == (original instVarNamed: each) ]
 ]
 
 { #category : #'tests - deep copies' }
@@ -539,7 +601,7 @@ LayoutChangeTest >> testASubclassAddsItsVariablesToARebuiltCollection [
 
 { #category : #tests }
 LayoutChangeTest >> testAllVariablesInOneStep [
-	"basicNamedSlotsAfter:names: and basicReplaceNamedSlots:by:after:, which a walk over an object's
+	"basicNamedSlotsAfter:names: and basicReplaceNamedSlots:by:from:to:after:, which a walk over an object's
 	variables with sends in between rests on. A name that no variable has is an error, never nothing."
 	| above below object |
 	above := self define: (self freshName: 'LayoutAbove') instVars: #(#one #two) classVars: #().
@@ -558,11 +620,22 @@ LayoutChangeTest >> testAllVariablesInOneStep [
 	self assert: 0 equals: ([ :x | x ] basicNamedSlotsAfter: nil names: true) size.
 	self assert: 0 equals: (3 basicNamedSlotsAfter: nil names: false) size.
 	"One that is the old of another: all are looked up before the first is stored. And none that isn't there."
-	object basicReplaceNamedSlots: #(30 40 50) asArray by: #(40 30 1) asArray after: above.
+	self assert: (object basicReplaceNamedSlots: #(30 40 50) asArray by: #(40 30 1) asArray from: 1 to: 3 after: above).
 	self assert: #(10 20 40 30) asArray equals: (object basicNamedSlotsAfter: nil names: false).
-	object basicReplaceNamedSlots: #(10 30) asArray by: #(1 2) asArray after: above.
-	self assert: #(10 20 40 2) asArray equals: (object basicNamedSlotsAfter: nil names: false).
-	self should: [ object basicReplaceNamedSlots: #(1 2) asArray by: #(1) asArray after: nil ] raise: InvalidArgument.
+	"A new one that is an old one still to come waits for that one's turn."
+	self deny: (object basicReplaceNamedSlots: #(40 30) asArray by: #(30 nil) asArray from: 1 to: 1 after: above).
+	self assert: #(10 20 40 30) asArray equals: (object basicNamedSlotsAfter: nil names: false).
+	self assert: (object basicReplaceNamedSlots: #(40 30) asArray by: #(30 5) asArray from: 1 to: 2 after: above).
+	self assert: #(10 20 30 5) asArray equals: (object basicNamedSlotsAfter: nil names: false).
+	"What the class above has is stored into where the object is nowhere else."
+	object instVarAt: 2 put: 30.
+	self assert: (object basicReplaceNamedSlots: #(10 30) asArray by: #(1 2) asArray from: 1 to: 2 after: above).
+	self assert: #(1 30 2 5) asArray equals: (object basicNamedSlotsAfter: nil names: false).
+	#( (#(1 2) #(1) 1 1) (#(1 2) #(1 2) 0 1) (#(1 2) #(1 2) 2 1) (#(1 2) #(1 2) 1 3) ) do: [ :row |
+		self
+			should: [ object basicReplaceNamedSlots: (row at: 1) asArray by: (row at: 2) asArray from: (row at: 3) to: (row at: 4) after: nil ]
+			raise: InvalidArgument ].
+	self should: [ object basicReplaceNamedSlots: nil by: nil from: 1 to: 1 after: nil ] raise: InvalidArgument.
 	self should: [ object basicNamedSlotsAfter: 3 names: true ] raise: InvalidArgument.
 	self should: [ object instVarNamed: #five ] raise: InvalidArgument.
 	self should: [ object instVarNamed: #five put: 1 ] raise: InvalidArgument

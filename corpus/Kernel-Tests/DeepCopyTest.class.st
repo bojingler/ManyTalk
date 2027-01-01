@@ -381,6 +381,32 @@ DeepCopyTest >> testABagCountingByIdentityKeepsCountingByIdentity [
 ]
 
 { #category : #tests }
+DeepCopyTest >> testAnUnfinishedCopyHoldsTheCopiesMadeSoFar [
+	"What hangs at a variable may ask the copy that it is to belong to, before that one is complete. It finds the
+	copies in the variables in front of its own, and the originals behind it. So a Set or a Dictionary that holds its owner
+	files the owner's copy under the right hash where the key stands in front, and a part that looks at the
+	key finds the copy of it. With the key behind, both get the original's: that is the walk's order, in which the
+	variables are declared."
+	| places parts |
+	places := {
+		{ true. [ :owner | owner behind ]. [ :owner :part | owner behind: part ] }.
+		{ false. [ :owner | owner before ]. [ :owner :part | owner before: part ] } }.
+	parts := {
+		{ [ :owner | Set with: owner ]. [ :set :owner | set includes: owner ] }.
+		{ [ :owner | Dictionary new at: owner put: 1; yourself ]. [ :all :owner | all includesKey: owner ] }.
+		{ [ :owner | DeepCopyKeyReaderFixture of: owner ]. [ :reader :owner | reader key == owner key ] } }.
+	places do: [ :place |
+		parts do: [ :each |
+			| owner copy |
+			owner := DeepCopyKeyFixture new key: DeepCopyGenerationFixture new; yourself.
+			(place at: 3) value: owner value: ((each at: 1) value: owner).
+			self assert: ((each at: 2) value: ((place at: 2) value: owner) value: owner).
+			copy := owner deepCopy.
+			self deny: copy key == owner key.
+			self assert: (place at: 1) equals: ((each at: 2) value: ((place at: 2) value: copy) value: copy) ] ]
+]
+
+{ #category : #tests }
 DeepCopyTest >> testASubclasssOwnSlotsOfARebuiltCollectionAreCopied [
 	"A Set subclass's own named slot (DeepCopyNotedSet) is copied as a slot when the Set is rebuilt
 	from its members' copies, not left aliased to the original's object."

@@ -153,17 +153,23 @@ IdentityObject >> deepCopyNamedSlotsAfter: aClass in: copies [
 	"Replace what each of my named slots past aClass's, all for nil, holds by what copies answers for it
 	(DeepCopies >> copyOf:inVariableOf:): the slots a subclass of aClass adds, when aClass
 	rebuilds its own state in its deepCopyInto: (the hashed collections, the weak ones, Bag) rather
-	than copying it slot by slot. Sent to a copy. While the copies are made a change of my class
-	(§28.3) may give my variables other places and other names, or take one away. So I read all of them
-	first, in one step, and store all the copies at the end, in one step too, each where the object lies
-	that it is the copy of. Until then I hold the originals."
-	| parts |
+	than copying it slot by slot. Sent to a copy. Each copy is stored as soon as it is made, for who finds me
+	unfinished in copies, a Set that I am a member of and that asks for my hash, or a part that looks at me: then the variables
+	before the current one hold their copies already, the others still the originals. While a copy is made, a
+	change of my class (§28.3) may give my variables other places and other names, or take one away. So I read all of them first, in
+	one step, and store each copy where the object lies that it is the copy of."
+	| parts made var first |
 	parts := self basicNamedSlotsAfter: aClass names: false.
-	parts isEmpty ifTrue: [ ^ self ].
-	self
-		basicReplaceNamedSlots: parts
-		by: (parts collect: [ :each | copies copyOf: each inVariableOf: self ])
-		after: aClass
+	made := Array new: parts size.
+	first := 1.
+	1 to: parts size do: [ :index |
+		| part copy |
+		part := parts at: index.
+		copy := copies copyOf: part inVariableOf: self.
+		made at: index put: copy.
+		"Nothing to store, or what has to wait for one that is still to come (basicReplaceNamedSlots:by:from:to:after:)."
+		((copy == part and: [ first = index ]) or: [ self basicReplaceNamedSlots: parts by: made from: first to: index after: aClass ])
+			ifTrue: [ first := index + 1 ] ]
 ]
 
 { #category : #accessing }

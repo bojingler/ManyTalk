@@ -1,9 +1,9 @@
 "Fixture of LayoutChangeTest: a part of an object that is copied. It evaluates a block once, when a deep
-copy has made its copy, for a change that comes in the middle of the whole."
+copy has made its copy, for a change that comes in the middle of the whole. It may have another object as its copy."
 Class {
 	#name : #LayoutChangePart,
 	#superclass : #IdentityObject,
-	#instVars : [ 'name', 'action' ],
+	#instVars : [ 'name', 'action', 'other' ],
 	#category : 'Kernel-Tests'
 }
 
@@ -22,6 +22,12 @@ LayoutChangePart >> whenCopied: aBlock [
 	action := aBlock
 ]
 
+{ #category : #accessing }
+LayoutChangePart >> copiedAs: anObject [
+	"Let anObject be what a deep copy gets for me."
+	other := anObject
+]
+
 { #category : #initialization }
 LayoutChangePart >> setName: aSymbol [
 	name := aSymbol
@@ -32,7 +38,7 @@ LayoutChangePart >> deepCopyIn: copies [
 	| copy block |
 	block := action.
 	action := nil.
-	copy := super deepCopyIn: copies.
+	copy := other isNil ifTrue: [ super deepCopyIn: copies ] ifFalse: [ other ].
 	block ifNotNil: [ block value ].
 	^ copy
 ]
