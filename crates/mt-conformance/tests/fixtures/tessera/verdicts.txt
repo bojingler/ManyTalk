@@ -7,8 +7,9 @@
 # valid). VOTER - (not read) or [r]BASE.BASETERM:ENTRIES:ELIGIBLE:COMMIT:COPY; ENTRIES from BASE + 1 on
 # as TERM/ACCEPTED and a key or _; ELIGIBLE as INDEX.TERM or -; COPY as the cut and the keys of its
 # table, or -; r for a voter rebuilt and not yet whole. cN: the highest index shown committed. ENTRY as
-# INDEX.TERM, KEY as its letter, each with + (committed), - (not committed) or ? (open). Evidence that
-# contradicts itself is refused, and has no verdicts.
+# INDEX.TERM, KEY as its letter, each with + (committed), - (not committed) or ? (open). A key may be -
+# where its entry is ?: the voters' copies tell of keys, and not of entries. Evidence that contradicts
+# itself is refused, and has no verdicts.
 #
 # The gate's cases (TESSERA_foundation_specification.md, §7.6; L2710 is its line 2710).
 #
@@ -74,17 +75,18 @@ m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- - => c1 1.1- 1.2+ | a+ b-
 m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- - - - => c1 1.1- 1.2+ | a+ b?
 m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- 0.0:2/2a,3/3b:-:0:- - - => c1 1.1- 1.2+ 2.3? | a+ b?
 m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- 0.0:2/2a:-:0:- => c1 1.1- 1.2+ | a+ b-
-# A base past an index whose entry nothing shows: its voter may hold any entry of that index.
+# A base past an index whose entry nothing shows: its voter may hold any entry of that index, so the
+# entry stays open. Its key does not where the voter's copy lacks it (finding 52, below).
 m3 2.1::2.1:0:2a 0.0:1/1a:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+
-m3 2.1::2.1:0:2a 0.0:1/1b:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+ b?
-m3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- 2.2::-:0:2a => c2 1.1? 2.1- | a+ b? c-
+m3 2.1::2.1:0:2a 0.0:1/1b:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+ b-
+m3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- 2.2::-:0:2a => c2 1.1? 2.1- | a+ b- c-
 # A key whose completion a copy's table holds is recovered, although no log has its entry.
 m3 1.1::1.1:1:1a - - => c1 | a+
 # A copy's cut shows an index committed, and nothing of its voter's own log, for another voter may have
 # made the copy: the cut lies past the log's end, or past a stale entry.
 m3 0.0:1/1a:1.1:0:2ab 0.0:1/1a:-:0:- 0.0:1/1a,1/1b:-:0:- => c2 1.1? 2.1? | a+ b+
-m3 0.0::-:0:2a 0.0:1/1b:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+ b?
-m3 0.0::-:0:2a 0.0:1/1b,1/1c:1.1:0:- 0.0:1/1b:1.1:0:- => c2 1.1+ 2.1? | a+ b+ c?
+m3 0.0::-:0:2a 0.0:1/1b:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+ b-
+m3 0.0::-:0:2a 0.0:1/1b,1/1c:1.1:0:- 0.0:1/1b:1.1:0:- => c2 1.1+ 2.1? | a+ b+ c-
 m3 1.1::1.1:1:3ab 0.0:1/1a:-:0:- - => c3 1.1+ | a+ b+
 m3 1.1:1/1b:2.1:1:2a 1.1:2/2a:2.2:0:1 - => c2 2.1? 2.2? | a+ b?
 # The same, and the entry at the cut is shown to be another: the stale one is not committed, and
@@ -120,6 +122,45 @@ m2 0.0:1/1a:-:0:- 0.0:1/1a:-:0:- 0.0::-:0:- => c1 1.1+ | a+
 m2 0.0:1/1a:-:0:- 0.0:1/2a:-:0:- 0.0::-:0:- => c0 1.1? | a?
 m2 0.0:1/1a:-:0:- - 0.0::-:0:- => c0 1.1? | a?
 m2 0.0:1/1a:-:0:- 0.0::-:0:- 0.0::-:0:- => c0 1.1- | a-
+#
+# What the voters' own copies show of a key (finding 52). A voter does not hold, in its applied state, an
+# entry whose key its copy lacks, where the copy's cut is at or after the entry. Each copy speaks for its
+# own voter, and the count of L1770 decides. The sign of the entry itself stays as it is without this.
+#
+# A deposed leader's entry stands in its own log alone. The two other voters have their cuts at its
+# index, then after it.
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_:-:0:1 0.0:2/2_:-:0:1 => c1 1.1? 1.2? | a-
+m3 0.0:1/1a:1.1:0:- 2.2::-:0:2 2.2::2.2:0:2 => c2 1.1? | a-
+# The same under mechanism 2.
+m2 0.0:1/1a:-:0:- 2.2::-:0:2 2.2::-:0:2 => c2 1.1? | a-
+# One copy is enough where the log of the third voter shows that it does not hold the entry; with that
+# voter unread it is not, for an unread voter may hold it.
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_:-:0:1 0.0:2/2_:-:0:- => c1 1.1? 1.2? | a-
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_:-:0:1 - => c1 1.1? 1.2? | a?
+# A cut before the entry shows nothing of it: two logs hold the entry after their cuts.
+m3 1.1:1/1a:2.1:1:1 1.1:1/1a:1.1:1:1 1.1::1.1:1:1 => c1 2.1? | a?
+# What a voter's log shows, the voter holds, whatever its copy lacks: the first took its copy from the
+# second, and keeps a stale entry above its base. It and the third, which is not read, are a majority.
+m3 1.1:1/1a:2.1:1:2 1.1:2/2_:1.1:1:2 - => c2 2.1? 2.2? | a?
+# A voter rebuilt and not yet whole counts with those not read, whatever its copy lacks.
+m3 r0.0::-:0:1 0.0:1/1a:-:0:- 0.0::-:0:- => c1 1.1? | a?
+# Every entry that carries the key must be refuted: the copies tell of 1.1, and their cuts lie before 2.2.
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_,2/2a:-:0:1 0.0:2/2_,2/2a:-:0:1 => c1 1.1? 1.2? 2.2? | a?
+# What shows a key completed goes first: 2.2 is committed, and the key is its own.
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_,2/2a:2.2:2:1 0.0:2/2_,2/2a:2.2:0:1 => c2 1.1- 1.2+ 2.2+ | a+
+# One copy lacks the key of an entry that the two other logs hold, as one altered disk would show it: it
+# counts as one. The altered voter's log may hold the entry as well, or nothing.
+m3 0.0:1/1a:-:0:1 0.0:1/1a:-:0:- 0.0:1/1a:-:0:- => c1 1.1? | a?
+m3 0.0::-:0:1 0.0:1/1a:-:0:- 0.0:1/1a:-:0:- => c1 1.1? | a?
+# Five voters: two copies lack the key, and one log does not hold the entry; with one voter unread that
+# is a majority, with two it is not.
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_:-:0:1 0.0:2/2_:-:0:1 0.0:2/2_:-:0:- - => c1 1.1? 1.2? | a-
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_:-:0:1 0.0:2/2_:-:0:1 - - => c1 1.1? 1.2? | a?
+# Two logs hold the entry, and three copies lack its key; then a rebuilt voter in place of one of them.
+m3 0.0:1/1a:1.1:0:- 0.0:1/1a:-:0:- 2.2::-:0:2 2.2::-:0:2 2.2::-:0:2 => c2 1.1? | a-
+m3 0.0:1/1a:1.1:0:- 0.0:1/1a:-:0:- 2.2::-:0:2 2.2::-:0:2 r2.2::-:0:2 => c2 1.1? | a?
+# One log holds the entry and one voter is rebuilt: three intact copies lack the key.
+m3 0.0:1/1a:1.1:0:- r2.2::-:0:2 2.2::-:0:2 2.2::-:0:2 2.2::-:0:2 => c2 1.1? | a-
 #
 # Evidence that the model reaches, under mechanism 1 or 3.
 m3 - - 1.1::-:0:2 => c2 |
@@ -252,7 +293,7 @@ m3 - 0.0::-:0:- 2.1:1/1a:3.1:0:3a 3.1::3.1:3:3a - => c3 3.1+ | a+
 m3 0.0::-:0:- 1.1:1/1a,1/1_:1.1:1:2a r0.0:1/1_,1/1a,1/1_:3.1:2:- - - => c2 1.1+ 2.1+ 3.1? | a+
 m3 - - 0.0::-:0:- 0.0:1/1_,2/2_,2/2a:3.1:0:- 0.0:1/1_,1/1_,1/1_:-:0:- => c0 1.1? 2.1? 2.2? 3.1? 3.2? | a?
 m3 0.0:3/3_:-:0:- r0.0:1/1_:-:0:- 0.0::-:0:- 0.0::-:0:- 0.0::-:0:- => c0 1.1- 1.3- |
-m3 0.0:2/2b,2/2_:1.2:0:1b 0.0:1/1a:1.1:0:- - 0.0:2/2b:-:0:1b 0.0:2/2b:1.2:0:- => c1 1.1? 1.2? 2.2- | a? b+
+m3 0.0:2/2b,2/2_:1.2:0:1b 0.0:1/1a:1.1:0:- - 0.0:2/2b:-:0:1b 0.0:2/2b:1.2:0:- => c1 1.1? 1.2? 2.2- | a- b+
 m3 0.0:3/3a,3/3c:-:0:- 0.0:3/3a:-:1:- 0.0:3/3a,3/3c:2.3:2:- r0.0:3/3a,3/3c:-:0:- 0.0:1/1a,1/1b,1/1_:-:0:- => c2 1.1- 1.3+ 2.1- 2.3+ 3.1- | a+ b- c+
 m3 0.0:3/3c,3/3a:-:0:- 0.0:1/1_,1/1a,1/1b:2.1:0:- 0.0:3/3c:-:0:- r0.0:1/1_,1/1a,1/1b:1.1:0:- 0.0:3/3c:-:0:- => c0 1.1- 1.3? 2.1- 2.3- 3.1- | a- b- c?
 m3 - - 0.0::-:0:- 0.0::-:0:- r0.0::-:0:- => c0 |

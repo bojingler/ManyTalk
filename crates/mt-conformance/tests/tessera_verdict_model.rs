@@ -24,6 +24,14 @@
 //! leader's checkpoints begins its log after the least of their cuts, and may keep a stale entry above
 //! it.
 //!
+//! Of a key a voter's own copy says more (finding 52, which the next text answers so). Where an entry of
+//! the key stands at or before the copy's cut, the voter's log does not show it, and the copy's table
+//! lacks the key, the voter does not hold that entry in its applied state. Each copy speaks for its own
+//! voter alone, and the count of L1770 decides with it. A voter that was rebuilt and is not whole yet
+//! counts with those not read, whatever its copy lacks, and what shows a key completed goes first. The
+//! sign of the entry itself stays what it is without this: the form does not say which home a copy, or
+//! an entry without a key, belongs to.
+//!
 //! # What is modelled
 //!
 //! One group of three voters (five in random runs), in at most three terms with at most three entries,
@@ -39,7 +47,8 @@
 //! group that hosts several homes, whose cuts differ. A restart loses what was in memory alone. A voter
 //! may lose all that it has, before the fence or after it, and is never read again; or find its log
 //! damaged, and rebuild it from its leader's, without a vote until it holds what the leader's log then
-//! held (§2.1, L904).
+//! held (§2.1, L904). Its checkpoint may be damaged with it, of which the manifest is left: its cut then
+//! says more than its table holds.
 //!
 //! The fence is one step, after which no voter validates anything. Everything else goes on: a stalled
 //! write reaches its disk, a record is written, a voter restarts, a leader learns late of a quorum.
@@ -68,7 +77,8 @@
 //! reasonings that would settle such entries, and the tests check each of them against every history.
 //! Two hold only in a group where no voter was ever rebuilt: a rebuilt voter accepts again, from the
 //! present leader, what it had accepted from an earlier one, and nothing in the evidence says that a
-//! rebuild has ended.
+//! rebuild has ended. Of the keys it prints besides how many the voters' own copies show as not admitted
+//! that were open before finding 52.
 //!
 //! # Short cuts
 //!
@@ -94,15 +104,18 @@
 //! # Not modelled
 //!
 //! Joint configurations (L2720) and every change of membership; the evidence of L1768 (a registration at
-//! the journal); retirement, so a copy's table holds every key up to its cut; the vote in the record of
-//! eligibility, which no verdict reads; admission, so a leader may propose before it is ready, and
-//! proposes no key that its own log holds; more than one candidate in a term; progress.
+//! the journal); retirement, so a whole copy's table holds every key up to its cut; the homes of a
+//! group, so a copy is one for all of them; the vote in the record of eligibility, which no verdict
+//! reads; admission, so a leader may propose before it is ready, and proposes no key that its own log
+//! holds; more than one candidate in a term; progress.
 //!
 //! # Deliberate faults
 //!
 //! Each [`Fault`] is a switch, in the group or in the reconciliation. `every_fault_is_found` finds those
 //! of §7.8 (L2992 to L2997) and of §7.6 (L2736, L2740) that concern what a log shows, each with a
-//! shortest run; `what_the_verdicts_rest_on` finds four that the specification does not list.
+//! shortest run; `what_the_verdicts_rest_on` finds six that the specification does not list. Apart from
+//! them, [`one_copy_is_enough`] is the rule that finding 52 turns down. No history of this model breaks
+//! it, for it is right by logic; [`Altered`] shows what one altered copy does to it, and to the count.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -199,6 +212,12 @@ impl Evidence {
         })
     }
 
+    /// Whether a log that was read holds the entry (index, term) with this key.
+    fn carries(&self, i: u8, t: u8, key: Keys) -> bool {
+        let of = |v: &Readable| v.get(i).is_some_and(|h| h.term == t && h.key == key);
+        self.voters.iter().flatten().any(of)
+    }
+
     /// The voters that cannot show that they lack an entry: those not read and those rebuilt.
     fn silent(&self) -> usize {
         self.voters
@@ -240,9 +259,19 @@ struct Verdicts {
     entries: Vec<(u8, u8, Sign)>,
     /// Every letter that the evidence names, in alphabetical order.
     keys: Vec<(Keys, Sign)>,
+    /// The letters that only the voters' own copies show as not admitted (finding 52): the signs of
+    /// their entries alone leave them open.
+    by_copies: Keys,
     /// A key that nothing read names: not admitted, or open where the voters that could not be
     /// read leave room for its entry (L1772).
     unnamed: Sign,
+}
+
+impl Verdicts {
+    fn of(&self, key: Keys) -> Sign {
+        let named = self.keys.iter().find(|x| x.0 == key);
+        named.map_or(self.unnamed, |x| x.1)
+    }
 }
 
 fn letters(keys: Keys) -> String {
@@ -445,6 +474,12 @@ enum Fault {
     /// Not in §7.8's list: an index that a voter's applied state covers is taken as showing that a stored
     /// entry there is another than the committed one, although nothing shows the committed one's term.
     CutRefutes,
+    /// Not in §7.8's list; finding 52: what the copy of a voter lacks that was rebuilt, and is not whole
+    /// yet, is counted as lack.
+    RebuiltCopyLacks,
+    /// Not in §7.8's list; finding 52: a copy that lacks a key is counted as lack for an entry after its
+    /// cut as well.
+    EarlierCutLacks,
     /// Not in §7.8's list: a voter compares a candidate's log with the eligible part of its own log
     /// alone, and not with all that it stores. L1698's rule rests on the comparison with all of it.
     VoteByEligible,
@@ -537,11 +572,28 @@ fn judge_with(e: &Evidence, fault: Option<Fault>) -> Verdicts {
         None => fault != Some(Fault::WipedIsEmpty),
         Some(v) => v.rebuilt && fault != Some(Fault::RebuiltIsIntact),
     };
-    let possible = |i: u8, t: u8| {
-        e.voters
-            .iter()
-            .filter(|v| silent(v) || v.as_ref().is_some_and(|v| holds(v, i, t)))
-            .count()
+    // Whether a voter holds, in its applied state, an entry that its log does not show, its own copy tells
+    // for the entry's key (finding 52). A copy whose cut is before the entry shows nothing of it.
+    let lacks = |v: &Readable, i: u8, t: u8, key: Keys| {
+        v.copy.is_some_and(|(cut, table)| {
+            let tells = if i <= cut {
+                v.term_at(i) != Some(t)
+            } else {
+                fault == Some(Fault::EarlierCutLacks)
+            };
+            tells && table & key == 0
+        })
+    };
+    // How many voters hold the entry, may hold it, or could not be read: with what their copies tell of
+    // `key`, or, without one, by their logs and applied indexes alone.
+    let possible = |i: u8, t: u8, key: Option<Keys>| {
+        let may_hold = |v: &&Option<Readable>| match (v, key) {
+            (Some(read), Some(key)) if lacks(read, i, t, key) => {
+                silent(v) && fault != Some(Fault::RebuiltCopyLacks)
+            }
+            _ => silent(v) || v.as_ref().is_some_and(|v| holds(v, i, t)),
+        };
+        e.voters.iter().filter(may_hold).count()
     };
     let beside = |i: u8, t: u8| {
         let mut there = shown.range((i, 0)..=(i, u8::MAX));
@@ -563,7 +615,7 @@ fn judge_with(e: &Evidence, fault: Option<Fault>) -> Verdicts {
                 && read
                     .iter()
                     .any(|v| i <= v.applied() && v.term_at(i).is_none());
-        if another || possible(i, t) < majority {
+        if another || possible(i, t, None) < majority {
             Sign::NotCommitted
         } else {
             Sign::Open
@@ -594,10 +646,12 @@ fn judge_with(e: &Evidence, fault: Option<Fault>) -> Verdicts {
     };
     let refused = two_committed
         || differ
-        || shown.iter().any(|&(i, t)| possible(i, t) < majority)
+        || shown.iter().any(|&(i, t)| possible(i, t, None) < majority)
         || read.iter().any(|v| reach(v.applied()) < majority);
 
-    // "From entries to keys" (L1772).
+    // "From entries to keys" (L1772). What shows a key completed goes first. Then every entry that
+    // carries the key must be shown not committed, by its own sign or, for this key, by the same count
+    // with what the voters' own copies tell (finding 52).
     let unnamed = if e.voters.iter().filter(|v| silent(v)).count() < majority {
         Sign::NotCommitted
     } else {
@@ -605,33 +659,59 @@ fn judge_with(e: &Evidence, fault: Option<Fault>) -> Verdicts {
     };
     let tables = read.iter().fold(0, |k, v| k | v.copy.map_or(0, |c| c.1));
     let named = e.named();
-    let keys = (0..26)
-        .map(|k| 1 << k)
-        .filter(|k| named & k != 0)
-        .map(|k: Keys| {
-            let carried = |wanted: fn(Sign) -> bool| {
-                signs
-                    .iter()
-                    .filter(|&&(i, t, s)| wanted(s) && entries[&(i, t)] & k != 0)
-                    .count()
-            };
-            let sign = if tables & k != 0 || carried(|s| s == Sign::Committed) > 0 {
-                Sign::Committed
-            } else if carried(|s| s != Sign::NotCommitted) == 0 {
-                unnamed
-            } else {
-                Sign::Open
-            };
-            (k, sign)
-        })
-        .collect();
+    let mut by_copies = 0;
+    let mut keys = Vec::new();
+    for k in (0..26).map(|k| 1 << k).filter(|k| named & k != 0) {
+        let carried = || signs.iter().filter(|x| entries[&(x.0, x.1)] & k != 0);
+        let refuted = |&(i, t, sign): &(u8, u8, Sign)| {
+            sign == Sign::NotCommitted || possible(i, t, Some(k)) < majority
+        };
+        let sign = if tables & k != 0 || carried().any(|x| x.2 == Sign::Committed) {
+            Sign::Committed
+        } else if carried().all(|x| x.2 == Sign::NotCommitted) {
+            unnamed
+        } else if unnamed == Sign::NotCommitted && carried().all(refuted) {
+            by_copies |= k;
+            Sign::NotCommitted
+        } else {
+            Sign::Open
+        };
+        keys.push((k, sign));
+    }
     Verdicts {
         refused,
         committed,
         entries: signs,
         keys,
+        by_copies,
         unnamed,
     }
+}
+
+/// The rule that finding 52 turns down, for the comparison: one copy is enough. A copy is state made from
+/// committed entries, so one with its cut at or after an entry, and without the entry's key, proves by
+/// logic alone that the entry is not committed. But then one altered disk outweighs any number of
+/// others that hold the entry.
+fn one_copy_is_enough(e: &Evidence, key: Keys) -> Sign {
+    let verdicts = judge(e);
+    let sign = verdicts.of(key);
+    let lacks = |v: &Readable, i: u8| {
+        !v.rebuilt
+            && v.copy
+                .is_some_and(|(cut, table)| i <= cut && table & key == 0)
+    };
+    let refuted = |&(i, t, sign): &(u8, u8, Sign)| {
+        sign == Sign::NotCommitted
+            || !e.carries(i, t, key)
+            || e.voters.iter().flatten().any(|v| lacks(v, i))
+    };
+    if sign == Sign::Open
+        && verdicts.unnamed == Sign::NotCommitted
+        && verdicts.entries.iter().all(refuted)
+    {
+        return Sign::NotCommitted;
+    }
+    sign
 }
 
 // ----- the model's state -------------------------------------------------------------------------
@@ -749,6 +829,9 @@ struct Voter {
     leads: bool,
     /// Under [`Fault::CheckBeforeWrite`]: it has checked the fence for its next write.
     checked: bool,
+    /// Its checkpoint was damaged: the table lacks what the cut says that it holds, until the voter is
+    /// whole again. Nothing on its disk but the mark `rebuilt` says so.
+    torn: bool,
 }
 
 impl Voter {
@@ -780,6 +863,7 @@ impl Voter {
             heard: 0,
             leads: false,
             checked: false,
+            torn: false,
             ..*self
         }
     }
@@ -963,6 +1047,8 @@ struct Config {
     any_unread: bool,
     /// How many voters may be in a rebuild at one time.
     rebuilds: u8,
+    /// A voter's checkpoint may be damaged as well, of which its manifest is left, with the cut.
+    torn: bool,
     /// How many checkpoints the voters may make in all; a voter that takes its leader's makes none.
     checkpoints: u8,
     /// Every step of its own, and every step but a validation after the fence as well: a stalled write
@@ -1051,6 +1137,11 @@ enum Action {
     },
     /// The voter finds its log damaged and starts to rebuild it. Its term and its vote are kept.
     Damage {
+        voter: u8,
+    },
+    /// The voter finds its checkpoint damaged as well. The manifest verifies, with its cut, and the
+    /// table is gone.
+    DamageCopy {
         voter: u8,
     },
     /// The voter holds its leader's log as far as that log reaches now.
@@ -1392,16 +1483,27 @@ impl<const N: usize> Group<N> {
                 };
                 s.wipes += 1;
             }
-            Action::Damage { voter } => {
+            Action::Damage { voter } | Action::DamageCopy { voter } => {
+                let torn = matches!(action, Action::DamageCopy { .. });
                 let v = &mut s.voters[usize::from(voter)];
                 *v = Voter {
                     rebuilt: true,
                     term: v.term,
                     voted: v.voted,
+                    cut: if torn { v.cut } else { 0 },
+                    torn,
                     ..Voter::default()
                 };
             }
-            Action::Rebuilt { voter } => s.voters[usize::from(voter)].rebuilt = false,
+            Action::Rebuilt { voter } => {
+                let v = &mut s.voters[usize::from(voter)];
+                v.rebuilt = false;
+                if v.torn {
+                    // It has applied its log again, after what its leader's checkpoints gave it.
+                    v.table |= v.log.keys_through(v.cut);
+                    v.torn = false;
+                }
+            }
             Action::Fence => s.fenced = true,
             Action::Check { voter } => s.voters[usize::from(voter)].checked = true,
             Action::CopyEarly { voter } => {
@@ -1715,7 +1817,7 @@ impl<const N: usize> Model for Group<N> {
             if cfg.every_step {
                 out.push(Action::Restart { voter });
             }
-            if cfg.checkpoints > 0 {
+            if cfg.checkpoints > 0 && !v.torn {
                 for cut in positions.filter(|p| *p > v.cut) {
                     if s.checkpoints < cfg.checkpoints {
                         out.push(Action::Checkpoint { voter, cut });
@@ -1735,6 +1837,9 @@ impl<const N: usize> Model for Group<N> {
             }
             if rebuilt < cfg.rebuilds {
                 out.push(Action::Damage { voter });
+                if cfg.torn && v.cut > 0 {
+                    out.push(Action::DamageCopy { voter });
+                }
             }
             let term = &s.terms[usize::from(v.term) - 1];
             if v.rebuilt
@@ -1884,6 +1989,28 @@ impl<'a> Beyond<'a> {
         b
     }
 
+    /// The same of a key: whether it was admitted, and the kind of reasoning that shows it.
+    fn of_key(&self, key: Keys) -> Option<(bool, &'static str)> {
+        let verdicts = judge(self.e);
+        if verdicts.of(key) != Sign::Open {
+            return None;
+        }
+        if one_copy_is_enough(self.e, key) == Sign::NotCommitted {
+            return Some((false, ONE_COPY));
+        }
+        let open = verdicts
+            .entries
+            .iter()
+            .filter(|x| x.2 == Sign::Open && self.e.carries(x.0, x.1, key));
+        let shown: Vec<Option<(bool, &'static str)>> =
+            open.map(|x| self.shown.get(&(x.0, x.1)).copied()).collect();
+        let admitted = shown.iter().flatten().find(|x| x.0);
+        let refuted = verdicts.unnamed == Sign::NotCommitted && shown.iter().all(|x| x.is_some());
+        admitted
+            .or(shown.iter().flatten().next().filter(|_| refuted))
+            .copied()
+    }
+
     /// The entries at and before (index, term), in every log that holds it.
     fn before(&self, i: u8, t: u8) -> BTreeSet<(u8, u8)> {
         self.read
@@ -2018,6 +2145,12 @@ fn merge(into: &mut Truths, from: Truths) {
     }
 }
 
+fn collected(seen: &Collected) -> Truths {
+    seen.iter()
+        .flat_map(|part| std::mem::take(&mut *part.lock().expect("the evidence")))
+        .collect()
+}
+
 /// Walks every state of a configuration without a fault. No property may break.
 #[track_caller]
 fn holds(cfg: &Config, witness: bool) -> Truths {
@@ -2040,10 +2173,7 @@ fn holds(cfg: &Config, witness: bool) -> Truths {
         "{}: {W_LATE} not reached",
         cfg.name
     );
-    let truths: Truths = seen
-        .iter()
-        .flat_map(|part| std::mem::take(&mut *part.lock().expect("the evidence")))
-        .collect();
+    let truths = collected(&seen);
     eprintln!(
         "{}: {} states, {} kinds of evidence, every property holds ({:.1?})",
         cfg.name,
@@ -2093,6 +2223,7 @@ const SMALL: Config = Config {
     wipes: 0,
     any_unread: true,
     rebuilds: 0,
+    torn: false,
     checkpoints: 0,
     every_step: false,
     fault: None,
@@ -2174,6 +2305,60 @@ fn configurations() -> Vec<Config> {
     ]
 }
 
+/// The configurations in which a voter's own copy tells of a key that it lacks (finding 52): a deposed
+/// leader's entry with the key, another entry committed at its index or after it, and checkpoints. They
+/// stand apart, for the file's cases are drawn from the list above.
+fn with_copies() -> Vec<Config> {
+    vec![
+        Config {
+            name: "copies: one place, two entries, two keys, three checkpoints",
+            terms: 2,
+            longest: 1,
+            letters: 2,
+            checkpoints: 3,
+            ..SMALL
+        },
+        Config {
+            name: "copies: one place, two entries, a key, a voter rebuilt, its copy damaged",
+            terms: 2,
+            longest: 1,
+            letters: 1,
+            rebuilds: 1,
+            torn: true,
+            checkpoints: 1,
+            ..SMALL
+        },
+        Config {
+            name: "copies: two entries with a key after a common one, a checkpoint",
+            terms: 2,
+            common: 1,
+            letters: 1,
+            checkpoints: 1,
+            ..SMALL
+        },
+        Config {
+            name: "copies, mechanism 2: three entries in two places, a key, a checkpoint",
+            mechanism_2: true,
+            terms: 2,
+            proposals: 3,
+            letters: 1,
+            checkpoints: 1,
+            ..SMALL
+        },
+        Config {
+            name: "copies, mechanism 2: one place, a key, a voter rebuilt, its copy damaged",
+            mechanism_2: true,
+            terms: 2,
+            longest: 1,
+            letters: 1,
+            rebuilds: 1,
+            torn: true,
+            checkpoints: 2,
+            ..SMALL
+        },
+    ]
+}
+
 /// Larger bounds, for a run by hand.
 fn larger() -> Vec<Config> {
     vec![
@@ -2216,6 +2401,26 @@ fn larger() -> Vec<Config> {
             rebuilds: 1,
             ..SMALL
         },
+        Config {
+            name: "copies, mechanism 2: three entries in two places, a key, two checkpoints",
+            mechanism_2: true,
+            terms: 2,
+            proposals: 3,
+            letters: 1,
+            checkpoints: 2,
+            ..SMALL
+        },
+        Config {
+            name: "copies, mechanism 2: after a common entry, a voter rebuilt, its copy damaged",
+            mechanism_2: true,
+            terms: 2,
+            common: 1,
+            letters: 1,
+            rebuilds: 1,
+            torn: true,
+            checkpoints: 1,
+            ..SMALL
+        },
     ]
 }
 
@@ -2230,59 +2435,109 @@ const WITHOUT_REBUILDS: [&str; 2] = [FEW, CARRIED];
 /// shortest example, and the verdicts of which the reasoning would be wrong.
 type Kinds = BTreeMap<&'static str, (usize, String, usize)>;
 
-/// (V4): the open verdicts of `truths` of which every history that leads to their evidence agrees.
-fn agreed(truths: &Truths) -> (Kinds, usize, usize) {
-    const NONE: &str = "for no reason that this file knows: the bounds may be too narrow";
-    let mut kinds: Kinds = BTreeMap::new();
-    let (mut open, mut open_keys) = (0, 0);
-    for (e, seen) in truths {
-        let beyond = Beyond::of(e).shown;
-        for (k, &(i, t, sign)) in seen.verdicts.entries.iter().enumerate() {
-            let histories = seen.entries.map(|of| of & 1 << k != 0);
-            let both = histories == [true, true];
-            let why = beyond.get(&(i, t));
-            if let Some(&(committed, why)) = why
-                && histories[usize::from(!committed)]
-            {
-                kinds.entry(why).or_default().2 += 1;
-            }
-            open += usize::from(sign == Sign::Open);
-            if sign == Sign::Open && !both {
-                let kind = kinds.entry(why.map_or(NONE, |w| w.1)).or_default();
-                let truth = if histories[1] {
-                    "committed"
-                } else {
-                    "never committed"
-                };
-                let example = format!("{}   ({i}.{t} is {truth})", write_case(e));
-                kind.0 += 1;
-                if kind.1.is_empty() || (example.len(), &example) < (kind.1.len(), &kind.1) {
-                    kind.1 = example;
-                }
-            }
+const NONE: &str = "for no reason that this file knows: the bounds may be too narrow";
+const ONE_COPY: &str =
+    "one voter's copy at or past its entry lacks it: enough by logic, and not by the count";
+
+/// (V4) of the entries, or of the keys, of a set of evidence.
+#[derive(Default)]
+struct Tight {
+    open: usize,
+    /// The open ones of which every history that leads to their evidence agrees, by kind.
+    kinds: Kinds,
+    /// Of the keys: those that the voters' own copies alone show as not admitted, which were open
+    /// before finding 52, and the shortest example.
+    gone: (usize, String),
+}
+
+impl Tight {
+    /// Notes one verdict: its sign, the truths of the histories that lead to the evidence, and what
+    /// reasoning beyond the verdict's says of it.
+    fn note(
+        &mut self,
+        sign: Sign,
+        histories: [bool; 2],
+        why: Option<(bool, &'static str)>,
+        example: impl Fn(&str) -> String,
+    ) {
+        if let Some((committed, why)) = why
+            && histories[usize::from(!committed)]
+        {
+            self.kinds.entry(why).or_default().2 += 1;
         }
-        for (k, &(_, sign)) in seen.verdicts.keys.iter().enumerate() {
-            let both = seen.keys.iter().all(|of| of & 1 << k != 0);
-            open_keys += usize::from(sign == Sign::Open && !both);
+        self.open += usize::from(sign == Sign::Open);
+        if sign == Sign::Open && histories != [true, true] {
+            let kind = self.kinds.entry(why.map_or(NONE, |w| w.1)).or_default();
+            kind.0 += 1;
+            shorter(
+                &mut kind.1,
+                example(if histories[1] { "" } else { "never " }),
+            );
         }
     }
-    (kinds, open, open_keys)
+
+    fn print(&self, what: &str) {
+        let all: usize = self.kinds.values().map(|k| k.0).sum();
+        eprintln!(
+            "  {} {what} open; of {all} every history agrees:",
+            self.open
+        );
+        for (why, (count, example, wrong)) in &self.kinds {
+            if *count > 0 {
+                eprintln!("  {count:6}  {why}\n          {example}");
+            }
+            if *wrong > 0 {
+                eprintln!("          (as a rule it would be wrong of {wrong} {what}: {why})");
+            }
+        }
+    }
+}
+
+fn shorter(have: &mut String, other: String) {
+    if have.is_empty() || (other.len(), &other) < (have.len(), have) {
+        *have = other;
+    }
+}
+
+/// (V4): the open verdicts of `truths` of which every history that leads to their evidence agrees, of
+/// the entries and of the keys.
+fn agreed(truths: &Truths) -> [Tight; 2] {
+    let [mut entries, mut keys] = [Tight::default(), Tight::default()];
+    for (e, seen) in truths {
+        let beyond = Beyond::of(e);
+        for (k, &(i, t, sign)) in seen.verdicts.entries.iter().enumerate() {
+            let histories = seen.entries.map(|of| of & 1 << k != 0);
+            let why = beyond.shown.get(&(i, t)).copied();
+            entries.note(sign, histories, why, |never| {
+                format!("{}   ({i}.{t} is {never}committed)", write_case(e))
+            });
+        }
+        for (k, &(key, sign)) in seen.verdicts.keys.iter().enumerate() {
+            let histories = seen.keys.map(|of| of & 1 << k != 0);
+            keys.note(sign, histories, beyond.of_key(key), |never| {
+                format!("{}   ({} is {never}admitted)", write_case(e), letters(key))
+            });
+            if seen.verdicts.by_copies & key != 0 {
+                keys.gone.0 += 1;
+                shorter(&mut keys.gone.1, write_case(e));
+            }
+        }
+    }
+    [entries, keys]
 }
 
 fn print_agreed(name: &str, truths: &Truths) {
-    let (kinds, open, open_keys) = agreed(truths);
-    let all: usize = kinds.values().map(|k| k.0).sum();
+    let [entries, keys] = agreed(truths);
+    eprintln!("(V4) {name}: {} kinds of evidence", truths.len());
+    entries.print("entries");
+    let (gone, example) = &keys.gone;
     eprintln!(
-        "(V4) {name}: {} kinds of evidence, {open} entries open; of {all} every history agrees, and \
-         of {open_keys} open keys:",
-        truths.len()
+        "  {gone} keys not admitted by the voters' own copies, open without them (finding 52)"
     );
-    for (why, (count, example, wrong)) in &kinds {
-        eprintln!("  {count:6}  {why}\n          {example}");
-        if *wrong > 0 {
-            eprintln!("          (as a rule it would be wrong of {wrong} entries)");
-        }
+    if *gone > 0 {
+        eprintln!("          {example}");
     }
+    keys.print("keys");
 }
 
 /// (V1) to (V3), the two properties of the model itself, and (V4)'s collection, over one list.
@@ -2290,10 +2545,10 @@ fn walk(configurations: Vec<Config>) -> [Truths; 2] {
     let mut all = [Truths::new(), Truths::new()];
     for cfg in configurations {
         let truths = holds(&cfg, false);
-        for (why, (_, _, wrong)) in agreed(&truths).0 {
+        for (why, (_, _, wrong)) in agreed(&truths).into_iter().flat_map(|of| of.kinds) {
             assert!(
                 wrong == 0 || cfg.rebuilds > 0 && WITHOUT_REBUILDS.contains(&why),
-                "{}: {why}: wrong of {wrong} entries",
+                "{}: {why}: wrong of {wrong} verdicts",
                 cfg.name
             );
         }
@@ -2316,6 +2571,149 @@ fn every_verdict_is_true() {
     assert_eq!((seen.entries, seen.keys), ([1, 1], [1, 1]), "L2717");
     assert_eq!(seen.verdicts.entries, [(1, 1, Sign::Open)], "L2717");
     assert_eq!(seen.verdicts.keys, [(1, Sign::Open)], "L2717");
+}
+
+/// The same where a voter's own copy tells of a key that it lacks (finding 52), and then the comparison
+/// with the rule that one copy is enough, over every evidence of these configurations: one voter's
+/// copy is altered, so that a key is gone that it held.
+#[test]
+fn the_copies_tell_of_a_key() {
+    for truths in walk(with_copies()) {
+        let proved = |seen: &Seen| seen.verdicts.by_copies != 0;
+        assert!(truths.values().any(proved), "the copies show something");
+        let altered = Altered::of(&truths);
+        altered.print();
+        assert!(
+            altered.by_one_copy.0 > 0,
+            "one altered copy outweighs two logs"
+        );
+        assert_eq!(altered.by_count.0, 0, "{}", altered.by_count.1);
+    }
+}
+
+/// One altered disk against two others: every history that leaves the first evidence has admitted the
+/// key. With the key gone from one copy, the rule that one copy is enough proves that it never was; the
+/// count leaves it open, and where the evidence shows its entry committed, recovers it.
+#[test]
+fn one_copy_is_not_enough() {
+    for (left, altered, by_count) in [
+        (
+            "m3 0.0:1/1a:-:0:1a 0.0:1/1a:-:0:- 0.0:1/1a:-:0:-",
+            "m3 0.0:1/1a:-:0:1 0.0:1/1a:-:0:- 0.0:1/1a:-:0:-",
+            Sign::Open,
+        ),
+        (
+            "m3 0.0:1/1a:-:0:1a 0.0:1/1a:1.1:0:- 0.0:1/1a:1.1:0:-",
+            "m3 0.0:1/1a:-:0:1 0.0:1/1a:1.1:0:- 0.0:1/1a:1.1:0:-",
+            Sign::Committed,
+        ),
+    ] {
+        let [left, altered] = [left, altered].map(|e| read_evidence(e).expect("a case"));
+        assert_eq!(judge(&left).of(1), Sign::Committed);
+        assert_eq!(judge(&altered).of(1), by_count);
+        let by_one_copy = one_copy_is_enough(&altered, 1);
+        let expected = match by_count {
+            Sign::Open => Sign::NotCommitted,
+            sign => sign,
+        };
+        assert_eq!(by_one_copy, expected);
+    }
+}
+
+/// What one altered copy does to the verdict on a key that is committed, under both rules.
+#[derive(Default)]
+struct Altered {
+    /// Every evidence with a whole copy that holds a key, and that copy without the key.
+    tried: usize,
+    refused: usize,
+    /// Proofs of non-admission, all of them false: by the rule that one copy is enough, and by the
+    /// count; where as many other voters as a majority hold the key's entry in their logs, or may hold it
+    /// since they were not read or are not whole. With the shortest example, of the first rule's where
+    /// every voter is read and whole. Then how many there are where fewer do.
+    by_one_copy: (usize, String),
+    by_count: (usize, String),
+    fewer: [usize; 2],
+    /// Of the count's, those that finding 52 adds: the others stood before it.
+    added: usize,
+}
+
+impl Altered {
+    fn of(truths: &Truths) -> Altered {
+        let mut found = Altered::default();
+        for e in truths.keys() {
+            for (v, read) in e.voters.iter().enumerate() {
+                let Some(Readable {
+                    rebuilt: false,
+                    copy: Some((cut, table)),
+                    ..
+                }) = read
+                else {
+                    continue;
+                };
+                for key in (0..26).map(|k| 1 << k).filter(|k| table & k != 0) {
+                    let mut other = e.clone();
+                    if let Some(read) = &mut other.voters[v] {
+                        read.copy = Some((*cut, table & !key));
+                    }
+                    found.add(&other, v, key);
+                }
+            }
+        }
+        found
+    }
+
+    fn add(&mut self, e: &Evidence, altered: usize, key: Keys) {
+        self.tried += 1;
+        let verdicts = judge(e);
+        if verdicts.refused {
+            self.refused += 1;
+            return;
+        }
+        let holds = |v: &Option<Readable>, i: u8, t: u8| {
+            v.as_ref()
+                .is_none_or(|v| v.rebuilt || v.get(i).is_some_and(|h| h.term == t))
+        };
+        let others = |i: u8, t: u8| {
+            let others = e.voters.iter().enumerate().filter(|(v, _)| *v != altered);
+            others.filter(|(_, v)| holds(v, i, t)).count()
+        };
+        let entries = verdicts.entries.iter();
+        let enough = entries
+            .filter(|x| x.2 != Sign::NotCommitted && e.carries(x.0, x.1, key))
+            .any(|x| others(x.0, x.1) >= e.majority());
+        let signs = [one_copy_is_enough(e, key), verdicts.of(key)];
+        let found = [&mut self.by_one_copy, &mut self.by_count];
+        for (k, (sign, found)) in signs.into_iter().zip(found).enumerate() {
+            if sign != Sign::NotCommitted {
+                continue;
+            }
+            if enough {
+                found.0 += 1;
+                if k == 1 || e.silent() == 0 {
+                    shorter(&mut found.1, write_case(e));
+                }
+            } else {
+                self.fewer[k] += 1;
+            }
+        }
+        self.added += usize::from(verdicts.by_copies & key != 0);
+    }
+
+    fn print(&self) {
+        eprintln!(
+            "one copy altered, so that a committed key is gone: {} times, {} refused\n  \
+             a majority of others hold its entry, or may: one copy is enough, {} false proofs; the \
+             count, {}\n  fewer do: one copy is enough, {}; the count, {}, of which finding 52 adds {}\n    {}",
+            self.tried,
+            self.refused,
+            self.by_one_copy.0,
+            self.by_count.0,
+            self.fewer[0],
+            self.fewer[1],
+            self.added,
+            self.by_one_copy.1
+        );
+    }
 }
 
 /// The same with larger bounds: `cargo test -p mt-conformance --test tessera_verdict_model --
@@ -2360,6 +2758,16 @@ fn the_short_cuts_lose_nothing() {
             proposals: 1,
             letters: 1,
             rebuilds: 1,
+            ..SMALL
+        },
+        Config {
+            name: "one term, an entry with a key, a checkpoint, its voter rebuilt, its copy damaged",
+            longest: 1,
+            proposals: 1,
+            letters: 1,
+            rebuilds: 1,
+            torn: true,
+            checkpoints: 1,
             ..SMALL
         },
         Config {
@@ -2528,9 +2936,11 @@ fn every_fault_is_found() {
 
 /// What the verdicts rest on besides, each shown by what falls without it: that the evidence says
 /// which voter was rebuilt; that a copy's cut says nothing of its voter's own log, neither that it is
-/// committed nor that it is not; and that a voter
-/// compares a candidate's log with all that it stores, validated or not (Raft's election restriction),
-/// without which the majority of L1698 does not commit.
+/// committed nor that it is not; that what a copy lacks shows nothing where its voter is not whole yet,
+/// nor of an entry after its cut (finding 52); and that a voter compares a candidate's log with all that
+/// it stores, validated or not (Raft's election restriction), without which the majority of L1698 does not
+/// commit. The first of finding 52's two needs a damaged copy, whose cut says more than its table holds: a
+/// whole copy of a voter in a rebuild tells the truth, as any other does.
 #[test]
 fn what_the_verdicts_rest_on() {
     let with = |fault| Config {
@@ -2567,6 +2977,24 @@ fn what_the_verdicts_rest_on() {
             ..with(Fault::CutRefutes)
         },
         &[V2_],
+    );
+    finds(
+        Config {
+            rebuilds: 1,
+            torn: true,
+            checkpoints: 1,
+            ..with(Fault::RebuiltCopyLacks)
+        },
+        &[V2_, V3_],
+    );
+    finds(
+        Config {
+            longest: 2,
+            common: 1,
+            checkpoints: 1,
+            ..with(Fault::EarlierCutLacks)
+        },
+        &[V2_, V3_],
     );
     finds(
         Config {
@@ -2608,13 +3036,9 @@ const FIVE: Config = Config {
 /// `walks` runs of a group of five, each of as many steps as chance gives it: what its voters show at
 /// the end, with at most two of them unread. The fence is tried at every state on the way, with every
 /// set of voters unread.
-fn five_voters(mechanism_2: bool, walks: usize) -> Vec<Evidence> {
-    let cfg = Config {
-        mechanism_2,
-        ..FIVE
-    };
+fn five_voters(cfg: &Config, walks: usize) -> (Vec<Evidence>, Truths) {
     let model: Group<5> = Group::new(cfg.clone());
-    let mut chance = Chance(if mechanism_2 { 2 } else { 3 });
+    let mut chance = Chance(if cfg.mechanism_2 { 2 } else { 3 });
     let mut found = Vec::new();
     for _ in 0..walks {
         let mut s = model.init_states()[0];
@@ -2626,7 +3050,7 @@ fn five_voters(mechanism_2: bool, walks: usize) -> Vec<Evidence> {
                     property.name.starts_with("witness") || (property.condition)(&model, &fenced),
                     "{} is broken by\n{}",
                     property.name,
-                    narrate(&cfg, &run, &fenced)
+                    narrate(cfg, &run, &fenced)
                 );
             }
             let mut actions = Vec::new();
@@ -2640,27 +3064,43 @@ fn five_voters(mechanism_2: bool, walks: usize) -> Vec<Evidence> {
                 s = next;
             }
         }
-        let mut e = s.evidence(&cfg);
+        let mut e = s.evidence(cfg);
         for _ in 0..chance.below(3) {
             e.voters[chance.below(5)] = None;
         }
         found.push(e);
     }
-    found
+    (found, collected(&model.seen))
 }
 
 #[test]
 fn five_voters_by_chance() {
-    for mechanism_2 in [false, true] {
+    for (mechanism_2, torn) in [(false, false), (true, false), (false, true), (true, true)] {
         let started = Instant::now();
-        let found = five_voters(mechanism_2, 4_000);
+        let cfg = Config {
+            mechanism_2,
+            torn,
+            ..FIVE
+        };
+        let (found, truths) = five_voters(&cfg, 4_000);
         let different: BTreeSet<&Evidence> = found.iter().collect();
+        let by_copies = truths
+            .values()
+            .filter(|seen| seen.verdicts.by_copies != 0)
+            .count();
         eprintln!(
-            "five voters, mechanism 2 {mechanism_2}: {} runs, {} ends, every property holds ({:.1?})",
+            "five voters, mechanism 2 {mechanism_2}, copies damaged {torn}: {} runs, {} ends, {} \
+             kinds of evidence, {by_copies} where copies alone show a key as not admitted, every \
+             property holds ({:.1?})",
             found.len(),
             different.len(),
+            truths.len(),
             started.elapsed()
         );
+        assert!(by_copies > 0, "the copies show something");
+        let altered = Altered::of(&truths);
+        altered.print();
+        assert_eq!(altered.by_count.0, 0, "{}", altered.by_count.1);
     }
 }
 
@@ -2732,17 +3172,18 @@ m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- - => c1 1.1- 1.2+ | a+ b-
 m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- - - - => c1 1.1- 1.2+ | a+ b?
 m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- 0.0:2/2a,3/3b:-:0:- - - => c1 1.1- 1.2+ 2.3? | a+ b?
 m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- 0.0:2/2a:-:0:- => c1 1.1- 1.2+ | a+ b-
-# A base past an index whose entry nothing shows: its voter may hold any entry of that index.
+# A base past an index whose entry nothing shows: its voter may hold any entry of that index, so the
+# entry stays open. Its key does not where the voter's copy lacks it (finding 52, below).
 m3 2.1::2.1:0:2a 0.0:1/1a:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+
-m3 2.1::2.1:0:2a 0.0:1/1b:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+ b?
-m3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- 2.2::-:0:2a => c2 1.1? 2.1- | a+ b? c-
+m3 2.1::2.1:0:2a 0.0:1/1b:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+ b-
+m3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- 2.2::-:0:2a => c2 1.1? 2.1- | a+ b- c-
 # A key whose completion a copy's table holds is recovered, although no log has its entry.
 m3 1.1::1.1:1:1a - - => c1 | a+
 # A copy's cut shows an index committed, and nothing of its voter's own log, for another voter may have
 # made the copy: the cut lies past the log's end, or past a stale entry.
 m3 0.0:1/1a:1.1:0:2ab 0.0:1/1a:-:0:- 0.0:1/1a,1/1b:-:0:- => c2 1.1? 2.1? | a+ b+
-m3 0.0::-:0:2a 0.0:1/1b:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+ b?
-m3 0.0::-:0:2a 0.0:1/1b,1/1c:1.1:0:- 0.0:1/1b:1.1:0:- => c2 1.1+ 2.1? | a+ b+ c?
+m3 0.0::-:0:2a 0.0:1/1b:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+ b-
+m3 0.0::-:0:2a 0.0:1/1b,1/1c:1.1:0:- 0.0:1/1b:1.1:0:- => c2 1.1+ 2.1? | a+ b+ c-
 m3 1.1::1.1:1:3ab 0.0:1/1a:-:0:- - => c3 1.1+ | a+ b+
 m3 1.1:1/1b:2.1:1:2a 1.1:2/2a:2.2:0:1 - => c2 2.1? 2.2? | a+ b?
 # The same, and the entry at the cut is shown to be another: the stale one is not committed, and
@@ -2778,6 +3219,45 @@ m2 0.0:1/1a:-:0:- 0.0:1/1a:-:0:- 0.0::-:0:- => c1 1.1+ | a+
 m2 0.0:1/1a:-:0:- 0.0:1/2a:-:0:- 0.0::-:0:- => c0 1.1? | a?
 m2 0.0:1/1a:-:0:- - 0.0::-:0:- => c0 1.1? | a?
 m2 0.0:1/1a:-:0:- 0.0::-:0:- 0.0::-:0:- => c0 1.1- | a-
+#
+# What the voters' own copies show of a key (finding 52). A voter does not hold, in its applied state, an
+# entry whose key its copy lacks, where the copy's cut is at or after the entry. Each copy speaks for its
+# own voter, and the count of L1770 decides. The sign of the entry itself stays as it is without this.
+#
+# A deposed leader's entry stands in its own log alone. The two other voters have their cuts at its
+# index, then after it.
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_:-:0:1 0.0:2/2_:-:0:1 => c1 1.1? 1.2? | a-
+m3 0.0:1/1a:1.1:0:- 2.2::-:0:2 2.2::2.2:0:2 => c2 1.1? | a-
+# The same under mechanism 2.
+m2 0.0:1/1a:-:0:- 2.2::-:0:2 2.2::-:0:2 => c2 1.1? | a-
+# One copy is enough where the log of the third voter shows that it does not hold the entry; with that
+# voter unread it is not, for an unread voter may hold it.
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_:-:0:1 0.0:2/2_:-:0:- => c1 1.1? 1.2? | a-
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_:-:0:1 - => c1 1.1? 1.2? | a?
+# A cut before the entry shows nothing of it: two logs hold the entry after their cuts.
+m3 1.1:1/1a:2.1:1:1 1.1:1/1a:1.1:1:1 1.1::1.1:1:1 => c1 2.1? | a?
+# What a voter's log shows, the voter holds, whatever its copy lacks: the first took its copy from the
+# second, and keeps a stale entry above its base. It and the third, which is not read, are a majority.
+m3 1.1:1/1a:2.1:1:2 1.1:2/2_:1.1:1:2 - => c2 2.1? 2.2? | a?
+# A voter rebuilt and not yet whole counts with those not read, whatever its copy lacks.
+m3 r0.0::-:0:1 0.0:1/1a:-:0:- 0.0::-:0:- => c1 1.1? | a?
+# Every entry that carries the key must be refuted: the copies tell of 1.1, and their cuts lie before 2.2.
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_,2/2a:-:0:1 0.0:2/2_,2/2a:-:0:1 => c1 1.1? 1.2? 2.2? | a?
+# What shows a key completed goes first: 2.2 is committed, and the key is its own.
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_,2/2a:2.2:2:1 0.0:2/2_,2/2a:2.2:0:1 => c2 1.1- 1.2+ 2.2+ | a+
+# One copy lacks the key of an entry that the two other logs hold, as one altered disk would show it: it
+# counts as one. The altered voter's log may hold the entry as well, or nothing.
+m3 0.0:1/1a:-:0:1 0.0:1/1a:-:0:- 0.0:1/1a:-:0:- => c1 1.1? | a?
+m3 0.0::-:0:1 0.0:1/1a:-:0:- 0.0:1/1a:-:0:- => c1 1.1? | a?
+# Five voters: two copies lack the key, and one log does not hold the entry; with one voter unread that
+# is a majority, with two it is not.
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_:-:0:1 0.0:2/2_:-:0:1 0.0:2/2_:-:0:- - => c1 1.1? 1.2? | a-
+m3 0.0:1/1a:1.1:0:- 0.0:2/2_:-:0:1 0.0:2/2_:-:0:1 - - => c1 1.1? 1.2? | a?
+# Two logs hold the entry, and three copies lack its key; then a rebuilt voter in place of one of them.
+m3 0.0:1/1a:1.1:0:- 0.0:1/1a:-:0:- 2.2::-:0:2 2.2::-:0:2 2.2::-:0:2 => c2 1.1? | a-
+m3 0.0:1/1a:1.1:0:- 0.0:1/1a:-:0:- 2.2::-:0:2 2.2::-:0:2 r2.2::-:0:2 => c2 1.1? | a?
+# One log holds the entry and one voter is rebuilt: three intact copies lack the key.
+m3 0.0:1/1a:1.1:0:- r2.2::-:0:2 2.2::-:0:2 2.2::-:0:2 2.2::-:0:2 => c2 1.1? | a-
 ";
 
 /// What a line looks like, whatever its numbers are: the shape of each voter, and the signs.
@@ -2816,8 +3296,11 @@ fn shape(e: &Evidence) -> String {
         out.push(x.2.char());
     }
     out.push('|');
-    for x in &verdicts.keys {
-        out.push(x.1.char());
+    // A key that the copies alone show as not admitted has the sign that its entries give it, so that
+    // the file keeps the cases that it had before finding 52.
+    for &(key, sign) in &verdicts.keys {
+        let open = verdicts.by_copies & key != 0;
+        out.push(if open { Sign::Open } else { sign }.char());
     }
     out
 }
@@ -2903,8 +3386,9 @@ fn write_cases() -> String {
 # valid). VOTER - (not read) or [r]BASE.BASETERM:ENTRIES:ELIGIBLE:COMMIT:COPY; ENTRIES from BASE + 1 on
 # as TERM/ACCEPTED and a key or _; ELIGIBLE as INDEX.TERM or -; COPY as the cut and the keys of its
 # table, or -; r for a voter rebuilt and not yet whole. cN: the highest index shown committed. ENTRY as
-# INDEX.TERM, KEY as its letter, each with + (committed), - (not committed) or ? (open). Evidence that
-# contradicts itself is refused, and has no verdicts.
+# INDEX.TERM, KEY as its letter, each with + (committed), - (not committed) or ? (open). A key may be -
+# where its entry is ?: the voters' copies tell of keys, and not of entries. Evidence that contradicts
+# itself is refused, and has no verdicts.
 #
 ",
     );
@@ -2914,9 +3398,13 @@ fn write_cases() -> String {
     out.push_str("# Under mechanism 2.\n");
     out.push_str(&spread(mechanism_2.into_keys(), 25));
     out.push_str("# Five voters.\n");
-    out.push_str(&spread(five_voters(false, 4_000).into_iter(), 35));
+    out.push_str(&spread(five_voters(&FIVE, 4_000).0.into_iter(), 35));
     out.push_str("# Five voters under mechanism 2.\n");
-    out.push_str(&spread(five_voters(true, 4_000).into_iter(), 14));
+    let five = Config {
+        mechanism_2: true,
+        ..FIVE
+    };
+    out.push_str(&spread(five_voters(&five, 4_000).0.into_iter(), 14));
     out
 }
 
