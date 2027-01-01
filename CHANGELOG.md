@@ -325,7 +325,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     - A program in which everybody waits for ever, one of them at a queue, ran on without an end. It now ends with a deadlock
       report, as one that waits for a future does.
 
-26. **`BorrowRequest` refuses at once what it can't use.** *With an error,* and it was one before, but later: a `delegation:` other
+30. **`BorrowRequest` refuses at once what it can't use.** *With an error,* and it was one before, but later: a `delegation:` other
     than `#none`, `#readOnly` and `#partition` is `InvalidArgument` where the request is made, and `nil` or another object in place
     of a footprint is `InvalidFootprint` there. In 0.11.0 the operation that used the request failed so, often in a child. Move a
     handler to where the request is made.
