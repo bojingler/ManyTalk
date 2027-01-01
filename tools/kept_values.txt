@@ -81,6 +81,7 @@ crates/mt-interp/src/primitives/text.rs | string_builder_next_put_all | STRING S
 crates/mt-interp/src/primitives/text.rs | string_encode_utf8 | BYTE_ARRAY | made | a fresh ByteArray
 crates/mt-interp/src/primitives/text.rs | symbol_as_string | STRING | made | a fresh String
 crates/mt-interp/src/primitives/trust.rs | trust_verify | BYTE_ARRAY | read | completed bytes, for one call of the host
+crates/mt-interp/src/renumbering.rs | prepare_code | BYTE_ARRAY | made | the class of the new bytecodes of a method or block, which nobody but the runtime gets
 crates/mt-interp/src/runtime.rs | interned_symbol | SYMBOL | interned | the way itself for a name that is kept
 crates/mt-interp/src/runtime.rs | known_classes | BYTE_ARRAY LARGE_INTEGER STRING SYMBOL | made | the table of the privileged classes
 crates/mt-interp/src/runtime.rs | name_to_compare | SYMBOL | compared | the way itself for a name that is looked for

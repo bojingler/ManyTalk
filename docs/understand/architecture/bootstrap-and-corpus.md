@@ -89,8 +89,9 @@ runtime's own names).
 - **The compiler at run time** finds its classes by the same rule (`ImageView::kernel_class`), so that it
   and the runtime never hold two different ones.
 - **An application** may remove such names in its load step: its image is saved, opens and runs.
-- **`FieldRemoved`** is there for a changed class layout
-  ([part 7](syntax-sources-image.md#code-under-a-changed-class-layout)); nothing signals it yet.
+- **`FieldRemoved`** is there for a changed class layout: old code goes to a variable that is
+  removed, whatever has its name now
+  ([part 7](syntax-sources-image.md#code-under-a-changed-class-layout)). Nothing signals it yet.
 - **A new name** goes into the table. A debug build ends at one that isn't there, and
   `every_class_the_runtime_names_is_in_the_table` finds it in the sources.
   `nobody_asks_the_globals_for_a_class_of_the_kernel` counts the places that ask for a global.

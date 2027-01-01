@@ -9,6 +9,7 @@
 #![cfg(debug_assertions)]
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -362,14 +363,19 @@ fn open(setting: Setting) -> Session {
         .restore_actors(&heap, &persisted)
         .expect("the image's actors restore");
     if setting.jit != JIT_OFF {
-        interp
-            .world
-            .enable_jit(
-                setting.jit == JIT_STRESS,
-                mt_jit::REGION_BYTES,
-                mt_jit::REGION_BYTES,
-            )
-            .expect("a code region on this machine");
+        let region = interp.world.enable_jit(
+            setting.jit == JIT_STRESS,
+            mt_jit::REGION_BYTES,
+            mt_jit::REGION_BYTES,
+        );
+        // Elsewhere the JIT compiles nothing, and the same programs run interpreted.
+        let compiles = cfg!(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(windows, target_arch = "x86_64")
+        ));
+        if compiles {
+            region.expect("a code region on this machine");
+        }
     }
     Session {
         heap,
@@ -589,38 +595,130 @@ fn everywhere() -> [Setting; 5] {
 fn losses() -> Vec<(&'static str, Vec<Step>, &'static str)> {
     let without_b = Step::new(&[("Renumbered", &["d", "a", "other", "e", "c"])]);
     let with_b = Step::new(&[("Renumbered", &["c", "b", "a", "d", "e"])]);
+    let b_below = Step::new(&[
+        ("Renumbered", &["a", "c", "other", "d", "e"]),
+        ("RenumberedBelow", &["f", "b", "g"]),
+    ]);
+    // c is called b from then on.
+    let c_as_b = Step::new(&[("Renumbered", &["a", "b", "other", "d", "e"])]).renaming(
+        "Renumbered",
+        "c",
+        "b",
+    );
     vec![
         // b is gone: read, stored and popped it signals; the others go on, at other numbers.
         (
             "| r | r := RenumberedBelow new. r fill. r losing: [ Renumbered change: 0 ]",
             vec![without_b.clone()],
-            "#(6 'Renumbered has no variable b any more; this code is from before it was removed' \
+            "#(6 'the variable b of Renumbered was removed after this code was compiled' \
              #refused #refusedToo #FieldRemoved 2 5 4 5)",
         ),
-        // And again after it came back: nil, as an added variable is, then what is stored.
+        // A later b is another variable: nil, as an added one is, and only code compiled since
+        // reaches it.
         (
-            "| r kept | r := Renumbered new. r fill. kept := r blocks. Renumbered change: 0. \
-             { [ (kept at: 2) value ] on: FieldRemoved do: [ :e | e return: #gone ]. (kept at: 1) \
-             value. Renumbered change: 1. r b. r b: 20. (kept at: 2) value. r storeB: 3. r b. r sum }",
-            vec![without_b.clone(), with_b.clone()],
-            "#(#gone 2 1 nil a Renumbered 25 3 3 23345)",
+            "| r kept gone | r := Renumbered new. r fill. kept := r blocks. gone := [ :block | block \
+             on: FieldRemoved do: [ :e | e return: #gone ] ]. Renumbered change: 0. { gone value: \
+             (kept at: 2). (kept at: 1) value. Renumbered change: 1. gone value: [ r b ]. gone \
+             value: [ r storeB: 3 ]. Compiler evaluate: 'b' for: r. Compiler evaluate: 'b := 20' \
+             for: r. gone value: (kept at: 2). Compiler evaluate: '{ a. b. c. d. e }' for: r }",
+            vec![without_b.clone(), with_b],
+            "#(#gone 2 1 #gone #gone nil 20 #gone #(2 20 3 4 5))",
+        ),
+        // Another variable gets b's name: in the change that removes b, and in a later one.
+        (
+            "| r kept | r := Renumbered new. r fill. kept := (r blocks) at: 2. Renumbered change: 0. { \
+             [ kept value ] on: FieldRemoved do: [ :e | e return: #gone ]. Compiler evaluate: '{ a. \
+             b. d. e }' for: r }",
+            vec![c_as_b.clone()],
+            "#(#gone #(1 3 4 5))",
+        ),
+        (
+            "| r kept | r := Renumbered new. r fill. kept := (r blocks) at: 2. Renumbered change: 0. \
+             Renumbered change: 1. { [ kept value ] on: FieldRemoved do: [ :e | e return: #gone ]. \
+             Compiler evaluate: '{ a. b. d. e }' for: r }",
+            vec![
+                Step::new(&[("Renumbered", &["a", "other", "c", "d", "e"])]),
+                c_as_b,
+            ],
+            "#(#gone #(1 3 4 5))",
+        ),
+        // One of the class below does, and then moves up.
+        (
+            "| r s gone | r := RenumberedBelow new. r fill. s := Renumbered new. s fill. gone := [ :block \
+             | block on: FieldRemoved do: [ :e | e return: #gone ] ]. Renumbered change: 0. { gone \
+             value: [ r b ]. Renumbered change: 1. gone value: [ r b ]. gone value: [ s b ]. gone \
+             value: [ r storeB: 9 ]. r f. Compiler evaluate: 'b' for: r. Compiler evaluate: 'b' \
+             for: s }",
+            vec![
+                Step::new(&[
+                    ("Renumbered", &["a", "other", "c", "d", "e"]),
+                    ("RenumberedBelow", &["b", "g", "spare"]),
+                ])
+                .renaming("RenumberedBelow", "f", "b"),
+                Step::new(&[
+                    ("Renumbered", &["a", "b", "c", "d", "e"]),
+                    ("RenumberedBelow", &["other", "g", "spare"]),
+                ]),
+            ],
+            "#(#gone 1 #gone #gone #gone 6 6 nil)",
         ),
         // Down to the class below: the code above finds it in an instance that has it, and only there.
         (
             "| r s | r := RenumberedBelow new. r fill. s := Renumbered new. s fill. Renumbered \
              change: 0. { r b. [ s b ] on: FieldRemoved do: [ :e | e return: #gone ]. r storeB: 8. \
              r b. r sum }",
-            vec![Step::new(&[
-                ("Renumbered", &["a", "c", "other", "d", "e"]),
-                ("RenumberedBelow", &["f", "b", "g"]),
-            ])],
+            vec![b_below.clone()],
             "#(2 #gone 8 8 1834549)",
         ),
-        // Another name in its place, then gone under that one, then back under it.
+        // There it gets another name, in a change that moves no number.
+        (
+            "| r | r := RenumberedBelow new. r fill. Renumbered change: 0. Renumbered change: 1. { r \
+             b. r storeB: 8. Compiler evaluate: 'beta' for: r }",
+            vec![
+                b_below.clone(),
+                Step::new(&[("RenumberedBelow", &["f", "beta", "g"])]).renaming(
+                    "RenumberedBelow",
+                    "b",
+                    "beta",
+                ),
+            ],
+            "#(2 8 8)",
+        ),
+        // Only a block that the program holds goes to a by an entry, when c gets one too.
+        (
+            "| r kept | r := RenumberedBelow new. r fill. kept := r blocks. #(a fill deep:change: blocks \
+             readersAndWriters run: sum warm: losing:) do: [ :each | Renumbered removeSelector: each \
+             ]. Renumbered change: 0. Renumbered change: 1. { [ (kept at: 1) value ] on: FieldRemoved \
+             do: [ :e | e return: #gone ]. (kept at: 2) value. Compiler evaluate: 'c' for: r }",
+            vec![
+                Step::new(&[("Renumbered", &["x", "b", "c", "d", "e"])]),
+                Step::new(&[
+                    ("Renumbered", &["x", "b", "other", "d", "e"]),
+                    ("RenumberedBelow", &["f", "c", "g"]),
+                ]),
+            ],
+            "#(#gone 7 3)",
+        ),
+        // b's entry stays through a change that only gives a another name.
+        (
+            "| r | r := RenumberedBelow new. r fill. Renumbered change: 0. Renumbered change: 1. { [ r b \
+             ] on: FieldRemoved do: [ :e | e return: #gone ]. r a }",
+            vec![
+                Step::new(&[("Renumbered", &["a", "x", "c", "d", "e"])]),
+                Step::new(&[("Renumbered", &["alpha", "x", "c", "d", "e"])]).renaming(
+                    "Renumbered",
+                    "a",
+                    "alpha",
+                ),
+            ],
+            "#(#gone 1)",
+        ),
+        // Another name in its place, then gone under that one; a later one of that name is another.
         (
             "| r kept | r := Renumbered new. r fill. kept := (r blocks) at: 2. Renumbered change: 0. \
              { kept value. Renumbered change: 1. [ kept value ] on: FieldRemoved do: [ :e | e \
-             messageText ]. Renumbered change: 2. r storeB: 1. kept value }",
+             messageText ]. Renumbered change: 2. [ kept value ] on: FieldRemoved do: [ :e | e \
+             return: #gone ]. Compiler evaluate: 'beta' for: r }",
             vec![
                 Step::new(&[("Renumbered", &["a", "beta", "c", "d", "e"])]).renaming(
                     "Renumbered",
@@ -630,8 +728,8 @@ fn losses() -> Vec<(&'static str, Vec<Step>, &'static str)> {
                 Step::new(&[("Renumbered", &["a", "c", "d", "other", "e"])]),
                 Step::new(&[("Renumbered", &["e", "a", "c", "d", "beta"])]),
             ],
-            "#(7 1 'Renumbered has no variable beta any more; this code is from before it was removed' \
-             2 1 6)",
+            "#(7 1 'the variable beta of Renumbered was removed after this code was compiled' 2 \
+             #gone nil)",
         ),
         // A variable of the class below goes, at a number that the class above doesn't have, in a
         // change of both.
@@ -643,17 +741,20 @@ fn losses() -> Vec<(&'static str, Vec<Step>, &'static str)> {
                 ("Renumbered", &["b", "a", "c", "d", "e"]),
                 ("RenumberedBelow", &["g", "other", "spare"]),
             ])],
-            "#('RenumberedBelow has no variable f any more; this code is from before it was removed' \
-             #gone 1 2)",
+            "#('the variable f of RenumberedBelow was removed after this code was compiled' #gone \
+             1 2)",
         ),
         // In a transaction: read and stored by name, and the store taken back with the rest.
         (
-            "| r kept | r := Renumbered new. r fill. kept := (r blocks) at: 2. Renumbered change: 0. \
-             Renumbered change: 1. { Transaction atomic: [ r storeB: 7. kept value ]. r b. [ \
+            "| r kept | r := RenumberedBelow new. r fill. kept := (r blocks) at: 2. Renumbered change: \
+             0. { Transaction atomic: [ r storeB: 7. kept value ]. r b. [ \
              Transaction atomic: [ r storeB: 70. kept value. Error signal: 'x' ] ] on: \
-             Error do: [ :e | e return: #undone ]. r b. [ Renumbered change: 0. \
+             Error do: [ :e | e return: #undone ]. r b. [ Renumbered change: 1. \
              Transaction atomic: [ r storeB: 1 ] ] on: FieldRemoved do: [ :e | e return: #gone ] }",
-            vec![without_b.clone(), with_b.clone()],
+            vec![
+                b_below,
+                Step::new(&[("RenumberedBelow", &["f", "other2", "g"])]),
+            ],
             "#(12 9 #undone 9 #gone)",
         ),
         // Numbers beyond 255 and back below it: an instruction of two bytes goes by name, one of
@@ -729,16 +830,16 @@ fn a_list_of_names_forgets_what_no_code_uses() {
         None,
     );
     assert_eq!((answer.as_str(), done.len()), ("299", 300));
-    let names = by_hand::names(&session.interp, &session.heap, "Renumbered");
-    assert!(names.len() <= 4, "{names:?}");
+    let entries = by_hand::entries(&session.interp, &session.heap, "Renumbered");
+    assert!(entries.len() <= 4, "{entries:?}");
     assert!(
-        names.contains(&vec!["b of Renumbered".to_string()]),
-        "{names:?}"
+        entries.contains(&vec!["b of Renumbered".to_string()]),
+        "{entries:?}"
     );
 }
 
-/// What an entry names follows its variable: to the class below that takes it over, to its new name
-/// there, and back to the first class when that gets one of the first name again.
+/// An entry follows its variable to the class below that takes it over, and under its new name
+/// there; the first class's new one of the first name is another.
 #[test]
 fn an_entry_follows_its_variable() {
     let steps = vec![
@@ -753,23 +854,217 @@ fn an_entry_follows_its_variable() {
         ),
         Step::new(&[("Renumbered", &["a", "c", "d", "e", "b"])]),
     ];
-    let b = || "b of Renumbered".to_string();
-    let expected = [
-        vec![b(), "b of RenumberedBelow".into()],
-        vec![b(), "beta of RenumberedBelow".into()],
-        vec![b(), "beta of RenumberedBelow".into()],
-    ];
-    for (n, expected) in (1..=steps.len()).zip(expected) {
+    for (n, now) in (1..=steps.len()).zip(["b", "beta", "beta"]) {
         let mut session = open(REFERENCE);
         let changes: String = (0..n)
             .map(|k| format!("Renumbered change: {k}. "))
             .collect();
         let program = format!("| r | r := RenumberedBelow new. r fill. {changes} r b");
         let (answer, _) = session.eval(&program, steps.clone(), None);
-        assert_eq!(answer, if n == 3 { "nil" } else { "2" });
-        let names = by_hand::names(&session.interp, &session.heap, "Renumbered");
-        assert_eq!(names, [expected], "after {n}");
+        assert_eq!(answer, "2", "after {n}");
+        let entries = by_hand::entries(&session.interp, &session.heap, "Renumbered");
+        let expected = [
+            "b of Renumbered".into(),
+            format!("{now} of RenumberedBelow"),
+        ];
+        assert_eq!(entries, [expected], "after {n}");
     }
+}
+
+/// The variables of the two classes as one knows them who follows each by itself: by its number,
+/// whatever it is called and wherever it is declared.
+#[derive(Clone, Debug)]
+struct Known {
+    own: [Vec<usize>; 2],
+    names: Vec<&'static str>,
+}
+
+impl Known {
+    /// The variables in an instance of `CLASSES[class]`, in slot order.
+    fn layout(&self, class: usize) -> Vec<usize> {
+        self.own[..=class].concat()
+    }
+
+    /// Three edits at most, with names that are used again and again, and the change that makes them.
+    fn changed(&self, rng: &mut Xorshift64Star) -> (Known, Step) {
+        const NAMES: [&str; 10] = ["a", "b", "c", "d", "e", "f", "g", "p", "q", "spare"];
+        let mut below = |n: usize| rng.next_below(n as u64) as usize;
+        loop {
+            let mut next = self.clone();
+            for _ in 0..=below(3) {
+                let class = below(2);
+                let k = below(next.own[class].len());
+                let id = next.own[class][k];
+                match below(4) {
+                    0 => {
+                        let other = below(next.own[class].len());
+                        next.own[class].swap(k, other);
+                    }
+                    1 => {
+                        next.own[class][k] = next.names.len();
+                        next.names.push(NAMES[below(NAMES.len())]);
+                    }
+                    2 => next.names[id] = NAMES[below(NAMES.len())],
+                    _ => {
+                        let other = below(next.own[1 - class].len());
+                        next.own[class][k] = next.own[1 - class][other];
+                        next.own[1 - class][other] = id;
+                    }
+                }
+            }
+            if let Some(step) = next.step_from(self) {
+                return (next, step);
+            }
+        }
+    }
+
+    /// The change from `was` to this, `None` where the layouts can't say it: a name twice in one,
+    /// or two variables that only the name could tell apart, which makes them one.
+    fn step_from(&self, was: &Known) -> Option<Step> {
+        let renamed = |id: usize| {
+            was.names
+                .get(id)
+                .is_some_and(|name| *name != self.names[id])
+        };
+        let mut step = Step::default();
+        for class in 0..2 {
+            let own = self.own[class].iter().map(|id| self.names[*id].to_string());
+            step.own.push((CLASSES[class], own.collect()));
+            for &id in self.own[class].iter().filter(|id| renamed(**id)) {
+                // A change of this test states a name for one class.
+                if !was.own[class].contains(&id) {
+                    return None;
+                }
+                step = step.renaming(CLASSES[class], was.names[id], self.names[id]);
+            }
+            let (old, new) = (was.layout(class), self.layout(class));
+            let stated = |id: usize| renamed(id) && old.contains(&id) && new.contains(&id);
+            let twice = (1..new.len()).any(|k| {
+                let same = |id: &usize| self.names[*id] == self.names[new[k]];
+                new[..k].iter().any(same)
+            });
+            let mixed_up = old.iter().any(|&o| {
+                let same = |&n: &usize| n != o && self.names[n] == was.names[o];
+                let mut others = new.iter().copied().filter(same);
+                others.any(|n| !stated(o) && !stated(n))
+            });
+            if twice || mixed_up {
+                return None;
+            }
+        }
+        Some(step)
+    }
+}
+
+/// Code of every age and two receivers, one of each class, through random changes that use names
+/// again: each access reaches the variable that it reached when it was compiled, or signals once the
+/// receiver has lost that one, and nothing else in the instances changes.
+#[test]
+fn old_code_reaches_its_own_variables_whatever_they_are_called() {
+    let lives = |first: u64| (first..60).step_by(4).map(a_random_life_of_two_instances);
+    let namesakes: usize = std::thread::scope(|scope| {
+        let threads = [0, 1, 2, 3].map(|first| scope.spawn(move || lives(first).sum::<usize>()));
+        threads.into_iter().map(|t| t.join().unwrap()).sum()
+    });
+    assert!(namesakes > 200, "{namesakes}");
+}
+
+/// Answers how many accesses went to a variable that was gone while another one had its name.
+fn a_random_life_of_two_instances(seed: u64) -> usize {
+    const CHANGES: usize = 5;
+    let mut rng = Xorshift64Star::new(7919 * (seed + 1));
+    let mut known = Known {
+        own: [(0..5).collect(), (5..8).collect()],
+        names: vec!["a", "b", "c", "d", "e", "f", "g", "spare"],
+    };
+    // By the receiver's class and the variable: what it holds.
+    let mut contents: [HashMap<usize, String>; 2] = [0, 1].map(|class| {
+        let layout = known.layout(class).into_iter();
+        let fill = |id: usize| (id < 7).then(|| (id, (id + 1).to_string()));
+        layout.filter_map(fill).collect()
+    });
+    // By the code that the program keeps: its receiver's class and the variables that it uses, each
+    // with the name that stands in the source; `None` for one that the receiver has lost, also where
+    // its class gets it back from the class below.
+    let uses = |known: &Known, class: usize| -> Vec<(&str, Option<usize>)> {
+        let layout = known.layout(class).into_iter();
+        layout.map(|id| (known.names[id], Some(id))).collect()
+    };
+    let mut kept = vec![(0, uses(&known, 0)), (1, uses(&known, 0))];
+    let mut namesakes = 0;
+    let code_of = |known: &Known, class: usize| {
+        let layout = known.layout(class).into_iter();
+        let names: Vec<&str> = layout.map(|id| known.names[id]).collect();
+        let blocks = |block: &dyn Fn(&str) -> String| -> String {
+            names.iter().map(|name| block(name)).collect()
+        };
+        format!(
+            "kept add: (Compiler evaluate: '{{ {{ {} }}. {{ {} }} }}' for: (both at: {})). ",
+            blocks(&|name| format!("[ {name} ]. ")),
+            blocks(&|name| format!("[ :new | {name} := new ]. ")),
+            class + 1
+        )
+    };
+    let mut program = String::from(
+        "| both kept out try var n | both := { Renumbered new. RenumberedBelow new }. both do: [ :each | \
+         each fill ]. kept := (both collect: [ :each | each readersAndWriters ]) asOrderedCollection. \
+         n := 100. out := OrderedCollection new. try := [ :block | block on: FieldRemoved do: [ :x | x \
+         return: #gone ] ]. ",
+    );
+    let mut expected: Vec<String> = Vec::new();
+    let mut steps = Vec::new();
+    let mut n = 100;
+    for change in 0..CHANGES {
+        for class in 0..2 {
+            program.push_str(&code_of(&known, class));
+            kept.push((class, uses(&known, class)));
+        }
+        let (next, step) = known.changed(&mut rng);
+        known = next;
+        steps.push(step);
+        for (class, contents) in contents.iter_mut().enumerate() {
+            let layout = known.layout(class);
+            contents.retain(|id, _| layout.contains(id));
+            for id in layout {
+                contents.entry(id).or_insert_with(|| "nil".into());
+            }
+        }
+        // All old code reads, then all stores, then the instances are looked at from outside.
+        program.push_str(&format!(
+            "Renumbered change: {change}. kept do: [ :each | (each at: 1) do: [ :read | out add: (try \
+             value: read) ] ]. kept do: [ :each | (each at: 2) do: [ :write | n := n + 1. try value: [ \
+             write value: n ] ] ]. both with: #(5 8) do: [ :each :size | 1 to: size do: [ :k | out add: \
+             (each instVarAt: k) ] ]. "
+        ));
+        for (class, vars) in &mut kept {
+            let layout = known.layout(*class);
+            for (name, var) in vars {
+                *var = var.filter(|id| layout.contains(id));
+                expected.push(var.map_or("#gone".into(), |id| contents[*class][&id].clone()));
+                let another = layout.iter().any(|id| known.names[*id] == *name);
+                namesakes += usize::from(var.is_none() && another);
+            }
+        }
+        for (class, vars) in &kept {
+            for (_, var) in vars {
+                n += 1;
+                if let Some(id) = var {
+                    contents[*class].insert(*id, n.to_string());
+                }
+            }
+        }
+        for (class, contents) in contents.iter().enumerate() {
+            let layout = known.layout(class).into_iter();
+            expected.extend(layout.map(|id| contents[&id].clone()));
+        }
+    }
+    program.push_str("out asArray");
+    let setting = everywhere()[seed as usize % 5];
+    let (answer, done) = open(setting).eval(&program, steps.clone(), None);
+    assert_eq!(done.len(), CHANGES, "seed {seed}: {answer}");
+    let expected = format!("#({})", expected.join(" "));
+    assert_eq!(answer, expected, "seed {seed}, {setting:?}: {steps:?}");
+    namesakes
 }
 
 /// The slot that the heap reads a frame's new bytecodes from (`mt_heap::open_plan`) is the one that

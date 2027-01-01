@@ -1083,10 +1083,24 @@ one is a completed value, which nobody writes and a program may hold.
 
 That is so for a variable that the change removed, and for one whose number has passed 255 where the instruction has one
 operand byte. The operand is an entry of a list that the session keeps for the class the code was compiled for. At each
-access the interpreter looks the variable up in the receiver's layout of that moment and carries out the ordinary
-instruction with that number, or signals `FieldRemoved` before any effect (F-34.3-595). An entry follows its variable when
-it gets another name, or when classes below take it over from their superclass. A class has at most 256 entries. An entry that no code
-uses is given back at the next change that renumbers the class; a change that needs more is refused.
+access the interpreter asks the entry where the receiver has the variable at that moment and carries out the ordinary
+instruction with that number, or signals `FieldRemoved` before any effect (F-34.3-595). A class has at most 256 entries. An
+entry that no code uses is given back at the next change that renumbers the class; a change that needs more is refused.
+
+**An entry holds the variable's place, not its name.** What old code means by a name is the variable that had it when the
+code was compiled. A later change may give the name to another one: remove `b` and call `c` `b`, and code that looked `b` up
+would read and overwrite what was `c`. So an entry says which instances have the variable and at which number: pairs of a
+class, which stands for all below it too, and a slot. Every change carries the pairs along by the maps that move the
+contents, so an entry and the contents can't part. Names have no say, and the name that `FieldRemoved` tells is text.
+
+- *Several pairs* arise where a class loses a variable that classes below it keep. An instance of the class itself has it no more;
+  if the class gets it back from below, it gets a new one, and only the instances of those classes have the old one.
+- *Gone is for good.* A variable that is added later under the name of a removed one is another variable: it begins with
+  `nil`, old code goes on to signal `FieldRemoved`, and code compiled since reaches it. §28.3 says what an access to a removed field
+  does, and doesn't speak of a later one of its name. This reading never shows old code the contents of another variable.
+  (A variable removed and added under its name in *one* change was never gone: fields correspond by name.)
+- *Not chosen: a number for each variable* (its class, its name and the change that made it). It would have to stand beside every
+  layout, in the image too, to say what the maps say already.
 
 **Who refuses them.** They mean something in one session alone. So:
 

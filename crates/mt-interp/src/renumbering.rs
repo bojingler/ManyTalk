@@ -18,9 +18,8 @@
 //!    prepared; where there is some, the stop is given up and step 1 done again with that code
 //!    beside the first. So what is stored covers **all** code of the affected classes.
 //! 3. [`Interpreter::store_code`] stores the bytecodes, in the frozen region too, and the lists of
-//!    names; [`Interpreter::drop_compiled`] drops all machine code. A change that moves no number
-//!    has no code to look for and still takes steps 1 and 3: a list may name a variable that it
-//!    renames.
+//!    entries; [`Interpreter::drop_compiled`] drops all machine code. A change that moves no number
+//!    changes no code and no entry, whatever it renames.
 //! 4. Every root is visited with the plan open, and each frame takes its code's new bytecodes
 //!    (`mt_process::Frame::trace`). Its `pc` stands: no instruction has another place or length.
 //!
@@ -29,15 +28,23 @@
 //!
 //! # Access by name
 //!
-//! Where no number can name a variable — it is removed, or its number is beyond the instruction's
-//! one byte —, the instruction goes by name (`Instruction::by_name`): its operand is an entry in a
-//! list that the session keeps for the class the code was compiled for ([`VariableLists`]). At each
-//! access the variable is looked up in the receiver's layout of that moment: found, the access is
-//! the ordinary one, with every check of the barrier; not found, `FieldRemoved` is signalled before
-//! any effect (F-34.3-595). An entry follows its variable through later changes ([`Names`]), so a
-//! variable that is added again is found again, and one that moved down is found where it is. The
-//! next save of the method makes it ordinary code. Entries that no code uses are given back at each
-//! change that renumbers the class.
+//! §28.3 lets an activation go on to the fields of an instance "by name". What its code means by a
+//! name is the **variable** that had it when the code was compiled, and a variable is storage: the
+//! place of its contents in the instances. A name doesn't tell it from another one, for a later
+//! change may give the name of a variable that is gone to one that lives.
+//!
+//! Where no number can say it — the variable is removed, or its number is beyond the instruction's
+//! one byte —, the instruction has an entry in its place (`Instruction::by_name`), in a list that
+//! the session keeps for the class the code was compiled for ([`VariableLists`]). An entry holds
+//! where the instances have the variable at this moment ([`Entry`]), and every change carries it
+//! along by the same maps that move the instances' contents. So it can't come to another variable,
+//! whatever the names do. At each access the receiver's class decides: where its instances have the
+//! variable, the access is the ordinary one, with every check of the barrier; where they don't,
+//! `FieldRemoved` is signalled before any effect (F-34.3-595). A variable that is removed stays
+//! removed: one that is added later under its name is another, which code compiled since reaches.
+//!
+//! The next save of the method makes it ordinary code. Entries that no code uses are given back at
+//! each change that renumbers the class.
 //!
 //! Level 0 never speculates such code (`mt_bytecode::summary`), the JIT leaves the instruction to
 //! the interpreter, the verifier refuses it, and no image is saved with one.
@@ -66,18 +73,55 @@ use crate::{Interpreter, Step, VmError};
 /// The most entries of a class's list: an instruction's operand is one byte.
 const MAX_ENTRIES: usize = 256;
 
-/// What an entry names: one variable, by every name and declaring class that it may be found under
-/// in the layout of a receiver. The first is the variable as the code knew it, or as it is called
-/// since; the others are where classes below took it over when their superclass lost it. A layout
-/// holds at most one of them, unless the superclass got a variable of the first name again: then
-/// that one is meant.
+/// A variable that code goes to by an entry: one and the same as long as the session lives.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Names(Vec<Var>);
+struct Entry {
+    /// What it was called when the entry was given, for `FieldRemoved`'s text. Nothing is looked up
+    /// by it.
+    called: Var,
+    /// Which instances have it and where: those of each of these classes and of all below it, at
+    /// this slot. None of the classes is below another, so an instance has one place at most. There
+    /// are none once no instance has it, and there will be none again.
+    places: Vec<(ClassIndex, u32)>,
+}
+
+impl Entry {
+    /// The old slot `slot` of `map`'s class, for the code of that class, before the change.
+    fn of(map: &SlotMap, slot: u32) -> Entry {
+        Entry {
+            called: map.old_vars()[slot as usize].clone(),
+            places: vec![(map.class(), slot)],
+        }
+    }
+
+    /// The same variable after the change `plan`.
+    fn after(&self, heap: &SharedHeap, plan: &ReshapePlan) -> Entry {
+        let mut places = Vec::new();
+        for &(class, slot) in &self.places {
+            match plan.map(class).map(|map| map.named(slot)) {
+                None => places.push((class, slot)),
+                Some(To::At(new)) => places.push((class, new)),
+                Some(To::Gone) => taken_over(heap, plan, class, slot, &mut places),
+            }
+        }
+        Entry {
+            called: self.called.clone(),
+            places,
+        }
+    }
+
+    /// Where the instances of `class` have the variable.
+    fn slot_in(&self, heap: &SharedHeap, class: ClassIndex) -> Option<u32> {
+        let mut places = self.places.iter();
+        let (_, slot) = places.find(|(holder, _)| is_at_or_below(heap, class, *holder))?;
+        Some(*slot)
+    }
+}
 
 /// A class's entries, a free one `None`.
-type Entries = Vec<Option<Names>>;
+type Entries = Vec<Option<Entry>>;
 
-/// The variables that code of this session goes to by name, by the class that the code was
+/// The variables that code of this session goes to by an entry, by the class that the code was
 /// compiled for (see the module documentation). Written in a world stop alone.
 #[derive(Debug, Default)]
 pub(crate) struct VariableLists(RwLock<HashMap<ClassIndex, Entries>>);
@@ -96,17 +140,17 @@ impl VariableLists {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = lists;
     }
 
-    /// What `f` answers for the names of the entry `entry` of `class`'s list; `None` where the
-    /// session never gave it.
-    fn with_names<R>(
+    /// What `f` answers for the entry `entry` of `class`'s list; `None` where the session never
+    /// gave it.
+    fn with_entry<R>(
         &self,
         class: ClassIndex,
         entry: u16,
-        f: impl FnOnce(&Names) -> R,
+        f: impl FnOnce(&Entry) -> R,
     ) -> Option<R> {
         self.read(|lists| {
-            let names = lists.get(&class)?.get(usize::from(entry))?.as_ref()?;
-            Some(f(names))
+            let entry = lists.get(&class)?.get(usize::from(entry))?.as_ref()?;
+            Some(f(entry))
         })
     }
 }
@@ -213,72 +257,39 @@ fn is_at_or_below(heap: &SharedHeap, below: ClassIndex, above: ClassIndex) -> bo
     false
 }
 
-/// Where the classes of the plan below `class` have the variable that is the old slot `slot` of
-/// all of them, now that `class` has lost it.
-fn taken_over(heap: &SharedHeap, plan: &ReshapePlan, class: ClassIndex, slot: u32) -> Vec<Var> {
-    let mut names = Vec::new();
+/// Adds to `places` where classes below `class` have its old slot `slot`, which `class` has lost in
+/// the change `plan`: for each line of classes the topmost one that keeps it, since those below
+/// that one have it at the same slot.
+fn taken_over(
+    heap: &SharedHeap,
+    plan: &ReshapePlan,
+    class: ClassIndex,
+    slot: u32,
+    places: &mut Vec<(ClassIndex, u32)>,
+) {
     for map in plan.maps() {
         // Only a class below has this slot for certain.
-        if map.class() != class
-            && is_at_or_below(heap, map.class(), class)
-            && let To::At(new) = map.named(slot)
-        {
-            let var = &map.new_vars()[new as usize];
-            if !names.contains(var) {
-                names.push(var.clone());
-            }
+        if map.class() == class || !is_at_or_below(heap, map.class(), class) {
+            continue;
         }
-    }
-    names
-}
-
-/// What an entry names after the change `plan`.
-fn followed(heap: &SharedHeap, plan: &ReshapePlan, names: &Names) -> Names {
-    let mut after: Vec<Var> = Vec::new();
-    let mut add = |var: &Var| {
-        if !after.contains(var) {
-            after.push(var.clone());
-        }
-    };
-    for var in &names.0 {
-        // Where the class that declares it stays as it is, so do all layouts that hold it there.
-        let slot = plan
-            .map(var.declarer)
-            .and_then(|map| Some((map, map.old_vars().iter().position(|old| old == var)?)));
-        match slot {
-            None => add(var),
-            Some((map, slot)) => match map.named(slot as u32) {
-                To::At(new) => add(&map.new_vars()[new as usize]),
-                To::Gone => {
-                    add(var);
-                    taken_over(heap, plan, map.class(), slot as u32)
-                        .iter()
-                        .for_each(&mut add);
-                }
-            },
-        }
-    }
-    Names(after)
-}
-
-/// The names of the old slot `slot` of `map`'s class after the change, for an entry of its own.
-fn names_of(heap: &SharedHeap, plan: &ReshapePlan, map: &SlotMap, slot: u32) -> Names {
-    match map.named(slot) {
-        To::At(new) => Names(vec![map.new_vars()[new as usize].clone()]),
-        To::Gone => {
-            let mut names = vec![map.old_vars()[slot as usize].clone()];
-            names.extend(taken_over(heap, plan, map.class(), slot));
-            Names(names)
+        let To::At(new) = map.named(slot) else {
+            continue;
+        };
+        // The class above is `class` or below it, so it had the slot too.
+        let above = heap.classes().get(map.class()).and_then(|r| r.superclass);
+        let above = above.and_then(|above| plan.map(above));
+        if !above.is_some_and(|above| matches!(above.named(slot), To::At(_))) {
+            places.push((map.class(), new));
         }
     }
 }
 
-/// The entry of `names` in `entries`: the one that has them, or a free one that gets them.
-fn entry_of(entries: &mut Entries, names: Names) -> Option<u8> {
-    let found = |entries: &Entries, wanted: Option<&Names>| {
+/// The number of `variable` in `entries`: where it stands already, or a free place that it gets.
+fn entry_of(entries: &mut Entries, variable: Entry) -> Option<u8> {
+    let found = |entries: &Entries, wanted: Option<&Entry>| {
         entries.iter().position(|entry| entry.as_ref() == wanted)
     };
-    let entry = match found(entries, Some(&names)).or_else(|| found(entries, None)) {
+    let entry = match found(entries, Some(&variable)).or_else(|| found(entries, None)) {
         Some(entry) => entry,
         None if entries.len() < MAX_ENTRIES => {
             entries.push(None);
@@ -286,28 +297,8 @@ fn entry_of(entries: &mut Entries, names: Names) -> Option<u8> {
         }
         None => return None,
     };
-    entries[entry] = Some(names);
+    entries[entry] = Some(variable);
     u8::try_from(entry).ok()
-}
-
-/// The number of `var` in the instances of `class` as they are now, where their layout has it.
-fn slot_of(heap: &SharedHeap, class: ClassIndex, var: &Var) -> Option<u16> {
-    if !is_at_or_below(heap, class, var.declarer) {
-        return None;
-    }
-    let record = heap.classes().get(var.declarer)?;
-    let names = heap.slot_checked(record.class_object, class_object::INSTANCE_VARIABLE_NAMES)?;
-    if !names.is_reference() || names == heap.nil() {
-        return None;
-    }
-    let own = heap.len(names);
-    let at = (0..own).find(|&k| {
-        let name = heap.slot(names, k);
-        name.is_reference() && heap.bytes(name) == var.name.as_bytes()
-    })?;
-    // A class's own variables are the last of its layout.
-    let slot = (record.instance_size as usize).checked_sub(own)? + at;
-    u16::try_from(slot).ok()
 }
 
 impl Interpreter {
@@ -364,7 +355,7 @@ impl Interpreter {
     }
 
     /// Makes what the plan changes in `code`: the new bytecodes of each method and block in which a
-    /// number changes, and the lists of the variables that go by name. `code` may hold what the
+    /// number changes, and the lists of the variables that go by an entry. `code` may hold what the
     /// plan doesn't affect, and a code object twice. Nothing is changed yet, and on an error
     /// nothing is left behind. A GC point: `code`'s addresses are not used after it.
     ///
@@ -389,7 +380,7 @@ impl Interpreter {
         code.dedup();
 
         let mut lists: HashMap<ClassIndex, Entries> = self.world.variable_lists.read(|lists| {
-            let after = |entry: &Option<Names>| entry.as_ref().map(|n| followed(heap, plan, n));
+            let after = |entry: &Option<Entry>| entry.as_ref().map(|e| e.after(heap, plan));
             lists
                 .iter()
                 .map(|(class, entries)| (*class, entries.iter().map(after).collect()))
@@ -421,8 +412,8 @@ impl Interpreter {
                 continue;
             };
             let mut by_name = |slot: u32| {
-                let names = names_of(heap, plan, map, slot);
-                entry_of(lists.entry(class).or_default(), names)
+                let variable = Entry::of(map, slot).after(heap, plan);
+                entry_of(lists.entry(class).or_default(), variable)
             };
             let new =
                 renumber(self.bytecodes(heap, code)?, map, &mut by_name).map_err(|error| {
@@ -472,7 +463,7 @@ impl Interpreter {
     }
 
     /// Stores what was prepared, with the world stopped: the new bytecodes of every code object that
-    /// changes, those of the frozen region too, and the lists of the variables that go by name.
+    /// changes, those of the frozen region too, and the lists of the variables that go by an entry.
     /// Allocates nothing and cannot fail. The caller has asked [`PreparedCode::missing`], drops the
     /// machine code ([`drop_compiled`](Self::drop_compiled)), has every frame visited, and advances
     /// the code epoch.
@@ -513,7 +504,7 @@ impl Interpreter {
     }
 
     /// The number that the variable of the access by name `entry` has in the receiver of frame `fi`
-    /// at this moment; `None` where its layout has it no more.
+    /// at this moment; `None` where it has the variable no more.
     #[cold]
     #[inline(never)]
     pub(crate) fn variable_by_name(
@@ -524,21 +515,21 @@ impl Interpreter {
         entry: u16,
     ) -> Result<Option<u16>, VmError> {
         let frame = &process.frames[fi];
-        self.with_names_of(heap, frame.code, entry, |names| {
-            let class = heap.class_index_of(frame.receiver)?;
-            names.0.iter().find_map(|var| slot_of(heap, class, var))
+        self.with_entry_of(heap, frame.code, entry, |variable| {
+            let slot = variable.slot_in(heap, heap.class_index_of(frame.receiver)?)?;
+            u16::try_from(slot).ok()
         })
     }
 
-    fn with_names_of<R>(
+    fn with_entry_of<R>(
         &self,
         heap: &Heap,
         code: Oop,
         entry: u16,
-        f: impl FnOnce(&Names) -> R,
+        f: impl FnOnce(&Entry) -> R,
     ) -> Result<R, VmError> {
         self.code_class(heap, code)
-            .and_then(|class| self.world.variable_lists.with_names(class, entry, f))
+            .and_then(|class| self.world.variable_lists.with_entry(class, entry, f))
             .ok_or(VmError::Layout(
                 "an access by name whose entry this session never gave",
             ))
@@ -562,7 +553,7 @@ impl Interpreter {
         }
         let entry = instruction.by_name().unwrap_or_default();
         let code = process.frames[fi].code;
-        let var = match self.with_names_of(heap, code, entry, |names| names.0[0].clone()) {
+        let var = match self.with_entry_of(heap, code, entry, |variable| variable.called.clone()) {
             Ok(var) => var,
             Err(error) => return Step::Error(error),
         };
@@ -575,7 +566,7 @@ impl Interpreter {
                 |name| String::from_utf8_lossy(name).into_owned(),
             );
         let message = format!(
-            "{declarer} has no variable {} any more; this code is from before it was removed",
+            "the variable {} of {declarer} was removed after this code was compiled",
             var.name
         );
         let completion = match instruction {
@@ -793,21 +784,26 @@ pub mod by_hand {
         (class, line.get(1).copied(), vars)
     }
 
-    /// The names that the code compiled for `name` goes by, free entries left out: each entry's
-    /// variables as `name of declarer`.
-    pub fn names(interp: &Interpreter, heap: &Heap, name: &str) -> Vec<Vec<String>> {
-        let class = class_named(heap, name);
-        let text = |var: &Var| {
-            let declarer = heap.classes().get(var.declarer).unwrap().name_symbol;
-            format!(
-                "{} of {}",
-                var.name,
-                String::from_utf8_lossy(heap.bytes(declarer))
-            )
+    /// The variables that the code compiled for `name` goes to by an entry, free entries left out:
+    /// what each was called, and what it is called in each class that has it, as `name of
+    /// declarer`.
+    pub fn entries(interp: &Interpreter, heap: &Heap, name: &str) -> Vec<Vec<String>> {
+        let name_of = |class: ClassIndex| {
+            let name = heap.classes().get(class).unwrap().name_symbol;
+            String::from_utf8_lossy(heap.bytes(name)).into_owned()
         };
+        let text = |var: &Var| format!("{} of {}", var.name, name_of(var.declarer));
+        let class = class_named(heap, name);
         interp.world.variable_lists.read(|lists| {
             let entries = lists.get(&class).into_iter().flatten().flatten();
-            entries.map(|n| n.0.iter().map(text).collect()).collect()
+            let texts = entries.map(|entry| {
+                let places = entry.places.iter().map(|&(class, slot)| {
+                    let (_, _, layout) = layout(heap, &name_of(class));
+                    text(&layout[slot as usize])
+                });
+                std::iter::once(text(&entry.called)).chain(places).collect()
+            });
+            texts.collect()
         })
     }
 }
@@ -843,11 +839,11 @@ mod tests {
         (heap, plan)
     }
 
-    /// Over random hierarchies and changes: code of a class that has lost a variable finds it, in an
-    /// instance of every class at or below its own, exactly where the generator knows it went, and
-    /// nowhere where it is gone, also where a class below has a variable of its own of that name.
+    /// Over random hierarchies and changes, which use names again: an entry of any variable finds it,
+    /// in an instance of every class at or below the code's, exactly where the generator knows it
+    /// went, and nowhere where it is gone, whatever has its name there.
     #[test]
-    fn a_name_is_found_where_the_variable_went() {
+    fn an_entry_goes_where_the_variable_went() {
         let mut rng = Xorshift64Star::new(0x4C59_0203);
         let (mut found, mut gone, mut namesakes) = (0, 0, 0);
         for _ in 0..3_000 {
@@ -855,46 +851,90 @@ mod tests {
             let changes: Vec<LayoutChange> = known.iter().map(|k| k.change.clone()).collect();
             let (heap, plan) = hierarchy(&changes);
             for map in plan.maps() {
-                for slot in (0..map.old_named()).filter(|&slot| map.named(slot) == To::Gone) {
-                    let names = names_of(&heap, &plan, map, slot);
-                    // An entry that the code had before, of the variable as it was, follows alike.
-                    let before = Names(vec![map.old_vars()[slot as usize].clone()]);
-                    assert_eq!(followed(&heap, &plan, &before).0[0], names.0[0]);
+                for slot in 0..map.old_named() {
+                    let entry = Entry::of(map, slot).after(&heap, &plan);
+                    let holders: Vec<ClassIndex> = entry.places.iter().map(|p| p.0).collect();
+                    let nested = |&class: &ClassIndex| {
+                        let mut others = holders.iter().filter(|other| **other != class);
+                        others.any(|other| is_at_or_below(&heap, class, *other))
+                    };
+                    assert!(!holders.iter().any(nested), "{entry:?}");
                     for receiver in &known {
                         let class = receiver.change.class;
                         if !is_at_or_below(&heap, class, map.class()) {
                             continue;
                         }
+                        let went = receiver.went[slot as usize];
                         let new = &receiver.change.new;
-                        let at = |var: &Var| new.iter().position(|v| v == var);
-                        let went = names.0.iter().find_map(at).map(|slot| slot as u32);
-                        assert_eq!(went, receiver.went[slot as usize], "{names:?} in {new:?}");
-                        found += usize::from(went.is_some());
-                        gone += usize::from(went.is_none());
-                        let named = new.iter().any(|var| var.name == names.0[0].name);
-                        namesakes += usize::from(went.is_none() && named);
+                        assert_eq!(entry.slot_in(&heap, class), went, "{entry:?} in {new:?}");
+                        if map.named(slot) == To::Gone {
+                            found += usize::from(went.is_some());
+                            gone += usize::from(went.is_none());
+                            let named = new.iter().any(|var| var.name == entry.called.name);
+                            namesakes += usize::from(went.is_none() && named);
+                        }
                     }
                 }
             }
         }
         assert!(
-            found > 200 && gone > 2_000 && namesakes > 20,
+            found > 200 && gone > 2_000 && namesakes > 500,
             "{found} {gone} {namesakes}"
         );
     }
 
-    /// 256 entries and no more; a free one is taken before the list grows, and names have one entry.
+    /// A variable that left a class and comes back to it from below: the instances of the class
+    /// below have it still, those of the class itself get a new one.
+    #[test]
+    fn a_variable_that_comes_back_from_below_is_another_one_above() {
+        let class = |k: u32| ClassIndex::new(k).unwrap();
+        // 1 is below 0, 2 below 1, and 3 below 0.
+        let above = [None, Some(0), Some(1), Some(0)];
+        let changes = |old: [&[(u32, &str)]; 4], new: [&[(u32, &str)]; 4]| -> Vec<LayoutChange> {
+            let vars = |layout: &[(u32, &str)]| -> Vec<Var> {
+                let vars = layout.iter().map(|&(k, name)| Var::new(class(k), name));
+                vars.collect()
+            };
+            let each = (0..4).map(|k| LayoutChange {
+                class: class(k as u32),
+                superclass: above[k].map(class),
+                ephemeron: false,
+                old: vars(old[k]),
+                new: vars(new[k]),
+                renamed: Vec::new(),
+            });
+            each.collect()
+        };
+        let all: &[(u32, &str)] = &[(0, "v"), (0, "w")];
+        let w: &[(u32, &str)] = &[(0, "w")];
+        let down = [w, w, &[(0, "w"), (2, "v")][..], &[(0, "w"), (3, "v")][..]];
+        let up = [w, &[(0, "w"), (1, "v")], &[(0, "w"), (1, "v")], down[3]];
+        let (heap, first) = hierarchy(&changes([all; 4], down));
+        let (_, second) = hierarchy(&changes(down, up));
+        let v = Entry::of(first.map(class(0)).unwrap(), 0).after(&heap, &first);
+        assert_eq!(v.places, [(class(2), 1), (class(3), 1)]);
+        let v = v.after(&heap, &second);
+        let slots = [0, 1, 2, 3].map(|k| v.slot_in(&heap, class(k)));
+        assert_eq!(slots, [None, None, Some(1), Some(1)]);
+    }
+
+    /// 256 entries and no more; a free one is taken before the list grows, and a variable has one
+    /// entry.
     #[test]
     fn a_list_has_256_entries() {
-        let names = |k: usize| Names(vec![Var::new(ClassIndex::new(1).unwrap(), format!("v{k}"))]);
+        let class = ClassIndex::new(1).unwrap();
+        let variable = |k: usize| Entry {
+            called: Var::new(class, "v"),
+            places: vec![(class, k as u32)],
+        };
         let mut entries = Entries::new();
         for k in 0..MAX_ENTRIES {
-            assert_eq!(entry_of(&mut entries, names(k)), Some(k as u8));
+            assert_eq!(entry_of(&mut entries, variable(k)), Some(k as u8));
         }
-        assert_eq!(entry_of(&mut entries, names(7)), Some(7));
-        assert_eq!(entry_of(&mut entries, names(MAX_ENTRIES)), None);
+        assert_eq!(entry_of(&mut entries, variable(7)), Some(7));
+        assert_eq!(entry_of(&mut entries, variable(MAX_ENTRIES)), None);
         entries[3] = None;
-        assert_eq!(entry_of(&mut entries, names(MAX_ENTRIES)), Some(3));
+        assert_eq!(entry_of(&mut entries, variable(MAX_ENTRIES)), Some(3));
         assert_eq!(entries.len(), MAX_ENTRIES);
     }
 }

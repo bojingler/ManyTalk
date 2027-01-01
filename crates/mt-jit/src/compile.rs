@@ -1382,7 +1382,8 @@ fn exit_cause(ins: &Instruction, temps: usize, literals: usize) -> Option<u32> {
     use Instruction as I;
     match *ins {
         I::ReturnNonLocal => Some(EXIT_STEP_NONLOCAL),
-        // §28.3 (slice WS-LY2): the variable is looked up in the receiver's layout at each access.
+        // §28.3 (slice WS-LY2): at each access the interpreter asks where the receiver has the
+        // variable.
         I::PushReceiverVariableByName(_)
         | I::StoreReceiverVariableByName(_)
         | I::PopStoreReceiverVariableByName(_) => Some(EXIT_STEP_INSTR),

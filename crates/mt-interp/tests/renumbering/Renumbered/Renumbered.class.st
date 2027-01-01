@@ -63,6 +63,13 @@ Renumbered >> blocks [
 ]
 
 { #category : #running }
+Renumbered >> readersAndWriters [
+	"A block for each variable that answers it, and one that stores into it."
+	^ { { [ a ]. [ b ]. [ c ]. [ d ]. [ e ] }.
+		{ [ :new | a := new ]. [ :new | b := new ]. [ :new | c := new ]. [ :new | d := new ]. [ :new | e := new ] } }
+]
+
+{ #category : #running }
 Renumbered >> run: aBlock [
 	| log kept |
 	log := OrderedCollection new.

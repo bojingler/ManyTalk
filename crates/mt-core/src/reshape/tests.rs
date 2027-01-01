@@ -312,6 +312,9 @@ fn check_halves(map: &SlotMap) {
 #[test]
 fn a_hierarchys_change_sends_every_variable_where_it_went() {
     let (mut reshaped, mut up_or_down, mut same_name) = (0, 0, 0);
+    // A name that one variable had and another one has: the one that had it is gone, or is there
+    // under another name.
+    let (mut after_one_gone, mut after_one_renamed) = (0, 0);
     for seed in 0..3_000 {
         let mut rng = Xorshift64Star::new(seed);
         let classes = 1 + rng.next_below(90) as usize;
@@ -358,6 +361,15 @@ fn a_hierarchys_change_sends_every_variable_where_it_went() {
             all.sort();
             all.dedup();
             same_name += usize::from(all.len() < k.change.new.len());
+            for (was, went) in k.change.old.iter().zip(&k.went) {
+                let again = |(n, is): (usize, &Var)| is.name == was.name && Some(n as u32) != *went;
+                if k.change.new.iter().enumerate().any(again) {
+                    after_one_gone += usize::from(went.is_none());
+                    after_one_renamed += usize::from(
+                        went.is_some_and(|n| k.change.new[n as usize].name != was.name),
+                    );
+                }
+            }
         }
         let plan = ReshapePlan::new(maps.clone(), classes, seed)
             .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
@@ -381,6 +393,10 @@ fn a_hierarchys_change_sends_every_variable_where_it_went() {
     assert!(reshaped > 30_000, "{reshaped}");
     assert!(up_or_down > 3_000, "{up_or_down}");
     assert!(same_name > 1_000, "{same_name}");
+    assert!(
+        after_one_gone > 3_000 && after_one_renamed > 3_000,
+        "{after_one_gone} {after_one_renamed}"
+    );
 }
 
 /// A map of class `k` below `superclass`.

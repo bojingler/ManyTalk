@@ -409,9 +409,12 @@ program still hold.
 
 - **Instructions stay where they are**, so an activation goes on at its `pc`, a block is the same
   block, and the result is what the compiler would write.
-- **A variable without a number goes by name.** It is removed, or its number doesn't fit the
-  instruction. Three opcodes, which only the session knows, look it up in the receiver's layout at
-  each access. Where it is gone, `FieldRemoved` is signalled before any effect.
+- **A variable without a number goes by an entry.** It is removed, or its number doesn't fit the
+  instruction. Three opcodes, which only the session knows, have an entry of a list instead. It says
+  which instances have the variable and where, and every change carries it along with the contents.
+  Where the receiver has it no more, `FieldRemoved` is signalled before any effect.
+- **A name is no variable.** One that is added or renamed later and has the name of a removed one is
+  another: code from before the change never reaches it.
 - **The verifier refuses these opcodes**, and the save of an image refuses a method that has one. A
   load doesn't look for them.
 
