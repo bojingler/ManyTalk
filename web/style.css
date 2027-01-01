@@ -37,6 +37,13 @@
   box-sizing: border-box;
 }
 
+/* The page's own colours for what is selected: a browser shows a selection grey while the keyboard is
+   elsewhere, and on the dark page light text cannot be read on that. */
+::selection {
+  background: var(--mt-accent);
+  color: var(--mt-accent-fg);
+}
+
 html,
 body {
   margin: 0;

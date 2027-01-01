@@ -721,7 +721,7 @@ def run_steps(cdp, summary):
       })()
     """, await_promise=True))
     # the transcript output arrives after the reply: Transcript service turn -> session queue
-    wait_until(cdp, "document.querySelector('mt-transcript pre').textContent.includes('hi from the browser')", 5.0)
+    wait_until(cdp, "document.querySelector('mt-transcript pre').textContent.includes('hi from the browser\\n')", 5.0)
     summary["doIt"]["transcript"] = cdp.evaluate("document.querySelector('mt-transcript pre').textContent")
     # 2. a real click on the "Do it" button through input events
     rect = json.loads(cdp.evaluate("""

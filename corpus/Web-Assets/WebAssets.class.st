@@ -933,7 +933,7 @@ if (menu) {
 
 { #category : #assets }
 WebAssets class >> mtTranscriptJs [
-	"web/mt-transcript.js, 2818 bytes."
+	"web/mt-transcript.js, 3239 bytes."
 	^ '// <mt-transcript>: shows the image''s Transcript output pushed as ''transcript.output'' events
 // ({ "text": "..." }), auto-scrolls while the view is at the bottom, and can be cleared.
 // The text method is appendText, not append: a method named append would shadow the DOM''s
@@ -947,6 +947,7 @@ const MAX_CHARACTERS = 200_000;
 
 class MtTranscript extends HTMLElement {
   #output = null;
+  #afterReturn = false;
   #unsubscribe = [];
 
   connectedCallback() {
@@ -977,11 +978,18 @@ class MtTranscript extends HTMLElement {
     this.#unsubscribe = [];
   }
 
-  /** Appends text, keeping the view pinned to the bottom unless the reader scrolled up. */
-  appendText(text) {
-    if (!text) {
+  /**
+   * Appends text, keeping the view pinned to the bottom unless the reader scrolled up. `Transcript cr`
+   * writes a carriage return, which ends a line here as in a terminal; a page alone would show none.
+   */
+  appendText(added) {
+    if (!added) {
       return;
     }
+    // A pair of return and line feed is one line end, even where it comes in two parts.
+    const rest = this.#afterReturn && added.startsWith(''\n'') ? added.slice(1) : added;
+    this.#afterReturn = added.endsWith(''\r'');
+    const text = rest.replace(/\r\n?/g, ''\n'');
     const output = this.#output;
     const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 8;
     let content = output.textContent + text;
@@ -12505,7 +12513,7 @@ customElements.define(''mt-system'', MtSystem);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 40963 bytes, in 6 literals of at most 8192 bytes."
+	"web/style.css, 41218 bytes, in 6 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -12544,6 +12552,13 @@ WebAssets class >> styleCss [
 
 * {
   box-sizing: border-box;
+}
+
+/* The page''s own colours for what is selected: a browser shows a selection grey while the keyboard is
+   elsewhere, and on the dark page light text cannot be read on that. */
+::selection {
+  background: var(--mt-accent);
+  color: var(--mt-accent-fg);
 }
 
 html,
@@ -12903,7 +12918,8 @@ mt-inspector[data-busy="true"] * {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   height: 240px;
-  border-bottom: 1px solid var(--mt-border);
+'.
+		'  border-bottom: 1px solid var(--mt-border);
 }
 
 .mt-browser-column {
@@ -12916,8 +12932,7 @@ mt-inspector[data-busy="true"] * {
 }
 
 .mt-browser-column:last-child {
-'.
-		'  border-right: 0;
+  border-right: 0;
 }
 
 .mt-browser-column-head {
@@ -13289,7 +13304,8 @@ mt-inspector[data-busy="true"] * {
 }
 
 .mt-browser-divider:focus-visible {
-  outline: 2px solid var(--mt-focus);
+'.
+		'  outline: 2px solid var(--mt-focus);
   outline-offset: -2px;
 }
 
@@ -13299,8 +13315,7 @@ mt-inspector[data-busy="true"] * {
   overflow: auto;
 }
 
-'.
-		'.mt-browser-header:focus-visible,
+.mt-browser-header:focus-visible,
 .mt-browser-comment:focus-visible {
   outline: 2px solid var(--mt-focus);
   outline-offset: -2px;
@@ -13668,7 +13683,8 @@ mt-inspector[data-busy="true"] * {
 }
 
 /* The processes table scrolls sideways in a narrow window, its Server control within reach; its
-   local columns (ADR-037) show only under --low-latency (data-local="on"). */
+'.
+		'   local columns (ADR-037) show only under --low-latency (data-local="on"). */
 .mt-table-scroll {
   overflow-x: auto;
 }
@@ -13679,8 +13695,7 @@ mt-inspector[data-busy="true"] * {
 }
 
 .mt-table-pid,
-'.
-		'.mt-table-band,
+.mt-table-band,
 .mt-table-steps,
 .mt-table-workers {
   text-align: right;
@@ -14092,7 +14107,8 @@ mt-inspector[data-busy="true"] * {
   font-style: italic;
 }
 
-/* inspect.elements'' pages (slice WS-E9.2): the index right-aligned, the pager above the table. */
+'.
+		'/* inspect.elements'' pages (slice WS-E9.2): the index right-aligned, the pager above the table. */
 .mt-inspector-element-index {
   text-align: right;
 }
@@ -14102,8 +14118,7 @@ mt-inspector[data-busy="true"] * {
 }
 
 /* System reporter (slice WS-E10.2; shares the .mt-processes-* section, note, status rules, the
-'.
-		'   .mt-collections-counters grid and the .mt-table rules) */
+   .mt-collections-counters grid and the .mt-table rules) */
 
 .mt-system-toolbar {
   flex-wrap: wrap;
@@ -14496,7 +14511,8 @@ mt-inspector[data-busy="true"] * {
 }
 
 .mt-browser-load {
-  width: min(52em, calc(100vw - 48px));
+'.
+		'  width: min(52em, calc(100vw - 48px));
 }
 
 .mt-browser-load-list {
@@ -14519,8 +14535,7 @@ mt-inspector[data-busy="true"] * {
 
 .mt-browser-load-keep {
   display: block;
-'.
-		'  margin: 2px 0 4px;
+  margin: 2px 0 4px;
   font-size: 13px;
 }
 

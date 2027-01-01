@@ -19,6 +19,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   connection reaches the image only once it has sent a request, and a fixed number of others may wait. With `--parallel` or
   `--workers` the port was often open before that rule was set. Then a local program that connected many times and sent
   nothing took the server's file descriptors, and the browser got no answer any more.
+- **`Transcript cr` ends the line in the browser too.** The transcript in the page ran the lines together; the terminal
+  showed them right. And what is selected in the page has colours that can be read, also on a dark page and while the
+  keyboard is elsewhere.
 
 ## [0.11.0] - 2026-12-31
 
