@@ -94,6 +94,9 @@ if [[ -n $test_threads ]]; then
     rust_threads=(-- --test-threads "$test_threads")
 fi
 mkdir -p "$out"
+# What the steps write goes into a temporary directory of the gate's own.
+. scripts/own-tmp.sh
+own_tmp stage5-gate || exit 1
 # The files of an earlier run: the Rust adapter merges into an existing results file.
 for name in results results-fi rust results-soak results-fi-soak results-interleavings; do
     rm -f "$out/$name.json"
@@ -267,4 +270,5 @@ if [[ $failed -ne 0 ]]; then
     echo "stage-5 gate FAILED"
     exit 1
 fi
+own_tmp_end 0
 echo "stage-5 gate passed"

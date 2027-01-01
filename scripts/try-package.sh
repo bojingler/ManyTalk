@@ -38,6 +38,9 @@ finish() {
     rm -rf "$work"
 }
 trap finish EXIT
+# What the program and its tests write, here too.
+mkdir "$work/tmp" || exit 1
+export TMPDIR=$work/tmp
 step() { printf '\n==> %s\n' "$*"; }
 fail() {
     printf 'try-package: FAILED: %s\n' "$*" >&2

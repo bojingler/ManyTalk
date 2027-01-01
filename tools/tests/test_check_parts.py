@@ -38,6 +38,9 @@ NOTE = """note() {
     line="$1 $(env | grep -E '^(MANYTALK_|CARGO_TARGET_DIR=|RUSTDOCFLAGS=)' | LC_ALL=C sort | tr '\\n' ' ')"
     shift
     printf '%s| %s\\n' "$line" "$*" > "$(mktemp "$STAND_IN_CALLS/XXXXXXXXXX")"
+    # As a test that forgets its own: a file left in the temporary directory, whose name is noted.
+    printf '%s|%s|%s\\n' "${TMPDIR:-}" "${TMP:-}" "${TEMP:-}" > "$(mktemp "$STAND_IN_CALLS/../places/XXXXXXXXXX")"
+    mktemp "${TMPDIR:-/nowhere}/left-XXXXXX" > /dev/null
 }
 """
 CARGO = "#!/bin/bash\n" + NOTE + 'note cargo "$@"\n'
@@ -82,6 +85,10 @@ class PartsTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / "checkout"
         self.write("scripts/check.sh", CHECK.read_text(encoding="utf-8"))
+        self.write("scripts/own-tmp.sh", (REPO / "scripts" / "own-tmp.sh").read_text(encoding="utf-8"))
+        # The system's temporary directory, as the runs here are told.
+        self.system = Path(tmp.name).resolve() / "system"
+        self.system.mkdir()
         often = (REPO / "scripts" / "often-collected.txt").read_text(encoding="utf-8")
         self.write("scripts/often-collected.txt", often)
         for name in often.split("\n"):
@@ -111,14 +118,15 @@ class PartsTests(unittest.TestCase):
 
     def check(self, *arguments: str, host: str = MAC, **variables: str) -> tuple[subprocess.CompletedProcess, list[str]]:
         """The script's run and the calls it made."""
-        calls = self.root / "calls"
-        shutil.rmtree(calls, ignore_errors=True)
-        calls.mkdir()
+        calls, places = self.root / "calls", self.root / "places"
+        for directory in (calls, places):
+            shutil.rmtree(directory, ignore_errors=True)
+            directory.mkdir()
         environment = {name: value for name, value in os.environ.items()
                        if not name.startswith(("MANYTALK_", "MT_", "CARGO", "RUST"))}
         environment.update(PATH=f"{self.root / 'bin'}{os.pathsep}{environment['PATH']}", STAND_IN_CALLS=str(calls),
                            STAND_IN_HOST=host, STAND_IN_SYSROOT=str(self.root / "sysroot"),
-                           STAND_IN_PYTHON=sys.executable, **variables)
+                           STAND_IN_PYTHON=sys.executable, TMPDIR=str(self.system), **variables)
         done = subprocess.run([BASH, str(self.root / "scripts" / "check.sh"), *arguments], env=environment,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
         return done, [line for call in sorted(calls.iterdir()) for line in call.read_text(encoding="utf-8").splitlines()]
@@ -169,6 +177,30 @@ class PartsTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout[-4000:])
         self.assertEqual(Counter(calls), whole)
         self.assertEqual(self.check("--part", "verify", MT_TAIL_JOBS="0")[0].returncode, 2)
+
+    def test_nothing_is_written_into_the_systems_temporary_directory(self):
+        # Every program of the check finds one directory of the run's own in the three variables that name
+        # one, and each leaves a file there; afterwards the system's is as it was.
+        (self.system / "another's").write_text("", encoding="utf-8")
+        done, _ = self.check()
+        self.assertEqual(done.returncode, 0, done.stdout[-2000:])
+        self.assertTrue(done.stdout.rstrip().splitlines()[-1].startswith("==> all gates passed"), done.stdout[-300:])
+        places = {line for call in (self.root / "places").iterdir()
+                  for line in call.read_text(encoding="utf-8").splitlines()}
+        self.assertEqual(len(places), 1, places)
+        place, *others = places.pop().split("|")
+        self.assertEqual(others, [place, place])
+        self.assertRegex(place, rf"^{re.escape(str(self.system))}/mtt\d+\.\w{{4}}$")
+        self.assertEqual([path.name for path in self.system.iterdir()], ["another's"])
+
+    def test_what_a_failed_check_wrote_stays_and_the_last_line_says_where(self):
+        self.write("bin/cargo", CARGO + 'case $* in fmt*) exit 1 ;; esac\n')
+        done, _ = self.check("--part", "lint")
+        self.assertEqual(done.returncode, 1, done.stdout[-2000:])
+        (stays,) = self.system.iterdir()
+        self.assertEqual(done.stdout.rstrip().splitlines()[-1],
+                         f"check.sh: what the tests wrote stays in {stays}; a run after a day removes it")
+        self.assertEqual(len(list(stays.glob("left-*"))), 1)
 
     def test_the_arguments(self):
         done, calls = self.check("--parts")

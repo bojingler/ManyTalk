@@ -66,6 +66,9 @@
 # them need (the builds, the fresh image, the reference executor's run that others are paired with)
 # each makes for itself. MT_TAIL_JOBS=N lets at most N runs of the tail go at once (all without it).
 #
+# What the tests write goes into a temporary directory of the run's own (scripts/own-tmp.sh): removed when
+# it has passed; when it has not, or was interrupted, it stays and the last lines name it.
+#
 # What this system cannot run — the JIT's gates where the JIT does not compile, the Windows targets
 # where Linux has them not installed — is named where it would have run and again at the end, under
 # `not run on this system`, whether the check passed or not.
@@ -131,6 +134,10 @@ on() {
 }
 unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_CODE_LIMIT MANYTALK_JIT_STATS \
     MANYTALK_JIT_CENSUS MANYTALK_METHOD_CACHE_SETS MT_TEST_KERNEL_IMAGE
+
+# A temporary directory of this run's own for everything it starts, removed when it has passed.
+. scripts/own-tmp.sh
+own_tmp check.sh
 
 # No core dumps on Linux: the tests of seeded defects abort on purpose, dozens of times, and where the
 # system pipes a dump to a crash reporter (Ubuntu's apport) each abort first sends it the process's
@@ -285,6 +292,7 @@ interrupted() {
             sleep 0.2
         done
     fi
+    if [[ -n ${own_tmp_dir:-} ]]; then own_tmp_end 1; fi
     trap - "$signal"
     kill -"$signal" $$
 }
@@ -1432,6 +1440,7 @@ if on tools; then
 fi
 
 name_not_run
+own_tmp_end 0
 if [[ $part == all ]]; then
     step "all gates passed"
 else

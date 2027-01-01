@@ -159,6 +159,9 @@ if (( seeds < gate_seeds )); then
 fi
 stage6_out=${stage6_out:-$out/stage6}
 mkdir -p "$out"
+# What the steps write goes into a temporary directory of the gate's own.
+. scripts/own-tmp.sh
+own_tmp stage7-gate || exit 1
 # The files of an earlier run (the stage-6 gate's directory is the stage-6 gate's to clear; the
 # judge reads the runs' files and clears none).
 if [[ $part != judge ]]; then
@@ -464,4 +467,5 @@ if [[ $failed -ne 0 ]]; then
     echo "stage-7 gate$verdict_of FAILED"
     exit 1
 fi
+own_tmp_end 0
 echo "stage-7 gate$verdict_of passed"

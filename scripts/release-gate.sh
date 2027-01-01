@@ -300,6 +300,9 @@ if (( seeds < gate_seeds )); then
 fi
 if [[ -z $dry_run ]]; then
     mkdir -p "$out"
+    # What the steps write goes into a temporary directory of the gate's own.
+    . scripts/own-tmp.sh
+    own_tmp release-gate || exit 1
     rm -f "$out"/statement.json "$out"/statement-parallel.json "$out"/statement-level0.json \
         "$out"/statement-parallel-level0.json "$out"/statement-broad.json "$out"/statement-parallel-broad.json \
         "$out"/statement-parallel-jit-off.json "$out"/stage6-soak-jit-off.json \
@@ -1067,4 +1070,5 @@ if [[ $failed -ne 0 ]]; then
     echo "release gate FAILED"
     exit 1
 fi
+own_tmp_end 0
 echo "release gate passed"

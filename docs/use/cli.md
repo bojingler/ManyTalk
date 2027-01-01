@@ -1309,7 +1309,9 @@ grants the image a scratch data directory of its own, as `run --data-dir` grants
 ([above](#a-data-directory)): `manytalk-data-<pid>-<n>` in the system's
 temporary directory (`TMPDIR` on Unix, `TEMP` on Windows), made owner-only when the run starts and
 removed with its files when it ends, also when a reader of its output that went away ends it early
-(exit 141); a run stopped by a signal leaves it behind. The run's tests and seeds share it, as they
+(exit 141); a run stopped by a signal, Ctrl-C for instance, leaves it behind, and nothing removes it later. It is
+empty but for what a test was writing, and may go as soon as the process `<pid>` has ended. No other command makes one:
+`run` has the directory that `--data-dir` names, or none. The run's tests and seeds share it, as they
 share the session, so a test names files of its own and removes them (`SystemDataTest`); a session
 the run opens afresh after a test (the fresh sessions below) is granted the same directory, and
 under `--jobs` each session side by side has one of its own, removed when that session's process

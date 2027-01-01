@@ -982,6 +982,10 @@ them now: rename yours.
   that the JIT is off is for those who asked with `--jit on`, and says that the program runs interpreted.
 - **A deadlock report says "waiting on an offer" and "waiting on an access"** (§19.12.8, §4.14.2; ADR-011 A.1). It said
   "a offer" and "a access", in 0.11.0 and before.
+- **ManyTalk's own tests leave nothing in the temporary directory.** One run of the Rust tests left 124 directories
+  there, 3.5 GB, most of them with an image in it. A test's directory goes now when the test has passed (`crates/mt-scratch`), and the
+  check and the gates give everything they start a directory of the run's own, which they remove (`scripts/own-tmp.sh`). If you
+  ran the tests of an earlier version, `manytalk-*` and `mt-*` directories may still be in yours.
 - **`scripts/check.sh` runs through on Linux.** Three of its lanes failed there, in 0.11.0 and before, because of the tools
   and not of the program: `clippy` for Windows needed two targets that a Linux system seldom has, the packaging script gave
   `tar` an option that only macOS's knows, and one of the TESSERA tools' tests took the machine for a Mac. A fourth step, the
