@@ -226,6 +226,7 @@ pub mod structured;
 pub mod subclasses;
 pub mod traits;
 pub mod transactions;
+mod unit_members;
 pub mod unwind;
 
 use std::collections::HashMap;
@@ -1196,6 +1197,8 @@ pub struct Interpreter {
     pinned: Vec<Oop>,
     /// The values of the failure export under way ([`Interpreter::exported`]), traced likewise.
     exported: ExportedValues,
+    /// The decisions about the units of the transfer that is being accepted ([`unit_members`]), traced likewise.
+    unit_walks: Vec<unit_members::UnitWalk>,
     /// Processes a host holds outside the scheduler (tests stepping a process themselves);
     /// traced as roots so their stacks survive collections triggered by the running process.
     parked: Vec<Process>,
@@ -1418,6 +1421,7 @@ impl Interpreter {
             scratch: Vec::new(),
             pinned: Vec::new(),
             exported: ExportedValues::default(),
+            unit_walks: Vec::new(),
             parked: Vec::new(),
             known: None,
             cache,
@@ -2884,6 +2888,9 @@ impl Roots for Interpreter {
         self.exported.carried.trace(visitor);
         self.exported.described.trace(visitor);
         self.exported.made.iter_mut().for_each(&mut *visitor);
+        self.unit_walks
+            .iter_mut()
+            .for_each(|w| w.trace(visit, visitor));
         self.parked.iter_mut().for_each(|p| p.trace(visit, visitor));
         let mut symbols = self.outcome_symbols;
         for slot in symbols.slots() {

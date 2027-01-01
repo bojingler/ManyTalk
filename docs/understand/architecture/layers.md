@@ -21,7 +21,8 @@ manytalk (CLI)    build | inspect | verify | run | test | serve | lint    --refe
 mt-boot           corpus → image, verify; doits, methods and classes lowered into a running image
 mt-tx             transactions, closed children, failure export       (stages 5–6)
 mt-facilities     futures, tasks, scopes, collections, reductions, actors
-mt-interp         interpreter loop, method cache, closures, primitives; run_jit (--jit on)
+mt-interp         interpreter loop, method cache, closures, primitives; run_jit (--jit on);
+                  what a transferred unit consists of (`unit_members`)
 mt-jit            the JIT: arm64 and x86-64 templates on the interpreter's frames (ADR-036)
 mt-sched          workers, pools, waits, helping, schedule injection   (implements Quiescer)
 mt-process        Process, frames (#[repr(C)], ADR-036 B.10), cancellation, checkpoints
@@ -62,7 +63,9 @@ Dependencies point downward. Two traits break the cycles the runtime would other
   rewrite) — and given the same oops in the same order each time (ADR-034 A.5; WS-RC0). The
   interpreter's world keys nothing by oops since WS-PF6, which took its table of resized objects
   away: a resized object carries its logical length (D205; [part 2](object-header.md)), so none
-  of its visits rebuilds anything.
+  of its visits rebuilds anything. A transfer that is being judged keys what it has found by
+  address; its visit notes that the objects have moved, and the walk makes the index again before
+  it goes on ([part 3](ownership-and-authority.md#the-quiescence-handshake)).
 
 The interpreter reaches the tool that hosts it through a third trait, `Host` (`mt_interp::traits`:
 the transcript, the compilers' entries, the `Web-*` operations), which roots nothing: a host keeps

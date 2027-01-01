@@ -50,7 +50,8 @@ log := (Actor
 |---|---|
 | the actor's own error | at `value` of a `request:`. After a `send:` it is reported in the transcript, and the actor goes on |
 | `MailboxFull` | the mailbox is full |
-| `BoundaryViolation` | an argument or a reply that belongs to one process or actor |
+| `BoundaryViolation` | an argument or a reply that belongs to one process or actor. For a region that you hand over, a `TransferResult` as the argument, also an object in it that refers to what stays with you, as long as you hold that object: the text names its class. Let go of it first, or make it outside the region |
+| `BorrowConflict` | a region that you hand over while a part of it is lent |
 | `TransactionEffectError` | `spawn:`, `send:` or `request:` inside a transaction |
 
 Two actors that wait for each other's reply wait for ever:

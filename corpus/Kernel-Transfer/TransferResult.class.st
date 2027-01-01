@@ -4,8 +4,8 @@ transferResultCreate primitive) builds me for the current process, which must ow
 sealed unit (OwnershipError; InvalidArgument for anything but a TransferUnit, TransferStateError
 for a dissolved one) and whose root must be storage in the unit or a value, shared or protocol
 object (BoundaryViolation); creating me transfers nothing. At the producer's settlement
-the runtime validates the unit's current outgoing references and the root for the recipient
-(§4.17.2), publishes the unit into escrow (§4.18.3, behind the #escrowPublishBeforeAcceptance
+the runtime validates the root and the current outgoing references of the unit's members for the
+recipient (§4.17.2, §4.17.4; TransferUnit), publishes the unit into escrow (§4.18.3, behind the #escrowPublishBeforeAcceptance
 and #escrowPublished checkpoints) and the recipient's TransferReceiver becomes ready; a receiver
 that abandoned first sends the unit to managed discard while the producer's outcome stays
 succeeded (§4.20.2); an invalid descriptor or an inadmissible outgoing reference fails the

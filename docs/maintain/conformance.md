@@ -3721,8 +3721,10 @@ not by a test of each: a row that turns out to be met gets its test and stage 1.
   that still runs; it dies with it, changes nothing in it and shows another process nothing of it
 - **protected runtime objects** (§28.2): 4 rows — no reflective copy, instantiation or store makes a
   second future, lease, receiver or other protected object
-- **validation of the whole transfer unit** (§4.17): 22 rows — a transfer is judged by everything in
-  its unit, whether or not a collection ran before; today by what its root reaches
+- **validation of the whole transfer unit** (§4.17.4): 5 rows — a transfer is judged by every member of
+  its unit, whoever holds it. Today a member counts that the root reaches or that the owner holds. One that
+  somebody outside the owner holds doesn't yet: a process that had the unit before, its transaction, an idle
+  actor, or the invoker of a callback that has linked storage of its own in the invoker's
 - **direct shared allocation by children** (§4.21.2): 8 rows — a structured child whose invoker
   allocates in a shared region allocates there itself; until then a callback that answers a mutable
   object for a result collection of the region selects the region itself
@@ -3746,6 +3748,17 @@ to do instead:
 - **the subclasses of `RemoteObject`**. A class is the same at two nodes only by its name, so a home and
   its replicas would hold different layouts of one object. The sentence of the refusal is the class's or its
   extension's own (`RemoteObject class >> layoutAdvice`).
+
+Two rows of §4.17.4 describe what cannot come about in ManyTalk, and their test shows why (F-34.3-282,
+F-34.3-283; the administrator's decision of 2027-01-01). Both ask what becomes of a transaction that has read a
+reference into a unit while another process publishes over the place it was in. Such a place would be one that
+two processes reach at a time. Shared storage is, and a reference into an owned region is refused there; what a
+child has borrowed isn't, since its owner can't write there until the loan returns
+(`ConformanceUnitHoldersTest>>testNoTwoProcessesReachOneReferenceIntoAUnit`).
+
+One thing is refused that §4.12.4 lets go: a variable of a block that the compiler has merged into its method, the
+body of a loop or of an `ifTrue:`, counts until it is bound again or the method returns, and not only until the
+block ends. The method doesn't say where the block ends.
 
 ### The withdrawn rows
 

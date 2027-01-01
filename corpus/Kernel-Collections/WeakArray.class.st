@@ -18,7 +18,8 @@ The contract (A.4), final whatever the runtime does:
    message, a queue, an undo log — is never lost: a slot changes only by the program's own stores.
 2. A referent nothing else reaches may vanish at any collection, and any allocation may start one,
    without a message to me: its slot reads nil from then on and never returns to it. When, and
-   whether, a given collection clears it is not promised.
+   whether, a given collection clears it is not promised. So may one that a transfer leaves behind in
+   its region (§4.17.4; TransferUnit).
 3. do: supplies every slot in order, nil included, the block's argument holding the referent for
    that evaluation; size is the number of slots, fixed at creation.
 4. Derived collections are strong snapshots of my species, Array: collect:, select:, reject:,

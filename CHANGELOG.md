@@ -276,6 +276,36 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
       found: make them anew. Keys of A to Z stay as they are.
     - A text may have another `size` afterwards: `'ß'` becomes `'SS'`. `'Straße' sameAs: 'STRASSE'` is true now.
 
+25. **A unit is handed over only if everything in it that you still hold may go along.** *With an error.* This concerns a
+    program only if it sends a unit to an actor, or answers a request with one, and keeps an object of the region that refers to
+    something outside it:
+
+    ```smalltalk
+    names := OrderedCollection new.
+    region allocateDuring: [ report := Report new. source := ReadStream on: names. report readFrom: source ].
+    printer send: #print: with: (TransferResult root: report unit: (TransferUnit define: region))
+    ```
+
+    The stream lies in the region and refers to `names`, which stays here. In 0.11.0 the send was accepted, since `report`
+    doesn't lead to the stream. Now it signals `BoundaryViolation`, whose text names the class, as long as `source` holds the
+    stream. Assign `nil` to the variable before the send, or make the helper outside `allocateDuring:`. What you no longer
+    hold is no obstacle. Nothing changes for a future, a task or a callback that ends with its unit.
+26. **A weak reference to an object that is left behind is `nil` after the transfer.** *Without an error.* Nobody held the
+    object, so a collection could have cleared the reference at any time. Now the transfer does, where the object was in the
+    region and its root doesn't lead there, or where the reference is in the region and the object was the sender's.
+
+27. **A footprint over an object that is left behind ends with the transfer.** *Without an error.* The descriptor of a range over
+    such an object answers `false` to `isValid` and `nil` to `target` then, as if its object had been collected. The `parts` of
+    a registered subregion no longer contain the object, and the subregion stays valid. This concerns the region that is
+    handed over, and another region of yours with a registered object that refers to what was left behind, if you
+    hold neither.
+
+28. **A context that you keep can answer `nil` for a variable after a transfer.** *Without an error.* This concerns a program only if it
+    keeps `thisContext` beyond the end of the method or block, or asks for `thisContext home` in a block whose method has
+    returned. A variable of such an ended activation holds nothing (§28.1). If it designates an object that a transfer
+    leaves behind, `tempAt:` answers `nil` from then on, and `receiver` likewise. While the activation runs, its variables
+    hold their objects, and what a block has captured stays with the block.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -677,6 +707,16 @@ with the version that has built it, or with a later one that has the same image 
 - **Print it in a line that holds only a comment** evaluates the lines above it too, up to an empty one, if the comment is an example's answer
   or ends its paragraph, and so do **Do it** and **Inspect it**. An example that was pasted with its answer, `"=> 70"`, printed nil. In a comment
   that stands over code nothing is evaluated, and the workspace asks for a selection.
+- **A transfer is judged by every member of its unit, whoever holds it** (§4.17.4, §4.12.4; F-34.3-267 and 16 more rows; ADR-011's
+  amendment). It was judged by what its root reaches, in 0.11.0 and before. So a unit went through with an object that refers to
+  storage of its former owner, if the root didn't lead there; now it is refused if the sender still holds that object.
+  And it was refused because of a weak reference in it to an object that nobody holds; now it goes, and the reference is cleared.
+  Whether a collection came before no longer makes a difference.
+  A unit may have any size: with more than 65,536 objects it was refused as too large. See "What to change in a program of 0.11"
+  and "Known limits".
+- **A unit goes to an actor only when nothing of it is lent** (§15.11.3; ADR-017's amendment). A region can be lent after its
+  `TransferUnit` has been defined, and the send did not ask, in 0.11.0 and before. Now it signals `BorrowConflict`. See "What to
+  change in a program of 0.11".
 - **`MANYTALK_LOCAL_VERIFY=1` no longer slows down with the time that a program runs** (ADR-037's note of 2027-01-01). At every
   end of a process these checks read all that is global. Where a program allocates locally for a long time, no global collection
   comes, and what was garbage long ago was read again and again. The checks ask for a collection now once they read
@@ -765,6 +805,18 @@ One belongs to the changed class layouts:
 
 - **One save changes one class.** To move a variable to the class above, with what the objects hold in it, use `Behavior primReshape:`, which
   takes several classes at once.
+
+Three are new, and concern a unit that is handed over (see "Fixed"):
+
+- **An object of it that somebody else still holds is not looked at yet** (§4.17.4). That can be a process that had the unit
+  before, its transaction, an idle actor, or the invoker of a `parallelCollectTransfer:` whose callback has linked an object of
+  its own in the invoker's storage. Such a unit is judged by what its root reaches and what its sender holds, and nothing
+  is cleared. Nobody reads foreign storage through it: every access still asks who owns the object.
+- **A variable of a loop's body, or of the block of an `ifTrue:`, holds its object until the method returns** or the variable gets
+  another one, if the compiler has merged the block into the method. So a send after the loop can be refused because of it.
+  Assign `nil` at the end of the block, or build the unit in a method of its own.
+- **A message with a unit takes longer the more its sender holds**, since everything the sender holds is looked through. A future
+  or a callback that ends with its unit has no such cost.
 
 One more was there before. It concerns tests:
 

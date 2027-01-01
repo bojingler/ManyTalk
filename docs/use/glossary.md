@@ -147,7 +147,7 @@ first comes.
 | <a id="task-scope"></a>Task scope | A group of child processes that ends as a whole: `TaskScope run:` answers when all of them have ended, and a child that fails cancels the others | §10 |
 | Toolset | The version of the MCP endpoint's tool set, apart from the release's, starting at 1 and named by `image_info` and the server's instructions: a tool or an optional argument added keeps it; a tool removed or renamed, an argument made required or a result's shape changed increments it, with a CHANGELOG line | ADR-035 E.10 |
 | <a id="transaction"></a>Transaction | A block whose changes become visible all at once or not at all (`Transaction atomic:`). An error that leaves it undoes them, and after a conflict with another process it runs again | §16 |
-| Transfer unit | A sealed, explicitly created owned region that moves between owners as a whole | §4.17 |
+| Transfer unit | A sealed, explicitly created owned region that moves between owners as a whole. It can move only if every object in it that somebody still holds may go along | §4.17 |
 | Transfer-result endpoint | The single-recipient endpoint (Pending/Ready/Claimed/Abandoned/Failed/Cancelled) through which exclusive results move | §4.18–4.20 |
 | Turn | One execution of an actor message in a fresh logical process holding actor authority; at most one active per actor | §13 |
 | Typed reconstruction | A fresh, non-resumable instance of the schema's exception class, built by the runtime in the receiving domain with the declared payload and omission defaults and no constructor run; ordinary class-based handlers select it (programming-model examples 16 and 17) | §19.11.8 |

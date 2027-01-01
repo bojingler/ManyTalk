@@ -766,7 +766,7 @@ amendment of that date): it looks at each object once, values have no limit of d
   class table (`ClassRecord::superclass`), asked for the unit's own objects only: no other recipient
   admits an exception for its class, and the one it belongs to keeps it. The walk meets what the root
   reaches. A member that an alias alone reaches (F-34.3-267) asks for the validation of the whole
-  unit.
+  unit: see the amendment "a transfer is judged by its whole unit" at the end.
 
 A process-owned reference is rejected even when the recipient process owns it: a future result
 must be admissible for *repeated* sharing (§9.4), and a child's capture of an object owned by
@@ -5515,3 +5515,70 @@ operation (16,677 stops of the image's suite; 1 in 22 under a heap limit of 48 M
   before they dispatch: an application that has added one of them to `Object` could no longer be built. Of these two the text says
   that they are a question for a number.
 - Compiled and interpreted arithmetic is untouched: all of this runs after the dispatch has failed.
+
+## Amendment (a transfer is judged by its whole unit, 2027-01-01)
+
+D.2 judged a transfer by what its root reaches. §4.17.4 asks for every member of the unit, and a member is whatever
+somebody holds (§4.12.4). So a unit went through with an object that referred to its former owner's storage if the root
+didn't lead there; and a weak reference, which holds nothing, was followed like any other, so that a unit was refused for an
+object that nobody held. The code is `mt_interp::unit_members`.
+
+**Who can hold an object of the unit decides what has to be looked through.**
+
+| The owner | Who can hold one that the root doesn't reach | What is done |
+|---|---|---|
+| ends with the transfer: a future, a task, a callback | nobody | the walk from the root |
+| goes on: the sender of a message; an actor whose turn answers with a unit, which goes on with its state alone | the owner | a second walk through the owner's own storage, from the process's stack and bindings (`Process::for_each_held`) and the actor's state |
+| either, where others can hold one | the owner, and others, who are not asked yet | both walks, and they refuse what they find. What neither finds isn't taken for left out, so nothing is cleared, and weak references are followed like others |
+
+A process that ends holds nothing, and while it ran it could leave such an object in no storage that outlives it: each store
+there is validated for its destination (ADR-018 B.4 step 5). There is one exception. What a structured child allocates for
+itself is its invoker's, can be linked in the invoker's storage, and nothing looks into it there. The store marks the child's
+lease as escaped (ADR-018 A9.1), and with the mark the third row applies. It applies as well when an earlier owner may have
+kept an alias (`Region::held_outside`, set at the transfer that leaves one), and while the owner has children that run.
+
+**What counts as held** is less than the collector's roots. Left out are the logs of an attempt, what execution ahead of an
+answer has read (ADR-022 D.7) and the exceptions held in reserve. A closure holds what its code captures, by its manifest, and
+not the whole context that it was made in. A context holds its receiver and its variables while its activation runs, and nothing
+afterwards (§28.1). A footprint's descriptor and a region's list of registrations hold nothing. A
+variable counts until it is bound again or its activation ends, whether or not it is read again (§4.12.4 leaves that open; the
+administrator's decision of 2027-01-01), so there is no `VariableReleased`. A variable of a block that the compiler has merged
+into its method counts until the method ends, which is longer than it should (see the conformance statement).
+
+**What nobody holds is left out**, once the transfer is accepted and before anybody else can reach the unit. Weak references to
+it and ephemerons whose key it is are cleared, in the unit and in the owner's storage. The registration of a range over it ends,
+and a subregion goes on without it. A refused transfer clears nothing.
+
+Three things hold nothing and yet yield an object to a program that asks: a weak reference; the context of an activation
+that has ended, whose variables are still read until the rows "contexts of live activations only" are met, and which a
+block leads to that asks for `thisContext home`; and the descriptor of a footprint. So the walk notes their slots alike. What one
+designates in the unit, and nobody holds, is cleared there. What one designates in the owner's own storage, its other regions
+included, may lead to an object that is left out: then it is cleared too. The first version followed weak references alone.
+
+**A weak reference that leads out of the unit** would yield its referent to the new owner. If the referent is the former owner's
+and the owner still holds it, or if somebody else may hold it, it is judged as what any other reference designates. If nobody
+holds it, the reference is cleared and the unit goes. A collection just before the transfer would have had the same effect, and
+the outcome mustn't depend on one (§4.17.4). The random graphs showed that under forced collections; the first version refused.
+
+Of a shared, a protocol or a read-only object no walk through one owner's storage can tell whether somebody holds it. So a weak
+reference to one is followed last, as if somebody did. What has refused the unit before then refuses it for certain, and most
+of these references lead to nothing, since a shared object holds nothing of a process's. Where a refusal does hang on one,
+there is a collection, which can tell, and all units of the message are judged once more. An acceptance costs no collection.
+
+**No limit, and in steps.** `MAX_OBJECTS` no longer applies to a unit. After 4,096 slots a walk lets go of the tables and
+answers a stop. Only the owner could change what it has seen, and the owner's process is in the walk; storage that the owner
+has lent to children that run isn't looked into. What the walk has found are roots (`Interpreter::unit_walks`), and after a
+collection its index is made again. A step that follows one is at least as long as the index, so that making it again never
+takes more than the walk itself, however many collections others force. A run with forced collections forces one after each
+step. For a message the walks come before the world stop of ADR-017 B.4, which asks again who owns the unit, whether
+it is sealed and whether a part of it is lent.
+
+**The price** is paid by a sender that goes on: for each message with a unit everything it holds is looked through. A way to
+spare it where all that lies in the region may go along is to follow in the same release.
+
+**The proof.** The rows of §34.3 (`ConformanceTransferUnitTest`) and each place in which an owner can hold something
+(`ConformanceUnitHoldersTest`), in five modes. 400 random graphs, among them ones with weak references and ephemerons, agree
+with the rule written down a second time over numbers, without a collection and with forced ones. Fourteen faults planted in the
+walks were each found by a test, the missing index after a collection only in a run with forced collections. An independent
+review of the first version found the contexts of ended activations, the registrations of other regions, the weak references to
+read-only and shared objects, and what an owner holds of a unit that had another owner before; each has its test.

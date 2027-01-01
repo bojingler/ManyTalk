@@ -2498,6 +2498,66 @@ impl Process {
     }
 }
 
+/// What a process holds ([`Process::for_each_held`]). An oop may be null.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// This object.
+    Object(Oop),
+    /// The `Context` of an activation that runs: its receiver and its variables. Any other context holds
+    /// nothing (§28.1).
+    Activation(Oop),
+    /// What the activation of a block has captured.
+    Environment {
+        /// The closure, which tells what that is. Null or something else in the body of a child or of a safe
+        /// callable, and then it is all of `outer` and of the contexts around it.
+        closure: Oop,
+        /// The context that the block was made in.
+        outer: Oop,
+    },
+}
+
+impl Process {
+    /// Hands `visitor` what the process holds at this point of its established execution (§4.12.4): its
+    /// activations with their receivers, variables and unfinished expressions, its bindings, the exceptions
+    /// that its handlers have and the value that is on its way. It asks for a process outside a transaction.
+    ///
+    /// That is less than the collector's roots ([`Roots::trace`]), which also keep what only the runtime
+    /// uses: the logs of an attempt, what execution ahead of an answer has read, the code of the frames, the
+    /// exceptions held in reserve. A block's activation holds the closure, which holds what it has captured,
+    /// and not the whole context that the block was made in ([`Held::Environment`]).
+    pub fn for_each_held(&self, visitor: &mut dyn FnMut(Held)) {
+        let mut object = |oop| visitor(Held::Object(oop));
+        self.stack.iter().for_each(|&oop| object(oop));
+        self.alloc_authorities.iter().for_each(|&oop| object(oop));
+        for &(key, value) in self.dyn_bindings.iter().chain(&self.proc_local) {
+            object(key);
+            object(value);
+        }
+        self.handlers.iter().for_each(|h| object(h.exception));
+        for frame in self.frames.iter() {
+            visitor(Held::Object(frame.receiver));
+            visitor(Held::Activation(frame.context));
+            if let FrameKind::Native(mut kind) = frame.kind {
+                kind.trace(&mut |oop| visitor(Held::Object(*oop)));
+            } else if !frame.outer.is_null() {
+                let (closure, outer) = (frame.closure, frame.outer);
+                visitor(Held::Environment { closure, outer });
+            }
+        }
+    }
+
+    /// The structured operations of the process that have not ended, by its frames: its task scopes, and the
+    /// collection or join above which the handler of an offer runs.
+    pub fn open_operations(&self) -> impl Iterator<Item = ScopeIdx> + '_ {
+        self.frames.iter().filter_map(|frame| match frame.kind {
+            FrameKind::Native(
+                NativeKind::ScopeExit { scope, .. } | NativeKind::StructuredJoin { scope, .. },
+            ) => Some(scope),
+            _ => None,
+        })
+    }
+}
+
 impl Roots for Process {
     fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         self.trace_from(visit, 0, 0, visitor);

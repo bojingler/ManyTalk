@@ -80,6 +80,11 @@ pub use ownership::{
     BorrowAssignment, BorrowPlan, BorrowRefusal, FootprintCoverage, GrantSet, LeaseReturn,
     PlanVerdict, SequentialLending,
 };
+/// What the end of a registration's owner takes from its descriptor (`crate::retirement`).
+pub(crate) use ownership::{
+    Registered, covered_by_range, end_range, registered, release_all_covered, release_covered,
+    release_saved,
+};
 /// The management of a shared storage (§4.14.1, §4.14.4), registered by `mt_facilities`.
 pub use ownership::{
     StorageControl, shared_storage_register_disjoint_ranges, shared_storage_register_range,
@@ -92,8 +97,6 @@ pub use ownership::{
     footprint_release, lease_return, lease_state, lease_temporary_footprints, leases_snapshot,
     region_grants, region_whole_footprint, shared_storage_footprint,
 };
-/// What the end of a registration's owner takes from its descriptor (`crate::retirement`).
-pub(crate) use ownership::{release_all_covered, release_covered, release_saved};
 /// The shared-region primitives of transactions' milestone (ADR-019 J, O), implemented beside
 /// the ownership primitives and registered by `mt-facilities`: declared by slice M5.0, filled by
 /// WS-A9.4 (§4.14.5: creation with its manager, the manager's control).

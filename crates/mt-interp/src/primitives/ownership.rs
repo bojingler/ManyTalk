@@ -834,6 +834,51 @@ pub(crate) fn release_all_covered(heap: &SharedHeap, control: Oop) {
     }
 }
 
+/// A registration of a region, for a transfer (`crate::unit_members`; §4.17.4): what could still yield an object
+/// that the transfer leaves behind.
+pub(crate) enum Registered {
+    /// The descriptor of a range.
+    Range(Oop),
+    /// The runtime's Array of the members of a subregion.
+    Members(Oop),
+}
+
+/// The registrations of `region` that are valid.
+pub(crate) fn registered(interp: &Interpreter, heap: &Heap, region: RegionId) -> Vec<Registered> {
+    let control = interp.authority.region_control(region);
+    let Some(class) = interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR) else {
+        return Vec::new();
+    };
+    if !control.is_reference() {
+        return Vec::new();
+    }
+    let tables = interp.authority.read();
+    (registrations(heap, control).unwrap_or_default().into_iter())
+        .filter_map(|descriptor| {
+            let id = descriptor_footprint(heap, descriptor, class)?;
+            let members = covered(heap, descriptor)?;
+            match tables.footprint(id).filter(|f| f.valid)?.kind {
+                FootprintKind::Range { .. } => Some(Registered::Range(descriptor)),
+                FootprintKind::Subregion(_) => Some(Registered::Members(members)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The object of the range that `descriptor` registers.
+pub(crate) fn covered_by_range(heap: &Heap, descriptor: Oop) -> Option<Oop> {
+    covered(heap, descriptor)
+}
+
+/// Ends the registration of the range that `descriptor` describes: its object was left behind by a transfer.
+pub(crate) fn end_range(interp: &Interpreter, heap: &Heap, descriptor: Oop) {
+    if let Some(id) = footprint_of(interp, heap, descriptor) {
+        interp.authority.invalidate(id);
+    }
+    release_covered(heap.shared(), descriptor);
+}
+
 /// Whether two ranges of one object have a common slot (§4.13.4). A zero-length range has none,
 /// and overlaps nothing whatever contains its position ("Empty footprints").
 fn ranges_overlap(first_a: i64, len_a: i64, first_b: i64, len_b: i64) -> bool {
@@ -1786,15 +1831,17 @@ pub fn footprint_members(
         Told::Refused => return refuse_stranger(interp, heap, process, call),
         Told::Nothing | Told::Storage(_) => return Ok(PrimResult::Return(interp.nil)),
     };
-    let count = heap.len(members);
-    // Held across the allocation: the descriptor may have lost them by then.
+    // Held across the allocation: the descriptor may have lost them by then. A member that a transfer has left
+    // out is none any more.
     let mark = interp.scratch.len();
-    interp.scratch.push(members);
-    let answer = interp.new_runtime_array(heap, process, count)?;
-    let members = interp.scratch[mark];
-    interp.scratch.truncate(mark);
-    for i in 0..count {
+    for i in 0..heap.len(members) {
         let member = rt_slot(heap, members, i)?;
+        if member != interp.nil {
+            interp.scratch.push(member);
+        }
+    }
+    let answer = interp.new_runtime_array(heap, process, interp.scratch.len() - mark)?;
+    for (i, member) in interp.scratch.split_off(mark).into_iter().enumerate() {
         rt_set_slot(heap, answer, i, member)?;
     }
     Ok(PrimResult::Return(answer))

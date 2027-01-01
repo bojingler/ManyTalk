@@ -5,8 +5,10 @@
 # IdentityEqualityTest, ChildFailureExportTest, BehaviorSnapshotTest, CodeGeneratorTest and
 # DeepSourceTest; and classes that need fault injection.
 
-# Footprints, primitives, processes, stand-ins
+# Footprints, primitives, processes, stand-ins, the members of a transferred unit
 FootprintDescriptorTest
+ConformanceTransferUnitTest
+ConformanceUnitHoldersTest
 PrimitiveArgumentsTest
 PrimitiveBarrierTest
 SendMadeAgainTest

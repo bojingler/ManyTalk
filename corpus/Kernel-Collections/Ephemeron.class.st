@@ -23,7 +23,8 @@ The contract (A.4), final whatever the runtime does:
 2. Once nothing but ephemerons' value parts reaches my key, any collection may clear me, and any
    allocation may start one, without a message: key and value read nil from then on and never
    return, and value: stores nothing into a cleared ephemeron. When, and whether, a given
-   collection clears me is not promised.
+   collection clears me is not promised. So may a transfer that leaves my key behind in its region
+   (§4.17.4; TransferUnit).
 3. Nothing is finalized: no message is sent when I am cleared (Companion §1.4), and no mourning
    queue exists (C.7).
 4. Effects (§30.1): key, value and isCleared are managed reads of owned storage and value: a managed

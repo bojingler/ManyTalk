@@ -1,7 +1,12 @@
 "I am the descriptor of a transfer unit (spec §4.17; ADR-011 C.2, C.5): a sealed owned region
-that moves between owners as a whole. A block, a context or an exception that a settled child left
-in it belongs to the execution that created it and cannot move: a transfer whose root reaches one
-fails with BoundaryViolation, and the unit stays with its owner (§4.17.4). TransferUnit class >> define: seals an owned, unsealed
+that moves between owners as a whole. It can move if each of its members may: each object in it that
+somebody still holds, whether or not the root of the transfer leads there (§4.17.4). Otherwise the
+transfer fails with BoundaryViolation, and the unit stays with its owner. A member may not go along
+if it refers to storage of the owner outside the region, or if it is a block, a context or an
+exception that a settled child left there, since that belongs to the execution that created it. Who
+builds a unit and goes on with a helper object of that kind lets go of it before the transfer, by
+assigning nil for example, or makes it outside the region. What nobody holds stays behind, and a
+weak reference to it is cleared. TransferUnit class >> define: seals an owned, unsealed
 region that holds no incompatible borrow and no shared or runtime storage (transferUnitDefine;
 OwnershipError, RegionSealed, TransactionEffectError); unseal reverses it while the unit is
 neither in escrow nor being accepted (§4.17.3, TransferStateError). I name the region and the

@@ -241,7 +241,7 @@ ConformanceSelectedRegionTest >> testWhatAChildLeftOfItsOwnKeepsTheRegionFromATr
 	with BoundaryViolation before any ownership changes' (§4.17.4 'Members that cannot change owner').
 	As an input nothing has moved: the unit is sealed, the sender reads the root, dissolves the unit
 	and transfers the region once the object is out of it. The other parts of the row, an object that
-	an alias alone reaches and one that nothing reaches, ask for the validation of the whole unit."
+	a variable alone holds and one that nothing holds, are in ConformanceTransferUnitTest."
 	#(#block #context #exception #handled) do: [ :kind |
 		| control region envelope endpoint producer |
 		region := self newRegion.

@@ -1,0 +1,1003 @@
+//! What a transfer takes along: the members of its unit, and what becomes of the rest of the region (§4.17.4,
+//! §4.12.4; ADR-011 D.2's amendment "a transfer is judged by its whole unit").
+//!
+//! An object of the unit is a member as long as somebody holds it, whether or not the root reaches it, and a
+//! transfer is refused when a member refers to what may not go along, or cannot change its owner itself. An
+//! object that nobody holds is none, and is no reason for a refusal. So the question is who can hold one:
+//!
+//! | The owner | Who can hold a member that the root doesn't reach |
+//! |---|---|
+//! | ends with the transfer: a future, a task, a callback of `parallelCollectTransfer:` | Nobody: the owner holds nothing any more. The walk from the root decides |
+//! | goes on: the sender of a message, the actor whose turn answers with a unit | The owner. A second walk goes through the owner's own storage, from its stack and bindings or from the actor's state, and hands over what it meets of the unit |
+//! | either, where others can hold one ([`Interpreter::others_can_hold`]) | The owner, and others, who are not asked yet. Both walks refuse what they find, and nothing is taken for left out |
+//!
+//! **Held** is what the specification counts, which is less than the collector's roots
+//! ([`Process::for_each_held`]). A block holds what its code captures. A `Context` holds its receiver and its
+//! variables while its activation runs, and nothing afterwards (§28.1).
+//!
+//! **Left out.** An object of the unit that neither walk has reached stays behind, and nothing yields it from
+//! the acceptance on ([`Interpreter::leave_out`]). What could still yield it is set to `nil`, in the unit and in
+//! the owner's storage: a weak reference, an ephemeron whose key it is, a variable of an activation that has
+//! ended, a registered footprint. An object of the owner that only such a thing designates, and that leads to
+//! what was left out, is decided with it. So is one that only a weak reference of the unit designates, which
+//! would yield it to the new owner: if the owner holds it, the unit is refused on its account, and otherwise the
+//! reference is cleared. A refused transfer clears nothing.
+//!
+//! **The outcome doesn't depend on a collection** (§4.17.4, "Collection independence"). The walks can't tell
+//! whether somebody holds a shared, a protocol or a read-only object that a weak reference designates. Such
+//! references are followed last, as if somebody did ([`UnitWalk::follow_untold`]). So a unit that is refused
+//! before is refused for certain. Where a refusal hangs on one of them, there is a collection, which can tell, and
+//! all units of the transfer are judged once more ([`Interpreter::judge_units`]).
+//!
+//! **In steps.** Neither walk has a limit. After [`STEP`] slots a walk lets go of the tables and answers a stop
+//! that another worker waits for. Nothing of what it has seen changes meanwhile: the owner's process is in
+//! here, a region with a loan isn't asked for ([`AuthorityTables::region_has_grants`]), and what the owner has
+//! lent to children that run isn't looked into. A collection can move the objects, so the lists are roots, and
+//! what is keyed by an address is made again from them ([`UnitWalk::refresh`]). The steps grow with that
+//! work, so that beside many collections it stays in proportion.
+//! A stop between two steps counts as inside an operation ([`Heap::safepoint`]). So no class changes its layout
+//! before the decision is made and carried out, and the slot numbers that a walk notes stay right.
+//!
+//! [`AuthorityTables::region_has_grants`]: mt_authority::AuthorityTables::region_has_grants
+
+use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasherDefault;
+
+use mt_authority::boundary::{Holding, Member, UnitOwner, Violation, judge_member};
+use mt_authority::{AuthorityTables, Domain, IdHasher, Principal, RegionId};
+use mt_core::layout::{block_closure, context};
+use mt_core::{Format, Oop};
+use mt_heap::{Heap, Roots, Visit};
+use mt_process::{Held, Process};
+
+use crate::primitives::{Registered, covered_by_range, end_range, registered};
+use crate::runtime::rt_slot;
+use crate::{Interpreter, capture};
+
+/// How many slots a walk looks at, at least, before it lets others go on.
+const STEP: usize = 1 << 12;
+
+/// What the owner of a unit does after the transfer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Afterwards {
+    /// The process ends with the transfer, whose result it is. An actor whose turn has answered goes on, and
+    /// holds its state alone.
+    Ends,
+    /// The process goes on behind the send.
+    GoesOn,
+}
+
+type Addresses = HashSet<Oop, BuildHasherDefault<IdHasher>>;
+
+/// The objects that one walk has found, and how far it has looked into them.
+#[derive(Debug, Default)]
+struct Found {
+    /// Each object once, in the order in which the walk found it.
+    order: Vec<Oop>,
+    /// The same, to ask for.
+    seen: Addresses,
+    /// The object that is looked into next, and its first slot that hasn't been.
+    at: usize,
+    slot: usize,
+}
+
+impl Found {
+    fn contains(&self, oop: Oop) -> bool {
+        self.seen.contains(&oop)
+    }
+
+    /// Adds `oop` and answers whether it is new.
+    fn add(&mut self, oop: Oop) -> Result<bool, Violation> {
+        if self.seen.contains(&oop) {
+            return Ok(false);
+        }
+        if self.seen.try_reserve(1).is_err() || self.order.try_reserve(1).is_err() {
+            return Err(Violation::TooLarge);
+        }
+        self.seen.insert(oop);
+        self.order.push(oop);
+        Ok(true)
+    }
+
+    /// The next object with slots that haven't been looked at, and the first of them; `budget` pays for an
+    /// object as for a slot.
+    fn next(&self, budget: &mut usize) -> Option<(Oop, usize)> {
+        let &oop = self.order.get(self.at)?;
+        *budget = budget.saturating_sub(1);
+        Some((oop, self.slot))
+    }
+
+    /// The walk has looked at the slots below `end` of the current object, which has `len`.
+    fn looked(&mut self, end: usize, len: usize) {
+        if end < len {
+            self.slot = end;
+        } else {
+            self.at += 1;
+            self.slot = 0;
+        }
+    }
+
+    /// The slots of the current object from `from` on that `budget` pays for, and whether it has more.
+    fn paid(&mut self, from: usize, len: usize, budget: &mut usize) -> std::ops::Range<usize> {
+        let end = len.min(from + *budget);
+        *budget -= end - from;
+        self.looked(end, len);
+        from..end
+    }
+
+    fn rebuild(&mut self) {
+        self.seen.clear();
+        self.seen.extend(self.order.iter().copied());
+    }
+}
+
+/// A slot that designates something without holding it.
+type Weak = (Oop, usize);
+
+/// Where a decision is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    /// The walk from the root, and then from what the owner holds.
+    Members,
+    /// Both are through: what the slots that hold nothing designate.
+    Weak,
+    /// The walk from the objects of the owner that only such slots designate.
+    Doubts,
+}
+
+/// The decision about one unit, from its first step until what is left out has been cleared. The interpreter
+/// keeps it ([`Interpreter::unit_walks`]), a root of every collection.
+#[derive(Debug)]
+pub(crate) struct UnitWalk {
+    region: RegionId,
+    recipient: Domain,
+    owner: UnitOwner,
+    /// Others than the owner can hold an object of the unit, so nothing counts as left out.
+    others: bool,
+    phase: Phase,
+    /// How many slots the next step looks at.
+    step: usize,
+    /// What the unit consists of, the values in it included.
+    members: Found,
+    /// How many of the members the root reaches; the others are the ones that the owner holds.
+    from_root: Option<usize>,
+    /// The contexts of the activations that run, and then what else the owner holds directly: what hasn't been
+    /// asked for yet.
+    activations: Vec<Oop>,
+    owner_holds: Vec<Oop>,
+    /// The storage of the owner, outside the unit, that the owner holds.
+    storage: Found,
+    /// The contexts of activations that have ended, which a block or another context still leads to.
+    ended: Found,
+    /// What only slots that hold nothing designate, of the owner's, and what that leads to.
+    doubts: Found,
+    /// Whether one of them leads to an object that is left out.
+    doubted: bool,
+    /// Slots that hold nothing, and that designate an object of the unit or of the owner.
+    weak: Vec<Weak>,
+    /// The registered ranges of the owner's other regions, by their descriptors.
+    ranges: Vec<Oop>,
+    /// Ephemerons whose key nobody had reached, by the key and as a list.
+    ephemerons: Vec<Oop>,
+    by_key: HashMap<Oop, Vec<Oop>, BuildHasherDefault<IdHasher>>,
+    /// Ephemerons whose key has been reached since: what they keep counts as held now.
+    released: Vec<Oop>,
+    /// What is cleared at the acceptance: slots, and whole ephemerons.
+    clear: Vec<Weak>,
+    clear_whole: Vec<Oop>,
+    /// The same for what is in doubt, if the doubt is right, and the ranges that end then.
+    clear_doubted: Vec<Weak>,
+    clear_doubted_whole: Vec<Oop>,
+    end_doubted: Vec<Oop>,
+    /// Whether the owner has a reference to an object of the unit, a weak one included.
+    held: bool,
+    /// Weak slots, and ephemerons by their first slot, of which the walks can't tell whether somebody holds what
+    /// they designate.
+    untold: Vec<Weak>,
+    /// Whether the walks have gone on from what one of them designates, though nobody may hold it.
+    uncertain: bool,
+    /// A collection has moved the objects.
+    moved: bool,
+}
+
+/// Why a unit stays with its owner.
+struct Refused {
+    violation: Violation,
+    /// The object of the unit that refers to what may not go along, or cannot change its owner.
+    member: Option<Oop>,
+}
+
+impl From<Violation> for Refused {
+    fn from(violation: Violation) -> Refused {
+        Refused {
+            violation,
+            member: None,
+        }
+    }
+}
+
+/// What a step asks for everything.
+struct At<'a> {
+    interp: &'a Interpreter,
+    heap: &'a Heap,
+    tables: &'a AuthorityTables,
+}
+
+impl Roots for UnitWalk {
+    fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
+        for found in [
+            &mut self.members,
+            &mut self.storage,
+            &mut self.ended,
+            &mut self.doubts,
+        ] {
+            found.order.iter_mut().for_each(&mut *visitor);
+        }
+        for list in [
+            &mut self.weak,
+            &mut self.untold,
+            &mut self.clear,
+            &mut self.clear_doubted,
+        ] {
+            list.iter_mut().for_each(|(holder, _)| visitor(holder));
+        }
+        for list in [
+            &mut self.activations,
+            &mut self.owner_holds,
+            &mut self.ranges,
+            &mut self.ephemerons,
+            &mut self.released,
+            &mut self.clear_whole,
+            &mut self.clear_doubted_whole,
+            &mut self.end_doubted,
+        ] {
+            list.iter_mut().for_each(&mut *visitor);
+        }
+        self.moved |= visit.rewrites();
+    }
+}
+
+impl UnitWalk {
+    fn new(region: RegionId, recipient: Domain, owner: UnitOwner, others: bool) -> UnitWalk {
+        UnitWalk {
+            region,
+            recipient,
+            owner,
+            others,
+            phase: Phase::Members,
+            step: STEP,
+            members: Found::default(),
+            from_root: None,
+            activations: Vec::new(),
+            owner_holds: Vec::new(),
+            storage: Found::default(),
+            ended: Found::default(),
+            doubts: Found::default(),
+            doubted: false,
+            weak: Vec::new(),
+            ranges: Vec::new(),
+            ephemerons: Vec::new(),
+            by_key: HashMap::default(),
+            released: Vec::new(),
+            clear: Vec::new(),
+            clear_whole: Vec::new(),
+            clear_doubted: Vec::new(),
+            clear_doubted_whole: Vec::new(),
+            end_doubted: Vec::new(),
+            held: false,
+            untold: Vec::new(),
+            uncertain: false,
+            moved: false,
+        }
+    }
+
+    /// Makes what is keyed by addresses again, after a collection. The next step is at least as large as that
+    /// was.
+    fn refresh(&mut self, heap: &Heap) {
+        if !std::mem::take(&mut self.moved) {
+            return;
+        }
+        self.step = STEP;
+        for found in [
+            &mut self.members,
+            &mut self.storage,
+            &mut self.ended,
+            &mut self.doubts,
+        ] {
+            found.rebuild();
+            self.step = self.step.max(found.order.len());
+        }
+        self.by_key.clear();
+        for i in 0..self.ephemerons.len() {
+            let ephemeron = self.ephemerons[i];
+            // One that has been released isn't waited for.
+            let key = heap.slot(ephemeron, 0);
+            if self.is_unreached(heap, key) {
+                self.by_key.entry(key).or_default().push(ephemeron);
+            }
+        }
+    }
+
+    fn reached(&self, oop: Oop) -> bool {
+        self.members.contains(oop) || self.storage.contains(oop)
+    }
+
+    /// Whether `oop`, out of a slot that holds nothing, is an object that neither walk has reached. A collection
+    /// may have cleared the slot meanwhile.
+    fn is_unreached(&self, heap: &Heap, oop: Oop) -> bool {
+        oop.is_reference() && oop != heap.nil() && !self.reached(oop)
+    }
+
+    fn in_unit(&self, at: &At, oop: Oop) -> bool {
+        at.tables.region_of_tag(at.heap.tag(oop)) == Some(self.region)
+    }
+
+    fn holding(&self, at: &At, oop: Oop) -> Holding {
+        at.tables.holding(at.heap, oop, self.region, self.owner)
+    }
+
+    /// Ephemerons that wait for `oop` hold what they keep now.
+    fn release(&mut self, oop: Oop) {
+        if !self.by_key.is_empty()
+            && let Some(waiting) = self.by_key.remove(&oop)
+        {
+            self.released.extend(waiting);
+        }
+    }
+
+    /// A member refers to `oop`, or it is the root, or something of the owner holds it.
+    fn take_along(&mut self, at: &At, oop: Oop) -> Result<(), Violation> {
+        if !oop.is_reference() || at.heap.is_reference_free(oop) || self.members.contains(oop) {
+            return Ok(());
+        }
+        if judge_member(at.heap, at.tables, oop, self.region, self.recipient)? == Member::Inside
+            && self.members.add(oop)?
+        {
+            self.release(oop);
+        }
+        Ok(())
+    }
+
+    /// The owner holds `oop`. Of a context it holds the object, and not what an activation that has ended held.
+    fn hold(&mut self, at: &At, oop: Oop) -> Result<(), Refused> {
+        if !oop.is_reference() || self.storage.contains(oop) {
+            return Ok(());
+        }
+        match self.holding(at, oop) {
+            Holding::Foreign => {}
+            Holding::Member => {
+                self.held = true;
+                self.take_along(at, oop).map_err(|violation| Refused {
+                    violation,
+                    member: Some(oop),
+                })?;
+            }
+            Holding::Context => {
+                self.ended.add(oop)?;
+            }
+            Holding::Closure | Holding::Storage | Holding::Value => self.keep(oop)?,
+        }
+        Ok(())
+    }
+
+    /// Adds `oop` to the storage that the owner holds.
+    fn keep(&mut self, oop: Oop) -> Result<(), Violation> {
+        if self.storage.add(oop)? {
+            self.release(oop);
+        }
+        Ok(())
+    }
+
+    /// Goes on with the decision for about [`step`](Self::step) slots; `true` once it has been made.
+    fn step(&mut self, interp: &Interpreter, heap: &Heap) -> Result<bool, Refused> {
+        self.refresh(heap);
+        let at = &At {
+            interp,
+            heap,
+            tables: &interp.authority.read(),
+        };
+        let mut budget = self.step;
+        while budget > 0 {
+            if self.phase == Phase::Weak {
+                budget -= 1;
+                if !self.judge_weak(at)? {
+                    self.phase = Phase::Doubts;
+                }
+            } else if self.phase == Phase::Doubts {
+                match self.doubts.next(&mut budget) {
+                    Some((oop, from)) if !self.doubted => {
+                        self.look_into_doubt(at, oop, from, &mut budget);
+                    }
+                    _ => return Ok(true),
+                }
+            } else if let Some((oop, from)) = self.members.next(&mut budget) {
+                self.look_into_member(at, oop, from, &mut budget)
+                    .map_err(|violation| Refused {
+                        violation,
+                        member: Some(oop).filter(|&oop| self.in_unit(at, oop)),
+                    })?;
+            } else if let Some(ephemeron) = self.released.pop() {
+                self.look_into_released(at, ephemeron)?;
+            } else {
+                self.from_root.get_or_insert(self.members.order.len());
+                if let Some(activation) = self.activations.pop() {
+                    budget -= 1;
+                    self.keep(activation)?;
+                } else if let Some(oop) = self.owner_holds.pop() {
+                    budget -= 1;
+                    self.hold(at, oop)?;
+                } else if let Some((oop, from)) = self.storage.next(&mut budget) {
+                    self.look_into_storage(at, oop, from, &mut budget)?;
+                } else if let Some((oop, from)) = self.ended.next(&mut budget) {
+                    self.look_into_ended(at, oop, from, &mut budget)?;
+                } else if let Some((holder, i)) = self.untold.pop() {
+                    budget -= 1;
+                    self.follow_untold(at, holder, i)?;
+                } else if self.others {
+                    return Ok(true);
+                } else {
+                    self.phase = Phase::Weak;
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Looks at the slots of the member `oop` from `from` on. A weak slot that designates something is noted. If
+    /// that is an object of the unit or of its owner, both walks tell whether it is held. Any other is judged
+    /// at the end like every outgoing reference, since the weak slot still yields it after the acceptance.
+    fn look_into_member(
+        &mut self,
+        at: &At,
+        oop: Oop,
+        from: usize,
+        budget: &mut usize,
+    ) -> Result<(), Violation> {
+        let format = at.heap.format(oop);
+        if !format.holds_oops() {
+            self.members.looked(0, 0);
+            return Ok(());
+        }
+        let len = at.tables.boundary_kinds().judged_slots(at.heap, oop);
+        if format == Format::Ephemeron && len > 0 {
+            let key = at.heap.slot(oop, 0);
+            if self.is_unreached(at.heap, key) {
+                if self.is_told(at, key) {
+                    self.wait_for(key, oop);
+                } else {
+                    self.untold.push((oop, 0));
+                }
+                self.members.looked(len, len);
+                return Ok(());
+            }
+        }
+        for i in self.members.paid(from, len, budget) {
+            let referent = at.heap.slot(oop, i);
+            if format != Format::Weak {
+                self.take_along(at, referent)?;
+            } else if !referent.is_reference() || referent == at.heap.nil() {
+                continue;
+            } else if self.is_told(at, referent) {
+                self.weak.push((oop, i));
+            } else {
+                self.untold.push((oop, i));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the walks tell if somebody holds `oop`, which a weak slot of the unit designates: an object of the
+    /// unit or of its owner, where nobody else can hold one.
+    fn is_told(&self, at: &At, oop: Oop) -> bool {
+        !self.others && self.holding(at, oop).is_exclusive()
+    }
+
+    /// Goes on from what the weak slot `i` of `holder` designates as if it were held, or from what the ephemeron
+    /// `holder` keeps.
+    fn follow_untold(&mut self, at: &At, holder: Oop, i: usize) -> Result<(), Refused> {
+        let referent = at.heap.slot(holder, i);
+        if !referent.is_reference() || referent == at.heap.nil() {
+            // A collection has cleared it meanwhile.
+            return Ok(());
+        }
+        let certain = self.reached(referent);
+        let found = |walk: &UnitWalk| {
+            walk.members.order.len() + walk.storage.order.len() + walk.ended.order.len()
+        };
+        let before = found(self);
+        let followed = if at.heap.format(holder) == Format::Ephemeron {
+            self.look_into_released(at, holder)
+        } else if self.members.contains(holder) {
+            self.take_along(at, referent).map_err(|violation| Refused {
+                violation,
+                member: Some(holder),
+            })
+        } else {
+            self.hold(at, referent)
+        };
+        // A shared object, which is what such a reference designates most of the time, leads to nothing.
+        self.uncertain |= !certain && (followed.is_err() || found(self) > before);
+        followed
+    }
+
+    fn wait_for(&mut self, key: Oop, ephemeron: Oop) {
+        self.ephemerons.push(ephemeron);
+        self.by_key.entry(key).or_default().push(ephemeron);
+    }
+
+    /// The key of `ephemeron` has been reached, so what it keeps is held like what any other object holds.
+    fn look_into_released(&mut self, at: &At, ephemeron: Oop) -> Result<(), Refused> {
+        let in_unit = self.members.contains(ephemeron);
+        for i in 0..at.heap.len(ephemeron) {
+            let referent = at.heap.slot(ephemeron, i);
+            if in_unit {
+                self.take_along(at, referent).map_err(|violation| Refused {
+                    violation,
+                    member: Some(ephemeron),
+                })?;
+            } else {
+                self.hold(at, referent)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Looks at what `oop`, storage of the owner, holds, from slot `from` on. What is lent to children that run
+    /// isn't looked into, since they may be writing there.
+    fn look_into_storage(
+        &mut self,
+        at: &At,
+        oop: Oop,
+        from: usize,
+        budget: &mut usize,
+    ) -> Result<(), Refused> {
+        let (heap, format) = (at.heap, at.heap.format(oop));
+        if !format.holds_oops() || (self.others && at.tables.region_is_lent(heap.tag(oop))) {
+            self.storage.looked(0, 0);
+            return Ok(());
+        }
+        if self.holding(at, oop) == Holding::Closure && at.interp.is_runtime_closure(heap, oop) {
+            self.storage.looked(0, 0);
+            return self.look_into_closure(at, oop, budget);
+        }
+        let len = at.tables.boundary_kinds().judged_slots(heap, oop);
+        if format == Format::Ephemeron && len > 0 {
+            let key = heap.slot(oop, 0);
+            if self.is_unreached(heap, key) {
+                let holding = self.holding(at, key);
+                self.held |= holding == Holding::Member;
+                if holding.is_exclusive() {
+                    self.wait_for(key, oop);
+                } else {
+                    self.untold.push((oop, 0));
+                }
+                self.storage.looked(len, len);
+                return Ok(());
+            }
+        }
+        for i in self.storage.paid(from, len, budget) {
+            let referent = heap.slot(oop, i);
+            if format == Format::Weak && referent.is_reference() {
+                let holding = self.holding(at, referent);
+                if !self.note(holding, (oop, i)) && holding != Holding::Foreign {
+                    self.untold.push((oop, i));
+                }
+                continue;
+            }
+            self.hold(at, referent)?;
+        }
+        Ok(())
+    }
+
+    /// Notes `slot` of the owner's, which holds nothing, if what it designates is an object of the unit or the
+    /// owner's alone.
+    fn note(&mut self, holding: Holding, slot: Weak) -> bool {
+        self.held |= holding == Holding::Member;
+        if holding.is_exclusive() && !self.others {
+            self.weak.push(slot);
+        }
+        holding.is_exclusive()
+    }
+
+    /// A block of the owner holds what it has captured (§4.12.4). The contexts that it was made in lead to the
+    /// other variables of activations that may have ended, and a block that doesn't use its receiver holds none.
+    fn look_into_closure(&mut self, at: &At, oop: Oop, budget: &mut usize) -> Result<(), Refused> {
+        let outer = at.heap.slot(oop, block_closure::OUTER_CONTEXT);
+        let Some(captured) = captured_by(at.interp, at.heap, oop) else {
+            // It doesn't tell, so everything that it can reach counts.
+            self.hold(at, at.heap.slot(oop, block_closure::RECEIVER))?;
+            for context in contexts_from(at.interp, at.heap, outer) {
+                self.keep(context)?;
+            }
+            return Ok(());
+        };
+        *budget = budget.saturating_sub(captured.variables.len());
+        for value in captured.variables {
+            self.hold(at, value)?;
+        }
+        let receiver = at.heap.slot(oop, block_closure::RECEIVER);
+        if captured.uses_receiver {
+            self.hold(at, receiver)?;
+        } else if receiver.is_reference() {
+            let holding = self.holding(at, receiver);
+            self.note(holding, (oop, block_closure::RECEIVER));
+        }
+        self.hold(at, outer)
+    }
+
+    /// Looks at the slots of `oop`, the context of an activation that has ended. It holds nothing, but a program
+    /// that gets hold of it can still read it. So they are noted like weak references.
+    fn look_into_ended(
+        &mut self,
+        at: &At,
+        oop: Oop,
+        from: usize,
+        budget: &mut usize,
+    ) -> Result<(), Refused> {
+        let len = at.heap.len(oop);
+        for i in self.ended.paid(from, len, budget) {
+            let referent = at.heap.slot(oop, i);
+            if matches!(i, context::PROCESS | context::CODE | context::CLOSURE)
+                || !referent.is_reference()
+            {
+                continue;
+            }
+            match self.holding(at, referent) {
+                Holding::Foreign => {}
+                Holding::Context => self.hold(at, referent)?,
+                // Nobody but this variable loses a value or a read-only object by it.
+                Holding::Value if !self.others => self.weak.push((oop, i)),
+                holding => {
+                    self.note(holding, (oop, i));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Decides about the next slot that holds nothing, once both walks are through; `false` when there is none
+    /// left. One of the unit is cleared if nobody has reached what it designates, and if the owner has, that is
+    /// judged like what any other reference designates. One of the owner is cleared if it designates an object
+    /// of the unit that nobody has reached. If it designates such an object of the owner, it may stay, unless a
+    /// walk from there leads to what is left out.
+    fn judge_weak(&mut self, at: &At) -> Result<bool, Refused> {
+        if let Some(range) = self.ranges.pop() {
+            if let Some(object) = covered_by_range(at.heap, range)
+                && self.is_unreached(at.heap, object)
+            {
+                self.end_doubted.push(range);
+                self.doubts.add(object)?;
+            }
+            return Ok(true);
+        }
+        let (holder, slot) = match self.weak.pop() {
+            Some((holder, i)) => (holder, Some(i)),
+            None => match self.ephemerons.pop() {
+                Some(ephemeron) => (ephemeron, None),
+                None => return Ok(false),
+            },
+        };
+        let referent = at.heap.slot(holder, slot.unwrap_or(0));
+        if !referent.is_reference() || referent == at.heap.nil() {
+            // A collection has cleared it meanwhile.
+            return Ok(true);
+        }
+        let of_unit = self.in_unit(at, holder);
+        if self.reached(referent) {
+            if of_unit && !self.members.contains(referent) {
+                // All that it leads to has been reached with it, so nothing that was decided here changes.
+                self.take_along(at, referent)?;
+                self.phase = Phase::Members;
+            }
+            return Ok(true);
+        }
+        let left_out = of_unit || self.in_unit(at, referent);
+        match (slot, left_out) {
+            (Some(i), true) => self.clear.push((holder, i)),
+            (None, true) => self.clear_whole.push(holder),
+            (Some(i), false) => self.clear_doubted.push((holder, i)),
+            (None, false) => {
+                self.clear_doubted_whole.push(holder);
+                for i in 1..at.heap.len(holder) {
+                    self.doubt(at, at.heap.slot(holder, i));
+                }
+            }
+        }
+        if !left_out {
+            self.doubts.add(referent)?;
+        }
+        Ok(true)
+    }
+
+    /// Something that the owner doesn't hold leads to `oop`.
+    fn doubt(&mut self, at: &At, oop: Oop) {
+        if !oop.is_reference() || self.reached(oop) {
+            return;
+        }
+        match self.holding(at, oop) {
+            Holding::Foreign => {}
+            Holding::Member => self.doubted = true,
+            // Without room for the walk the references are cleared, as a collection could do at any time.
+            _ => self.doubted |= self.doubts.add(oop).is_err(),
+        }
+    }
+
+    fn look_into_doubt(&mut self, at: &At, oop: Oop, from: usize, budget: &mut usize) {
+        if !at.heap.format(oop).holds_oops() {
+            self.doubts.looked(0, 0);
+            return;
+        }
+        let len = at.tables.boundary_kinds().judged_slots(at.heap, oop);
+        for i in self.doubts.paid(from, len, budget) {
+            self.doubt(at, at.heap.slot(oop, i));
+        }
+    }
+}
+
+/// What a closure has captured.
+struct Captured {
+    variables: Vec<Oop>,
+    uses_receiver: bool,
+}
+
+/// What the closure `oop` has captured, by its manifest; `None` where it doesn't tell.
+fn captured_by(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<Captured> {
+    let captures = capture::captures(interp, heap, oop).ok()?;
+    let value = |(level, index)| capture::captured_value(interp, heap, oop, level, index).ok();
+    Some(Captured {
+        variables: captures
+            .bindings
+            .into_iter()
+            .map(value)
+            .collect::<Option<_>>()?,
+        uses_receiver: captures.uses_receiver,
+    })
+}
+
+/// The context `outer` and those around it.
+fn contexts_from(interp: &Interpreter, heap: &Heap, outer: Oop) -> Vec<Oop> {
+    let is_context = |&oop: &Oop| interp.is_runtime_context(heap, oop);
+    std::iter::successors(Some(outer).filter(is_context), |&oop| {
+        rt_slot(heap, oop, context::OUTER).ok().filter(is_context)
+    })
+    .collect()
+}
+
+impl Interpreter {
+    /// Whether others than `process`, or the actor whose turn it runs, can hold an object of its `region`: where
+    /// an earlier owner may have kept an alias, where the process is a structured child that has linked storage
+    /// of its own in its invoker's (ADR-018 A9.1), and while children of it run, which can hold what they have
+    /// read in storage that it has lent them. So can the log of an open attempt, but no transfer is accepted in
+    /// one today (§16.6).
+    fn others_can_hold(&self, process: &Process, region: RegionId, after: Afterwards) -> bool {
+        let default = process.authority.default.and_then(|lease| lease.sub);
+        let told = {
+            let tables = self.authority.read();
+            tables.region(region).is_none_or(|r| r.held_outside)
+                || default.is_some_and(|sub| tables.default_has_escaped(sub))
+        };
+        told || (after == Afterwards::GoesOn
+            && (process.attempt.is_some()
+                || process
+                    .open_operations()
+                    .any(|scope| self.ledger.unfinished_and_kept(scope, |_| ()))))
+    }
+
+    /// Decides whether the units of `regions` may go from `process` to `recipient` together (§4.17.4), and keeps
+    /// what the acceptance has to clear for [`leave_out`](Self::leave_out). Their roots are in the scratch slots
+    /// from `roots` on. Otherwise it answers why not, and nothing has changed. A GC point: no oop lives in a Rust
+    /// local across it.
+    pub(crate) fn judge_units(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        roots: usize,
+        regions: &[RegionId],
+        recipient: Domain,
+        after: Afterwards,
+    ) -> Result<(), String> {
+        for &root in &self.scratch[roots..roots + regions.len()] {
+            // ADR-037 C.4: what crosses escapes first, with everything that it refers to.
+            heap.local_escape(root);
+        }
+        let mut judged = self.walk_units(heap, process, roots, regions, recipient, after);
+        if let Err((_, true)) = judged {
+            // It hangs on something that nobody may hold any more. A collection tells, unless a walk keeps it.
+            self.unit_walks.clear();
+            process.authority.flush();
+            let mut holders: [&mut dyn Roots; 2] = [process, self];
+            heap.collect(&mut holders);
+            judged = self.walk_units(heap, process, roots, regions, recipient, after);
+        }
+        judged.map_err(|(why, _)| why)
+    }
+
+    fn walk_units(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        roots: usize,
+        regions: &[RegionId],
+        recipient: Domain,
+        after: Afterwards,
+    ) -> Result<(), (String, bool)> {
+        self.unit_walks.clear();
+        (regions.iter().zip(roots..)).try_for_each(|(&region, root)| {
+            self.walk_unit(heap, process, root, region, recipient, after)
+        })
+    }
+
+    /// [`judge_units`](Self::judge_units) once, for the unit of `region` with the root in the scratch slot `root`.
+    /// With the reason of a refusal it answers whether that may hang on something that nobody holds.
+    fn walk_unit(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        root: usize,
+        region: RegionId,
+        recipient: Domain,
+        after: Afterwards,
+    ) -> Result<(), (String, bool)> {
+        let owner = UnitOwner {
+            domain: Principal::of(&process.authority).domain(),
+            default: process.authority.default.and_then(|lease| lease.sub),
+        };
+        let others = self.others_can_hold(process, region, after);
+        let mut walk = UnitWalk::new(region, recipient, owner, others);
+        {
+            let at = &At {
+                interp: self,
+                heap,
+                tables: &self.authority.read(),
+            };
+            if let Err(violation) = walk.take_along(at, self.scratch[root]) {
+                return Err((violation.describe().to_owned(), false));
+            }
+        }
+        // Found before the first stop, and looked into after what the root reaches.
+        self.held_by_owner(heap, process, after, &mut walk);
+        loop {
+            match walk.step(self, heap) {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(refused) => {
+                    return Err((self.why_refused(heap, &walk, &refused), walk.uncertain));
+                }
+            }
+            // A run that forces collections forces one here, where another worker's could be.
+            let forced = heap.gc_stress_every() != 0;
+            if forced || heap.attention() != 0 {
+                self.unit_walks.push(walk);
+                process.authority.flush();
+                let mut roots: [&mut dyn Roots; 2] = [process, self];
+                if forced {
+                    heap.collect(&mut roots);
+                } else {
+                    heap.safepoint(&mut roots);
+                }
+                walk = self.unit_walks.pop().expect("pushed above");
+            }
+        }
+        self.unit_walks.push(walk);
+        Ok(())
+    }
+
+    /// Gives `walk` what the owner of the unit holds directly: the process that goes on, and the state of the
+    /// actor whose turn it runs or has run. And the registered footprints of its other regions, which hold
+    /// nothing, but yield what they cover to whoever has a descriptor.
+    fn held_by_owner(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        after: Afterwards,
+        walk: &mut UnitWalk,
+    ) {
+        let (activations, held) = (&mut walk.activations, &mut walk.owner_holds);
+        if after == Afterwards::GoesOn {
+            process.for_each_held(&mut |what| match what {
+                Held::Object(oop) => held.push(oop),
+                Held::Activation(context) => activations.push(context),
+                Held::Environment { closure, outer } => {
+                    if self.is_runtime_closure(heap, closure) {
+                        held.push(closure);
+                    } else {
+                        activations.extend(contexts_from(self, heap, outer));
+                    }
+                }
+            });
+            for scope in process.open_operations() {
+                self.ledger
+                    .unfinished_and_kept(scope, |handle| held.push(handle));
+            }
+        }
+        if let Some(actor) = process.authority.actor {
+            self.ledger.with_actor(actor, |record| {
+                held.extend([record.behaviour, record.environment, record.reporter]);
+            });
+        }
+        held.retain(|oop| oop.is_reference());
+        activations.retain(|oop| oop.is_reference());
+        if walk.others || (after == Afterwards::Ends && process.authority.actor.is_none()) {
+            return;
+        }
+        let regions = {
+            let tables = self.authority.read();
+            tables.registered_regions(walk.owner.domain, walk.region)
+        };
+        for what in regions.iter().flat_map(|&r| registered(self, heap, r)) {
+            match what {
+                Registered::Range(descriptor) => walk.ranges.push(descriptor),
+                Registered::Members(members) => walk
+                    .weak
+                    .extend((0..heap.len(members)).map(|i| (members, i))),
+            }
+        }
+    }
+
+    /// The text of the refusal. For an object that the root doesn't reach it says that its owner holds it, since
+    /// a program that looks right is refused on its account, and what to do.
+    fn why_refused(&self, heap: &Heap, walk: &UnitWalk, refused: &Refused) -> String {
+        let why = refused.violation.describe();
+        let held = !walk.uncertain && walk.from_root.is_some_and(|n| walk.members.at >= n);
+        let what = match refused.member {
+            Some(member) if held => self.class_name_of(heap, member),
+            _ => return why.to_owned(),
+        };
+        format!(
+            "an object of the unit that its root does not reach cannot go along, and its owner still holds it, \
+             an instance of {what}: let go of it first (a variable holds its object until it is assigned or its \
+             method returns), or make it outside the unit's region. The reason: {why}"
+        )
+    }
+
+    /// The unit of `region` has changed its owner: whatever [`judge_units`](Self::judge_units) has found nobody
+    /// to hold is left out, and nothing yields it from here on. Called before anybody else can reach the unit.
+    /// Allocates nothing in the heap, and is no GC point.
+    pub(crate) fn leave_out(&mut self, heap: &Heap, region: RegionId) {
+        let Some(i) = self.unit_walks.iter().position(|w| w.region == region) else {
+            debug_assert!(false, "a unit changes its owner after it has been judged");
+            return;
+        };
+        let mut walk = self.unit_walks.swap_remove(i);
+        if walk.held || walk.others {
+            self.authority.note_held_outside(region);
+        }
+        if walk.others {
+            return;
+        }
+        if walk.doubted {
+            walk.clear.append(&mut walk.clear_doubted);
+            walk.clear_whole.append(&mut walk.clear_doubted_whole);
+            for &range in &walk.end_doubted {
+                end_range(self, heap, range);
+            }
+        }
+        let nil = heap.nil();
+        for &(holder, i) in &walk.clear {
+            heap.set_slot(holder, i, nil);
+        }
+        for &ephemeron in &walk.clear_whole {
+            (0..heap.len(ephemeron)).for_each(|i| heap.set_slot(ephemeron, i, nil));
+        }
+        // The registration of a range ends with its object, as if that had been collected. A subregion goes on
+        // with the members that it has left.
+        for what in registered(self, heap, region) {
+            // Only here the index is asked once more, and a region without a registration doesn't need it.
+            walk.refresh(heap);
+            match what {
+                Registered::Range(range) => {
+                    if covered_by_range(heap, range).is_some_and(|o| !walk.members.contains(o)) {
+                        end_range(self, heap, range);
+                    }
+                }
+                Registered::Members(members) => {
+                    for i in 0..heap.len(members) {
+                        if walk.is_unreached(heap, heap.slot(members, i)) {
+                            heap.set_slot(members, i, nil);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

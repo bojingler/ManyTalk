@@ -6,10 +6,12 @@
 //! validated root, which looks at each object once, however many paths reach it, and uses no native
 //! stack for the nesting (§1.4: "examines each component once"). A completed value is therefore
 //! judged whatever its size, depth and sharing; the cost is linear in its stored size. Only the
-//! identity objects a walk descends into — the objects of a transfer unit and read-only ones such
-//! as the Arrays of `asReadOnlyCopy` — are bounded, by [`MAX_OBJECTS`]: beyond them, and where the
-//! walk's native storage cannot be had, the answer is [`Violation::TooLarge`]. The rules, in the
-//! order they are applied to a reference (immediates always pass):
+//! identity objects a walk descends into — read-only ones such as the Arrays of `asReadOnlyCopy` —
+//! are bounded, by [`MAX_OBJECTS`]: beyond them, and where the walk's native storage cannot be had,
+//! the answer is [`Violation::TooLarge`]. A transfer unit, which has no bound, is walked elsewhere
+//! (`mt_interp::unit_members`): it is judged by all of its members and not by what its root reaches
+//! (§4.17.4), and asks the rules below for one reference at a time ([`judge_member`]). The rules, in
+//! the order they are applied to a reference (immediates always pass):
 //!
 //! 0. **A reference-free completed value** (FORMAT bit 14, written by completion: ADR-016 §2,
 //!    the ADR-001 amendment) holds no identity reference at any depth, so it passes at once for
@@ -49,7 +51,7 @@
 //! 5. **Any other tag**: the owning region's domain decides. `Process(_)` fails with
 //!    [`Violation::ProcessOwned`] unless the mode is [`Mode::Transfer`] and the region is the
 //!    unit being published — an internal reference moves with the unit (§7.5) and the walk
-//!    **descends** into it, so every outgoing reference of the unit reachable from the root is
+//!    **descends** into it, so every outgoing reference of what it reaches in the unit is
 //!    validated at publication (§4.17.2, §4.18.3). An exception there fails with
 //!    [`Violation::Exception`]: inside the unit too it belongs to the execution that created it, as
 //!    a block and a `Context` do (§4.17.4). The class table's superclass chain tells it; no other
@@ -458,7 +460,7 @@ impl BoundaryKinds {
     }
 
     /// How many slots of `oop` the walk judges: all of them, but for a descriptor's last.
-    fn judged_slots(&self, heap: &Heap, oop: Oop) -> usize {
+    pub fn judged_slots(&self, heap: &Heap, oop: Oop) -> usize {
         let len = heap.len(oop);
         if len == fd::SLOT_COUNT
             && self.descriptor.is_some()
@@ -788,6 +790,152 @@ fn classify(
                 _ => Err(Violation::ProcessOwned { tag }),
             },
         },
+    }
+}
+
+/// What the walk over a transfer unit does with a reference that may go along ([`judge_member`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Member {
+    /// It may go along as a whole: a shared or a protocol object, which holds nothing of the unit.
+    Whole,
+    /// An object of the unit, a completed value or a read-only object: what it refers to is judged too.
+    Inside,
+}
+
+/// The verdict on one reference that a member of the unit `unit` holds, or that designates one, as the unit
+/// goes to `recipient` (§4.17.4): [`Recipient::Transfer`]'s of the walk, one reference at a time, for the
+/// walk that lets others go on in between (`mt_interp::unit_members`). `oop` is a reference.
+pub fn judge_member(
+    heap: &Heap,
+    tables: &AuthorityTables,
+    oop: Oop,
+    unit: RegionId,
+    recipient: Domain,
+) -> Result<Member, Violation> {
+    let recipient = Recipient::Transfer { unit, recipient };
+    let kinds = tables.boundary_kinds();
+    match classify(
+        heap,
+        tables,
+        kinds,
+        oop,
+        recipient,
+        Mode::Transfer,
+        Extra::None,
+    )? {
+        Next::Stop => Ok(Member::Whole),
+        Next::Descend => Ok(Member::Inside),
+    }
+}
+
+/// What a reference is that the owner of a transfer unit holds ([`AuthorityTables::holding`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holding {
+    /// Nothing behind it is the owner's, so it leads to no object of the unit: every store that could have
+    /// put one there is validated for its recipient.
+    Foreign,
+    /// An object of the unit.
+    Member,
+    /// An ordinary block of the owner: it holds what it has captured.
+    Closure,
+    /// A `Context`. It holds its receiver and its variables while its activation runs, and nothing afterwards
+    /// (§28.1).
+    Context,
+    /// Any other storage of the owner, or an object that the runtime keeps for it: it holds what it refers to.
+    Storage,
+    /// A completed value or a read-only object. It holds what it refers to, and others may hold it too.
+    Value,
+}
+
+impl Holding {
+    /// Whether nobody but the owner and the unit can hold the object, so that it is decided here whether
+    /// anybody does.
+    pub const fn is_exclusive(self) -> bool {
+        !matches!(self, Holding::Foreign | Holding::Value)
+    }
+}
+
+/// Who owns a unit, as [`AuthorityTables::holding`] asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnitOwner {
+    /// The process, or the actor.
+    pub domain: Domain,
+    /// The fresh storage of a structured child's default allocation lease: its region is the invoker's, and
+    /// what the child has put there it holds itself (§4.21.5).
+    pub default: Option<SubdivisionId>,
+}
+
+impl AuthorityTables {
+    /// What the reference `oop` is for `owner`, who holds it and owns the unit `unit` (§4.12.4).
+    pub fn holding(&self, heap: &Heap, oop: Oop, unit: RegionId, owner: UnitOwner) -> Holding {
+        if heap.is_reference_free(oop) {
+            return Holding::Foreign;
+        }
+        let h0 = heap.header0(oop);
+        if h0.remote() {
+            return Holding::Foreign;
+        }
+        let kinds = self.boundary_kinds();
+        let class = Some(h0.class_index());
+        let among = |classes: &[ClassIndex]| class.is_some_and(|class| classes.contains(&class));
+        let tag = heap.tag(oop);
+        if tag == Tag::RUNTIME {
+            return if class == kinds.context {
+                Holding::Context
+            } else if among(&kinds.pass) || among(&kinds.reject) || kinds.is_class_object(heap, oop)
+            {
+                Holding::Foreign
+            } else {
+                Holding::Storage
+            };
+        }
+        if tag == Tag::VALUE {
+            return Holding::Value;
+        }
+        if tag.0 == IMAGE_SHARED_TAG {
+            return Holding::Foreign;
+        }
+        let Some(region) = self.region_of_tag(tag) else {
+            return Holding::Foreign;
+        };
+        if region == unit {
+            return Holding::Member;
+        }
+        let owned = self
+            .region(region)
+            .is_some_and(|r| r.domain == owner.domain)
+            || owner.default.is_some_and(|sub| self.lies_beneath(tag, sub));
+        match owned {
+            false => Holding::Foreign,
+            true if class == kinds.closure => Holding::Closure,
+            true => Holding::Storage,
+        }
+    }
+
+    /// Whether a part of the region of the storage tagged `tag` is lent: its borrower may be writing there.
+    pub fn region_is_lent(&self, tag: Tag) -> bool {
+        self.region_of_tag(tag)
+            .is_some_and(|region| self.region_has_loans(region))
+    }
+
+    /// The explicitly created regions of `owner` with a registered range or subregion, but `except`.
+    pub fn registered_regions(&self, owner: Domain, except: RegionId) -> Vec<RegionId> {
+        let mut regions: Vec<RegionId> = self
+            .registrations_by_region()
+            .filter(|&region| region != except)
+            .filter(|&region| self.region(region).is_some_and(|r| r.domain == owner))
+            .collect();
+        regions.sort_unstable_by_key(|region| region.0);
+        regions.dedup();
+        regions
+    }
+
+    /// Whether the storage tagged `tag` lies in `sub` or beneath it.
+    fn lies_beneath(&self, tag: Tag, sub: SubdivisionId) -> bool {
+        std::iter::successors(Some(SubdivisionId(tag.0)), |at| {
+            self.subdivision(at.tag()).and_then(|r| r.parent)
+        })
+        .any(|at| at == sub)
     }
 }
 
@@ -1728,25 +1876,58 @@ mod tests {
     }
 
     #[test]
-    fn the_identity_objects_of_a_unit_are_bounded_not_their_nesting() {
+    fn the_read_only_objects_of_a_walk_are_bounded_not_their_nesting() {
         let mut w = World::with_words(1 << 21, 1 << 22);
-        let tag_a = w.tag_a();
-        let transfer = Recipient::Transfer {
-            unit: w.a,
-            recipient: Domain::Process(2),
-        };
-        // A linked list of the unit's own objects, each holding the one before in a value.
-        let mut list = w.object(THING, tag_a, &[]);
+        // A linked list of read-only identity objects, each holding the one before in a value.
+        let mut list = w.object(THING, Tag::VALUE, &[]);
         for _ in 1..MAX_OBJECTS {
             let link = w.value(&[list]);
-            list = w.object(THING, tag_a, &[link]);
+            list = w.object(THING, Tag::VALUE, &[link]);
         }
-        assert_eq!(w.check(list, transfer, Mode::Transfer), Ok(()));
-        let longer = w.object(THING, tag_a, &[list]);
-        assert_eq!(
-            w.check(longer, transfer, Mode::Transfer),
-            Err(Violation::TooLarge)
-        );
+        assert_eq!(w.shared(list), Ok(()));
+        let longer = w.object(THING, Tag::VALUE, &[list]);
+        assert_eq!(w.shared(longer), Err(Violation::TooLarge));
+    }
+
+    #[test]
+    fn what_the_owner_of_a_unit_holds_is_told_by_its_tag_and_its_class() {
+        // §4.12.4, `mt_interp::unit_members`: only the owner's storage, and what the runtime keeps for it, can
+        // lead into the unit.
+        let mut w = World::new();
+        let (unit, home) = (w.a, w.tables.create_region(Domain::Process(1)));
+        let home_tag = w.tables.root_tag(home);
+        let owner = UnitOwner {
+            domain: Domain::Process(1),
+            default: None,
+        };
+        let inside = w.object(THING, w.tag_a(), &[]);
+        let plain = w.object(THING, home_tag, &[inside]);
+        let block = w.object(CLOSURE, home_tag, &[]);
+        let context = w.object(CONTEXT, Tag::RUNTIME, &[inside]);
+        let future = w.object(FUTURE, Tag::RUNTIME, &[inside]);
+        let task = w.object(TASK, Tag::RUNTIME, &[inside]);
+        let value = w.value(&[inside]);
+        let strangers = w.object(THING, w.tag_b(), &[]);
+        let number = w.value(&[]);
+        for (oop, expected) in [
+            (inside, Holding::Member),
+            (plain, Holding::Storage),
+            (block, Holding::Closure),
+            (context, Holding::Context),
+            (future, Holding::Foreign),
+            (task, Holding::Storage),
+            (value, Holding::Value),
+            (strangers, Holding::Foreign),
+            (number, Holding::Foreign),
+        ] {
+            let tag = w.heap.tag(oop);
+            w.tables.set_boundary_kinds(w.kinds.clone());
+            assert_eq!(
+                w.tables.holding(&w.heap, oop, unit, owner),
+                expected,
+                "{tag:?}"
+            );
+        }
     }
 
     #[test]

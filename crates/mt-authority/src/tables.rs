@@ -449,6 +449,10 @@ pub struct Region {
     /// region asks [`AuthorityTables::growth_verdict`]; at zero no grant can exclude one, so the
     /// allocation's one look at this record decides.
     pub lent_whole: u32,
+    /// Whether somebody other than the owner may hold a reference to an object of the region: an alias
+    /// that an earlier owner has kept (§4.17.2, §4.17.4 "What an acceptance must learn"). Set at a
+    /// transfer ([`AuthorityTables::note_held_outside`]) and never taken back.
+    pub held_outside: bool,
 }
 
 /// What a registered footprint denotes (§4.11.2, §4.13). Descriptors grant nothing. The target
@@ -606,7 +610,7 @@ pub struct Endpoint {
 /// A hasher for the dense ids of the tables (the multiplicative hash of a counter; std
 /// only, ADR-007): the barrier's slow path looks a tag up on every cache miss.
 #[derive(Default)]
-pub(crate) struct IdHasher(u64);
+pub struct IdHasher(u64);
 
 impl Hasher for IdHasher {
     fn finish(&self) -> u64 {
@@ -1068,6 +1072,7 @@ impl AuthorityTables {
                     sealed: None,
                     escrow: None,
                     lent_whole: 0,
+                    held_outside: false,
                 },
                 control: Oop::NULL,
                 default_leases: AtomicU32::new(0),
@@ -3216,6 +3221,27 @@ impl AuthorityTables {
             r.domain = recipient;
         }
         Ok(())
+    }
+
+    /// The region of every registered range and subregion, in no order and once for each.
+    pub(crate) fn registrations_by_region(&self) -> impl Iterator<Item = RegionId> + '_ {
+        (self.footprints.values())
+            .filter(|f| {
+                f.valid
+                    && matches!(
+                        f.kind,
+                        FootprintKind::Range { .. } | FootprintKind::Subregion(_)
+                    )
+            })
+            .map(|f| f.region)
+    }
+
+    /// From the transfer that is being accepted on, somebody other than the owner of `region` may hold a
+    /// reference to an object of it ([`Region::held_outside`]).
+    pub fn note_held_outside(&mut self, region: RegionId) {
+        if let Some(entry) = self.regions.get_mut(&region.0) {
+            entry.region.held_outside = true;
+        }
     }
 
     /// Managed discard (§4.20.1): application authority over `region` is revoked forever; the

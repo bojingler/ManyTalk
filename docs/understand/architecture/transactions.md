@@ -767,7 +767,7 @@ says so. The limits are `Limits::payload_nodes` and `payload_bytes` for the payl
 native stack for the nesting, and the copies out of an attempt follow the same order. The set's
 references are roots of every collection beside the pins (`Interpreter::exported`). The boundary engine
 visits each object once too, and its bound counts only the identity objects it descends into
-(`boundary::MAX_OBJECTS`).
+(`boundary::MAX_OBJECTS`), such as read-only Arrays; a transfer unit has none.
 
 **Projections in the runtime.** `#exportProjection : { #fields : { … }, #limits : { … } }` is
 validated completely when the class is established — by the boot plan, or at run time by

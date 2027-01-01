@@ -1021,6 +1021,20 @@ impl AuthorityTables {
         }
     }
 
+    /// Whether something of the fresh storage `sub` of a structured child's default allocation lease has
+    /// been linked outside it ([`note_escape`](Self::note_escape)). Of a child that has settled but is not
+    /// forgotten too.
+    pub fn default_has_escaped(&self, sub: SubdivisionId) -> bool {
+        let Some(SubdivisionKind::Default(pid)) = self.subdivision(sub.tag()).map(|r| r.kind)
+        else {
+            return false;
+        };
+        match self.fresh.defaults.get(&pid.0) {
+            Some(default) if default.sub == sub => default.escaped.load(Ordering::Acquire),
+            _ => self.batch_slot(sub.0).is_some_and(|slot| slot.is_escaped()),
+        }
+    }
+
     /// Whether `coverage` covers the whole of `region` (a whole-region footprint, or a union
     /// part of one): the grants that constrain its growth (§4.21.6).
     pub(crate) fn covers_whole_region(&self, coverage: &Coverage, region: RegionId) -> bool {

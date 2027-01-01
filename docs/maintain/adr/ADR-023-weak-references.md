@@ -2182,3 +2182,11 @@ and it takes an ordinary block as well, which would be a `BoundaryViolation` whe
 provided. Inside a transaction it is no `TransactionEffectError`, since a registration would be
 transactional. A value and `nil` understand it too. Row `R-21.1-11` of the statement, in
 `StagedConformanceTest`.
+
+## Amendment (a transfer clears weak references, 2027-01-01)
+
+Until now a collection alone cleared a weak slot or an ephemeron (B.2, D.1). The acceptance of a transfer does as well, to those
+that designate an object of the unit which nobody holds, and which therefore stays behind (§4.17.4 "Left out and carried",
+§4.12.4 "Decided allocations"; ADR-011's amendment "a transfer is judged by its whole unit"). The effect is the one a
+collection at that moment could have had: `nil` in the slot, and an ephemeron cleared whole. They lie in the unit itself or in
+the storage of its former owner. A weak array in shared storage can designate no object of an owned region.

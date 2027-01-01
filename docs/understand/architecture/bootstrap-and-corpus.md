@@ -239,6 +239,9 @@ to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so o
   `hashed_collection_array`): the Dictionaries of a run-time value class's constraints and
   projection. Lookups, insertions and removals are as they were. `growTo:` rehashes ascending:
   the new table is twice the old one.
+- **Weak entries go at a transfer too.** `WeakArray` and `Ephemeron`, and with them the weak collections, lose an entry
+  when a collection finds that nobody holds its object, and also when a transfer leaves the object behind in its region
+  ([part 3](ownership-and-authority.md#the-quiescence-handshake)). The corpus sees no difference: the slot is `nil`.
 - **Positions.** The parallel and transactional operations take theirs from `do:` (`asArray`) before
   the first callback (§11.2, §20.2), so the reference executor and the parallel one agree.
 - **The failure exporter** reads the slots itself, sending nothing (§19.11.5):

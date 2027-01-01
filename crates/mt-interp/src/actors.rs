@@ -87,6 +87,7 @@ use mt_process::{Cancellation, Process, Turn, WaitReason};
 use crate::placeholders::global_names;
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{find_symbol, rt_bytes, rt_int, rt_set_slot, rt_slot, small, symbol_is};
+use crate::unit_members::Afterwards;
 use crate::{Interpreter, VmError};
 
 /// The Symbols and selectors the actor machinery writes or sends without a process to allocate
@@ -2029,12 +2030,13 @@ impl Interpreter {
             ))
     }
 
-    /// Step 7 with envelopes (B.4): inside a world stop — the quiescence round of ADR-015 H4,
+    /// Step 7 with envelopes (B.4). First every unit is judged by all of its members
+    /// ([`judge_units`](Self::judge_units); §4.17.4, Companion §3.5), which the sender alone could change
+    /// meanwhile, and it is in here. Then, inside a world stop — the quiescence round of ADR-015 H4,
     /// after which the sender's retained aliases fault — every envelope is revalidated (the
-    /// sender still owns the region, the unit still seals it, no part of it is lent (§15.11.3), the
-    /// unit's outgoing references pass `Recipient::Transfer` to the actor, Companion §3.5), the message is accepted, and
-    /// every unit's region moves into the actor's domain, staying sealed (§4.17.3): all or
-    /// none, nothing allocated inside the stop. The message, the reply handle and the `Task`
+    /// sender still owns the region, the unit still seals it, no part of it is lent; §15.11.3), the
+    /// message is accepted, and every unit's region moves into the actor's domain, staying sealed
+    /// (§4.17.3): all or none, nothing allocated inside the stop. The message, the reply handle and the `Task`
     /// are read from the scratch holder inside the stop (`binding`, `accept_bound`),
     /// since leading it may wait through another worker's collection.
     #[allow(clippy::too_many_arguments)]
@@ -2053,6 +2055,32 @@ impl Interpreter {
         let sender = Pid(process.pid);
         let ledger = Arc::clone(&self.ledger);
         let authority = Arc::clone(&self.authority);
+        // Before the stop, since the walk takes as long as the unit is large, and what the sender holds.
+        let mark = self.scratch.len();
+        for envelope in envelopes {
+            let arguments = rt_slot(
+                heap,
+                self.scratch[binding.message],
+                actor_message::ARGUMENTS,
+            )
+            .unwrap_or(Oop::NULL);
+            let root = rt_slot(heap, arguments, envelope.index)
+                .ok()
+                .and_then(|result| self.transfer_result_parts(heap, result))
+                .map_or(Oop::NULL, |(.., root)| root);
+            self.scratch.push(root);
+        }
+        let regions: Vec<_> = envelopes.iter().map(|envelope| envelope.region).collect();
+        let judged = self.judge_units(
+            heap,
+            process,
+            mark,
+            &regions,
+            Domain::Actor(aid),
+            Afterwards::GoesOn,
+        );
+        self.scratch.truncate(mark);
+        judged.map_err(|why| EnvelopeRefusal::Envelope(Refusal::Boundary(why)))?;
         let outcome = {
             let mut stop = self.stop_world(heap, process);
             let heap: &mut Heap = &mut stop;
@@ -2063,7 +2091,7 @@ impl Interpreter {
                 let current = rt_slot(heap, arguments, envelope.index)
                     .ok()
                     .and_then(|result| self.transfer_result_parts(heap, result));
-                let Some((region, unit, root)) = current else {
+                let Some((region, unit, _)) = current else {
                     checked = Err(Refusal::WellKnown(
                         well_known_classes::TRANSFER_STATE_ERROR,
                         "a transfer envelope names a TransferUnit and its root",
@@ -2089,24 +2117,6 @@ impl Interpreter {
                     checked = Err(UNIT_IS_LENT);
                     break;
                 }
-                if let Err(violation) = validate(
-                    heap,
-                    &authority,
-                    root,
-                    Recipient::Transfer {
-                        unit: region,
-                        recipient: Domain::Actor(aid),
-                    },
-                    Mode::Transfer,
-                )
-                .verdict
-                {
-                    checked = Err(Refusal::WellKnown(
-                        well_known_classes::BOUNDARY_VIOLATION,
-                        violation.describe(),
-                    ));
-                    break;
-                }
             }
             match checked {
                 Err(refusal) => Err(EnvelopeRefusal::Envelope(refusal)),
@@ -2122,6 +2132,7 @@ impl Interpreter {
                                     Domain::Actor(aid),
                                 );
                                 debug_assert!(moved.is_ok(), "checked inside the same stop");
+                                self.leave_out(heap, envelope.region);
                                 ledger.add_actor_region(aid, envelope.region.0);
                             }
                             Ok(accepted)
@@ -2193,6 +2204,8 @@ enum Refusal {
     Exhausted(&'static str),
     /// A well-known exception class with a message.
     WellKnown(usize, &'static str),
+    /// `BoundaryViolation`, for a unit that cannot go to the actor ([`Interpreter::judge_units`]).
+    Boundary(String),
     /// A global exception class by name with a message.
     Named(&'static str, &'static str),
     /// A barrier fault reading the arguments (step 2): `OwnershipError`.
@@ -2240,6 +2253,13 @@ impl Interpreter {
             Refusal::WellKnown(position, message) => {
                 self.signal_well_known_from_primitive(heap, process, call, position, message)
             }
+            Refusal::Boundary(why) => self.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::BOUNDARY_VIOLATION,
+                &why,
+            ),
             Refusal::Named(name, message) => {
                 self.signal_from_primitive(heap, process, call, name, message)
             }

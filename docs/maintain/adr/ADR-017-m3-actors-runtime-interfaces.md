@@ -301,7 +301,8 @@ record — one indivisible point (§15.2 items 1, 4, 5).
 With envelopes it runs inside `Interpreter::stop_world` (ADR-015 H4: the stop is the quiescence
 round that flushes the sender's caches, so its retained aliases fault afterwards): inside the stop
 the envelopes are revalidated (the sender still owns every region, every unit still seals it, no
-part of it is lent, the outgoing references of each unit's graph pass `Recipient::Transfer { unit, recipient:
+part of it is lent; since 2027-01-01 the units are judged before the stop, by all their members,
+ADR-011's amendment "a transfer is judged by its whole unit"; before, here: the outgoing references of each unit's graph pass `Recipient::Transfer { unit, recipient:
 Domain::Actor(aid) }`, Companion §3.5), then `accept_message`, then every unit's region moves with
 the new `AuthorityTables::transfer_to(region, unit, Domain::Actor(aid))` — all or none: any failed
 check before the first move refuses the whole send (§15.2 "Multiple transfers are all-or-none").

@@ -387,6 +387,15 @@ Suspending authority through retained aliases (§4.15.6) uses a **quiescence han
 The same handshake serves transfer acceptance, registration, sealing and GC. Boundary validation
 (§7) runs under the acceptance lock and the handshake, so mutation cannot invalidate it.
 
+**The members of a transfer unit** (`mt_interp::unit_members`; §4.17.4, ADR-011's amendment). A unit goes to another owner
+only if every object that somebody still holds may go along, whether or not the root leads there. Where the owner ends with the
+transfer, nobody else can hold one, and the walk from the root decides. Where it goes on, a second walk looks through what it
+holds itself: its stack, its bindings, the state of its actor. What neither finds is left out, and nothing yields it any longer:
+weak references, registered footprints and the variables of activations that have ended are cleared. Both walks go in
+steps, between which they answer a stop. Where a weak reference leaves open whether its object is held, a collection decides
+before the unit is refused. A region remembers whether an earlier owner may have kept a reference (`Region::held_outside`). Then
+both walks decide as well, but nothing counts as left out, for now.
+
 **Results of a parallel collection.** The runtime writes them into the result Array itself, past the barrier's check
 of a store. So the engine judges each one first by what the Array is: for the invoker; for the lease's destination as well,
 where the Array is fresh storage of a lease; and for repeated sharing, where it lies in a shared region

@@ -1571,6 +1571,19 @@ impl Ledger {
         })
     }
 
+    /// Whether a member of the operation `idx` has not settled, and the results that the scope keeps for its
+    /// owner ([`keep_settled`](Self::keep_settled)), handed to `visitor`. `false` for a stale index.
+    pub fn unfinished_and_kept(&self, idx: ScopeIdx, mut visitor: impl FnMut(Oop)) -> bool {
+        self.with_scope(idx, |r| {
+            r.settled
+                .iter()
+                .flatten()
+                .for_each(|&handle| visitor(handle));
+            r.unsettled() > 0
+        })
+        .unwrap_or(false)
+    }
+
     /// Whether [`next_settled`](Self::next_settled) would wait: no fork has settled that it has not
     /// answered, and one is unfinished. With `note` the owner waits from here on, and the next
     /// settlement wakes it. `false` for a stale index.

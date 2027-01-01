@@ -695,6 +695,11 @@ impl SharedTables {
         self.write().transfer_to(region, unit, principal, recipient)
     }
 
+    /// [`AuthorityTables::note_held_outside`].
+    pub fn note_held_outside(&self, region: RegionId) {
+        self.write().note_held_outside(region);
+    }
+
     /// [`AuthorityTables::discard`].
     pub fn discard(&self, region: RegionId, unit: UnitId) -> Result<(), ErrorCategory> {
         self.write().discard(region, unit)

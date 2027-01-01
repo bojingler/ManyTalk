@@ -1847,9 +1847,13 @@ impl AuthorityTables {
     /// row 4) —, or a structured child's default allocation lease lives with it as its
     /// destination (ADR-018 G.3, A9.1: such a region never retires, nor becomes a transfer unit).
     pub fn region_has_grants(&self, region: RegionId) -> bool {
-        !self.grants.subtrees_of(region).is_empty()
-            || self.grants.ranged_in(region) > 0
-            || self.default_lease_count(region) > 0
+        self.region_has_loans(region) || self.default_lease_count(region) > 0
+    }
+
+    /// [`region_has_grants`](Self::region_has_grants) without the default allocation leases, whose holders
+    /// write into storage of their own.
+    pub(crate) fn region_has_loans(&self, region: RegionId) -> bool {
+        !self.grants.subtrees_of(region).is_empty() || self.grants.ranged_in(region) > 0
     }
 
     /// Whether a live grant's footprint is `footprint` or a union containing it, however deep in unions

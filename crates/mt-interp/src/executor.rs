@@ -118,7 +118,6 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use mt_authority::boundary::{Mode, Recipient, validate};
 use mt_authority::{Domain, EndpointId, RegionId, UnitId};
 use mt_core::layout::{
     actor_message, cancellation_description, future_object, scoped_result, task_object,
@@ -141,6 +140,7 @@ use mt_sched::{IdleKind, IdleOutcome, IdleSetting, Reach, Scheduler, SlotState, 
 
 use crate::runtime::{publish_receiver_slot, rt_bytes, rt_set_slot, rt_slot, small};
 use crate::structured::ResultRule;
+use crate::unit_members::Afterwards;
 use crate::{Interpreter, Step, VmError};
 
 /// The positions a driver claims and starts in one step under the parallel executor (ADR-018
@@ -2674,21 +2674,22 @@ impl<'vm> Executor<'vm> {
             EndpointRecipient::Process(p) => Domain::Process(p.0),
             EndpointRecipient::Actor(a) => Domain::Actor(a),
         };
-        // §4.17.2, §4.18.3: the unit's current outgoing references and the root, for the
-        // recipient; references into the unit move with it.
-        if let Err(violation) = validate(
+        // §4.17.2, §4.17.4, §4.18.3: the root, and the outgoing references of everything that is a member of
+        // the unit, for the recipient; references into the unit move with it. A GC point.
+        let mark = self.interp.scratch.len();
+        self.interp.scratch.push(root);
+        let judged = self.interp.judge_units(
             self.heap,
-            &self.interp.authority,
-            root,
-            Recipient::Transfer {
-                unit: region,
-                recipient: recipient_domain,
-            },
-            Mode::Transfer,
-        )
-        .verdict
-        {
-            return Assembled::Settled(self.boundary_failure(process, violation.describe()));
+            process,
+            mark,
+            &[region],
+            recipient_domain,
+            Afterwards::Ends,
+        );
+        let root = self.interp.scratch[mark];
+        self.interp.scratch.truncate(mark);
+        if let Err(why) = judged {
+            return Assembled::Settled(self.boundary_failure(process, &why));
         }
         // The fault hook before the compound acceptance (G; F-34.3-027): no escrow, state
         // `Failed` with the exhaustion reason.
@@ -2729,6 +2730,7 @@ impl<'vm> Executor<'vm> {
                 self.state_failure(process, "the unit could not enter escrow"),
             );
         }
+        self.interp.leave_out(self.heap, region);
         // The handshake is a GC point: the root is re-read from the scratch holder afterwards.
         let mark = self.interp.scratch.len();
         self.interp.scratch.push(root);
