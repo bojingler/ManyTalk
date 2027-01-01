@@ -612,7 +612,8 @@ fn a_corruption_made_after_the_region_verifiers_bits_were_kept_is_caught() {
 /// `handshake::or_abort_in_stop`), under the JIT and without it: the process hung on Linux (the
 /// leader unwound, the session's drop joined workers waiting for the round's release) and aborted
 /// where the JIT compiles only because the doit's collection was a JIT helper's send, which cannot
-/// unwind; each run is held to a minute, so that a hang fails the test instead of the lane.
+/// unwind; each run is held to five minutes, so that a hang fails the test instead of the lane, and
+/// a slow machine that writes the aborted process's memory to a crash reporter doesn't.
 #[cfg(feature = "frozen-verify")]
 #[test]
 fn of_two_faults_in_two_parts_the_lower_is_named_and_a_listed_header_is_caught() {
@@ -636,7 +637,7 @@ fn of_two_faults_in_two_parts_the_lower_is_named_and_a_listed_header_is_caught()
                 doit,
                 &parallel,
                 &[("MANYTALK_FROZEN_DEFECT", name)],
-                std::time::Duration::from_secs(60),
+                std::time::Duration::from_secs(300),
             );
             // The stop's line names the stop, the workers it held and the verifier's fault.
             let line = err
