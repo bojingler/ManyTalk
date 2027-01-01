@@ -97,7 +97,7 @@ use std::sync::Arc;
 use mt_authority::tm::{Location, ReadCounts, ReadSet, RedoBuffer, RedoCounts, WitnessLog};
 use mt_authority::{Access, FootprintId, PendingKey, Selection};
 use mt_core::{AttemptId, LeaseIdx, Oop, Tag};
-use mt_heap::{AttemptStamp, Heap, open_plan};
+use mt_heap::{AttemptStamp, Heap, Held, open_plan};
 
 use crate::family::{TxFamily, TxRoot};
 use crate::frame::FrameRef;
@@ -2098,6 +2098,22 @@ impl Attempt {
             }
             if !self.owns(heap, object) {
                 out.push(object);
+            }
+        }
+    }
+
+    /// Hands `see` what the attempt has written in place, by the published contents. What the released segments of a
+    /// chain have written is established.
+    pub(crate) fn for_each_displaced(&self, see: &mut dyn FnMut(Held)) {
+        for entry in &self.undo.entries()[self.released_entries()..] {
+            if let (Location::Slot { object, slot }, Undone::Oop(old)) = (entry.location, entry.old)
+            {
+                see(Held::Displaced {
+                    object,
+                    slot,
+                    old,
+                    attempt: self.id.0,
+                });
             }
         }
     }

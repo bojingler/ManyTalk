@@ -1216,7 +1216,7 @@ impl Interpreter {
                 held.push(closure);
             }
             Held::Environment { outer, .. } => activations.extend(contexts_from(self, heap, outer)),
-            Held::Displaced { .. } => {}
+            Held::Displaced { .. } | Held::Tentative(_) => {}
         }
     }
 

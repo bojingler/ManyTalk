@@ -295,7 +295,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     reference to an object of a unit that you have sent, and the actor puts something of its own into that object, takes it out
     of the unit's root and passes the unit on, its send is refused until you let go. The text says that somebody else
     holds the object. It counts as well if you have kept a weak reference to an object of your own that leads there, and have
-    taken that object out of it since. 0.11.0 accepted all of these. You could not read or change such an object in
+    taken that object out of it since. And it counts while a transaction of yours has overwritten your reference, for it may
+    fail and bring the reference back. 0.11.0 accepted all of these. You could not read or change such an object in
     0.11.0 either: each access signals `OwnershipError`.
 
     If a helper like the stream is left behind in the region, the runtime goes through everything that the sender owns. Each such

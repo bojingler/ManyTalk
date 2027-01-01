@@ -2580,6 +2580,7 @@ impl Process {
                 let frames = inside.map_or(self.frames.len(), |boundary| boundary + 1);
                 Self::held_by_frames(&self.frames[..frames], visitor);
             }
+            None if self.is_member_without_record() => {}
             None => {
                 self.for_each_held(visitor);
                 if let Some(table) = &self.level0 {
@@ -2587,19 +2588,27 @@ impl Process {
                 }
             }
         }
-        let entries = attempt.map(|a| &a.undo.entries()[a.released_entries()..]);
-        for entry in entries.unwrap_or_default() {
-            if let (Location::Slot { object, slot }, Undone::Oop(old)) = (entry.location, entry.old)
-            {
-                let attempt = attempt.map_or(0, |attempt| attempt.id.0);
-                visitor(Held::Displaced {
-                    object,
-                    slot,
-                    old,
-                    attempt,
-                });
-            }
+        let Some(attempt) = attempt else {
+            return;
+        };
+        attempt.for_each_displaced(visitor);
+        // Members that have finished have handed in what they have displaced, and wait for their turn.
+        if let Some(family) = &attempt.operation {
+            visitor(Held::Tentative(family.scope));
+            (family.slots).for_each_record(|record| record.for_each_displaced(visitor));
         }
+    }
+
+    /// Whether the process is a member of a transaction's family that has handed in its record, or has not got one yet.
+    /// Of an invocation outside any transaction, the boundary frame is another one.
+    fn is_member_without_record(&self) -> bool {
+        let boundary = |frame: &Frame| {
+            matches!(
+                frame.kind,
+                FrameKind::Native(NativeKind::ChildBoundary { .. })
+            )
+        };
+        self.attempt.is_none() && self.frames.iter().any(boundary)
     }
 
     /// The structured operations of the process that have not ended, by its frames: its task scopes, and the
@@ -2630,6 +2639,11 @@ impl Roots for Process {
         }
         if let Some(attempt) = self.attempt.as_deref_mut() {
             (attempt.undo).forget_old(nil, &mut |old| reaches(Reached::Object(old)));
+            if let Some(family) = &attempt.operation {
+                (family.slots).for_each_record(|record| {
+                    (record.undo).forget_old(nil, &mut |old| reaches(Reached::Object(old)));
+                });
+            }
         }
         // Everything, established or not: what is established reaches nothing that was left out, and the old contents
         // in the log no longer do.
@@ -2638,12 +2652,19 @@ impl Roots for Process {
             found = found || reaches(Reached::Object(*oop));
         });
         if let Some(attempt) = self.attempt.as_deref_mut() {
-            for entry in attempt.undo.entries() {
-                if let Location::Slot { object, slot } = entry.location
-                    && matches!(entry.old, Undone::Oop(_))
-                {
-                    found = found || reaches(Reached::Slot(object, slot));
+            let mut written = |record: &Attempt| {
+                for entry in record.undo.entries() {
+                    if let Location::Slot { object, slot } = entry.location
+                        && matches!(entry.old, Undone::Oop(_))
+                    {
+                        found = found || reaches(Reached::Slot(object, slot));
+                    }
                 }
+            };
+            written(attempt);
+            if let Some(family) = &attempt.operation {
+                family.slots.for_each_record(|record| written(record));
+                found = found || reaches(Reached::Operation(family.scope));
             }
             if found {
                 attempt.code_epoch = Attempt::RUN_AGAIN;

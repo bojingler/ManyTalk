@@ -326,6 +326,15 @@ impl Slots {
         })
     }
 
+    /// Visits the records that members have handed in, or got back to run again.
+    pub(crate) fn for_each_record(&self, mut f: impl FnMut(&mut Attempt)) {
+        self.for_each(|_, slot| match slot {
+            Slot::Complete(contribution) => f(&mut contribution.record),
+            Slot::Reexecute(record) => f(record),
+            Slot::Unstarted | Slot::Running { .. } | Slot::Established(_) => {}
+        });
+    }
+
     /// Visits every slot with its position, stripe by stripe — each stripe's lock held while its
     /// slots are visited, so the visit is no snapshot of the whole family: the diagnostics'
     /// census, the tracing of a stopped world, a test's look.

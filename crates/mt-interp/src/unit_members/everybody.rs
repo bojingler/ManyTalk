@@ -79,6 +79,14 @@ impl LeftOut<'_> {
         let mut pending = vec![match from {
             Reached::Object(oop) => oop,
             Reached::Slot(oop, slot) => heap.slot(oop, slot),
+            Reached::Operation(scope) => {
+                let mut has = Vec::new();
+                (self.at.interp.ledger)
+                    .with_scope_mut(scope, |record| record.trace(&mut |oop| has.push(*oop)));
+                return has
+                    .into_iter()
+                    .any(|oop| self.reached_from(Reached::Object(oop)));
+            }
         }];
         let mut seen = Vec::new();
         while let Some(oop) = pending.pop() {
@@ -312,6 +320,7 @@ impl Interpreter {
     fn held_by_others(&mut self, stop: &WorldStop<'_>, walk: &mut UnitWalk, but: Option<ActorId>) {
         let (activations, held) = (&mut walk.others_activations, &mut walk.others_hold);
         let displaced = &mut walk.displaced;
+        let mut tentative = HashSet::new();
         // The processes that this worker steps itself, and the embedder's handles.
         let mut mine = Vec::new();
         self.held_by_host(&mut |what| mine.push(what));
@@ -329,14 +338,20 @@ impl Interpreter {
                     *entry = (attempt, old);
                 }
             }
+            Held::Tentative(scope) => {
+                tentative.insert(scope);
+            }
             what => this.sort_held(stop, what, activations, held),
         };
         mine.into_iter().for_each(&mut sort);
         stop.each_lent(&mut |roots| roots.held(&mut sort));
         self.sched.each_parked(&mut |p| p.held(&mut sort));
         self.world.held(&mut sort);
+        // Every process has said by now which operations are tentative.
+        let mut kept = Vec::new();
         self.ledger
-            .trace_all_but_actors(&mut |oop| sort(Held::Object(*oop)));
+            .each_held(&tentative, &mut |oop| kept.push(*oop));
+        held.extend(kept);
         self.ledger.each_actor(&mut |id, record| {
             if Some(id) == but {
                 return;

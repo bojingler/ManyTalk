@@ -5714,6 +5714,9 @@ embedder and by what an operation under way keeps; the ledger and the world by t
 - **Ahead of an answer** (Level 0) a process hands both what it has now and what it would go back to. The first is too much: a transfer can
   be refused for what a process has only ahead. It can be tried again once the answer is there. Of a chain only the segments that
   haven't been released count as displaced: what the others have written is established (`Attempt::released_entries`).
+- **A structured operation in a transaction** holds nothing, and neither do its members. The transaction that has begun it
+  answers for it: it says that the operation's record is tentative (`Held::Tentative`), and it hands what members have displaced that
+  have finished and wait for their turn. For they have handed in their logs (`TxFamily::for_each_record`).
 - **An idle actor** that nobody can reach holds its state until a collection ends it, as §4.12.4 has it. Its reference is held
   while it has a turn, which can ask for `Actor current`, or a message that waits, whose target it is.
 - **A weak slot in shared storage** counts as an ordinary one, for no collection clears it there (ADR-023 C.2).

@@ -2,7 +2,7 @@
 //! runtime keeps. The collector visits everything ([`Roots::trace`]); a transfer that has to know whether somebody
 //! holds an object asks here ([`Roots::held`], `mt_interp::unit_members`).
 
-use mt_core::Oop;
+use mt_core::{Oop, ScopeIdx};
 
 use crate::clean_stop::stopped;
 use crate::{Roots, WorldStop};
@@ -39,6 +39,9 @@ pub enum Held {
         /// The attempt's id.
         attempt: u64,
     },
+    /// An open transaction has begun this structured operation. So nothing is established that the operation's record
+    /// has, and it holds nothing.
+    Tentative(ScopeIdx),
 }
 
 /// What an attempt may reach, asked of whoever decides ([`Roots::recall`]): an object, or what a slot of it
@@ -49,6 +52,8 @@ pub enum Reached {
     Object(Oop),
     /// The present contents of this slot.
     Slot(Oop, usize),
+    /// What the record of this structured operation has: its callback and the results so far, say.
+    Operation(ScopeIdx),
 }
 
 impl WorldStop<'_> {

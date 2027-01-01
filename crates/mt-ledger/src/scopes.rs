@@ -58,7 +58,7 @@
 //! results, so up to `window` members run ahead of the frontier as candidates; a window of 0 —
 //! and every operation a sequential lending chains — keeps M6a's serial readiness (J.1).
 
-use std::collections::{TryReserveError, VecDeque};
+use std::collections::{HashSet, TryReserveError, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
@@ -2330,10 +2330,17 @@ impl Ledger {
     }
 
     /// Visits every oop the scope records hold.
-    pub(crate) fn trace_scopes(&self, visitor: &mut dyn FnMut(&mut Oop)) {
-        for record in lock(&self.scopes).slab.iter_mut() {
-            record.trace(visitor);
+    pub(crate) fn trace_scopes(&self, but: &HashSet<ScopeIdx>, visitor: &mut dyn FnMut(&mut Oop)) {
+        let scopes = &mut lock(&self.scopes).slab;
+        if but.is_empty() {
+            scopes.iter_mut().for_each(|record| record.trace(visitor));
+            return;
         }
+        scopes.each_mut(|slot, generation, record| {
+            if !but.contains(&ScopeIdx::new(slot, generation)) {
+                record.trace(visitor);
+            }
+        });
     }
 }
 

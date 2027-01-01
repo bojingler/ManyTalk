@@ -107,6 +107,117 @@ ConformanceUnitHeldOutsideTest >> testAnAttemptThatReadTheStrayFromAWeakReferenc
 ]
 
 { #category : #'tests - transactions' }
+ConformanceUnitHeldOutsideTest >> testWhatAChildOfATransactionOverwrites [
+	"A transaction of this process lends two cells to the children of a collection, and the second child overwrites the only
+	reference to the stray. It still runs as the actor tries to pass the unit on, or it has finished and waits for the
+	first one. Then the transaction fails, and the cell has the stray again."
+	#(#running #finished) do: [ :second |
+		| keeper region cells passed names plan |
+		names := second == #running ifTrue: [ #(#written1C #tried1C) ] ifFalse: [ #(#written2C #tried2C) ].
+		keeper := self actor.
+		region := OwnedRegion create.
+		cells := region allocateDuring: [ Array with: (Array with: #first) with: (Array with: #second) ].
+		plan := BorrowRequest exclusiveEach: (cells collect: [ :cell | region control registerRangeOf: cell from: 1 length: 1 ]).
+		self class give: keeper aUnitWithItsMemberIn: (cells at: 2).
+		(keeper request: #spoil) value.
+		passed := keeper request: #after:passOnTo:thenReach: withArguments: { names at: 1. self actor. names at: 2 }.
+		[ Transaction atomic: [
+			cells
+				parallelDo: [ :cell :authority |
+					(cell at: 1) == #first
+						ifTrue: [ second == #finished ifTrue: [
+							Checkpoint await: #second2C.
+							300 timesRepeat: [ Processor yield ].
+							Checkpoint reach: (names at: 1).
+							Checkpoint await: (names at: 2) ] ]
+						ifFalse: [
+							cell at: 1 put: nil.
+							second == #finished
+								ifTrue: [ Checkpoint reach: #second2C ]
+								ifFalse: [
+									Checkpoint reach: (names at: 1).
+									Checkpoint await: (names at: 2) ] ] ]
+				under: plan.
+			ZeroDivide signal ] ] on: ZeroDivide do: [ :e | e return: nil ].
+		self assert: { second. #BoundaryViolation } equals: { second. passed value }.
+		self deny: ((cells at: 2) at: 1) isNil ]
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest class >> give: anActorReference aUnitWithItsMemberIn: anArray [
+	"Nothing else of this process has the member afterwards."
+	(anActorReference request: #receive: with: (self envelopeWithItsMemberIn: anArray)) value
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest class >> envelopeWithItsMemberIn: anArray [
+	| region member |
+	region := OwnedRegion create.
+	member := region allocateDuring: [ Array new: 1 ].
+	anArray at: 1 put: member.
+	^ TransferResult root: (region allocateDuring: [ Array with: member ]) unit: (TransferUnit define: region)
+]
+
+{ #category : #'tests - transactions' }
+ConformanceUnitHeldOutsideTest >> testWhatTheChildrenOfATransactionHaveIsTentative [
+	"The transaction has read the key from a weak reference and hands it to the children of a collection, which wait. Nothing
+	of that is established, so nobody holds the key, and the transfer clears it. The transaction runs again and reads that
+	it is cleared."
+	| made keeper passed answer |
+	made := self class weakArraysAndEnvelope.
+	keeper := self actor.
+	(keeper request: #receive: with: made value) value.
+	(keeper request: #spoilTheEphemeron) value.
+	passed := keeper request: #after:passOnTo:thenReach: withArguments: { #read1C. self actor. #passed1C }.
+	answer := Transaction atomic: [
+		| seen |
+		seen := (made key at: 1) at: 1.
+		(#(1 2) parallelCollect: [ :i |
+			Checkpoint reach: #read1C.
+			Checkpoint await: #passed1C.
+			seen isNil ]) asArray ].
+	self assert: #accepted equals: passed value.
+	self assert: { true. true } equals: answer.
+	self assert: ((made key at: 1) at: 1) isNil
+]
+
+{ #category : #'tests - transactions' }
+ConformanceUnitHeldOutsideTest >> testWhatAFinishedChildOfATransactionHasRead [
+	"One child of a collection in a transaction reads the key from a weak reference that it has been lent, answers it, and has
+	finished. Its result is in the operation's record if it was the first child, and else in what it has handed in. The transfer
+	clears the key, so the transaction runs again and answers nil."
+	#(1 2) do: [ :reader |
+		| made keeper region arrays plan passed answer names |
+		names := #(#(#answered1R #read1R #passed1R) #(#answered2R #read2R #passed2R)) at: reader.
+		made := self class weakArraysAndEnvelope.
+		keeper := self actor.
+		(keeper request: #receive: with: made value) value.
+		(keeper request: #spoilTheEphemeron) value.
+		region := OwnedRegion create.
+		arrays := region allocateDuring: [ | weak |
+			weak := WeakArray with: ((made key at: 1) at: 1).
+			reader = 1 ifTrue: [ { weak. Array with: #other } ] ifFalse: [ { Array with: #other. weak } ] ].
+		plan := BorrowRequest exclusiveEach: (arrays collect: [ :each | region control registerRangeOf: each from: 1 length: 1 ]).
+		passed := keeper request: #after:passOnTo:thenReach: withArguments: { names at: 2. self actor. names at: 3 }.
+		answer := Transaction atomic: [
+			(arrays
+				parallelCollect: [ :array :authority |
+					| read |
+					read := array at: 1.
+					read == #other
+						ifTrue: [
+							Checkpoint await: (names at: 1).
+							300 timesRepeat: [ Processor yield ].
+							Checkpoint reach: (names at: 2).
+							Checkpoint await: (names at: 3) ]
+						ifFalse: [ Checkpoint reach: (names at: 1) ].
+					read ]
+				under: plan) asArray at: reader ].
+		self assert: { reader. #accepted } equals: { reader. passed value }.
+		self assert: { reader. nil } equals: { reader. answer } ]
+]
+
+{ #category : #'tests - transactions' }
 ConformanceUnitHeldOutsideTest >> testAnAttemptThatReadWhatWasCleared [
 	"§28.4: the transfer clears an ephemeron of the unit, since nobody holds its key, and with it the weak references of this
 	process, one to the key and one to an object that has nothing to do with it. A transaction that has read one of them

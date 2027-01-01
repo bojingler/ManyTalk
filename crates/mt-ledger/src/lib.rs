@@ -99,6 +99,7 @@ mod offers;
 mod scopes;
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::fmt;
 #[cfg(feature = "fault-injection")]
 use std::sync::PoisonError;
@@ -1515,6 +1516,15 @@ impl<T> Slab<T> {
         }
     }
 
+    /// Hands `see` every live record with its slot and generation, in slot order. It goes through the empty slots too.
+    pub fn each_mut(&mut self, mut see: impl FnMut(u32, u32, &mut T)) {
+        for (slot, entry) in self.entries.iter_mut().enumerate() {
+            if let Some(value) = &mut entry.value {
+                see(slot as u32, entry.generation, value);
+            }
+        }
+    }
+
     /// Every live record in slot order (see [`iter_mut`](Self::iter_mut)).
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         debug_assert_eq!(
@@ -2892,16 +2902,23 @@ impl Ledger {
     }
 
     /// Visits what the records of children, endpoints, scopes, leases and offers hold.
-    pub fn trace_all_but_actors(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+    fn trace_all_but_actors(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.each_held(&HashSet::new(), visitor);
+    }
+
+    /// The same without the records of the structured operations `tentative` and of their forks.
+    pub fn each_held(&self, tentative: &HashSet<ScopeIdx>, visitor: &mut dyn FnMut(&mut Oop)) {
         for shard in self.children.iter() {
             for record in lock(shard).slab.iter_mut() {
-                record.trace(visitor);
+                if !(record.scope).is_some_and(|scope| tentative.contains(&scope)) {
+                    record.trace(visitor);
+                }
             }
         }
         for record in lock(&self.endpoints).iter_mut() {
             record.trace(visitor);
         }
-        self.trace_scopes(visitor);
+        self.trace_scopes(tentative, visitor);
         for record in lock(&self.leases).slab.iter_mut() {
             record.trace(visitor);
         }
