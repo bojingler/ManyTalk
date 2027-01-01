@@ -7344,16 +7344,27 @@ mod tests {
 
     #[test]
     fn the_last_worker_that_polls_and_finds_work_wakes_a_sleeping_one() {
-        let loops = Loops::asleep(2);
+        // Two processes come while worker 0 polls: it is to find them, and nobody is woken. A worker counts as
+        // asleep before its last look at the queues, though, so one that isn't quite asleep may find them: then
+        // it is tried again.
+        let polled = || {
+            let loops = Loops::asleep(2);
+            loops.sched.idle.announce(0);
+            let polling = loops.sched.idle.spinners(PoolId::DEFAULT);
+            polling.fetch_add(1, Ordering::SeqCst);
+            spawn_n(&loops.sched, 2, 1);
+            std::thread::sleep(Duration::from_millis(20));
+            polling.fetch_sub(1, Ordering::SeqCst);
+            if loops.taken.load(Ordering::SeqCst) == 0 {
+                return Some(loops);
+            }
+            loops.end();
+            None
+        };
+        let loops = (0..20)
+            .find_map(|_| polled())
+            .expect("nobody is woken while a worker polls");
         let sched = &loops.sched;
-        // Two processes come while worker 0 polls: it is to find them, and nobody is woken.
-        sched.idle.announce(0);
-        let polling = sched.idle.spinners(PoolId::DEFAULT);
-        polling.fetch_add(1, Ordering::SeqCst);
-        spawn_n(sched, 2, 1);
-        std::thread::sleep(Duration::from_millis(20));
-        assert_eq!(loops.taken.load(Ordering::SeqCst), 0, "nobody was woken");
-        polling.fetch_sub(1, Ordering::SeqCst);
         let mut takes_one = false;
         as_worker_0(|| {
             assert!(sched.poll_for_work(0));
