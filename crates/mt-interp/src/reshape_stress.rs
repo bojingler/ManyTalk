@@ -226,7 +226,9 @@ pub(crate) fn in_order(
     let Some(order) = order else { return own };
     let var = |number: &Option<u32>| {
         number.map_or_else(
-            || Var::new(class, HIDDEN),
+            // A name of its own for each class: two lost ones and one that is new, all of one name, would be
+            // paired in one class and not in the class below.
+            || Var::new(class, format!("{HIDDEN} {}", class.get())),
             |number| own[number as usize].clone(),
         )
     };
