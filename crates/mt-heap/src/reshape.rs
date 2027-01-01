@@ -398,12 +398,13 @@ impl WorldStop<'_> {
             }
         }
         // Large objects leave longer ends: the copy may use whatever there is, and touches what it
-        // carves. On Windows, where that is committed first, a quarter more than the objects.
+        // carves. Windows has to commit that first, so as much as the ends can come to: each is shorter
+        // than the object that found no room there, all of them together than the objects.
         #[cfg(any(not(windows), feature = "zeroed-semispaces"))]
         let words = most;
         #[cfg(all(windows, not(feature = "zeroed-semispaces")))]
         let words = {
-            let wanted = needed.saturating_add(objects / 4).min(most);
+            let wanted = needed.saturating_add(objects).min(most);
             shared.commit_for_reshape(needed, wanted, given.is_some())?
         };
         Ok(Room {

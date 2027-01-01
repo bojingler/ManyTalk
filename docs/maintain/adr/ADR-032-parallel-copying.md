@@ -4926,8 +4926,9 @@ cancelled before.
   reservation; what stays has to fit the bound of E.8, or the next allocation would fail; a given
   ceiling has to hold both semispaces, in B.2's unit (ADR-034), after the pages above the two tops
   were given back where that helps. The copy may use all that these limits leave; on Windows the
-  test commits what is needed and a quarter of the objects more where the system grants it, and the
-  copy carves nothing beyond. A default ceiling (`HeapConfig::ceiling_is_default`) may be passed during
+  test commits what is needed and as much again as the objects where the system grants it, and the
+  copy carves nothing beyond. That is enough for every end of a chunk: each is shorter than the
+  object that found no room there. A default ceiling (`HeapConfig::ceiling_is_default`) may be passed during
   the stop, by the administrator's decision of 2027-01-01. Only a heap whose objects then take more
   than the copying bound passes it; such a heap compacts from there on, and gives the idle semispace
   back in the same pause (ADR-034 C.5).
