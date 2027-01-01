@@ -331,6 +331,7 @@ accept! {
     v13_restored_twice: "a-v13-restored-twice.jsonl",
     v13_first_backup_again: "a-v13-first-backup-again.jsonl",
     v13_new_home: "a-v13-new-home.jsonl",
+    v13_lost_home: "a-v13-lost-home.jsonl",
     v13_again_changes_nothing: "a-v13-again-changes-nothing.jsonl",
     v13_abandoned_oids: "a-v13-abandoned-oids.jsonl",
     v13_outbox_of_two_lineages: "a-v13-outbox-of-two-lineages.jsonl",
@@ -865,6 +866,11 @@ reject! {
     v13_fence_not_the_authoritys: "r-v13-fence-not-the-authoritys.jsonl" => Fence at 13,
     v13_fence_leaves_a_lineage_out: "r-v13-fence-leaves-a-lineage-out.jsonl" => Fence at 18,
     v13_fence_new_at_a_restored_home: "r-v13-fence-new-at-a-restored-home.jsonl" => Fence at 13,
+    v13_fence_new_at_a_lost_home: "r-v13-fence-new-at-a-lost-home.jsonl" => Fence at 22,
+    v13_lost_home_says_closed: "r-v13-lost-home-says-closed.jsonl" => Incomplete at 27,
+    v13_lost_home_sheds_an_old_session: "r-v13-lost-home-sheds-an-old-session.jsonl" => Incomplete at 27,
+    v13_lost_home_compacts_an_old_session: "r-v13-lost-home-compacts-an-old-session.jsonl" => Compaction at 29,
+    v13_lost_home_restored_again: "r-v13-lost-home-restored-again.jsonl" => Incomplete at 33,
     v13_fence_with_other_ranges: "r-v13-fence-with-other-ranges.jsonl" => Fence at 13,
     v13_fence_before_the_authoritys: "r-v13-fence-before-the-authoritys.jsonl" => Fence at 12,
     v13_entry_before_the_fence: "r-v13-entry-before-the-fence.jsonl" => Fence at 13,
@@ -2939,7 +2945,7 @@ fn v13_each_rejection_is_its_own() {
         }
     }
     assert!(several.is_empty(), "{}", several.join("\n"));
-    assert_eq!(n, 124, "the rejected histories of version 13");
+    assert_eq!(n, 129, "the rejected histories of version 13");
     for (name, what) in [
         ("r-v13-position-not-in-the-log.jsonl", "position"),
         ("r-v13-restored-home-begins-anew.jsonl", "initial"),
@@ -3177,7 +3183,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 537, "the fixtures generate.py writes");
+    assert_eq!(n, 543, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

@@ -8099,6 +8099,53 @@ def a_v13_new_home(w: World):
     two.read_count(3, 2, "x-3", 2)
 
 
+def lost(w: World) -> tuple[Lineage, Lineage]:
+    """Home 3 is created in lineage 1 after the backup, and bob's b-7 commits there. Lineage 2 begins
+    without it and lists it again: it begins empty there, and an earlier lineage had it."""
+    one, b = backed_up(w)
+    one.home(3)
+    one.open(3)
+    k, bind = lost_key(one)
+    g_request(one, 3, "bob", 3, "b-7", k, bind, ("committed", 2, []))
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.home(3)
+    two.fence(2)
+    serves(w, two)
+    return one, two
+
+
+def lost_key(g: Lineage, token: str = "b-7") -> tuple[dict, dict]:
+    return key("bob", 6, token), binding3("replenish:", [2], g.homes[3].root)
+
+
+def begins_again(g: Lineage, home: int):
+    """The home that was lost: as [`begins`], and its fence is not `new`."""
+    g.fence(home, new=False)
+    g.in_service(home)
+    g.block(home)
+    g.create(home)
+
+
+@fixture13
+def a_v13_lost_home(w: World):
+    """§6.4.3 ("That home did not exist in the old lineage"): home 3 did, and was lost with it. It
+    begins empty in lineage 2 and is incomplete for lineage 1's sessions: of a key that lineage 1
+    completed, and of one never admitted, it says OutcomeUnknown. Once the old machines' b-7 is
+    committed as late and the sessions are proved, the other key is ClosedSession."""
+    one, two = lost(w)
+    begins_again(two, 3)
+    k, bind = lost_key(one)
+    other, _ = lost_key(one, "b-8")
+    two.ask(3, 1, "x-1", "lookup", k, bind, "outcomeUnknown")
+    two.ask(3, 1, "x-2", "request", other, bind, "outcomeUnknown")
+    kn, bn = key("erin", NEW, "e-1"), binding3("replenish:", [2], two.homes[3].root)
+    g_request(two, 3, "erin", 2, "e-1", kn, bn, ("committed", 2, []))
+    two.found_late(3, one, k)
+    two.proved(3, 1, (1, FENCE))
+    two.observed(3, 1, "x-3", other, bind, 3, "closedSession")
+
+
 @fixture13
 def a_v13_again_changes_nothing(w: World):
     """The format: "except a `fence` or an `inService` that the home has committed already, which
@@ -8528,6 +8575,59 @@ def r_v13_fence_new_at_a_restored_home(w: World):
     w.fenced(1, FENCE, 2)
     two = w.restore(b, 2, 2)
     w.mark("reject", two.fence(2, new=True)[0])
+
+
+@fixture13
+def r_v13_fence_new_at_a_lost_home(w: World):
+    """§6.4.3: a home that was lost with lineage 1, and begins empty in lineage 2, calls itself new."""
+    _, two = lost(w)
+    w.mark("reject", two.fence(3, new=True)[0])
+
+
+@fixture13
+def r_v13_lost_home_says_closed(w: World):
+    """§1.4 rule 4: that home says ClosedSession of a key that no proof covers."""
+    one, two = lost(w)
+    begins_again(two, 3)
+    k, bind = lost_key(one, "b-8")
+    two.invoke(3, "bob", 1, "x-1", "lookup", k, bind)
+    w.mark("reject", two.status(3, k, 3)[0])
+
+
+@fixture13
+def r_v13_lost_home_sheds_an_old_session(w: World):
+    """§1.4 rule 6: it sheds an attempt under a session of lineage 1, as if nothing could have run."""
+    one, two = lost(w)
+    begins_again(two, 3)
+    w.mark("reject", two.ask(3, 1, "x-1", "request", *lost_key(one), shed()))
+
+
+@fixture13
+def r_v13_lost_home_compacts_an_old_session(w: World):
+    """§1.5, condition 5: it compacts a session of lineage 1, of which no proof covers anything."""
+    _, two = lost(w)
+    begins_again(two, 3)
+    waits(two, 3)
+    w.mark("reject", two.compact(3, 7, "noAdmissions")[0])
+
+
+@fixture13
+def r_v13_lost_home_restored_again(w: World):
+    """§6.4.4: lineage 3 begins from lineage 2's backup, which has the home again. Nothing in that
+    state proves lineage 1's sessions complete, and the home says ClosedSession of a key of them."""
+    one, two = lost(w)
+    begins_again(two, 3)
+    b = two.backup()
+    w.fenced(2, FENCE_2, 3)
+    three = w.restore(b, 3, 3)
+    three.fence(2)
+    three.fence(3)
+    w.service(3)
+    three.in_service(2)
+    three.in_service(3)
+    k, bind = lost_key(one, "b-8")
+    three.invoke(3, "bob", 1, "x-1", "lookup", k, bind)
+    w.mark("reject", three.status(3, k, 3)[0])
 
 
 @fixture13
@@ -9678,7 +9778,7 @@ def r_v13_root_given_out_again(w: World):
     two.home(3).root = root
     two.fence(2)
     serves(w, two)
-    two.fence(3)
+    two.fence(3, new=False)
     two.in_service(3)
     w.mark("reject", two.create(3)[0])
 

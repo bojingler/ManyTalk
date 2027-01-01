@@ -296,15 +296,17 @@ restoration', and what the administrator decided for the edition after 18):
   by one, except a `fence` or an `inService` that the home has committed already, which changes nothing:
   - `{"control": "fence", "lineage": 2, "fences": [[1, 1002]], "oids": [low, high], "effectIds": [low,
     high], "new": false}`: every fence before this lineage, `[lineage, S_fence]` ascending, installed in
-    the home; the first reservations as in the header; `new` says that the home begins in this lineage, so
-    that nothing can have been admitted at it before. Every session at or below the last fence is closed
+    the home; the first reservations as in the header; `new` says that no earlier lineage had the home, so
+    that nothing can have been admitted at it before. It is `false` too where the home was created after
+    the backup, was lost with its lineage and begins empty here: the header lists it in a group of an
+    earlier lineage. Every session at or below the last fence is closed
     at the home from here on.
     What the home's state holds as `complete` from an earlier lineage is recorded as complete again with
     the fence (§6.4.4: "on that record alone"), and a proof for one key keeps its force: neither is written
     a second time.
   - `{"control": "inService", "lineage": 2}`: the home admits work from here on.
 
-  A home that begins in the group commits both, its `fence` with `new`, before its `homeCreate`, and its first
+  A home that begins in the group commits both, its `fence` with `new` as above, before its `homeCreate`, and its first
   allocation block after the `fence`, which installs what it may allocate from.
   - `{"control": "complete", "issuer": 1, "runs": [[low, high], ...]}`: proof that the home holds all
     that was admitted under these sessions, which lineage `issuer` issued.

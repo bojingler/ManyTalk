@@ -64,6 +64,10 @@ pub(super) struct Segment {
     lineage: u64,
     /// The home began here with another group's state, and this is not the history's first lineage.
     restored: bool,
+    /// A group of an earlier lineage has the home too: with `restored`, or lost with that lineage and
+    /// begun anew here. Only without one is it new, and its table complete for the sessions of
+    /// before (§6.4.3: "That home did not exist in the old lineage").
+    known: bool,
     later: bool,
     /// The index of the position that the group began from; `None` for one that began with nothing.
     /// It is the cut of the group's first checkpoint. Every home of such a group records its `fence`
@@ -615,6 +619,10 @@ fn begin<'h>(
                 },
                 lineage: g.lineage,
                 restored: created,
+                known: created
+                    || groups.iter().any(|o| {
+                        o.lineage < g.lineage && o.homes.iter().any(|s| s.home == spec.home)
+                    }),
                 later: g.lineage > steps.first,
                 from: g.from.map(|f| f.index),
                 oids: spec.oids,
@@ -1055,7 +1063,7 @@ impl<'h> Oracle<'h> {
             crossed = true;
             if let Some(last) = self.stands_in()
                 && last.later
-                && !last.restored
+                && !last.known
                 && self.fence.is_some()
             {
                 let own = last.fences.last().map(|f| (s.began, (0, f.up_to)));
@@ -1108,8 +1116,9 @@ impl<'h> Oracle<'h> {
     /// determine', rule 4): closed once a `complete` covers the session or a proof names the key,
     /// and otherwise not established. A closure that the home had committed before the backup does
     /// not make the table complete; what that lineage had recorded as complete does, from this
-    /// lineage's fence on, which records it again ("on that record alone", §6.4.4). A home that begins in this lineage is complete for every such
-    /// session (§6.4.3: "That home did not exist in the old lineage, so its table is complete").
+    /// lineage's fence on, which records it again ("on that record alone", §6.4.4). A home that no
+    /// earlier lineage had is complete for every such session (§6.4.3: "That home did not exist in
+    /// the old lineage, so its table is complete"); one that was lost with a lineage is not.
     pub(super) fn fenced_status(&self, key: &Key, position: u64) -> Option<Status> {
         let p = self.past?;
         let own = p.own();
@@ -1125,7 +1134,7 @@ impl<'h> Oracle<'h> {
                 .is_some_and(by)
         };
         let closed = self.fence.is_some_and(|(f, _)| by(f))
-            && (!own.restored || self.complete.iter().any(covered) || proved());
+            && (!own.known || self.complete.iter().any(covered) || proved());
         Some(if closed {
             Status::ClosedSession
         } else {
@@ -1137,7 +1146,7 @@ impl<'h> Oracle<'h> {
     /// complete for the session"; §6.4.4: "A session whose table is incomplete MUST NOT be
     /// compacted, alone or within a retired range").
     pub(super) fn table_incomplete(&self, runs: &[(u64, u64)]) -> Option<String> {
-        let s = self.stands_in().filter(|s| s.restored && self.own)?;
+        let s = self.stands_in().filter(|s| s.known && self.own)?;
         let last = s.fences.last()?.up_to;
         let covered: Vec<(u64, u64)> = self.complete.iter().map(|c| c.1).collect();
         let (lo, hi) = *less(&within(runs, (0, last)), &covered).first()?;
@@ -1268,16 +1277,16 @@ impl<'h> Oracle<'h> {
                         ),
                     ));
                 }
-                if *new == s.restored {
+                if *new == s.known {
                     wrong.push((
                         Check::Fence,
                         format!(
                             "a fence whose \"new\" is {new} at a home that {}: only one that did not \
                              exist before is complete for the sessions of earlier lineages (§6.4.3)",
-                            if s.restored {
-                                "an earlier lineage had created"
+                            if s.known {
+                                "an earlier lineage had"
                             } else {
-                                "begins in this lineage"
+                                "no earlier lineage had"
                             }
                         ),
                     ));
@@ -1734,7 +1743,7 @@ impl<'h> Oracle<'h> {
         } else if refused
             && fenced
             && !close
-            && own.restored
+            && own.known
             && !self
                 .complete
                 .iter()

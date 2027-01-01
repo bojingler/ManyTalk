@@ -1195,7 +1195,9 @@ What the oracle rejects, by the check's name:
   response already ordered before fencing may arrive afterward").
 - **`fence`**, the home's `fence` (step 3; finding 49): one that is not of its lineage, whose
   `fences` are not every fence of the authority before it, whose ranges are not the header's, whose
-  `new` is wrong, that is seen before the authority's event, or that comes a second time and
+  `new` is wrong (true exactly where the header lists the home in no group of an earlier lineage: one
+  that was lost with its lineage begins empty and is not new, and its table is incomplete for the
+  sessions of before), that is seen before the authority's event, or that comes a second time and
   advances the home; any entry of the home before it but a tick, a checkpoint's control and a
   `noOp`, so also the first block or the creation of a home that begins in the group (the format:
   "commits both, its `fence` with `new`, before its `homeCreate`"); an answer other than
