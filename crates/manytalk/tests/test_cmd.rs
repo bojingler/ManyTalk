@@ -6,7 +6,8 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 fn manytalk(args: &[&str]) -> Output {
     common::manytalk_command()
@@ -458,7 +459,7 @@ fn a_runs_scratch_data_directory_is_granted_and_removed_at_its_end() {
         .env("TMPDIR", &temporary)
         .env("TMP", &temporary)
         .env("TEMP", &temporary)
-        .stdout(std::process::Stdio::piped())
+        .stdout(Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("the manytalk binary runs");
@@ -1611,9 +1612,9 @@ fn a_session_that_ends_early_ends_the_run_with_its_status() {
     let mut child = common::manytalk_command()
         .env("MANYTALK_TEST_SHARD", "1")
         .args(["test", "--image", image.to_str().unwrap()])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let start = format!(
@@ -1937,6 +1938,140 @@ fn a_failed_assertion_in_a_child_is_a_failure_of_the_test() {
                 && entry.contains("in child 2: Expected 3 but was 4"),
             "{entry}"
         );
+    }
+    let _ = std::fs::remove_dir_all(project);
+}
+
+const ENDLESS_FILES: &[(&str, &str)] = &[
+    (
+        "project.st",
+        r#"Project { #name : 'Endless', #sources : 'st' }
+"#,
+    ),
+    (
+        "st/Endless/package.st",
+        r#""A test whose operation takes hours."
+Package { #name : #Endless, #requires : [ #SUnit, #System, #'Kernel-Actors', #'Kernel-Concurrency', #'Kernel-Objects' ] }
+"#,
+    ),
+    (
+        "st/Endless/EndlessTest.class.st",
+        r#""A test whose operation takes hours."
+Class {
+	#name : #EndlessTest,
+	#superclass : #TestCase,
+	#category : 'Endless'
+}
+
+{ #category : #tests }
+EndlessTest >> testAProductOfTwoLongIntegers [
+	| long |
+	long := (1 bitShift: 200000000) - 1.
+	self assert: (long * long) even not
+]
+
+{ #category : #tests }
+EndlessTest >> testInAnotherProcess [
+	| long |
+	long := (1 bitShift: 200000000) - 1.
+	self assert: [ (long * long) even ] future value not
+]
+
+{ #category : #tests }
+EndlessTest >> testLeavesAnActorAtIt [
+	"The test passes, and what its actor does is not cancelled."
+	(Actor spawn: EndlessActor) reference send: #multiply.
+	Checkpoint await: #multiplies
+]
+"#,
+    ),
+    (
+        "st/Endless/EndlessActor.class.st",
+        r#""An actor whose operation takes hours."
+Class {
+	#name : #EndlessActor,
+	#superclass : #IdentityObject,
+	#category : 'Endless'
+}
+
+{ #category : #turns }
+EndlessActor >> multiply [
+	| long |
+	long := (1 bitShift: 200000000) - 1.
+	Checkpoint reach: #multiplies.
+	^ long * long
+]
+"#,
+    ),
+];
+
+/// ADR-011 A.2 as amended: a test whose worker doesn't come back from an operation ends with the run, which
+/// names it. The worker looks at the limit between two quanta, and a primitive that takes hours has none; and
+/// where another worker is in it, the run waits for that one when it replaces the session, or at its end. So
+/// another thread watches. It leaves no directory behind, and says that the results file is not there.
+#[test]
+fn a_test_whose_worker_never_comes_back_ends_the_run() {
+    let Some((project, _, image)) = project_image("endless", ENDLESS_FILES, "Endless") else {
+        return;
+    };
+    let runs = [
+        ("testAProductOfTwoLongIntegers", "--reference", "1"),
+        ("testAProductOfTwoLongIntegers", "--parallel", "1"),
+        ("testInAnotherProcess", "--parallel", "2"),
+        ("testInAnotherProcess", "--parallel", "4"),
+        ("testLeavesAnActorAtIt", "--parallel", "4"),
+    ];
+    let children = runs.map(|(test, executor, workers)| {
+        let temporary = project.join(format!("tmp {test} {executor} {workers}"));
+        std::fs::create_dir(&temporary).unwrap();
+        let mut command = common::manytalk_command();
+        command
+            .args(["test", "--image", image.to_str().unwrap()])
+            .args(["--timeout", "0.5", "--filter", test])
+            .args(["--coverage", "-o"])
+            .arg(temporary.with_extension("json"))
+            .arg(executor)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if executor == "--parallel" {
+            command.args(["--workers", workers]);
+        }
+        for name in ["TMPDIR", "TMP", "TEMP"] {
+            command.env(name, &temporary);
+        }
+        (
+            temporary,
+            command.spawn().expect("the manytalk binary runs"),
+        )
+    });
+    let begun = Instant::now();
+    for ((test, executor, workers), (temporary, mut child)) in runs.into_iter().zip(children) {
+        while child.try_wait().unwrap().is_none() {
+            if begun.elapsed() > Duration::from_secs(600) {
+                child.kill().unwrap();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let output = child.wait_with_output().unwrap();
+        let err = stderr(&output);
+        let context = format!("{test} {executor} {workers}: {err}");
+        assert_eq!(output.status.code(), Some(1), "{context}");
+        let of = match test {
+            // Worker 0 may be the one that takes the actor's turn, and then it is the test.
+            "testLeavesAnActorAtIt" => " is not over 20".to_string(),
+            test => format!("EndlessTest>>{test}, with a limit of 0.5 s, is not over 20.5 s after"),
+        };
+        for said in [
+            &of[..],
+            "The run ends here",
+            ".json is not written",
+            " running",
+        ] {
+            assert!(err.contains(said), "{said:?}: {context}");
+        }
+        let left: Vec<_> = std::fs::read_dir(&temporary).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}: {context}");
     }
     let _ = std::fs::remove_dir_all(project);
 }

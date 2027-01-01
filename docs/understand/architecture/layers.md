@@ -121,7 +121,9 @@ uses by name and never reads (`HostSettings::trust`, `manytalk`'s module `trust`
 and from the data directory. `manytalk test` grants each run, and each child under `--jobs`, a
 scratch data directory and scratch key directories of its own, removed at its end. No other command
 grants a port beyond its listeners', a data directory or a key directory; the services behind the
-grants are [part 4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)'s.
+grants are [part 4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)'s. A thread beside the workers
+watches over `--timeout` (`test/watch.rs`; ADR-011's amendment of 2027-01-01): worker 0 looks at the clock between two quanta, and
+where a worker doesn't come back from an operation, the thread names the test and ends the process.
 
 ## The JIT
 

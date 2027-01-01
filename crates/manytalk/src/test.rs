@@ -181,6 +181,7 @@ use crate::session::{
 };
 
 mod jobs;
+mod watch;
 
 /// The most sessions `--jobs` runs side by side (slice WS-K86).
 pub const MAX_JOBS: u32 = 1024;
@@ -1677,7 +1678,7 @@ fn run_spawned(
             format!(
                 "timeout after {} s ({})",
                 limits.timeout.map_or(0.0, |limit| limit.as_secs_f64()),
-                live_processes(session)
+                live_processes(&session.sched)
             ),
         ),
         Ok(Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_) | Step::ModeSwitch)) => {
@@ -1695,9 +1696,8 @@ fn run_spawned(
 
 /// What the live processes are doing (the §31 diagnostic a timeout reports): `pid state[ wait]`
 /// per process that is not terminal, and the remaining checkpoints of an installed script.
-fn live_processes(session: &Session) -> String {
-    let mut parts: Vec<String> = session
-        .sched
+fn live_processes(sched: &mt_sched::Scheduler) -> String {
+    let mut parts: Vec<String> = sched
         .snapshot()
         .into_iter()
         .filter(|p| p.state != mt_sched::SlotState::Terminal)
@@ -1706,7 +1706,7 @@ fn live_processes(session: &Session) -> String {
             None => format!("process {} {}", p.pid.0, p.state.name()),
         })
         .collect();
-    let status = session.sched.script_status();
+    let status = sched.script_status();
     if status.installed && !status.complete {
         parts.push(format!(
             "script remaining #{}",
@@ -2209,6 +2209,7 @@ struct Runner<'a> {
     /// The transcripts of the sessions replaced, in order.
     transcript: Vec<u8>,
     renewals: Vec<Renewal>,
+    watch: watch::Watch,
 }
 
 impl Runner<'_> {
@@ -2271,6 +2272,8 @@ impl Runner<'_> {
     /// test's leftover turns, active or queued, are kept as `outliving` while they live
     /// ([`outliving_is_live`]; slice WS-K79).
     fn run_seed(&mut self, test: &TestMethod, seed: u64) -> SeedResult {
+        // Until the session is replaced, if it is: that waits for its workers.
+        let mut _watched = self.watch_over(test);
         self.session.reseed(seed);
         let mut result = self.run_test(test, seed);
         if let Some(of) = result.suspect.take() {
@@ -2284,6 +2287,7 @@ impl Runner<'_> {
             match self.renew_after(after, &of.test, &left) {
                 None => {
                     let first = result;
+                    _watched = self.watch_over(test);
                     self.session.reseed(seed);
                     result = self.run_test(test, seed);
                     result.knock_on = Some(KnockOn {
@@ -2323,6 +2327,28 @@ impl Runner<'_> {
             result.kept = self.renew_after(after, &test.name, &left);
         }
         result
+    }
+
+    /// The watch over `test` from now on.
+    fn watch_over(&mut self, test: &TestMethod) -> watch::Watched {
+        self.watch.over(
+            watch::Of::Test(&test.name),
+            self.limits.timeout,
+            &self.session.sched,
+            self.session.heap.shared(),
+        )
+    }
+
+    /// The Transcript's last text, and then no worker of the session any more but this one, watched over,
+    /// since a test may have left a worker in an operation that doesn't come back.
+    fn finish<T>(&mut self, step: impl FnOnce(&mut Session) -> T) -> T {
+        let _watched = self.watch.over(
+            watch::Of::TheEnd,
+            self.limits.timeout,
+            &self.session.sched,
+            self.session.heap.shared(),
+        );
+        step(&mut self.session)
     }
 
     /// [`run_test`] in the current session.
@@ -2482,6 +2508,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
         outliving: BTreeMap::new(),
         transcript: Vec::new(),
         renewals: Vec::new(),
+        watch: watch::Watch::new(args.output.clone().filter(|_| args.coverage)),
     };
     // Slice WS-K77: what a class's selection left running never reaches the first test.
     if selection_left > 0 {
@@ -2490,6 +2517,12 @@ pub fn run(args: &TestArgs) -> ExitCode {
             what: format!("{selection_left} process(es)"),
             turns: None,
         }];
+        let _watched = runner.watch.over(
+            watch::Of::Test("the selection of the tests"),
+            limits.timeout,
+            &runner.session.sched,
+            runner.session.heap.shared(),
+        );
         runner.renew_after("the selection of the test classes".to_string(), "", &left);
     }
     let mut tally = Tally::default();
@@ -2522,8 +2555,9 @@ pub fn run(args: &TestArgs) -> ExitCode {
         errors,
         skipped,
     } = tally;
+    let limit = runner.limits.timeout;
+    runner.finish(|session| session.drain_transcript(limit.map(|limit| Instant::now() + limit)));
     let session = &mut runner.session;
-    session.drain_transcript(runner.limits.timeout.map(|limit| Instant::now() + limit));
     // The transcripts of the sessions the run replaced come first (slice WS-K77); under `--jobs`
     // the sessions side by side follow this one's, in the order of their shares (slice WS-K86).
     runner
@@ -2596,7 +2630,8 @@ pub fn run(args: &TestArgs) -> ExitCode {
             session.interp.ledger.actor_count()
         );
     }
-    session.stop_workers();
+    runner.finish(Session::stop_workers);
+    let session = &runner.session;
     // A session of `--jobs` that ended before it reported its share ends the run with its status,
     // and with no results file, as a crash of a run in one session writes none (slice WS-K86).
     if let Some(status) = sharded.as_ref().and_then(|sharded| sharded.exit) {

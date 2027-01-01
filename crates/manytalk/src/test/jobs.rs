@@ -741,6 +741,7 @@ pub(super) fn child(args: &TestArgs, shard: u32) -> ExitCode {
         outliving: BTreeMap::new(),
         transcript: Vec::new(),
         renewals: Vec::new(),
+        watch: super::watch::Watch::default(),
     };
     let abort = cfg!(debug_assertions)
         && std::env::var(ABORT_ENV).is_ok_and(|value| value.trim() == shard.to_string());
@@ -751,8 +752,9 @@ pub(super) fn child(args: &TestArgs, shard: u32) -> ExitCode {
             std::process::abort();
         }
     }
+    let limit = runner.limits.timeout;
+    runner.finish(|session| session.drain_transcript(limit.map(|limit| Instant::now() + limit)));
     let session = &mut runner.session;
-    session.drain_transcript(runner.limits.timeout.map(|limit| Instant::now() + limit));
     runner
         .transcript
         .extend_from_slice(&session.reports.transcript.borrow());
@@ -766,7 +768,7 @@ pub(super) fn child(args: &TestArgs, shard: u32) -> ExitCode {
             session.interp.ledger.actor_count()
         );
     }
-    session.stop_workers();
+    runner.finish(Session::stop_workers);
     let renewals: Vec<Value> = runner.renewals.iter().map(encode_renewal).collect();
     outln!(
         "e {}",

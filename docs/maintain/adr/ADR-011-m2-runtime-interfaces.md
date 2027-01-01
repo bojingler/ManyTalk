@@ -5839,7 +5839,7 @@ descriptors of shared storages are held (ADR-018 G.3's amendment), and has the r
 acceptance, where a lack of memory is still a failure of the operation. *Not chosen: a subclass of `Array` with a hidden slot.*
 Its instances would have another class, be unequal to an `Array` with the same elements, and take the association along when copied.
 
-## Amendment (A.2: nobody leads twice past a worker that waits, 2027-01-01)
+## Amendment (A.2: nobody leads twice past a worker that waits; the watch over `--timeout`, 2027-01-01)
 
 **What happened.** On a machine with one processor and two or more workers, two processes that asked for
 `RuntimeDiagnostics processes` in a loop stopped the world in turns only in name: one of them got every stop, and the
@@ -5866,3 +5866,23 @@ question of a transfer, a changed class, the checks of the local space. They sha
 
 Rejected: the lead by numbered tickets, where a worker that no longer needs its collection would hold everybody up; and a
 yield at the end of each round, which costs every stop a call of the system and orders nothing where several wait.
+
+**The watch.** `--timeout` didn't end that test. The thread of `manytalk test` is worker 0, which looks at the clock
+between two quanta, and here it was the worker that waited. The same holds for a primitive that takes hours. Where
+another worker is in it, worker 0 ends the test and then waits for that worker, to replace the session or at the end
+of the run. So another thread looks as well (`test/watch.rs`), from the beginning of a test until the next one can
+begin, and over the end of the run. It needs no heap and nothing else that a worker may hold, so it doesn't matter
+whether the test has stopped the world; what it tells of the processes it has read beside itself, for five seconds at
+most. A thread can't be ended from outside without what it holds, so the watch can't end the test alone: it says which
+test it was, what its processes are doing and who stops the world, and that the results file is not written where one
+was asked for; it removes the directories that the run has made; and it ends the process with the status 1. It waits
+nine times the limit beyond it, 20 seconds at least and 10 minutes at most, but never less than four times the limit.
+By then the worker has ended the test itself if it can, its cleanups included. The selection of the tests is not
+watched.
+
+**The watch's clock.** It counts the time in which the process runs. It waits a second at a time, and a second that
+came back late counts as one. A run that was stopped (`SIGSTOP`, a debugger) or whose machine slept would be ended for
+it otherwise, where worker 0 ends one test at most. `Instant` alone is not enough: it goes on while a process is
+stopped, on every system. While the machine sleeps it stands still on macOS (`CLOCK_UPTIME_RAW`) and on Linux
+(`CLOCK_MONOTONIC`), and goes on on Windows (`QueryPerformanceCounter`). A stopped process was tried; a machine that
+sleeps was not, on any system.

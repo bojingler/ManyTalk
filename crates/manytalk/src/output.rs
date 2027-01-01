@@ -108,6 +108,18 @@ pub fn before_broken_pipe_exit(hook: Option<BeforeExit>) {
     *BEFORE_EXIT.lock().unwrap_or_else(PoisonError::into_inner) = hook;
 }
 
+/// Runs the hook that [`before_broken_pipe_exit`] set, if it has not run: for whoever else ends the process
+/// from where nothing of the command's is dropped.
+pub fn run_before_exit() {
+    let hook = BEFORE_EXIT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
 /// Whether a write's `error` says that the stream's reader is gone: a broken pipe, and on Windows
 /// a console whose host ended (`ERROR_PIPE_NOT_CONNECTED`, 233; slice WS-MC4).
 pub fn reader_gone(error: &io::Error) -> bool {
@@ -121,13 +133,7 @@ pub fn reader_gone(error: &io::Error) -> bool {
 pub fn ending_on_broken_pipe(written: io::Result<()>) -> io::Result<()> {
     match written {
         Err(error) if reader_gone(&error) => {
-            let hook = BEFORE_EXIT
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
-            if let Some(hook) = hook {
-                hook();
-            }
+            run_before_exit();
             std::process::exit(BROKEN_PIPE_STATUS)
         }
         other => other,

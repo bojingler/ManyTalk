@@ -845,6 +845,9 @@ them now: rename yours.
   workers on one processor, a process that asked for this again and again could get every turn, and another one that asked for it once never
   got its own. That needed `--workers`, since a program on one processor has one worker by default. It was so in every version from 0.3.0 on, at the
   least. Now each of the others has one more turn at most.
+- **`manytalk test --timeout` ends a run whose test doesn't come back from an operation.** The limit was looked at between the steps of the test
+  alone, so an endless operation held up the run for ever. Now the run ends some time later, names the test, and has the status 1
+  ([`test`](docs/use/cli.md#test)).
 - **A limit on steps holds in the rule of a write-once binding too** (ADR-019 B.12). The first read of such a binding evaluates
   its rule in the process that reads, and inside `Transaction stepLimit:during:` the steps of the rule counted, but nothing
   ended it: an endless one went on for ever. The transaction ends at its limit now, and the next read evaluates the rule.
