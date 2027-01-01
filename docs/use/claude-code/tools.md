@@ -371,8 +371,8 @@ Removes all methods of a protocol. `bases` names each, so that none is removed u
 Makes a class, or changes its header. Other instance variables reach the objects that exist, together with the methods in `methods`:
 a new one holds `nil`, one that is left out is gone with its values, and every other value stays, in whatever order. If one goes and another
 comes, `renamed` says whether the new one is the old one under another name. Then its values stay, and the new name comes into the methods by itself.
-Values go only when you have agreed: `removed` says how many objects have one, as Claude has told you, and if there are more by then, it
-is refused.
+Values go only when you have agreed: a dialog tells you how many objects have one, and if there are more by your yes, it asks again. With
+`removed` Claude only says that it knows the number; without it, nobody is asked, and nothing happens.
 With `newVersion` a second version is made, and old objects keep the old one.
 
 <!-- tool: define_class -->
@@ -612,8 +612,8 @@ Waits until somebody else changes something that the workspace relies on, ten mi
 ### `adopt_changes`
 
 Takes files into the image that were changed outside. You are asked first, with each difference. If a class's file leaves out a variable in
-which objects have a value, or has a new name in the place of an old one, Claude has to ask you before that what you want, and says it
-with `removed` and `renamed`. As long as it doesn't, nothing is taken in.
+which objects have a value, or has a new name in the place of an old one, Claude has to say with `removed` that it knows how many, and with
+`renamed` what you want. As long as it doesn't, nothing is taken in. The dialog then tells you the number too.
 
 <!-- tool: adopt_changes -->
 *destructive*
