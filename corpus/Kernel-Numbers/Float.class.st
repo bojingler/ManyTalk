@@ -155,7 +155,9 @@ Float >> negated [
 
 { #category : #arithmetic }
 Float >> abs [
-	^ self < 0.0 ifTrue: [ self negated ] ifFalse: [ self ]
+	"My value without its sign, as IEEE 754 has it: 0.0 for -0.0 too, which is not below 0.0 (§1.8.4).
+	NaN answers itself."
+	^ self <= 0.0 ifTrue: [ 0.0 - self ] ifFalse: [ self ]
 ]
 
 { #category : #comparing }
@@ -319,9 +321,10 @@ Float >> isZero [
 
 { #category : #accessing }
 Float >> sign [
-	"-1, 0 or 1 by value; -0.0 answers 0 like 0.0. NaN answers 0."
-	self > 0.0 ifTrue: [ ^ 1 ].
-	self < 0.0 ifTrue: [ ^ -1 ].
+	"-1, 0 or 1 by value; -0.0 answers 0 like 0.0. NaN answers 0: it is above every other number in
+	their order (§1.8.4), and so not asked by that order here."
+	(0.0 ieeeLessThan: self) ifTrue: [ ^ 1 ].
+	(self ieeeLessThan: 0.0) ifTrue: [ ^ -1 ].
 	^ 0
 ]
 
@@ -335,7 +338,12 @@ Float >> truncated [
 
 { #category : #truncation }
 Float >> rounded [
-	^ (self + (self sign * 0.5)) truncated
+	"The nearest Integer, of two the one farther from zero: 2.5 gives 3, -2.5 gives -3, -0.0 gives 0. The
+	part behind the point is exact, which a sum with 0.5 need not be: 0.49999999999999994 gives 0, and
+	an Integer of 2 ** 52 or more itself. Fails for NaN and the infinities, as truncated does."
+	| truncated |
+	truncated := self truncated.
+	^ (self - truncated asFloat) abs < 0.5 ifTrue: [ truncated ] ifFalse: [ truncated + self sign ]
 ]
 
 { #category : #truncation }

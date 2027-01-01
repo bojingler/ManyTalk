@@ -382,3 +382,41 @@ NumberProtocolTest >> testAStepOfZeroIsAnError [
 	self should: [ 1 to: 3 by: 0 do: [ :i | i ] ] raise: Error.
 	self should: [ 1 to: 3 by: 0.0 do: [ :i | i ] ] raise: Error
 ]
+
+{ #category : #tests }
+NumberProtocolTest >> testTheSignOfAZero [
+	"IEEE 754's abs has no sign, and negated turns it. In the order of numbers the two zeros are equal (§1.8.4), so sign, negative and positive make no difference, and max: and min: answer the argument. Printing and reading keep them apart."
+	self assert: 0.0 == -0.0 abs.
+	self assert: 0.0 == 0.0 abs.
+	self assert: 3.5 == -3.5 abs.
+	self assert: Float infinity == Float negativeInfinity abs.
+	self assert: Float nan abs isNaN.
+	self assert: -0.0 == 0.0 negated.
+	self assert: 0.0 == -0.0 negated.
+	#(0.0 -0.0) do: [ :zero |
+		self assert: 0 == zero sign.
+		self deny: zero negative.
+		self assert: zero positive.
+		self assert: 0 == zero rounded.
+		self assert: 0 == zero truncated ].
+	self assert: 0 == Float nan sign.
+	self assert: (-0.0 max: 0.0) == 0.0.
+	self assert: (0.0 max: -0.0) == -0.0.
+	self assert: (-0.0 min: 0.0) == 0.0.
+	self assert: (0.0 min: -0.0) == -0.0.
+	self assert: '-0.0' equals: -0.0 printString.
+	self assert: -0.0 == (Number readFrom: '-0.0')
+]
+
+{ #category : #tests }
+NumberProtocolTest >> testRoundedLooksAtTheExactPartBehindThePoint [
+	"A sum with 0.5 is rounded itself: 0.49999999999999994 gave 1, and an odd Integer above 2 ** 52 its neighbour."
+	self assert: 0 == 0.49999999999999994 rounded.
+	self assert: 0 == -0.49999999999999994 rounded.
+	self assert: #(1 -1 3 -3 2 -2 0) equals: (#(0.5 -0.5 2.5 -2.5 2.4 -2.4 -0.4) collect: [ :each | each rounded ]) asLiteralArray.
+	self assert: 4503599627370497 equals: 4503599627370497.0 rounded.
+	self assert: -9007199254740991 equals: -9007199254740991.0 rounded.
+	self assert: 1.0e300 truncated equals: 1.0e300 rounded.
+	self should: [ Float nan rounded ] raise: Error.
+	self should: [ Float infinity rounded ] raise: Error
+]

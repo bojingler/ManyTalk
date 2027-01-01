@@ -82,6 +82,14 @@ answer:
 
 `isNaN`, `isInfinite` and `isFinite` ask for it.
 
+**A `Float` has two zeros.** `0.0 negated` is `-0.0`. They are equal, and each has the `sign` 0. Only what a division by them answers, and what is printed, tells them
+apart, and `isNegativeZero`:
+
+```smalltalk
+{ -0.0 = 0.0. 1 / -0.0. -0.0 abs }
+"=> #(true -Infinity 0.0)"
+```
+
 **A power with a `Float` in it goes through logarithms,** so it may be off in the last digits. Use an integer as the exponent, and `sqrt` for the root:
 
 ```smalltalk

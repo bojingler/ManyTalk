@@ -344,6 +344,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     image, since no project changes a class of the kernel. Two integers of the usual size never asked `Integer >> +`; now that holds for two
     Floats, and for an integer and a Float, with `+`, `-`, `*`, `/`, `<`, `<=`, `>`, `>=`, `=` and `~=`. `1.5 perform: #+ with: 2.5` asks your method.
 
+33. **`rounded` of a `Float` looks at the exact part behind the point, and two signs are corrected.** *Without an error.*
+
+    | | in 0.11.0 | now |
+    |---|---|---|
+    | `0.49999999999999994 rounded` | 1 | 0 |
+    | `4503599627370497.0 rounded`, an odd integer between 2 ** 52 and 2 ** 53 | 4503599627370498 | 4503599627370497 |
+    | `-0.0 abs` | `-0.0` | `0.0` |
+    | `Float nan sign` | 1 | 0 |
+
+    `roundTo:` follows `rounded`. Every other number is rounded as before.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -712,6 +723,8 @@ them now: rename yours.
 
 ### Fixed
 
+- **`-0.0 abs` is `0.0`,** `rounded` of a `Float` is the nearest integer for every number, and `Float nan sign` is 0, as its comment says.
+  See "What to change in a program of 0.11", 31.
 - **A fault of the runtime in a worker thread ends the program,** with the message of the panic and the status 101, as one in the main
   thread does, or as an abort (134 in a shell) where compiled code called it. Until now it ended the thread alone: the process that ran
   there was lost, whoever waited for it waited for ever, and `manytalk test` could report success all the same. This holds for `serve` too,
