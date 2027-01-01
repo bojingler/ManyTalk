@@ -143,7 +143,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
 use mt_authority::ModeFault;
-use mt_authority::boundary::{Recipient, Violation, validate_result, validate_structured};
+use mt_authority::boundary::{
+    Recipient, Violation, validate_result, validate_shared_result, validate_structured,
+};
 use mt_authority::tm::{
     self, Conflict, Decided, Decider, Tx, Validation, VerdictEntry, VerdictOp, VerdictOutcome,
     VerdictSubject, ViewRef,
@@ -163,6 +165,7 @@ use mt_process::{
 };
 
 use crate::answer_plans::{self, ChildEntry};
+use crate::invocations::ResultsIn;
 use crate::placeholders::global_names;
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_set_slot, small};
@@ -820,12 +823,19 @@ impl Interpreter {
                 Some(Recipient::Child(pid)),
             ),
             ResultRule::Collection(invoker, scope) => {
+                let results_in = self.operation(heap, scope).map(|op| op.results_in);
+                if results_in == Some(ResultsIn::Shared) {
+                    return (
+                        validate_shared_result(heap, &self.authority, result),
+                        Some(Recipient::Repeated),
+                    );
+                }
                 let first = validate_result(heap, &self.authority, result, invoker);
                 if first.verdict.is_err() {
                     return (first, Some(Recipient::Owner(invoker.domain())));
                 }
                 let results = match self.operation(heap, scope) {
-                    Some(op) if op.results_fresh => op.view.results,
+                    Some(op) if op.results_in == ResultsIn::Fresh => op.view.results,
                     _ => return (first, Some(Recipient::Owner(invoker.domain()))),
                 };
                 let fresh = self.authority.read().fresh_storage_of(heap.tag(results));

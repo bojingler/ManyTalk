@@ -160,6 +160,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     binding after the `on:do:`. Futures, Tasks and actors evaluate the rule themselves, as before, and so does a child in a
     task scope that was opened before the read.
 
+17. **A parallel collection into a shared region holds nothing that belongs to one process.** *With an error.*
+    `shared allocateDuring: [ items parallelCollect: [ :each | Part from: each ] ]` answered a collection in the shared region
+    with parts that belonged to the process, and every other process that read one got an `OwnershipError`. Now the
+    collection fails with `CollectionFailure`, a `BoundaryViolation` at each such position. Let the callback allocate the
+    part in the region, `[ :each | shared allocateDuring: [ Part from: each ] ]`, or collect outside `allocateDuring:`.
+    Values, and objects of a shared region, pass as before.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -399,6 +406,9 @@ one that has the same image format and runtime layout.
 
 ### Fixed
 
+- **No owned object gets into a shared region through `parallelCollect:`** (§4.21.2, §11.6; ADR-018 F.4). While a shared region is
+  selected, the result collection lies in it. The runtime stored the results there without the check that every other store
+  into the region makes, in 0.11.0 and before, outside a transaction and inside one. See "What to change in a program of 0.11".
 - **Each round of a loop has its own variables, a `var` too** (§4.12.4; ADR-004's and ADR-012's amendments). Blocks that were kept
   from `1 to: 3 do: [ :i | | var t | t := i. all add: [ t ] ]` shared one `t`, unless another block in the loop happened to mention
   `i`. What a program answers no longer depends on whether the compiler merges a block into the method; only `thisContext` and

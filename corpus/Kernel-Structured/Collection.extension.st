@@ -33,7 +33,11 @@ Collection >> parallelCollect: aBlock [
 	is not an AccessSuspended, which a retry can cure. Write instead: no region, so that the widget
 	lies under the callback's default allocation lease and is the invoker's; or
 	parallelCollectTransfer: with TransferResult build:, which examines every member of a unit; or
-	answer a completed value (§33.6; Example39WrappedPrivateResult)."
+	answer a completed value (§33.6; Example39WrappedPrivateResult).
+
+	While a shared region is selected, the result collection is an object of that region, and holds only what may be
+	shared (§4.21.2): another element is a BoundaryViolation at its position. A callback that answers a mutable object
+	allocates it in the region, with allocateDuring: of its own."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collect plan: nil
 ]

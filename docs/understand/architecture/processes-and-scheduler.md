@@ -1029,7 +1029,8 @@ invocation takes (`mt_ledger::Topology`).
 - **Invocations** have no child record. An invocation's process is materialised when its position is
   claimed (`Ledger::claim_positions`, `Interpreter::materialise_invocation`, by the operation's
   drivers), carries `Process.invocation`, enters at `SafeCallable >> privateCallback:` and settles
-  into its position: its result judged for the invoker and written into the result Array, its
+  into its position: its result judged for the invoker, or for repeated sharing
+  where the result Array lies in a shared region, and written into the Array, its
   failure into the aggregate. The entry method is no part of the child's logical stack: `Context >>
   sender` ends the chain at the callback's body (`Interpreter::is_callback_entry`, §28.1), as it
   ends at the body of a future, a task or a fork, which has no entry method. The frame itself stays:

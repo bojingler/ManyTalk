@@ -379,6 +379,11 @@ Suspending authority through retained aliases (§4.15.6) uses a **quiescence han
 The same handshake serves transfer acceptance, registration, sealing and GC. Boundary validation
 (§7) runs under the acceptance lock and the handshake, so mutation cannot invalidate it.
 
+**Results of a parallel collection.** The runtime writes them into the result Array itself, past the barrier's check
+of a store. So the engine judges each one first by what the Array is: for the invoker; for the lease's destination as well,
+where the Array is fresh storage of a lease; and for repeated sharing, where it lies in a shared region
+(`validate_shared_result`; §4.21.2, §11.6).
+
 **Stand-ins at a boundary** (ADR-T01 D.1, the decision T10). The boundary engine
 (`mt_authority::boundary`) reads a reference's H0 once: a stand-in, an object with `REMOTE`
 ([part 2](object-header.md#formats)), passes for every recipient and stops the walk, before the
@@ -480,7 +485,7 @@ instantiation — is compiled once per mode.
   on twin calls their `::<PlainLowLatency>` instantiation from the registry's second table
   (`entry_low_latency`; ADR-030 J.4 (a)), so that neither twin tests the switch there.
 - **The crossing's escape** (ADR-037 C.4; slice WS-Y3). The boundary engine's validations
-  (`validate`, `validate_store_into`, `validate_result`, `validate_structured`) escape their root
+  (`validate`, `validate_store_into`, `validate_result`, `validate_structured`, `validate_shared_result`) escape their root
   first under `--low-latency` (`SharedHeap::local_escape`): what crosses into another domain is
   global before any check reads it — an immediate or a global root in O(1), a local root by the
   walk over its local closure (rule 0's completed value included: a completed value with

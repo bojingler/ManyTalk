@@ -23,6 +23,15 @@ Class {
 }
 
 { #category : #probing }
+SharedRegionTest class >> endOf: aBlock [
+	"What aBlock answers; or, where a parallel collection in it fails, the class name of the first callback's failure and
+	its text."
+	^ aBlock
+		on: CollectionFailure
+		do: [ :e | e return: e failures first className -> e failures first messageText ]
+]
+
+{ #category : #probing }
 SharedRegionTest class >> faultOf: aBlock [
 	"#ok after aBlock completed, or the class name of the authority, boundary or transaction error
 	it signalled as a Symbol. Class-side, so that a child calls it without capturing the test case."
@@ -362,4 +371,66 @@ SharedRegionTest >> testLendingInsideATransactionGrantsTransactionLocally [
 	self assert: #(42 #TransactionEffectError #TransactionEffectError) asArray equals: answers.
 	self assert: 41 equals: (object at: 1).
 	self assert: 2 equals: (object at: 2)
+]
+
+{ #category : #'tests - result collections' }
+SharedRegionTest >> testAResultCollectionInTheRegionHoldsNothingOwned [
+	"§4.21.2, §11.6: under a selected shared region the result collection of parallelCollect: is an object of the region, so
+	each element has to be admissible for repeated sharing, as for a store: outside a transaction and inside one. Up to
+	0.11.0 the runtime put owned elements into it, which every process could then reach. The text says what to do instead."
+	| shared owned |
+	shared := SharedRegion create.
+	owned := 'the result collection lies in a shared region, and this element belongs to a process or an actor: let the callback allocate it in the shared region, with allocateDuring:, or collect outside the region'.
+	#(#array #inAValue #fromItsOwnRegion) do: [ :kind |
+		| run |
+		run := [ shared allocateDuring: [ #(1 2) parallelCollect: [ :i | SharedRegionTest ownedElement: kind ] ] ].
+		self assert: #BoundaryViolation -> owned equals: (SharedRegionTest endOf: run).
+		self assert: #BoundaryViolation equals: (Transaction atomic: [ (SharedRegionTest endOf: run) key ]) ].
+	self assert: #BoundaryViolation
+		equals: (SharedRegionTest endOf: [ shared allocateDuring: [ #(1) parallelCollect: [ :i | [ i ] ] ] ]) key
+]
+
+{ #category : #probing }
+SharedRegionTest class >> ownedElement: aSymbol [
+	"What a callback may not put into a result collection of a shared region: an Array of its default storage, as it is or
+	in a value, and one in a region of its own."
+	aSymbol == #array ifTrue: [ ^ Array with: 1 ].
+	aSymbol == #inAValue ifTrue: [ ^ 1 -> (Array with: 1) ].
+	^ Transaction restrictsEffects
+		ifTrue: [ Array with: 1 ]
+		ifFalse: [ OwnedRegion create allocateDuring: [ Array with: 1 ] ]
+]
+
+{ #category : #'tests - result collections' }
+SharedRegionTest >> testAResultCollectionInTheRegionHoldsNoBorrowedObject [
+	"The element is the invoker's own, which the callback has borrowed. A future runs it all."
+	| shared ended |
+	shared := SharedRegion create.
+	ended := [
+		| region mine |
+		region := OwnedRegion create.
+		mine := region allocateDuring: [ Array with: 1 ].
+		(SharedRegionTest endOf: [ shared allocateDuring: [
+			#(1) parallelCollect: [ :i | mine ] under: (BorrowRequest readOnly: region control wholeRegionFootprint) ] ]) key ] future value.
+	self assert: #BoundaryViolation equals: ended
+]
+
+{ #category : #'tests - result collections' }
+SharedRegionTest >> testAResultCollectionInTheRegionHoldsWhatMayBeShared [
+	"Values, objects that the callbacks allocate in the region, and shared and protocol objects; outside a transaction and
+	inside one. Another process reads the elements. A collection whose results lie elsewhere holds owned elements as before."
+	| shared run |
+	shared := SharedRegion create.
+	run := [ shared allocateDuring: [
+		#(1 2 3 4) parallelCollect: [ :i |
+			i = 1 ifTrue: [ 'one' ] ifFalse: [
+				i = 2 ifTrue: [ shared allocateDuring: [ Array with: #two ] ] ifFalse: [
+					i = 3 ifTrue: [ Array ] ifFalse: [ shared ] ] ] ] ] ].
+	{ run value. Transaction atomic: run } do: [ :results |
+		self assert: 'one' equals: (results at: 1).
+		self assert: #two equals: [ (results at: 2) at: 1 ] future value.
+		self assert: Array equals: (results at: 3).
+		self assert: shared == (results at: 4) ].
+	self assert: #(1 2) asArray equals: ((#(1 2) parallelCollect: [ :i | Array with: i ]) collect: [ :each | each at: 1 ]) asArray.
+	self assert: 2 equals: (OwnedRegion create allocateDuring: [ #(1 2) parallelCollect: [ :i | Array with: i ] ]) size
 ]

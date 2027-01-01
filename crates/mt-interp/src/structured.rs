@@ -109,7 +109,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mt_authority::boundary::{LentStorage, Violation, validate_result, validate_structured};
+use mt_authority::boundary::{
+    LentStorage, Violation, validate_result, validate_shared_result, validate_structured,
+};
 use mt_authority::{Principal, RegionId, UnitId};
 use mt_core::layout::{
     cancellation_description, child_authority, failure_description, scoped_result,
@@ -134,6 +136,7 @@ use mt_sched::Reach;
 use crate::answer_plans::{self, ChildEntry};
 use crate::capture::{self, CaptureSite, TemplateError};
 use crate::defaults::ChildDefault;
+use crate::invocations::ResultsIn;
 use crate::placeholders::global_names;
 use crate::plans;
 use crate::primitives::{
@@ -4266,7 +4269,9 @@ pub enum ResultRule {
     /// A collection's invocation (F.4): for the invoker, and — when the operation's result
     /// Array is fresh storage of a live allocation lease, allocated under the invoker's
     /// selected lease (§11.4) — for that lease's destination domain too (`Recipient::Owner`,
-    /// B.4 step 5's premise for the runtime's write of the result into the Array).
+    /// B.4 step 5's premise for the runtime's write of the result into the Array). When the Array
+    /// is an object of a shared region, allocated under the invoker's selected shared region, the
+    /// result has to be admissible for repeated sharing as well (§4.21.2, §11.6).
     Collection(Principal, ScopeIdx),
     /// A reduction's intermediate: for the invocation that consumes it (`validate_structured`,
     /// §12.6).
@@ -4333,12 +4338,17 @@ impl Interpreter {
                 validate_result(heap, &self.authority, result, invoker).verdict
             }
             ResultRule::Collection(invoker, scope) => {
+                let results_in = self.operation(heap, scope).map(|op| op.results_in);
+                if results_in == Some(ResultsIn::Shared) {
+                    // What may be shared repeatedly the invoker may have too.
+                    return validate_shared_result(heap, &self.authority, result).verdict;
+                }
                 validate_result(heap, &self.authority, result, invoker).verdict?;
                 // Only a result Array that was fresh storage when the worker read the operation
                 // can be (storage allocated before never becomes fresh storage later); which
                 // lease holds it, if any still does, is asked now.
                 let results = match self.operation(heap, scope) {
-                    Some(op) if op.results_fresh => op.view.results,
+                    Some(op) if op.results_in == ResultsIn::Fresh => op.view.results,
                     _ => return Ok(()),
                 };
                 let fresh = self.authority.read().fresh_storage_of(heap.tag(results));

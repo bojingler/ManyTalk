@@ -1021,7 +1021,13 @@ destination domain, the check B.4 step 5 applies to every store under a lease: a
 invoker may access but the destination's graph may not hold, such as an invoker-owned object lent
 to the callback and handed back, fails the invocation with `BoundaryViolation`, as a
 child-private result does. The runtime's write of a result into the Array therefore keeps B.4
-step 5's premise. The outcome follows §11.6's table through E.5's join: a `CollectionFailure`
+step 5's premise. *Amended 2027-01-01:* when the result Array is an object of a shared region, because
+the invoker has one selected, each result is validated with `Recipient::Repeated` instead, as an
+ordinary store into the Array is (§4.21.2, §11.6; `validate_shared_result`). Up to 0.11.0 it was
+judged for the invoker alone, and the runtime's write put owned objects into shared storage. The
+children of such a collection still allocate in the invoker's domain (the deviation "direct shared
+allocation by children"), so a callback selects the region itself for an object that it answers.
+The outcome follows §11.6's table through E.5's join: a `CollectionFailure`
 (child failures by input position, operation-level failures apart, cancellation information),
 cancellation without a partial result (F-34.3-068, F-34.3-069), or the completed result. A
 callback's `^` is `CannotReturn`, a child failure (§11.5). A callback cancelled by an observed

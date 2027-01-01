@@ -146,6 +146,7 @@ fn boundary_decider(verdict: Result<(), Violation>) -> Decided<Result<(), Violat
         Err(
             Violation::ProcessOwned { .. }
             | Violation::ActorOwned
+            | Violation::OwnedResult
             | Violation::Escrowed
             | Violation::Discarded
             | Violation::Indeterminate,
@@ -257,6 +258,10 @@ pub enum Violation {
     },
     /// A reference into an actor-owned region (M3; F-34.3-146).
     ActorOwned,
+    /// An owned element of a result collection that lies in a shared region ([`validate_shared_result`];
+    /// §4.21.2, §11.6): [`ProcessOwned`](Self::ProcessOwned) or [`ActorOwned`](Self::ActorOwned),
+    /// reported so that it says what to do instead.
+    OwnedResult,
     /// An owner-bound capability: an instance of a class of `OWNER_BOUND_WELL_KNOWN` — `Task`,
     /// `TaskScope`, `ScopedResult`, `ChildAuthority`, `ActorControl`, `SharedStorageControl`,
     /// `OwnedRegion`, `BorrowLease`, `AllocationLease`, `LiveOffer` — or of `RegionControl` (ADR-011 C.5).
@@ -305,6 +310,9 @@ impl Violation {
                 "a process-owned object cannot cross the boundary: only values, shared objects and protocol objects may"
             }
             Violation::ActorOwned => "an actor-owned object cannot cross the boundary",
+            Violation::OwnedResult => {
+                "the result collection lies in a shared region, and this element belongs to a process or an actor: let the callback allocate it in the shared region, with allocateDuring:, or collect outside the region"
+            }
             // Every class of `OWNER_BOUND_WELL_KNOWN` and `RegionControl`, which the interpreter
             // adds by name (slice WS-K39: the text named four, not `ActorControl` refused in a
             // capture; `owner_bound_text_names_every_owner_bound_class` keeps it whole).
@@ -996,6 +1004,30 @@ pub fn validate_result(
         Mode::RepeatedSharing,
         Extra::Borrowed(invoker.pid),
     ))
+}
+
+/// Validates an element of a parallel collection's result collection that lies in a shared region
+/// (§4.21.2: "Its slots hold only data admissible for repeated sharing, and that requirement is then
+/// part of the operation's result protocol"; §11.6): the verdicts of [`Recipient::Repeated`], an owned
+/// object's as [`Violation::OwnedResult`]. The runtime writes the element itself, past the check of an
+/// ordinary store.
+pub fn validate_shared_result(
+    heap: &Heap,
+    tables: &crate::shared_tables::SharedTables,
+    element: Oop,
+) -> Decided<Result<(), Violation>> {
+    let mut decided = validate(
+        heap,
+        tables,
+        element,
+        Recipient::Repeated,
+        Mode::RepeatedSharing,
+    );
+    decided.verdict = decided.verdict.map_err(|violation| match violation {
+        Violation::ProcessOwned { .. } | Violation::ActorOwned => Violation::OwnedResult,
+        other => other,
+    });
+    decided
 }
 
 /// Validates a structured child's captures, arguments and dynamic bindings (ADR-018 B.4, F.2,

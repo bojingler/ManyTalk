@@ -52,6 +52,21 @@ const CACHED_OPERATIONS: usize = 4;
 /// driver's chunk runs on one worker, few enough that an idle worker holds little.
 const SPARE_PROCESSES: usize = 32;
 
+/// The storage of a parallel collection's result Array, which the invoker's selection at the
+/// acceptance decided (§11.4): what else an element has to satisfy beside the invoker's authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResultsIn {
+    /// The invoker's own, or no Array: nothing else.
+    Own,
+    /// Fresh storage of a live allocation lease (ADR-018 F.4): admissible for its destination.
+    /// Storage allocated before cannot become fresh storage later, so only then does judging a
+    /// result ask the tables which lease holds it.
+    Fresh,
+    /// An object of a shared region: admissible for repeated sharing (§4.21.2, §11.6). A region's
+    /// objects stay shared, so the answer holds for the operation.
+    Shared,
+}
+
 /// One cached operation: its view and what the worker derived from it once.
 #[derive(Debug)]
 pub(crate) struct CachedOperation {
@@ -61,10 +76,8 @@ pub(crate) struct CachedOperation {
     pub(crate) view: OperationView,
     /// Whether the block takes a `ChildAuthority` beyond its operands.
     pub(crate) takes_authority: bool,
-    /// Whether the result Array was fresh storage of a live allocation lease when the view was
-    /// read (F.4). Storage allocated before cannot become fresh storage later, so only then does
-    /// judging a result ask the tables which lease holds it.
-    pub(crate) results_fresh: bool,
+    /// What storage the result Array lay in when the view was read.
+    pub(crate) results_in: ResultsIn,
     /// A transactional operation's family (ADR-020 C.2), taken from the world's family map at the
     /// first need ([`Interpreter::operation_family`]; slice WS-A11.2), so that a member's start,
     /// wake and settlement do not each take the map's mutex.
@@ -142,17 +155,25 @@ impl Interpreter {
         let takes_authority = view.kind != ScopeKind::Forks
             && view.callable.is_reference()
             && rt_int(heap, view.callable, safe_callable::ARITY).is_ok_and(|a| a > operands);
-        let results_fresh = view.results.is_reference()
-            && self
-                .authority
-                .read()
-                .fresh_storage_of(heap.tag(view.results))
-                .is_some();
+        let results_in = if view.results.is_reference() {
+            let tables = self.authority.read();
+            let tag = heap.tag(view.results);
+            let region = tables.region_of_tag(tag).and_then(|r| tables.region(r));
+            if tables.fresh_storage_of(tag).is_some() {
+                ResultsIn::Fresh
+            } else if region.is_some_and(|r| r.domain == mt_authority::Domain::Shared) {
+                ResultsIn::Shared
+            } else {
+                ResultsIn::Own
+            }
+        } else {
+            ResultsIn::Own
+        };
         let at = self.operations.insert(CachedOperation {
             scope,
             view,
             takes_authority,
-            results_fresh,
+            results_in,
             family: None,
         });
         Some(&self.operations.entries[at])

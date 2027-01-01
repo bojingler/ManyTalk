@@ -3726,7 +3726,8 @@ not by a test of each: a row that turns out to be met gets its test and stage 1.
 - **validation of the whole transfer unit** (§4.17): 22 rows — a transfer is judged by everything in
   its unit, whether or not a collection ran before; today by what its root reaches
 - **direct shared allocation by children** (§4.21.2): 8 rows — a structured child whose invoker
-  allocates in a shared region allocates there itself
+  allocates in a shared region allocates there itself; until then a callback that answers a mutable
+  object for a result collection of the region selects the region itself
 - **waiting-access selection** (§4.14.5): 15 rows — an extent in which accesses to the objects of a
   shared region wait for a grant
 - **transfer arguments** (§15.11.2): 12 rows — a message carries a unit in a one-shot argument object
