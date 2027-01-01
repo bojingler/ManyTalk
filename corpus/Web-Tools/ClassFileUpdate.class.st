@@ -1,11 +1,12 @@
 "One file of a class that the sources' writer (SourcesWriter) brings to what the image holds: the class's own file, or a package's extension file of it. I keep what has come of it, since a method that changes its file is written into the new one before it is taken out of the old one:
 
-- missed — the keys, { side. selector } each, of the methods that the file still lacks or has in an older form since it could not be written; nil for every one and the header; empty once it is written.
+- keys — the keys, { side. selector } each, of the image's methods that belong to the file.
+- missed — those of the methods that the file still lacks or has in an older form since it could not be written; nil for every one and the header; empty once it is written.
 - staying — the keys of the methods that the file still has and that belong to another one."
 Class {
 	#name : #ClassFileUpdate,
 	#superclass : #IdentityObject,
-	#instVars : [ 'subject', 'kind', 'package', 'missed', 'staying' ],
+	#instVars : [ 'subject', 'kind', 'package', 'keys', 'missed', 'staying' ],
 	#category : 'Web-Tools'
 }
 
@@ -20,6 +21,7 @@ ClassFileUpdate >> setSubject: aClass kind: aSymbol package: aPackageName [
 	subject := aClass.
 	kind := aSymbol.
 	package := aPackageName.
+	keys := #().
 	missed := #().
 	staying := #()
 ]
@@ -47,6 +49,17 @@ ClassFileUpdate >> path [
 { #category : #testing }
 ClassFileUpdate >> isClassFile [
 	^ kind == #class
+]
+
+{ #category : #accessing }
+ClassFileUpdate >> keys: someKeys [
+	keys := someKeys
+]
+
+{ #category : #testing }
+ClassFileUpdate >> holds: aKey [
+	"Whether the method aKey names belongs to the file and is there as the image has it."
+	^ (keys includes: aKey) and: [ (self misses: aKey) not ]
 ]
 
 { #category : #accessing }

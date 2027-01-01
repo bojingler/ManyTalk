@@ -315,11 +315,13 @@ SourcesWriter >> sync: aClassName packages: somePackages only: someKeysOrNil hea
 	places do: [ :each |
 		each staying isEmpty ifFalse: [
 			| gone |
-			gone := each staying reject: [ :key | places anySatisfy: [ :other | other misses: key ] ].
+			gone := each staying select: [ :key | places anySatisfy: [ :other | other holds: key ] ].
 			gone isEmpty ifFalse: [ self write: each only: gone header: false moving: gone written: written warnings: warnings ].
 			(each staying reject: [ :key | gone includes: key ]) do: [ :key |
-				warnings add: (self nameOf: key in: class), ' stays in ', each path, ' as it was, until its new file is written' ] ] ].
-	self warnOfMethodsInNoFile: class only: someKeysOrNil among: known in: warnings.
+				warnings add: (self nameOf: key in: class), ' stays in ', each path, ' as it was, ', ((places anySatisfy: [ :other | other misses: key ])
+					ifTrue: [ 'until its new file is written' ]
+					ifFalse: [ 'for no file of its new category is written' ]) ] ] ].
+	self warnOfMethodsInNoFile: class only: someKeysOrNil but: (places inject: #() into: [ :all :each | all, each staying ]) among: known in: warnings.
 	unwritten := places select: [ :each | each isUnfinished ].
 	unwritten isEmpty ifFalse: [
 		owed at: (Behavior nameOf: class) asSymbol put: {
@@ -367,13 +369,13 @@ SourcesWriter >> writeOwedOf: aClassName [
 ]
 
 { #category : #syncing }
-SourcesWriter >> warnOfMethodsInNoFile: aClass only: someKeysOrNil among: somePackageNames in: warnings [
-	"The last net: whatever brought a method into the image, one that the files just written do not hold since its category names no package, or one whose files I do not write, is said, never lost in silence. Of the methods that someKeysOrNil name, or of every method of aClass. A class of the kernel has methods of other packages of the kernel, which are in the kernel's files."
+SourcesWriter >> warnOfMethodsInNoFile: aClass only: someKeysOrNil but: stayingKeys among: somePackageNames in: warnings [
+	"The last net: whatever brought a method into the image, one that the files just written do not hold since its category names no package, or one whose files I do not write, is said, never lost in silence. Of the methods that someKeysOrNil name, or of every method of aClass, but for stayingKeys, which are in a file in their older form. A class of the kernel has methods of other packages of the kernel, which are in the kernel's files."
 	| ofKernel |
 	ofKernel := (Behavior packageOf: aClass) notNil and: [ (self mayWrite: (Behavior packageOf: aClass)) not ].
 	{ aClass. Behavior classOf: aClass } do: [ :behavior |
 		(renderer methodsOf: behavior) do: [ :method |
-			((renderer isExtensionCategory: method category) and: [ someKeysOrNil isNil or: [ someKeysOrNil includes: (self keyOf: method) ] ]) ifTrue: [
+			((renderer isExtensionCategory: method category) and: [ (stayingKeys includes: (self keyOf: method)) not and: [ someKeysOrNil isNil or: [ someKeysOrNil includes: (self keyOf: method) ] ] ]) ifTrue: [
 				| package |
 				package := self packageOfCategory: method category among: somePackageNames.
 				(package notNil and: [ (self mayWrite: package) or: [ ofKernel and: [ someKeysOrNil isNil ] ] ]) ifFalse: [
@@ -388,6 +390,7 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 	| path methods bytes missed var text |
 	path := anUpdate path.
 	methods := self methodsOf: anUpdate subject kind: anUpdate kind package: anUpdate package.
+	anUpdate keys: (methods collect: [ :each | self keyOf: each ]).
 	bytes := self read: path.
 	missed := [ self keysIn: bytes differingFrom: methods only: someKeysOrNil ].
 	bytes isNil

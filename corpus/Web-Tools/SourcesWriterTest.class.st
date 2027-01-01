@@ -999,3 +999,27 @@ SourcesWriterTest >> testWhatCouldNotBeWrittenIsWrittenOrSaidWithTheNextSave [
 	self assert: { #() asArray. #() asArray } equals: (writer syncMethod: #accept: side: #instance className: 'RecordingFiles' categories: #()) asArray ]
 		ensure: [ #(#toolWriterMoved #toolWriterOther) do: [ :each | (ToolSessionEditFixture includesSelector: each) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: each ] ] ]
 ]
+
+{ #category : #tests }
+SourcesWriterTest >> testAMethodWhoseNewCategoryHasNoFileStaysWhereItWas [
+	"A method that some way has brought under a star which names no package, or one of the kernel's under a project, keeps its place in the file that has it."
+	| confined |
+	confined := SourcesWriter on: '/sources' files: files applicationPackages: #(#'Web-Tools').
+	{ writer -> #'*Nowhere-x'. confined -> #'*Kernel-Actors-x' } do: [ :each |
+		#(true false) do: [ :alone |
+			files at: self classFile put: self fixtureFile.
+			[ | answer |
+			self install: 'toolWriterMoved
+	^ #before' in: ToolSessionEditFixture classified: #checks.
+			each key syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+			self install: 'toolWriterMoved
+	^ #after' in: ToolSessionEditFixture classified: each value.
+			answer := alone
+				ifTrue: [ each key syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #() ]
+				ifFalse: [ each key syncClass: 'ToolSessionEditFixture' categories: #() ].
+			self assert: #('ToolSessionEditFixture >> toolWriterMoved stays in Web-Tools/ToolSessionEditFixture.class.st as it was, for no file of its new category is written') asArray equals: (answer at: 2).
+			self assert: ((files textAt: self classFile) includesSubstring: '#before') ]
+				ensure: [
+					(ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ].
+					each key syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #() ] ] ]
+]
