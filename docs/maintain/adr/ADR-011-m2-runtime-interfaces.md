@@ -5457,8 +5457,11 @@ notice.
   asker waits until all others stand at the gate, and takes the lead then.
 - **The wait has an end**, if every operation has one. Before the first opening each worker does at most one operation more than the
   one that it is in. An opening lets each begin another one. With a longest patience, workers whose operations take longer could take
-  turns for ever. As the patience grows with the waiting, it is longer than the longest operation after eight or nine times
-  its length, and then all come to the gate before the next opening. There is no limit of time, and no error: an operation that
+  turns for ever. As the patience grows with the waiting, it is longer than the longest operation after eight to ten times
+  its length, and then all come to the gate before the next opening. That is for one asker (10.0 operations of 100 ms measured).
+  The openings of each asker let everybody go on, so several wait longer: 20.2 operations for two, 39 for eight by a simulation.
+  An operation that waits for N steps of a worker at the gate gets one at each opening, and becomes slow: 20 steps took 2.0 s, 40
+  more than 12. The runtime has no such operation. There is no limit of time, and no error: an operation that
   lasts for minutes holds up every stop of the world, a collection's too.
 - **An event that has to be prepared again keeps the gate** (`Heap::hold_the_gate`). Otherwise the others could put each preparation out of date.
 - **What a parked worker has published lasts through several rounds.** Before the gate each park of the

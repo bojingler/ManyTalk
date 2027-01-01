@@ -24,7 +24,10 @@ const OF_ALL: u32 = 8;
 /// operation. If the patience had a longest value, workers whose operations take longer could take
 /// turns for ever: one begins its next at an opening while the other is still inside its own. But the
 /// patience grows with the waiting. Once it is longer than the longest operation, all of them
-/// come to the gate before the next opening: after eight or nine times that length at the most.
+/// come to the gate before the next opening: after eight to ten times that length for one asker.
+/// Where several ask at once, the openings of each let everybody go on, so it takes longer with each
+/// asker more: about 20 operations for two, and some 39 for eight by a simulation. An operation that
+/// waits for many steps of a worker at the gate gets one step at each opening.
 struct Patience {
     step: Duration,
     left: Duration,
@@ -109,7 +112,7 @@ impl Heap {
 
     /// Stays between two instructions, parking through the rounds that come, until nobody asks for a
     /// clean stop any more, or until an asker opens the gate for a step
-    /// ([`wait_for_the_others`](Self::wait_for_the_others)). A stay has no clock of its own: a worker that left
+    /// ([`lead_from_the_gate`](Self::lead_from_the_gate)). A stay has no clock of its own: a worker that left
     /// after so many milliseconds would be inside its next operation when the last of the others came,
     /// and where their operations take longer than that, a clean stop would never come.
     #[cold]
