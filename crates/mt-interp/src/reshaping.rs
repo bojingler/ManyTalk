@@ -832,7 +832,8 @@ impl Interpreter {
         // out of date again and again. So it has an end: whatever makes a stop vain but the one collection
         // was done by another worker since the stop before, and with the gate held each of them ends the
         // operation that it is in and begins no other, unless the gate is opened for a step. What a stop
-        // finds is kept for the next ones, so nothing makes two of them vain.
+        // finds is kept for the next ones, so nothing makes two of them vain. The collection takes a second
+        // turn: it moves the code, so what was found before is found again after it.
         let mut gate: Option<mt_heap::HeldGate> = None;
         let mut turn = 0;
         loop {
@@ -844,7 +845,7 @@ impl Interpreter {
                 if cfg!(any(debug_assertions, feature = "reshape-stress")) {
                     // A test without other workers makes one change in their place.
                     let others = gate.operations_of_others(heap).max(1);
-                    let most = 2 + u64::from(collected) + others;
+                    let most = 2 + 2 * u64::from(collected) + others;
                     assert!(
                         turn <= most,
                         "the event of a changed layout goes round for ever"

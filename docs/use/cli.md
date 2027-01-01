@@ -2071,7 +2071,8 @@ manytalk — a parallel Smalltalk (ManyTalk 0.11: …
 
 Usage errors found when the image is opened (a heap size below what the image needs, or more than
 the system grants) print the message alone. A panic, in whichever worker thread, ends the process with Rust's status 101 — a
-measuring build's malformed knob, a fault the test builds' verifier finds —, and a fault inside a
+measuring build's malformed knob, a fault the test builds' verifier finds —, or, where compiled code called what panicked, aborts it
+after the same message (`SIGABRT`, 134 in a shell), since a panic can't pass through compiled code. And a fault inside a
 collection's copy, its work between rounds or a compaction aborts it (ADR-032 A.3, E.3; ADR-034
 A.9), as `barrier-verify` does on a store that bypassed the site (`SIGABRT`, 134 in a shell).
 
