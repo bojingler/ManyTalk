@@ -340,7 +340,7 @@ with the version that has built it, or with a later one that has the same image 
       kept for the class until it is saved, also when you cancel.
     - Claude needs your yes for this, whoever wrote the class and made the objects: a dialog, or the browser's Approvals, says "54 objects
       have a value in `limit`, which would be gone." The number is ManyTalk's, counted at that moment, and your yes is good for that many. A grant to
-      replace code without asking doesn't include it. Before that Claude has to say with `removed`, `{ "limit": 54 }`, that it knows the number. Without it
+      replace code without asking doesn't include it, and code that Claude evaluates can't do it: a `ClassUpdate` there is refused and names `define_class`. Before that Claude has to say with `removed`, `{ "limit": 54 }`, that it knows the number. Without it
       `define_class` is refused, and the refusal has the number, and the source and the base of each method to correct. A program isn't asked, unless
       it says what was agreed: `ClassUpdate …removed: { #limit -> 412 }`.
     - Write a new name in the place of an old one: "Is `limit` the new name of `ceiling`?" Yes keeps the values, and the new name comes

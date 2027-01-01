@@ -1233,6 +1233,33 @@ McpEndpointTest >> testAHeaderOnDiskIsTakenInOnTheUsersWordAlone [
 			PackageManager apply: (PackageRemoval name: package asSymbol) ifRefused: [ :refusal | nil ] ]
 ]
 
+{ #category : #'tests - writers' }
+McpEndpointTest >> testAnEvaluationTakesNoValuesFromObjects [
+	"§28.3, D274, ADR-035 K.4 item 6: a ClassUpdate in a workspace's evaluation, over a class of its own, is refused where
+	objects have a value in what goes, whatever it says of them, and names define_class. A variable without values goes, one
+	with another name keeps them, and a program's ClassUpdate that says nothing asks nothing."
+	| w |
+	w := self open: 'evaluates'.
+	self withUsersClassDo: [ :package :theirs :ignored |
+		| name header update object var text |
+		name := (theirs, 'Evaluated') asSymbol.
+		header := [ :variables | 'Class { #name : #', name, ', #superclass : #IdentityObject, #instVars : [ ', variables, ' ], #category : ''', package, ''' }' ].
+		update := [ :variables :more |
+			self text: (self evaluate: '[ (PackageManager apply: (ClassUpdate className: #', name, ' definition: ', (self literal: (header value: variables)), ' comment: nil methods: #() ', more, ')) kind ] on: CodeChangeConflict do: [ :error | error return: error messageText asString ]' in: w) ].
+		self evaluate: 'PackageManager apply: (ClassSave package: #', package, ' definition: ', (self literal: (header value: '''a'', ''b'', ''c''')), ' comment: nil). 0' in: w.
+		object := (Smalltalk at: name) new instVarNamed: #a put: 1; instVarNamed: #b put: 2; yourself.
+		#('' 'renamed: #() removed: { #b -> 1000 }') do: [ :more |
+			text := update value: '''a'', ''c''' value: more.
+			self assert: (text includesSubstring: 'an evaluation or a test run in an MCP workspace takes no values from objects that exist: 1 object has a value in `b`. Change the header of ', name, ' with define_class, which asks the user whether they may go') description: text ].
+		self assert: { 3. 2 } equals: { (Smalltalk at: name) instSize. object instVarNamed: #b }.
+		self assert: ((update value: '''a'', ''b''' value: '') includesSubstring: 'classChanged').
+		self assert: ((update value: '''a'', ''d''' value: 'renamed: { #b -> #d }') includesSubstring: 'classChanged').
+		self assert: { 2. 1. 2 } equals: { (Smalltalk at: name) instSize. object instVarNamed: #a. object instVarNamed: #d }.
+		PackageManager apply: (ClassUpdate className: name definition: (header value: '''a''') comment: nil).
+		self assert: 1 equals: (Smalltalk at: name) instSize.
+		PackageManager apply: (ClassRemoval className: name) ]
+]
+
 { #category : #'tests - approval' }
 McpEndpointTest >> testOneDialogAsksForAnothersClassAndItsValues [
 	"§28.3, D274, ADR-035 K.4 item 6: a class that the user made, and objects with values in what goes: one dialog says both,

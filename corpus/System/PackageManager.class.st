@@ -375,9 +375,38 @@ PackageManager class >> apply: aCodeChange ifRefused: aBlock [
 	slice WS-MV3 (M1; ADR-035 K.4 item 6) a workspace's evaluation that saves or removes a method
 	another writer changed last is refused with CodeChangeConflict, before the request, as the
 	announcing install path refuses it (conflictOfEvaluation:)."
+	| reply |
 	(self isPlainChange: aCodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value of its own classes, of plain data: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval (no subclass a program defined)' ].
 	(self conflictOfEvaluation: aCodeChange) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
-	^ self reply: (self request: #apply:origin:filesFollow:throughTools: withArguments: { aCodeChange. ChangeJournal origin. false. false }) ifRefused: aBlock
+	reply := self request: #apply:origin:filesFollow:throughTools: withArguments: { (self withoutLosses: aCodeChange). ChangeJournal origin. false. false }.
+	(self lossesOfEvaluation: reply) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
+	^ self reply: reply ifRefused: aBlock
+]
+
+{ #category : #private }
+PackageManager class >> withoutLosses: aCodeChange [
+	"aCodeChange, or for a workspace's evaluation or test run a ClassUpdate that takes no value from any object, whatever
+	it says: only the user says that values may go, and define_class asks them (§28.3, D274; ADR-035 K.4 item 6)."
+	(aCodeChange kind == #classUpdate and: [ ChangeJournal isWorkspaceEvaluation ]) ifFalse: [ ^ aCodeChange ].
+	^ ClassUpdate
+		className: aCodeChange className
+		definition: aCodeChange definition
+		comment: aCodeChange comment
+		methods: aCodeChange methods
+		renamed: aCodeChange renamed
+		removed: #()
+]
+
+{ #category : #private }
+PackageManager class >> lossesOfEvaluation: aReply [
+	"Why a workspace's evaluation or test run is refused the change of a class's variables, where aReply is the refusal of one that takes values from objects (withoutLosses:), a sentence; else nil."
+	| classification losses |
+	(aReply isRefusal and: [ ChangeJournal isWorkspaceEvaluation ]) ifFalse: [ ^ nil ].
+	classification := aReply classification.
+	(classification isNil or: [ classification changes isNil or: [ classification changes isOpen ] ]) ifTrue: [ ^ nil ].
+	losses := classification changes lossesBeyond: #().
+	losses isEmpty ifTrue: [ ^ nil ].
+	^ 'an evaluation or a test run in an MCP workspace takes no values from objects that exist: ', (VariableChanges textOfLosses: losses), '. Change the header of ', classification changes className asString, ' with define_class, which asks the user whether they may go'
 ]
 
 { #category : #private }

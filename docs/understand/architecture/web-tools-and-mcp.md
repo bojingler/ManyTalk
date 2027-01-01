@@ -650,7 +650,8 @@ model's repeated call find the page's answer, and `--approve-in browser` makes i
 the approval has each variable with its number among its targets (`McpApproval >> losses`), beside another writer's code if there is any, so
 that one dialog asks for both. The change is made with the numbers of the yes (`agreed`), which the event compares with the objects; the call's
 `removed` only says that the model knows, and without it nobody is asked. More objects by then, and the user is asked again. `adopt_changes` has them
-from `code.loadFromDisk`'s `check`. A standing grant covers code, never values.
+from `code.loadFromDisk`'s `check`. A standing grant covers code, never values. An evaluation's `ClassUpdate` that would take any is refused with
+`CodeChangeConflict`, and the sentence names `define_class` (`PackageManager class >> lossesOfEvaluation:`).
 
 ### Files on disk and a second process
 

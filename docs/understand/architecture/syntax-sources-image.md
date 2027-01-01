@@ -432,7 +432,9 @@ the saved image.
   `PackageDefinition`, `PackageRemoval`, `ClassSave`, `ClassUpdate` and `ClassRemoval` (the class
   changes WS-C8.2's). A `ClassUpdate` that adds instance variables reaches the objects that exist, and
   brings methods along ([part 10](web-tools-and-mcp.md#classes-definition-the-classifier-and-new-versions)). Its `removed` is how
-  many values somebody has agreed to lose; the event refuses more, and the refusal says how many there are. The change record of a method that got a variable's new name by itself
+  many values somebody has agreed to lose; the event refuses more, and the refusal says how many there are. A program that
+  says nothing isn't asked, but for an evaluation or a test run of a workspace, whose change takes no values, whatever it says
+  (`withoutLosses:`; ADR-035, K.4 item 6). The change record of a method that got a variable's new name by itself
   says so (`SystemChange >> isRewritten`), and its last writer stays who it was.
 - **One writer.** The manager's turn is ADR-011's structured-op lock: one writer, non-reentrant
   turns in acceptance order, so two tools' changes never interleave.
