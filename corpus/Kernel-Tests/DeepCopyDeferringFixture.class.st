@@ -2,7 +2,8 @@
 whose stand-ins may not be copied inside the walk's transaction. It defers every WeakElementFixture
 the walk meets (defersCopyOf:), which then stays as itself in its place, and in afterWalk copies
 each deferred referent (deepCopyIn:, so that one referent deferred in several places gets one copy)
-and puts the copy in the place its record names: a slot by its number, a member by its count, a key
+and puts the copy in the place its record names: a variable by its name, an indexed slot by its
+number, a member by its count, a key
 with the value stored under it, a value under the key it is stored under (DeepCopies' class
 comment) — an extra that is itself a deferred referent, the other half of an entry whose key and
 value are both deferred, mapped to its copy too. The deep copy it answers must equal the one
@@ -56,14 +57,4 @@ DeepCopyDeferringFixture >> replace: aRecord [
 		copy at: (self replacementOf: extra) put: replacement.
 		^ self ].
 	self error: 'a deferred record of an unknown role'
-]
-
-{ #category : #private }
-DeepCopyDeferringFixture >> store: anObject inSlot: index of: aCopy [
-	"Slots numbered from 1 over the named ones, then on over the indexed ones."
-	| named |
-	named := (Behavior classOf: aCopy) instSize.
-	index <= named
-		ifTrue: [ aCopy instVarAt: index put: anObject ]
-		ifFalse: [ aCopy basicAt: index - named put: anObject ]
 ]

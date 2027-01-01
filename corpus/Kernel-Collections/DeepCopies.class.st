@@ -25,14 +25,16 @@ me. Its parts are methods a class extension can redefine: walk:, the body that r
 transaction; afterWalk, run with me when the walk is complete — when the copy's own atomic: block
 has returned, inside the caller's transaction too, or after a walk outside one —, and empty in the
 kernel; and defersCopyOf:, false in the kernel, asked for every referent a copy holds: by
-copyOf:inSlot:of: for a slot, by copyOfMember:of: and copyOfMember:occurrences:of: for a member of a
+copyOf:inSlot:of: for a named slot and copyOf:inElement:of: for an indexed one, by copyOfMember:of: and copyOfMember:occurrences:of: for a member of a
 rebuilt Set, IdentitySet, WeakIdentitySet or Bag, by copyOfKey:value:into: for an entry of a
 rebuilt Dictionary, IdentityDictionary or WeakIdentityKeyDictionary. An extension that answers true
 for a referent keeps it as itself in that place during the walk — a deferred key or member is then
 hashed by the rebuilt collection as itself — and finds the place in deferred, so that its afterWalk
 can copy the referent after the transaction and put the copy there. Each record of deferred is an
 Array { copy. role. referent. extra }, copy the walk's copy that holds the referent:
-- #slot: extra the slot's number, counted from 1 over the named slots and on over the indexed ones;
+- #slot: extra the name of the instance variable, a Symbol, or the number of the indexed slot,
+  counted from 1: what holds after a change of the class's layout too (§28.3), which may come before
+  afterWalk (store:inSlot:of: puts an object there);
 - #member: extra the number of occurrences, a Bag's count, else 1;
 - #key: extra the value stored under the key, as stored (itself when that value is deferred too);
 - #value: extra the key it is stored under, as stored (itself when that key is deferred too).
@@ -99,10 +101,34 @@ DeepCopies >> ensureTransaction [
 DeepCopies >> copyOf: anObject inSlot: index of: aCopy [
 	"The object to store in slot index of aCopy, a copy the walk made, for anObject, the object the
 	original held there: anObject's deep copy (deepCopyIn:), or anObject itself when defersCopyOf:
-	answers true, recorded in deferred as { aCopy. #slot. anObject. index }. The slots of an object
-	are numbered from 1 over its named slots, then on over its indexed ones (IdentityObject >>
-	deepCopySlotsIn:)."
+	answers true, recorded in deferred as { aCopy. #slot. anObject. the variable's name }. The named
+	slots are numbered from 1 (instVarAt:); a number beyond them names an indexed slot, as
+	copyOf:inElement:of: does by its own number."
+	| names |
+	(self defersCopyOf: anObject) ifFalse: [ ^ anObject deepCopyIn: self ].
+	names := Behavior allInstanceVariableNamesOf: (Behavior classOf: aCopy).
+	self
+		defer: anObject
+		as: #slot
+		extra: (index <= names size ifTrue: [ (names at: index) asSymbol ] ifFalse: [ index - names size ])
+		in: aCopy.
+	^ anObject
+]
+
+{ #category : #walking }
+DeepCopies >> copyOf: anObject inElement: index of: aCopy [
+	"As copyOf:inSlot:of:, for the indexed slot index of aCopy (basicAt:), recorded as { aCopy. #slot.
+	anObject. index }."
 	^ self copyOf: anObject as: #slot extra: index in: aCopy
+]
+
+{ #category : #walking }
+DeepCopies >> store: anObject inSlot: aPlace of: aCopy [
+	"Store anObject in the place of aCopy that a #slot record's extra names: the instance variable of
+	that name or the indexed slot of that number."
+	aPlace isInteger
+		ifTrue: [ aCopy basicAt: aPlace put: anObject ]
+		ifFalse: [ aCopy instVarNamed: aPlace put: anObject ]
 ]
 
 { #category : #walking }

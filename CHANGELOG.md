@@ -296,6 +296,11 @@ one that has the same image format and runtime layout.
 
 ### Changed
 
+- **An extension of `DeepCopies` finds a place by the variable's name.** This concerns only whoever extends the walk of `deepCopy`
+  (`defersCopyOf:`, `afterWalk`). A `#slot` record of `deferred` has as its fourth element the name of the instance variable, a
+  Symbol, or the number of the indexed slot, counted from 1; it was one number over both. `store:inSlot:of:` of `DeepCopies` takes it
+  as it is. A class's variables may change between the walk and `afterWalk`, and a number would then be another variable's. A
+  `deepCopyInto:` of your own goes on with `copyOf:inSlot:of:`; for indexed slots there is `copyOf:inElement:of:`.
 - **`manytalk run` and `manytalk serve` use all cores but one, and compiled code, without an option** (the administrator's
   decision D269; ADR-011 and ADR-036 as amended). So does the endpoint of `serve --mcp`. Compiled code is there on macOS on
   Apple Silicon and on Windows on x86-64. `--reference` runs a program on one core, interpreted, in an order that repeats, and

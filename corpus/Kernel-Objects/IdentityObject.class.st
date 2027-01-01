@@ -138,17 +138,15 @@ IdentityObject >> deepCopyInto: copies [
 { #category : #copying }
 IdentityObject >> deepCopySlotsIn: copies [
 	"Replace each of my named slots, and my indexed slots when they hold objects, by what copies
-	answers for the object it holds (DeepCopies >> copyOf:inSlot:of:): its deep copy. The slots are
-	numbered from 1 over my named slots, then on over my indexed ones."
-	| named |
-	named := self class instSize.
-	1 to: named do: [ :index |
+	answers for the object it holds (DeepCopies >> copyOf:inSlot:of:, copyOf:inElement:of:): its deep
+	copy. Each of the two parts is numbered from 1."
+	1 to: self class instSize do: [ :index |
 		self instVarAt: index put: (copies copyOf: (self instVarAt: index) inSlot: index of: self) ].
 	(self class instanceShape == #pointers) ifTrue: [
 		1 to: self basicSize do: [ :index |
 			self
 				basicAt: index
-				put: (copies copyOf: (self basicAt: index) inSlot: named + index of: self) ] ]
+				put: (copies copyOf: (self basicAt: index) inElement: index of: self) ] ]
 ]
 
 { #category : #copying }

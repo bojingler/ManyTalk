@@ -270,11 +270,36 @@ DeepCopyTest >> assertDeferralCopy: copied of: markers [
 ]
 
 { #category : #tests }
+DeepCopyTest >> testADeferredPlaceOutlivesAChangeOfTheLayout [
+	"Between the walk and afterWalk the class of a copy may get another instance variable (§28.3): an
+	extension may wait there for an answer from elsewhere. The records name a variable by its name
+	and an indexed slot by its own number, so each copy comes to its place, and beta holds nil."
+	| class original markers walk copy |
+	class := Behavior primDefine: { #name -> #DeepCopyChangedClass. #superclass -> #IdentityObject. #type -> #variable. #instVars -> #(#alpha) }.
+	markers := { WeakElementFixture number: 1. WeakElementFixture number: 2 }.
+	original := class basicNew: 2.
+	original instVarNamed: #alpha put: (markers at: 1).
+	original basicAt: 2 put: (markers at: 2).
+	walk := DeepCopyDeferringFixture new.
+	walk walk: original.
+	Behavior primReshape: { #classes -> { { class. #(#alpha #beta) } }. #layoutEpoch -> RuntimeDiagnostics layoutEpoch }.
+	walk afterWalk.
+	copy := walk result.
+	self assert: 1 equals: (copy instVarNamed: #alpha) number.
+	self deny: (copy instVarNamed: #alpha) == (markers at: 1).
+	self assert: nil equals: (copy instVarNamed: #beta).
+	self assert: nil equals: (copy basicAt: 1).
+	self assert: 2 equals: (copy basicAt: 2) number.
+	self deny: (copy basicAt: 2) == (markers at: 2).
+	self assert: 2 equals: copy basicSize
+]
+
+{ #category : #tests }
 DeepCopyTest >> testADeferringExtensionPutsEachDeferredReferentInItsPlace [
 	"The walk's hook for a class extension (DeepCopies' class comment): DeepCopyDeferringFixture
 	defers every WeakElementFixture. Before its afterWalk no marker was sent deepCopyIn: — none is
 	a key of the map —, and the walk recorded each place exactly, { copy. role. referent. extra }:
-	a slot by its number, a member by its count, a key with the value stored under it and a value
+	a variable by its name, an indexed slot by its number, a member by its count, a key with the value stored under it and a value
 	with the key it is stored under, the entry whose key and value are both deferred with each
 	other as stored. Its afterWalk then puts each copy in its place, and its deep copy equals the
 	one DeepCopies makes, which defers nothing."
@@ -293,8 +318,8 @@ DeepCopyTest >> testADeferringExtensionPutsEachDeferredReferentInItsPlace [
 	copy := walk result.
 	expected := OrderedCollection new.
 	expected
-		add: { copy at: 1. #slot. markers at: 1. 1 };
-		add: { copy at: 1. #slot. markers at: 2. 2 };
+		add: { copy at: 1. #slot. markers at: 1. #label };
+		add: { copy at: 1. #slot. markers at: 2. 1 };
 		add: { copy at: 2. #member. markers at: 3. 1 };
 		add: { copy at: 3. #member. markers at: 4. 3 };
 		add: { copy at: 4. #key. markers at: 5. 10 };

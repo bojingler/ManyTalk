@@ -264,7 +264,7 @@ RemoteDeepCopies >> placeholderOf: aStandIn [
 { #category : #private }
 RemoteDeepCopies >> replace: aRecord [
 	"Put the copy of aRecord's referent where aRecord says the walk kept the stand-in or a
-	placeholder: a slot by its number, a value under the key it was stored under, which is in its place
+	placeholder: a variable by its name, an indexed slot by its number, a value under the key it was stored under, which is in its place
 	still, a member by its count, a key with the value stored under it now."
 	| copy role extra replacement placeholder |
 	copy := aRecord at: 1.
@@ -295,17 +295,6 @@ RemoteDeepCopies >> keyStoredFor: aKey [
 	"The key an entry recorded under aKey is stored under once the keys are in place: the copy aKey
 	stands for when aKey is a placeholder, else aKey."
 	^ (self isPlaceholder: aKey) ifTrue: [ aKey copyIn: self ] ifFalse: [ aKey ]
-]
-
-{ #category : #private }
-RemoteDeepCopies >> store: anObject inSlot: index of: aCopy [
-	"Slots numbered from 1 over the named ones, then on over the indexed ones (DeepCopies >>
-	copyOf:inSlot:of:)."
-	| named |
-	named := (Behavior classOf: aCopy) instSize.
-	index <= named
-		ifTrue: [ aCopy instVarAt: index put: anObject ]
-		ifFalse: [ aCopy basicAt: index - named put: anObject ]
 ]
 
 { #category : #private }
