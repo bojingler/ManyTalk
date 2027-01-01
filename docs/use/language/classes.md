@@ -248,8 +248,8 @@ Save a method, and every object of the class has it at once. With the header it 
 | In the header | What happens |
 |---|---|
 | the category, the comment, one more class variable | it is changed in place |
-| one more instance variable, behind the others | it is changed in place, and every object that exists has the variable at once |
-| everything else: the superclass, the kind, the type, any other change of the instance variables, fields, constraints, a class variable removed or with another form | a **new version** of the class |
+| instance variables: one more, one less, another order, another name | it is changed in place, and so is every object that exists, at once |
+| everything else: the superclass, the kind, the type, fields, constraints, a class variable removed or with another form | a **new version** of the class |
 | the name | refused. Define the class under its new name, and remove the old one |
 
 After a change the image means what its files mean. If a method used a global by the name of a new class variable, in the class or in one
@@ -286,18 +286,42 @@ basket instVarNamed: 'owner'
 - A method that used a class variable of any form or a global of the same name means the new variable from now on. The answer names
   each of them.
 
-A new variable has to stand behind the others, also behind those of the classes below. So these headers get a new version, or the sentence
-says what to write instead:
+### Variables that go, move or get another name
+
+Write the variables into the header as they shall be, in any order. Each object keeps what it has in every variable that stays, and the
+objects of the classes below follow, whatever variables these have of their own.
+
+- **A variable that you leave out is gone, with its contents.** Methods that use it have to come along changed, or go first. Otherwise
+  nothing happens, and the sentence names them. Code that runs at that moment gets a `FieldRemoved` error if it still reaches for the variable.
+- **If one goes and another one comes, say whether they are the same.** ManyTalk doesn't guess: a wrong guess would lose what the objects have, or
+  leave it under a name that it was not meant for.
 
 ```smalltalk
-Class {
-	#name : #Basket,
-	#superclass : #IdentityObject,
-	#instVars : [ 'owner', 'items' ],
-	#category : 'Shop'
-}
-"=> the existing class can't take this change: write owner after items, for the objects that exist get a new variable behind those that they have; a new version applies it …"
+| basket |
+basket := Basket new.
+basket items add: 'apple'.
+PackageManager apply: (ClassUpdate
+	className: #Basket
+	definition: 'Class {
+		#name : #Basket,
+		#superclass : #IdentityObject,
+		#instVars : [ ''contents'' ],
+		#category : ''Shop'' }'
+	comment: nil
+	methods: {
+		{ #instance. 'initialize contents := OrderedCollection new'. nil }.
+		{ #instance. 'items ^ contents'. nil }.
+		{ #instance. 'postCopy contents := contents copy'. nil } }
+	renamed: { #items -> #contents }).
+basket items size
+"=> 1"
 ```
+
+`renamed: #()` says that none is the same: what was in `items` goes, and `contents` holds `nil`. The browser can't ask for this yet. It
+refuses such a header and shows the sentence. Save in two steps there if what the objects have may go: first without the old variable, then
+with the new one.
+
+The type, the superclass and the kind of a class still need a new version.
 
 An exception class with an [escape schema](#exceptions-that-cross) names all its variables there: change both, and make a new version.
 
@@ -312,10 +336,6 @@ runs. If one method doesn't compile, nothing happens. Afterwards:
 - **The objects that exist keep the old one,** with its variables and its methods. The old version stays in the image, marked *retired*.
   Nothing carries its objects over: make new ones from them, or start the program again from its files.
 - A value of the old version never equals one of the new: [an example](../../understand/programming-model/07-value-versions.md).
-
-In other Smalltalks the objects that exist would also lose a variable, or get one in any place, and the
-[specification](../../../spec/foundation_specification.md) asks for that too: it is among the
-[known deviations](../../maintain/conformance.md#the-known-deviations-stage-10).
 
 A class with subclasses gets no new version in a running image. Change its file, and build again. Of the kernel's classes only the comment and
 the category can be changed.

@@ -9,11 +9,11 @@ shows what a save would do before it is sent. kind is one of Classification kind
   new package's temporaries and class-variables policies equal the old one's, class variables
   added with their forms — and the edit applies in place (ClassUpdate, Class >> primUpdate:,
   #classChanged);
-- #layoutChanging: instance variables are added behind those the class has, and nothing else that
-  its descriptor depends on changes — the edit applies in place, to the class and to every object
+- #layoutChanging: the instance variables of an ordinary class change, and nothing else that
+  its descriptor depends on — the edit applies in place, to the class and to every object
   of it and of the classes below it that exists (ClassUpdate; §28.3, D274);
 - #descriptorChanging: a property the class's descriptor, layout, schema or compiled methods
-  depend on changes — the superclass, the kind, the type, the instance variables in any other way, a value class's
+  depend on changes — the superclass, the kind, the type, instance variables where something stands in the way of #layoutChanging, a value class's
   fields, equality key or constraints, an exception's escape schema, the export projection, a class
   variable removed or its form or rule changed, the class-side instance variables, the package
   when its policies differ —, which is never applied to the existing class (§28.6.1): a new

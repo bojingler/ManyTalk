@@ -43,7 +43,7 @@ my turn and changing nothing (the dry run of the browser's code.classify) — co
 Kernel-Compiler's ClassDefinition as ClassDefinitionReader reads it, with the class's reflective
 state, row by row as C.4's table reads, the comparison B.4's headers leg makes: the comment, the
 category, the package when the new one's #temporaries and #classVariables policies equal the old
-one's, class variables added with their forms are ordinary; instance variables added behind those
+one's, class variables added with their forms are ordinary; other instance variables
 of an ordinary identity class, and nothing else beside what is ordinary, change the layout
 (#layoutChanging; §28.3, D274); the superclass, the kind, the type
 (Behavior >> instanceShape, slice WS-E8.4), any other change of the instance variables, a value class's fields, equality key and
@@ -87,15 +87,19 @@ category, the package, the added class variables — and #classChanged, and #des
 #refused is answered as refused with the classification (its properties and newVersionPossible),
 nothing changed.
 
-New instance variables (#layoutChanging; §28.3, Layout modification of identity classes; D274). The
+Instance variables (#layoutChanging; §28.3, Layout modification of identity classes; D274). The
 class and every object of it, and of the classes below it, that exists get them in one event
 (reshape:by:to:from:, over Behavior class >> privateReshape:), with the rest of the header change
 and with the methods that the ClassUpdate brings: all of it is compiled and checked first, and a
 refusal leaves everything as it was. The new variable holds nil in each object; identity, hash and
-the other contents stay, and no method of an object runs. The class keeps its version. Until the
-runtime moves slot numbers, a new variable goes behind all others: one that is removed, moved or
-written before another, and one above a class with variables of its own, is #descriptorChanging, and
-the Classification's reason says what to write instead (layoutChangeOf:to:).
+the other contents stay, and no method of an object runs. The class keeps its version. Variables go,
+change their places and get other names in the same way, and a class below with variables of its own
+follows with its objects. Two things the change has to bring: whether a variable that goes while
+another comes is the same one (ClassUpdate renamed), for otherwise its contents would be lost without
+a word; and the methods that used a variable which goes or is called something else, for their sources
+would no longer compile (usersOfChanged:in:but:). What stands in the way otherwise, such as an escape
+schema, makes the header #descriptorChanging, and the Classification's reason says what to do
+(layoutChangeOf:to:renamed:).
 
 What a name means. After a change the image means what its sources mean. A method that used a class
 variable or a global by the name of a new instance variable or a new class variable, in the class or
@@ -258,7 +262,7 @@ PackageManager class >> initialize [
 { #category : #constants }
 PackageManager class >> serviceProtocol [
 	"The selectors my service takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6): those my class side sends it. Every other — a private method of mine, instVarAt:put:, perform:with: — is refused before it runs, whoever holds the reference (classVarNamed: 'Service')."
-	^ #(#applied #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:throughTools:expecting: #classesOfPackage: #classify:package:against: #classNamesInPackage: #classStateOf: #expectationOf: #implementorsOf: #includesPackage: #packageCensus #packageNamed: #packageNames #retiredIndexBuilds #retiredRowsRead #selectorIndexBuilds #sendersOf: #stateTextOf: #versionOf:)
+	^ #(#applied #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:throughTools:expecting: #classesOfPackage: #classify:package:renamed:against: #classNamesInPackage: #classStateOf: #expectationOf: #implementorsOf: #includesPackage: #packageCensus #packageNamed: #packageNames #retiredIndexBuilds #retiredRowsRead #selectorIndexBuilds #sendersOf: #stateTextOf: #versionOf:)
 ]
 
 { #category : #constants }
@@ -500,10 +504,16 @@ PackageManager class >> classify: aClassDefinition package: aPackageNameOrNil ag
 	"As classify:against:, with the package the edit moves the class to (D.1's code.classify {
 	definition, package }; nil: the header's #package, else the class's own). InvalidArgument
 	for a definition that is not a class header or a receiver that is not a class."
+	^ self classify: aClassDefinition package: aPackageNameOrNil renamed: nil against: aClass
+]
+
+{ #category : #classifying }
+PackageManager class >> classify: aClassDefinition package: aPackageNameOrNil renamed: pairsOrNil against: aClass [
+	"The same with the instance variables that only get another name, as ClassUpdate renamed has them."
 	(aClassDefinition isKindOf: ClassDefinition) ifFalse: [ ^ InvalidArgument signal: 'classify:against: takes a ClassDefinition (ClassDefinitionReader read: aHeaderString)' ].
 	aClassDefinition isExtension ifTrue: [ ^ InvalidArgument signal: 'an Extension header defines no class to classify' ].
 	((Behavior isClass: aClass) and: [ (Behavior isMeta: aClass) not ]) ifFalse: [ ^ InvalidArgument signal: 'a header is classified against a class' ].
-	^ self request: #classify:package:against: withArguments: { aClassDefinition. aPackageNameOrNil isNil ifTrue: [ nil ] ifFalse: [ aPackageNameOrNil asSymbol ]. aClass }
+	^ self request: #classify:package:renamed:against: withArguments: { aClassDefinition. aPackageNameOrNil isNil ifTrue: [ nil ] ifFalse: [ aPackageNameOrNil asSymbol ]. ClassUpdate renamedPairs: pairsOrNil. aClass }
 ]
 
 { #category : #'accessing classes' }
@@ -830,14 +840,14 @@ PackageManager class >> layoutAdviceIn: aMethodOrNil [
 ]
 
 { #category : #classifying }
-PackageManager class >> layoutChangeOf: aClass to: someNames [
+PackageManager class >> layoutChangeOf: aClass to: someNames renamed: pairsOrNil [
 	"What becomes of a header that gives aClass, an ordinary class of no kernel package, the own instance
-	variables someNames and changes nothing else that its descriptor depends on (§28.3, D274): { kind.
-	reason }. #layoutChanging, nil: they are added behind those that it has, and the class and the
-	objects that exist get them together. Otherwise the reason says what stands in the way and what
-	to write instead, with #refused where no version of the class could have them, and
-	#descriptorChanging where a new version may. Behavior class >> privateReshape: has the last word:
-	it knows the classes too that no list of subclasses names."
+	variables someNames and changes nothing else that its descriptor depends on (§28.3, D274), where
+	pairsOrNil are the variables that only get another name (ClassUpdate renamed): { kind. reason }.
+	#layoutChanging, nil: the class and the objects that exist get them together. Otherwise the reason
+	says what stands in the way and what to do instead, with #refused where no version of the class
+	could have them, and #descriptorChanging where a new version may. Behavior class >> privateReshape:
+	has the last word: it knows the classes too that no list of subclasses names."
 	| old new |
 	(Behavior isValueClass: aClass) ifTrue: [ ^ { #descriptorChanging. nil } ].
 	(#(#pointers #ephemeron) includes: (Behavior instanceShapeOf: aClass)) ifFalse: [
@@ -845,9 +855,38 @@ PackageManager class >> layoutChangeOf: aClass to: someNames [
 	old := self instanceVariablesOf: aClass.
 	new := (someNames collect: [ :each | each asSymbol ]) asArray.
 	(self clashIn: aClass of: (new reject: [ :each | old includes: each ])) ifNotNil: [ :text | ^ { #refused. text } ].
-	^ (self obstacleIn: aClass from: old to: new)
+	(self mistakeIn: (pairsOrNil ifNil: [ #() ]) from: old to: new of: aClass) ifNotNil: [ :text | ^ { #refused. text } ].
+	^ (self obstacleIn: aClass to: (self partsFrom: old to: new renamed: pairsOrNil))
 		ifNil: [ { #layoutChanging. nil } ]
 		ifNotNil: [ :text | { #descriptorChanging. text } ]
+]
+
+{ #category : #classifying }
+PackageManager class >> partsFrom: old to: new renamed: pairsOrNil [
+	"What the change of the own instance variables old to new consists of, the pairs pairsOrNil having
+	another name alone: { what goes. what comes. the pairs or nil }."
+	| pairs left came |
+	pairs := pairsOrNil ifNil: [ #() ].
+	left := old reject: [ :each | pairs anySatisfy: [ :pair | (pair at: 1) == each ] ].
+	came := new reject: [ :each | pairs anySatisfy: [ :pair | (pair at: 2) == each ] ].
+	^ { left reject: [ :each | came includes: each ]. came reject: [ :each | left includes: each ]. pairsOrNil }
+]
+
+{ #category : #classifying }
+PackageManager class >> renamedEntries: pairsOrNil of: aClass [
+	"What a layout change (Behavior class >> privateReshape:) says in #renamed of aClass's variables."
+	^ ((pairsOrNil ifNil: [ #() ]) collect: [ :pair | { aClass. pair at: 1. pair at: 2 } ]) asArray
+]
+
+{ #category : #classifying }
+PackageManager class >> mistakeIn: pairs from: old to: new of: aClass [
+	"Why the variables old and new of aClass don't have the other names that pairs says, as a sentence, or nil."
+	pairs do: [ :pair |
+		(old includes: (pair at: 1)) ifFalse: [ ^ (Behavior nameOf: aClass) asString, ' itself has no variable ', (pair at: 1) asString, ' that could get another name' ].
+		(new includes: (pair at: 2)) ifFalse: [ ^ 'the header doesn''t have ', (pair at: 2) asString, ', the new name of ', (pair at: 1) asString ].
+		(pairs count: [ :each | (each at: 1) == (pair at: 1) or: [ (each at: 2) == (pair at: 2) ] ]) = 1
+			ifFalse: [ ^ 'a variable gets one other name, and no two get the same: ', (pair at: 1) asString, ' -> ', (pair at: 2) asString ] ].
+	^ nil
 ]
 
 { #category : #classifying }
@@ -934,31 +973,42 @@ PackageManager class >> class: aClass declaresOnItsClassSide: aSymbol [
 ]
 
 { #category : #classifying }
-PackageManager class >> obstacleIn: aClass from: old to: new [
-	"Why the objects of aClass that exist can't take the instance variables new for old, as a sentence
-	that says what to write instead where something helps, or nil: new ones go behind all others, and
-	none goes or moves."
-	| name gone added |
+PackageManager class >> obstacleIn: aClass to: parts [
+	"Why the objects of aClass that exist can't take the change parts (partsFrom:to:renamed:), as a
+	sentence that says what to do instead, or nil."
+	| name gone added lost |
 	name := (Behavior nameOf: aClass) asString.
-	gone := old reject: [ :each | new includes: each ].
-	added := new reject: [ :each | old includes: each ].
-	gone isEmpty ifFalse: [
-		^ 'leave ', (self textOfNames: gone), ' in the header, for the objects that exist get new variables and lose none' ].
-	(new copyFrom: 1 to: old size) = old ifFalse: [
-		^ (new select: [ :each | old includes: each ]) = old
-			ifTrue: [ 'write ', (self textOfNames: added), ' after ', old last asString, ', for the objects that exist get a new variable behind those that they have' ]
-			ifFalse: [ 'keep the variables that ', name, ' has in their order, ', (self textOfNames: old) ] ].
-	(Behavior allSubclassesOf: aClass) do: [ :class |
-		(Behavior instanceVariableNamesOf: class) isEmpty ifFalse: [
-			^ (self isBound: class)
-				ifTrue: [ 'the class ', (Behavior nameOf: class) asString, ' below ', name, ' has variables of its own (', (self textOfNames: (Behavior instanceVariableNamesOf: class)), '), and a new one goes behind all others: write ', (self textOfNames: added), ' into the classes below that need it' ]
-				ifFalse: [ 'a class ', (Behavior nameOf: class) asString, ' below ', name, ', removed or replaced since, has variables of its own (', (self textOfNames: (Behavior instanceVariableNamesOf: class)), '), and objects of it may still exist (not so in an image that is built from the files again)' ] ] ].
+	gone := parts at: 1.
+	added := parts at: 2.
+	((parts at: 3) isNil and: [ gone isEmpty not and: [ added isEmpty not ] ]) ifTrue: [
+		^ name, ' loses ', (self textOfNames: gone), ' and gets ', (self textOfNames: added), ', and nobody has said whether one of them is the same under another name: say it with ClassUpdate renamed: (the tools'' renamed), as { #', gone first asString, ' -> #', added first asString, ' }, and what the objects have in it stays, or with an empty one that it goes' ].
+	lost := gone, ((parts at: 3) ifNil: [ #() ] ifNotNil: [ :pairs | pairs collect: [ :pair | pair at: 1 ] ]).
 	(Behavior withAllSubclassesOf: aClass) do: [ :class |
-		((ExceptionEscapeSchema for: class) notNil and: [ self isBound: class ]) ifTrue: [
-			^ class == aClass
-				ifTrue: [ 'the escape schema of ', name, ' accounts for every variable it has: name ', (self textOfNames: added), ' in its #fields or #omitting too' ]
-				ifFalse: [ 'the escape schema of ', (Behavior nameOf: class) asString, ', a class below ', name, ', accounts for every variable it has' ] ] ].
+		(self isBound: class) ifTrue: [
+			(ExceptionEscapeSchema for: class) notNil ifTrue: [
+				^ (class == aClass and: [ lost isEmpty and: [ added isEmpty not ] ])
+					ifTrue: [ 'the escape schema of ', name, ' accounts for every variable it has: name ', (self textOfNames: added), ' in its #fields or #omitting too' ]
+					ifFalse: [ 'the escape schema of ', (Behavior nameOf: class) asString, (class == aClass ifTrue: [ '' ] ifFalse: [ ', a class below ', name, ',' ]), ' accounts for every variable it has, in their order' ] ].
+			((self projectionOf: class) ifNil: [ #() ] ifNotNil: [ :projection | projection at: 1 ]) do: [ :field |
+				(lost includes: (field at: 1)) ifTrue: [
+					^ 'the export projection of ', (Behavior nameOf: class) asString, ' names ', (field at: 1) asString, ': take it out of the projection first' ] ] ] ].
 	^ nil
+]
+
+{ #category : #classifying }
+PackageManager class >> textOfParts: parts [
+	"What the change parts (partsFrom:to:renamed:) does to the objects that exist, as a sentence's middle."
+	| texts |
+	texts := OrderedCollection new.
+	(parts at: 2) isEmpty ifFalse: [ texts add: (self textOfNames: (parts at: 2)), ' comes, holding nil' ].
+	((parts at: 3) ifNil: [ #() ]) do: [ :pair | texts add: (pair at: 1) asString, ' is called ', (pair at: 2) asString, ' and keeps what it holds' ].
+	(parts at: 1) isEmpty ifFalse: [ texts add: (self textOfNames: (parts at: 1)), ' goes with what it holds' ].
+	texts isEmpty ifTrue: [ ^ 'the variables change their places, and each keeps what it holds' ].
+	^ [ :builder |
+		texts doWithIndex: [ :each :index |
+			index = 1 ifFalse: [ builder nextPutAll: '; ' ].
+			builder nextPutAll: each ].
+		builder contents ] value: StringBuilder new
 ]
 
 { #category : #classifying }
@@ -1730,7 +1780,7 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	definition isExtension ifTrue: [ ^ CodeChangeRefusal tag: #refused text: 'an Extension header changes no class header: a ClassUpdate takes a Class { ... } header' ].
 	"Read before the class's variables are: a layout that changes after this refuses the change, which is made up again."
 	epoch := RuntimeDiagnostics layoutEpoch.
-	classification := self classificationOf: definition package: nil comment: aClassUpdate comment against: class.
+	classification := self classificationOf: definition package: nil comment: aClassUpdate comment renamed: aClassUpdate renamed against: class.
 	classification isLayoutChanging ifTrue: [
 		^ (self reshape: class by: aClassUpdate to: definition from: epoch) ifNil: [ self applyClassUpdate: aClassUpdate ] ].
 	(aClassUpdate methods notEmpty and: [ classification isNoChange or: [ classification isOrdinary ] ]) ifTrue: [
@@ -1753,15 +1803,16 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 
 { #category : #applying }
 PackageManager >> reshape: aClass by: aClassUpdate to: aDefinition from: aLayoutEpoch [
-	"The change of aClass in place to aDefinition, with the methods that it concerns, in one event: new
+	"The change of aClass in place to aDefinition, with the methods that it concerns, in one event: other
 	instance variables for aClass and for the objects of it, and of the classes below it, that exist
 	(§28.3, D274), what else the header changes, class variables among it, and the methods that come
 	along. Everything is compiled first, then one event (Behavior class >> privateReshape:) makes the
 	whole change or none of it. A method of the class or of one below it that used a class variable or
 	a global by the name of a new variable means the variable now, as it would if it were saved again:
-	it is compiled anew in the same event, and the answer warns of it. Answers nil where another
+	it is compiled anew in the same event, and the answer warns of it. One that used a variable which
+	goes, or gets another name, has to come along (usersOfChanged:in:but:). Answers nil where another
 	change of a layout or of the class's variables came between, for which the caller begins again."
-	| package saved triples others methods update change before answer added properties var installed |
+	| package saved triples others methods update change before answer old parts users changes properties var installed |
 	package := self packageOf: aDefinition explicit: nil for: aClass.
 	triples := aClassUpdate methods.
 	saved := self compiled: triples for: aDefinition superclass: (Behavior superclassOf: aClass) package: package.
@@ -1771,17 +1822,26 @@ PackageManager >> reshape: aClass by: aClassUpdate to: aDefinition from: aLayout
 		| behavior |
 		behavior := (triple at: 1) == #class ifTrue: [ Behavior classOf: aClass ] ifFalse: [ aClass ].
 		installed add: { behavior. model. triple at: 2. self categorySymbolOf: (triple at: 3) } ].
-	added := aDefinition instanceVariables reject: [ :each | self class class: aClass declares: each asSymbol ].
+	old := self class instanceVariablesOf: aClass.
+	changes := old ~= aDefinition instanceVariables asArray.
+	parts := self class partsFrom: old to: aDefinition instanceVariables asArray renamed: aClassUpdate renamed.
+	users := self usersOfChanged: parts in: aClass but: installed.
+	users isEmpty ifFalse: [
+		^ CodeChangeRefusal
+			tag: #compileFailed
+			text: users size printString, ' method(s) use a variable that the change takes from ', (Behavior nameOf: aClass) asString, ' or calls by another name, and don''t come along with it (give the change a new source of each, or remove those that are not needed any more first): ', (self listOf: users) ].
 	others := self methodsThatMean: aDefinition in: aClass but: installed.
 	(others isKindOf: CodeChangeRefusal) ifTrue: [ ^ others ].
 	methods := installed asArray, (others collect: [ :each | each first ]) asArray.
 	update := self updateOf: aClass to: aDefinition comment: aClassUpdate comment.
 	change := OrderedCollection new.
-	added isEmpty ifFalse: [ change add: #classes -> { { aClass. aDefinition instanceVariables asArray } } ].
+	changes ifTrue: [
+		change add: #classes -> { { aClass. aDefinition instanceVariables asArray } }.
+		change add: #renamed -> (self class renamedEntries: aClassUpdate renamed of: aClass) ].
 	change add: #layoutEpoch -> aLayoutEpoch.
 	methods isEmpty ifFalse: [ change add: #methods -> methods ].
 	update isEmpty ifFalse: [ change add: #update -> { { aClass. update } } ].
-	properties := self ordered: (added isEmpty ifTrue: [ #() ] ifFalse: [ #(#instanceVariables) ]), (self propertiesOfUpdate: update).
+	properties := self ordered: (changes ifTrue: [ #(#instanceVariables) ] ifFalse: [ #() ]), (self propertiesOfUpdate: update).
 	Checkpoint reach: #packageManagerCompiled.
 	installed := installed collect: [ :each | { each at: 1. (each at: 2) selector. Behavior methodOf: (each at: 1) at: (each at: 2) selector } ].
 	before := RuntimeDiagnostics codeModificationEpoch.
@@ -1802,8 +1862,8 @@ PackageManager >> reshape: aClass by: aClassUpdate to: aDefinition from: aLayout
 		lists: (others collect: [ :each | CodeAspect referencesTo: (each at: 2) ]) asSet
 		since: before
 		warnings: (others collect: [ :each | each at: 3 ])
-		variables: (added isEmpty ifTrue: [ nil ] ifFalse: [ added ])
-		objects: (added isEmpty ifTrue: [ nil ] ifFalse: [ self objectsIn: answer ])
+		variables: (changes ifTrue: [ parts at: 2 ] ifFalse: [ nil ])
+		objects: (changes ifTrue: [ self objectsIn: answer ] ifFalse: [ nil ])
 		methods: installed
 ]
 
@@ -2241,24 +2301,32 @@ PackageManager >> updateOf: aClass to: aDefinition comment: aCommentOrNil [
 ]
 
 { #category : #classifying }
-PackageManager >> classify: aDefinition package: aPackageNameOrNil against: aClass [
+PackageManager >> classify: aDefinition package: aPackageNameOrNil renamed: pairsOrNil against: aClass [
 	"A request (ADR-021 C.4): the Classification of aDefinition against aClass, read in my turn —
 	a dry run, nothing changes. Since slice WS-MV6 of plain data alone (isPlainDefinition:, a
 	class told without a message to it): InvalidArgument otherwise."
 	| epoch |
 	(self class isPlainDefinition: aDefinition) ifFalse: [ ^ InvalidArgument signal: 'classify:package:against: takes a ClassDefinition of plain data' ].
 	(aPackageNameOrNil == nil or: [ self isPlainName: aPackageNameOrNil ]) ifFalse: [ ^ InvalidArgument signal: 'classify:package:against: takes a package name or nil' ].
+	(SystemChange isPlainData: pairsOrNil) ifFalse: [ ^ InvalidArgument signal: 'classify:package:renamed:against: takes { old. new } pairs or nil' ].
 	(Behavior isClass: aClass) ifFalse: [ ^ InvalidArgument signal: 'classify:package:against: takes a class' ].
 	epoch := RuntimeDiagnostics layoutEpoch.
 	^ self
-		counted: (self classificationOf: aDefinition package: aPackageNameOrNil comment: nil against: aClass)
+		counted: (self classificationOf: aDefinition package: aPackageNameOrNil comment: nil renamed: pairsOrNil against: aClass)
 		of: aClass
 		to: aDefinition
+		renamed: pairsOrNil
 		from: epoch
 ]
 
 { #category : #classifying }
 PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comment: aCommentOrNil against: aClass [
+	"The classification where nobody has said whether an instance variable gets another name."
+	^ self classificationOf: aDefinition package: aPackageNameOrNil comment: aCommentOrNil renamed: nil against: aClass
+]
+
+{ #category : #classifying }
+PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comment: aCommentOrNil renamed: pairsOrNil against: aClass [
 	"ADR-021 C.4's table, row by row, against aClass's reflective state — the comparison B.4's
 	headers leg makes —: what is refused, what is descriptor-changing, what is ordinary; the
 	kernel's packages beyond their comment and category refused; then the kind, the deciding
@@ -2321,7 +2389,7 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 	name unasked; an ordinary class that gets new variables and nothing else may take them in place."
 	advice := (kernel or: [ changing isEmpty ]) ifTrue: [ nil ] ifFalse: [ self class layoutAdviceOf: aClass ].
 	layout := (refused isEmpty and: [ kernel not and: [ advice isNil and: [ changing size = 1 and: [ changing first == #instanceVariables ] ] ] ])
-		ifTrue: [ self class layoutChangeOf: aClass to: aDefinition instanceVariables ]
+		ifTrue: [ self class layoutChangeOf: aClass to: aDefinition instanceVariables renamed: pairsOrNil ]
 		ifFalse: [ { #descriptorChanging. advice ifNil: [ rule ] } ].
 	(layout at: 1) == #refused ifTrue: [
 		refused add: #instanceVariables.
@@ -2341,21 +2409,24 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 		properties: properties
 		newVersionPossible: (kind ~~ #refused and: [ noVersion isNil and: [ advice isNil ] ])
 		subclasses: subclasses
-		text: (self textOf: kind properties: properties reasons: reasons reason: (layout at: 2) noVersion: noVersion for: aClass)
+		text: (kind == #layoutChanging
+			ifTrue: [ self textOfLayoutChangeOf: aClass parts: (self class partsFrom: (self class instanceVariablesOf: aClass) to: aDefinition instanceVariables asArray renamed: pairsOrNil) ]
+			ifFalse: [ self textOf: kind properties: properties reasons: reasons reason: (layout at: 2) noVersion: noVersion for: aClass ])
 		reason: (kind == #descriptorChanging ifTrue: [ layout at: 2 ] ifFalse: [ nil ])
 		objects: nil
 ]
 
 { #category : #classifying }
-PackageManager >> counted: aClassification of: aClass to: aDefinition from: aLayoutEpoch [
+PackageManager >> counted: aClassification of: aClass to: aDefinition renamed: pairsOrNil from: aLayoutEpoch [
 	"aClassification, a dry run's, with the number of objects that the change would reach. Only one that
-	adds variables is asked further: the runtime carries it as far as the last point at which it can
+	changes the variables in place is asked further: the runtime carries it as far as the last point at which it can
 	be refused, and changes nothing (Behavior class >> privateReshape: with #check). What refuses it
 	there refuses the header."
 	| answer |
 	aClassification isLayoutChanging ifFalse: [ ^ aClassification ].
 	answer := [ Behavior privateReshape: {
 			#classes -> { { aClass. aDefinition instanceVariables asArray } }.
+			#renamed -> (self class renamedEntries: pairsOrNil of: aClass).
 			#layoutEpoch -> aLayoutEpoch.
 			#check -> true } ]
 		on: InvalidDeclaration, ResourceExhausted do: [ :error | error return: error messageText asString ]
@@ -2472,13 +2543,49 @@ PackageManager >> textOf: aKind properties: properties reasons: reasons reason: 
 	aKind == #noChange ifTrue: [ ^ 'the header of ', (Behavior nameOf: aClass), ' changes nothing' ].
 	aKind == #ordinary ifTrue: [ ^ 'an ordinary change of ', (Behavior nameOf: aClass), ' (', (self listOf: properties), '): applied in place' ].
 	aKind == #refused ifTrue: [ ^ self listOf: reasons ].
-	aKind == #layoutChanging ifTrue: [
-		^ 'new variables of ', (Behavior nameOf: aClass), ': applied in place, and every object of it that exists has them at once, holding nil (§28.3)' ].
 	(self class layoutAdviceOf: aClass) isNil ifFalse: [ ^ 'the existing class can''t take this change: ', aReasonOrNil ].
 	aReasonOrNil isNil ifFalse: [
 		^ 'the existing class can''t take this change: ', aReasonOrNil, '; ', (aStringOrNil ifNil: [ 'a new version applies it (§28.6.2)' ]) ].
 	^ 'a descriptor-changing change of ', (Behavior nameOf: aClass), ' (', (self listOf: properties), '): never applied to the existing class (§28.6.1); '
 		, (aStringOrNil ifNil: [ 'a new version applies it (§28.6.2)' ])
+]
+
+{ #category : #classifying }
+PackageManager >> textOfLayoutChangeOf: aClass parts: parts [
+	"The sentence of a change of aClass's instance variables in place, parts being what becomes of them
+	(partsFrom:to:renamed:), with the methods that have to come along."
+	| users text |
+	text := ((parts at: 1) isEmpty and: [ (parts at: 2) isEmpty not and: [ ((parts at: 3) ifNil: [ #() ]) isEmpty ] ])
+		ifTrue: [ 'new variables of ', (Behavior nameOf: aClass), ': applied in place, and every object of it that exists has them at once, holding nil (§28.3)' ]
+		ifFalse: [ 'a change of the variables of ', (Behavior nameOf: aClass), ', applied in place, and in every object of it that exists: ', (self class textOfParts: parts), ' (§28.3)' ].
+	users := self usersOfChanged: parts in: aClass but: #().
+	^ users isEmpty ifTrue: [ text ] ifFalse: [ text, '. These methods have to come along, changed: ', (self listOf: users) ]
+]
+
+{ #category : #classifying }
+PackageManager >> usersOfChanged: parts in: aClass but: installed [
+	"The methods that read or store an own instance variable of aClass which goes or gets another name by
+	the change parts (partsFrom:to:renamed:), but those that installed replaces, each as 'Foo>>bar uses
+	amount, which goes': their sources name a variable that the class has no more. Told by their code
+	(Behavior class >> methodsUsingInstanceVariables:of:), for classes bound to their names; a method
+	without a source here has none that would be wrong, unless its variable goes."
+	| renamed found users |
+	renamed := (parts at: 3) ifNil: [ #() ].
+	found := Behavior methodsUsingInstanceVariables: (parts at: 1) , (renamed collect: [ :pair | pair at: 1 ]) of: aClass.
+	users := OrderedCollection new.
+	1 to: found size by: 3 do: [ :index |
+		| behavior selector name goes |
+		behavior := found at: index.
+		selector := found at: index + 1.
+		name := found at: index + 2.
+		goes := (parts at: 1) includes: name.
+		((self class isBound: behavior)
+			and: [ (installed anySatisfy: [ :each | (each at: 1) == behavior and: [ (each at: 2) selector == selector ] ]) not
+			and: [ goes or: [ (Behavior methodOf: behavior at: selector) sourceCode notNil ] ] ]) ifTrue: [
+				users add: (self class textOfMethod: selector in: behavior), ' uses ', name asString, ', which ', (goes
+					ifTrue: [ 'goes' ]
+					ifFalse: [ 'is called ', ((renamed detect: [ :pair | (pair at: 1) == name ]) at: 2) asString, ' then' ]) ] ].
+	^ users sorted
 ]
 
 { #category : #classifying }

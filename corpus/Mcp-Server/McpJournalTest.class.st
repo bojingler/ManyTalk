@@ -120,13 +120,13 @@ McpJournalTest >> testAPackagesRedefinitionIsALineThatSaysSo [
 
 { #category : #tests }
 McpJournalTest >> testAHeaderChangesLineHasTheMethodsThatCameWithIt [
-	"§28.3, D274: the line of new instance variables has the header after them and the methods that came
-	along, and its replay makes the whole change again; a header change without methods has the
+	"§28.3, D274: the line of other instance variables has the header after the change, the methods that
+	came along and the names that only changed, and its replay makes the whole change again; a header change without methods has the
 	line that it had."
 	| journal endpoint plain grown arguments |
 	journal := self journalFrom: 1 unit: 1 cap: 1000000.
 	self assert: (journal record: (ChangeJournalEntry change: (ClassUpdate className: #TestCase definition: 'Class { #name : #TestCase }' comment: 'c') prior: #absent sequence: 1 epoch: 5 workspace: nil writer: 'mcp' filesFollow: false)).
-	self assert: (journal record: (ChangeJournalEntry change: (ClassUpdate className: #TestCase definition: 'Class { #name : #TestCase, #instVars : [ ''more'' ] }' comment: nil methods: { { #instance. 'more ^ more'. #accessing }. { #class. 'one ^ 1'. nil } }) prior: #absent sequence: 2 epoch: 6 workspace: nil writer: 'mcp' filesFollow: false)).
+	self assert: (journal record: (ChangeJournalEntry change: (ClassUpdate className: #TestCase definition: 'Class { #name : #TestCase, #instVars : [ ''more'' ] }' comment: nil methods: { { #instance. 'more ^ more'. #accessing }. { #class. 'one ^ 1'. nil } } renamed: { #less -> #more }) prior: #absent sequence: 2 epoch: 6 workspace: nil writer: 'mcp' filesFollow: false)).
 	plain := (self line: 1) at: 'change'.
 	grown := (self line: 2) at: 'change'.
 	self assert: #('className' 'comment' 'definition' 'kind') asArray equals: plain keys asArray sorted.
@@ -135,7 +135,9 @@ McpJournalTest >> testAHeaderChangesLineHasTheMethodsThatCameWithIt [
 	endpoint := McpEndpoint on: McpRecordingTransport new.
 	arguments := endpoint argumentsOfChange: grown.
 	self assert: { 'code.defineClass'. 'SUnit'. 2 } equals: { arguments at: 1. (arguments at: 2) at: 'package'. ((arguments at: 2) at: 'methods') size }.
-	self assert: 0 equals: (((endpoint argumentsOfChange: plain) at: 2) at: 'methods') size
+	self assert: 'more' equals: (((arguments at: 2) at: 'renamed') at: 'less').
+	self assert: 0 equals: (((endpoint argumentsOfChange: plain) at: 2) at: 'methods') size.
+	self assert: nil equals: (((endpoint argumentsOfChange: plain) at: 2) at: 'renamed')
 ]
 
 { #category : #tests }

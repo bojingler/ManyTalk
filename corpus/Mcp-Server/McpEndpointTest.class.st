@@ -1032,7 +1032,7 @@ McpEndpointTest >> testANewVariableReachesTheObjectsWithItsMethods [
 			at: 'base' put: base;
 			at: 'methods' put: methods;
 			yourself) ].
-	[ | var reply var base objects classified notices expected refusal methodBase |
+	[ | var reply var base objects var classified notices expected refusal var methodBase |
 	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
 	reply := define value: '''owner''' value: 'absent' value: { self method: 'owner ^ owner' base: nil. self method: 'text ^ 1' base: nil }.
 	self deny: (reply at: 'isError') description: (self text: reply).
@@ -1067,7 +1067,23 @@ McpEndpointTest >> testANewVariableReachesTheObjectsWithItsMethods [
 		origin: nil writer: 'mcp' filesFollow: false expecting: expected ifRefused: [ :each | each ].
 	self assert: #stale equals: refusal tag.
 	self assert: #theirs equals: objects first text.
-	self assert: 2 equals: (Smalltalk at: name) instSize ]
+	self assert: 2 equals: (Smalltalk at: name) instSize.
+	"Another name and another place: the reader comes along, and the contents stay."
+	classified := self structured: (self call: 'classify_class' arguments: (Dictionary new at: 'definition' put: (header value: '''unit'', ''owner'''); at: 'renamed' put: (Dictionary new at: 'currency' put: 'unit'; yourself); yourself)).
+	self assert: 'layoutChanging' equals: (classified at: 'kind').
+	self assert: ((classified at: 'text') includesSubstring: '>>currency: uses currency, which is called unit then') description: (classified at: 'text').
+	base := (self structured: (self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: a; at: 'class' put: name asString; yourself))) at: 'base'.
+	methodBase := (self structured: (self call: 'method_source' arguments: (Dictionary new at: 'workspace' put: a; at: 'class' put: name asString; at: 'side' put: 'instance'; at: 'selector' put: 'currency:'; yourself))) at: 'base'.
+	reply := self call: 'define_class' arguments: (Dictionary new
+		at: 'workspace' put: a;
+		at: 'package' put: package asString;
+		at: 'definition' put: (header value: '''unit'', ''owner''');
+		at: 'base' put: base;
+		at: 'renamed' put: (Dictionary new at: 'currency' put: 'unit'; yourself);
+		at: 'methods' put: { self method: 'currency: aSymbol unit := aSymbol' base: methodBase };
+		yourself).
+	self deny: (reply at: 'isError') description: (self text: reply).
+	self assert: { #chf. nil } equals: { objects first instVarNamed: #unit. objects first perform: #owner } ]
 		ensure: [
 			PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ].
 			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]

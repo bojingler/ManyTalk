@@ -2265,8 +2265,8 @@ McpEndpoint >> exportTonel: aCall [
 
 { #category : #tools }
 McpEndpoint >> classifyClass: aCall [
-	"classify_class { definition, package?, class? } (E.2): code.classify, a dry run."
-	self session: aCall op: 'code.classify' args: (self args: aCall keys: #(#('definition' 'definition') #('package' 'package') #('class' 'class'))) wrap: nil
+	"classify_class { definition, package?, class?, renamed? } (E.2): code.classify, a dry run."
+	self session: aCall op: 'code.classify' args: (self args: aCall keys: #(#('definition' 'definition') #('package' 'package') #('class' 'class') #('renamed' 'renamed'))) wrap: nil
 ]
 
 { #category : #tools }
@@ -2317,7 +2317,7 @@ McpEndpoint >> removeProtocol: aCall [
 
 { #category : #tools }
 McpEndpoint >> defineClass: aCall [
-	"define_class { workspace, package, definition, base, comment?, newVersion?, methods? } (E.2; toolset 2, K.4 item 3): code.defineClass; base is the class's as describe_class answered it — absent for a new class —, and each method of methods that exists carries the base method_source answered; another writer's version of the class or of such a method is replaced only on the user's word (K.4 item 6). A class defined again has files to expect (deletions); the reply carries the class's new base."
+	"define_class { workspace, package, definition, base, comment?, newVersion?, methods?, renamed? } (E.2; toolset 2, K.4 item 3): code.defineClass; base is the class's as describe_class answered it — absent for a new class —, and each method of methods that exists carries the base method_source answered; another writer's version of the class or of such a method is replaced only on the user's word (K.4 item 6). A class defined again has files to expect (deletions); the reply carries the class's new base."
 	| name args expected reply |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	name := self classNameOfDefinition: (aCall argument: 'definition').
@@ -2334,7 +2334,7 @@ McpEndpoint >> defineClass: aCall [
 				(self refusesBase: (each at: 'base' ifAbsent: [ nil ]) of: target for: aCall) ifTrue: [ ^ self ].
 				targets add: target ] ].
 		(self approves: aCall targets: targets asArray yours: (aCall argument: 'definition')) ifFalse: [ ^ self ] ].
-	args := self args: aCall keys: #(#('package' 'package') #('definition' 'definition') #('comment' 'comment') #('newVersion' 'newVersion')).
+	args := self args: aCall keys: #(#('package' 'package') #('definition' 'definition') #('comment' 'comment') #('newVersion' 'newVersion') #('renamed' 'renamed')).
 	(aCall argument: 'methods') ifNotNil: [ :methods | args at: 'methods' put: (self methodsWithoutBases: methods) ].
 	reply := self expecting: expected ask: 'code.defineClass' args: args for: aCall.
 	(name notNil and: [ reply includesKey: 'result' ]) ifTrue: [ (reply at: 'result') at: 'base' put: (self tokenOf: (self classTarget: name)) ].
@@ -3525,7 +3525,7 @@ McpEndpoint >> argumentsOfChange: aChange [
 	kind = 'classUpdate' ifTrue: [ | class |
 		class := Smalltalk at: (aChange at: 'className') asSymbol ifAbsent: [ nil ].
 		(class ~~ nil and: [ (Behavior isClass: class) and: [ (Behavior packageOf: class) notNil ] ]) ifFalse: [ ^ nil ].
-		args at: 'package' put: (Behavior packageOf: class) asString; at: 'definition' put: (aChange at: 'definition'); at: 'comment' put: (aChange at: 'comment' ifAbsent: [ nil ]); at: 'methods' put: (aChange at: 'methods' ifAbsent: [ #() ]).
+		args at: 'package' put: (Behavior packageOf: class) asString; at: 'definition' put: (aChange at: 'definition'); at: 'comment' put: (aChange at: 'comment' ifAbsent: [ nil ]); at: 'methods' put: (aChange at: 'methods' ifAbsent: [ #() ]); at: 'renamed' put: (aChange at: 'renamed' ifAbsent: [ nil ]).
 		^ { 'code.defineClass'. args } ].
 	kind = 'classRemoval' ifTrue: [ args at: 'name' put: (aChange at: 'className'). ^ { 'code.removeClass'. args } ].
 	kind = 'packageDefinition' ifTrue: [

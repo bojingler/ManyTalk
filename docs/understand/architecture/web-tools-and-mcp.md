@@ -123,10 +123,11 @@ definition, refused with C.8's text.
   constraint outside the vocabulary are refused (`valueProblemsOf:superclass:`; ADR-004's amendment of
   2026-12-25). An abstract value class with fields gets no new version (ADR-021 C.3).
 - **`ClassUpdate`** applies an ordinary header change in place through `Class >> primUpdate:`
-  (`#classChanged`) and refuses any other with its classification, but for new instance variables.
-- **New instance variables** (§28.3; D274; ADR-021's amendment "New variables by the tools") are
-  `#layoutChanging` where they stand behind all others and nothing else beside them is more than
-  ordinary. `PackageManager >> reshape:by:to:from:` compiles what the change brings, and one event
+  (`#classChanged`) and refuses any other with its classification, but for other instance variables.
+- **Other instance variables** (§28.3; D274; ADR-021's amendments "New variables by the tools" and
+  "Variables go, move and get other names") are `#layoutChanging` where nothing else beside them is more than
+  ordinary. `ClassUpdate renamed` says which only get another name; where one goes and another comes it has to. The
+  methods that use a variable which goes, or is called something else, come along, or the change is refused with their names. `PackageManager >> reshape:by:to:from:` compiles what the change brings, and one event
   ([part 8](bootstrap-and-corpus.md#a-changed-class-layout)) makes all of it: the class and the
   objects that exist, the ordinary changes of the header, the `ClassUpdate`'s methods, and the methods
   that meant a class variable or a global by the new name. A new class variable whose name such a

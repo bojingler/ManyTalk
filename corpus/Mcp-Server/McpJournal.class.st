@@ -307,8 +307,12 @@ McpJournal >> changeOf: aCodeChange [
 			at: 'className' put: aCodeChange className asString;
 			at: 'definition' put: aCodeChange definition;
 			at: 'comment' put: aCodeChange comment.
-		"The methods that came with new instance variables; any other header change has none and its line is as before."
+		"The methods that came with other instance variables, and which of these only got another name; any other header change has neither and its line is as before."
 		aCodeChange methods isEmpty ifFalse: [ change at: 'methods' put: (self methodsOf: aCodeChange) ].
+		aCodeChange renamed ifNotNil: [ :pairs | | names |
+			names := Dictionary new.
+			pairs do: [ :pair | names at: (pair at: 1) asString put: (pair at: 2) asString ].
+			change at: 'renamed' put: names ].
 		^ change ].
 	kind == #classRemoval ifTrue: [ ^ change at: 'className' put: aCodeChange className asString; yourself ].
 	kind == #packageDefinition ifTrue: [

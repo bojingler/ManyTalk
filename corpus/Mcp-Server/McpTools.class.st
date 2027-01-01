@@ -106,8 +106,8 @@ McpTools class >> rows [
 			'The Tonel text of a class or of a package, as its files hold it.'.
 			{ #('class' #string 'A class name (or package).'). #('package' #string 'A package name (or class).'). optionalWorkspace }. #() }.
 		{ 'classify_class'. 'Classify a class header'. #session. #(#readOnly #idempotent). #read. #classifyClass:.
-			'The dry run of a class header edit: whether it changes nothing (noChange), is ordinary, gives the class and the objects that exist new instance variables (layoutChanging, with objects, about how many), changes the descriptor (a new version) or is refused, with the deciding properties and, as reason, what to write instead. Changes nothing. A layoutChanging one counts the objects in a short stop of the image.'.
-			{ #('definition' #string 'The Tonel class header.'). #('package' #string 'Optional: the package the class would be in.'). #('class' #string 'Optional: the class the header edits.'). optionalWorkspace }. #('definition') }.
+			'The dry run of a class header edit: whether it changes nothing (noChange), is ordinary, changes the instance variables of the class and of the objects that exist (layoutChanging, with objects, about how many, and the methods that have to come along), changes the descriptor (a new version) or is refused, with the deciding properties and, as reason, what to write instead. Changes nothing. A layoutChanging one counts the objects in a short stop of the image.'.
+			{ #('definition' #string 'The Tonel class header.'). #('package' #string 'Optional: the package the class would be in.'). #('class' #string 'Optional: the class the header edits.'). #('renamed' #names 'Optional: the instance variables that only get another name, as define_class takes them.'). optionalWorkspace }. #('definition') }.
 		{ 'save_method'. 'Save a method'. #session. #(#destructive #idempotent). #all. #saveMethod:.
 			'Compile and install a method and write it to the project''s files. base is the base method_source answered, or the string "absent" for a new method (never left out): a method changed since is refused as stale, never replaced unseen, and one another writer changed last is replaced only when the user approves it in a dialog the image shows (never on your word). Under a project a kernel method is never saved over; add a selector of your own under an extension category of an application package (*Package). Answers the method''s new base.'.
 			{ writingWorkspace. #('class' #string 'The class name.'). side. #('source' #string 'The method''s source.'). #('category' #string 'Optional: the protocol.'). #('base' #string 'The base method_source answered, or the string "absent" for a new method.') }. #('workspace' 'class' 'side' 'source' 'base') }.
@@ -118,8 +118,8 @@ McpTools class >> rows [
 			'Remove every method of a protocol and rewrite the files. bases names each method of the protocol with the base method_source answered: another set of methods, or one changed since, is refused as stale.'.
 			{ writingWorkspace. #('class' #string 'The class name.'). side. #('protocol' #string 'The protocol.'). #('bases' #bases 'Each method of the protocol, its selector to its base.') }. #('workspace' 'class' 'side' 'protocol' 'bases') }.
 		{ 'define_class'. 'Define a class'. #session. #(#destructive). #all. #defineClass:.
-			'Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. New instance variables behind those that the class has reach every object that exists at once, holding nil, together with the methods that come along: all of it or nothing, in one stop as long as a collection of the whole memory; objects in the answer says how many. base is the class''s base describe_class answered, or the string "absent" for a new class (never left out); a method of methods that exists carries the base method_source answered, a new one none. Answers the class''s new base.'.
-			{ writingWorkspace. #('package' #string 'The package.'). #('definition' #string 'The Tonel class header.'). #('base' #string 'The base describe_class answered, or the string "absent" for a new class.'). #('comment' #string 'Optional: the class comment.'). #('newVersion' #boolean 'Optional: true for a new version of an existing class, whose objects keep the old one.'). #('methods' #methods 'Optional: the methods of a new class, a new version or new instance variables (any other header change takes none: save_method), each { side, source, category, base }, base for a method that exists.') }. #('workspace' 'package' 'definition' 'base') }.
+			'Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. Other instance variables reach every object that exists at once: a new one holds nil, one that is gone takes its contents along, and what the others hold stays, in whatever order. A variable that goes while another comes may be the same under another name: renamed says so. The methods that use a variable which goes, or is called something else, come along changed. All of it or nothing, in one stop as long as a collection of the whole memory; objects in the answer says how many. base is the class''s base describe_class answered, or the string "absent" for a new class (never left out); a method of methods that exists carries the base method_source answered, a new one none. Answers the class''s new base.'.
+			{ writingWorkspace. #('package' #string 'The package.'). #('definition' #string 'The Tonel class header.'). #('base' #string 'The base describe_class answered, or the string "absent" for a new class.'). #('comment' #string 'Optional: the class comment.'). #('newVersion' #boolean 'Optional: true for a new version of an existing class, whose objects keep the old one.'). #('methods' #methods 'Optional: the methods of a new class, a new version or other instance variables (any other header change takes none: save_method), each { side, source, category, base }, base for a method that exists.'). #('renamed' #names 'Optional: the instance variables that only get another name, { "old": "new" }, whose contents stay; {} says that none does. Needed where one goes and another comes.') }. #('workspace' 'package' 'definition' 'base') }.
 		{ 'remove_class'. 'Remove a class'. #session. #(#destructive #idempotent). #all. #removeClass:.
 			'Remove a class; the reply names its file to delete by hand and how many methods still refer to the removed class. base is the base describe_class answered.'.
 			{ writingWorkspace. #('class' #string 'The class name.'). #('base' #string 'The base describe_class answered.') }. #('workspace' 'class' 'base') }.
@@ -234,7 +234,7 @@ McpTools class >> schemaOfType: aType description: aString [
 			aType == #string ifTrue: [ schema at: 'type' put: 'string' ].
 			aType == #integer ifTrue: [ schema at: 'type' put: 'integer' ].
 			aType == #tasks ifTrue: [ schema at: 'type' put: #('integer' 'array' 'string') ].
-			aType == #bases ifTrue: [ schema at: 'type' put: 'object'; at: 'additionalProperties' put: (Dictionary new at: 'type' put: 'string'; yourself) ].
+			(aType == #bases or: [ aType == #names ]) ifTrue: [ schema at: 'type' put: 'object'; at: 'additionalProperties' put: (Dictionary new at: 'type' put: 'string'; yourself) ].
 			aType == #items ifTrue: [
 				schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new
 					at: 'type' put: 'object';
@@ -310,6 +310,7 @@ McpTools class >> value: anObject fits: aType [
 	aType == #stringsOrNulls ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isNil or: [ each isKindOf: String ] ] ] ].
 	aType == #methods ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
 	aType == #items ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
+	aType == #names ifTrue: [ ^ (anObject isKindOf: Dictionary) and: [ anObject values allSatisfy: [ :each | each isKindOf: String ] ] ].
 	aType == #bases ifTrue: [ ^ (anObject isKindOf: Dictionary) and: [ anObject notEmpty and: [ anObject values allSatisfy: [ :each | each isKindOf: String ] ] ] ].
 	^ false
 ]
@@ -357,6 +358,7 @@ McpTools class >> wordOf: aType [
 	aType == #stringsOrNulls ifTrue: [ ^ 'an array of strings, or null' ].
 	aType == #methods ifTrue: [ ^ 'an array of { side, source, category, base } objects' ].
 	aType == #items ifTrue: [ ^ 'an array of { class, side, selector } or { package } objects' ].
+	aType == #names ifTrue: [ ^ 'an object of names, { "old": "new" }' ].
 	aType == #bases ifTrue: [ ^ 'an object of at least one selector, each its base' ].
 	aType == #integer ifTrue: [ ^ 'an integer of at most 64 bits' ].
 	aType == #tasks ifTrue: [ ^ 'a count, an array or a JSON text of either' ].

@@ -271,11 +271,12 @@ one that has the same image format and runtime layout.
       #classes -> { { Crate. #(#label #weight) } } }
   ```
 
-  The new variable stands behind the class's other ones, and no class below may have variables of its own. Anything else is
-  refused before it begins, as are value classes, exception classes with an escape schema, subclasses of `RemoteObject` and the
-  classes of the packages `Kernel-…`, `System` and `SUnit`. The browser and `PackageManager` still make a new version of such a class.
+  Variables go, move and get other names in the same way, and the classes below follow with the variables that they have of
+  their own. Where one goes and another comes, `#renamed -> { { Crate. #label. #name } }` says that they are the same, and `#renamed -> #()`
+  that they are not. Refused before they begin are changes of value classes, exception classes with an escape schema, subclasses of `RemoteObject` and the
+  classes of the packages `Kernel-…`, `System` and `SUnit`. So is the removal of a variable that methods still use, unless the change brings these anew.
 - **A new instance variable reaches the objects that exist** (§28.3; D274; ADR-021's amendments of 2027-01-01). Write it
-  into the class's header behind the others and press Save: the browser says "Saved Account: 12,408 objects have the new
+  into the class's header and press Save: the browser says "Saved Account: 12,408 objects have the new
   variable", and each of them holds `nil` in it. What the objects had stays, no method of theirs runs, and the class stays
   the one that it was. Until now such a header was refused, and a new version of the class left the objects as they were.
   - Claude does the same with `define_class`, which takes the `methods` that use the variable along, and a program with
@@ -285,14 +286,18 @@ one that has the same image format and runtime layout.
     A transaction that is open at that moment begins again. Everything waits while the change is made, about as long as one
     garbage collection of the whole memory takes.
   - A method that used a class variable or a global of the same name means the variable from then on, and a warning names it.
-  - Where a variable is removed, moved or written before another, or where a class below has variables of its own, the class
-    still needs a new version, and the sentence says what to write instead. So it is with an exception class that has an
-    escape schema. The classes of the packages `Kernel-…`, `System` and `SUnit` get no variable, nor does a
+  - **Variables go, change places and get other names too.** Each object keeps what it has in every variable that stays. If one
+    goes and another comes, say whether they are the same: `define_class` takes `renamed`, `{ "amount": "balance" }` or `{}`, and a program
+    `ClassUpdate className:definition:comment:methods:renamed:`. Nobody guesses: without it the header is refused, and the
+    sentence says so. The browser can't ask for it yet. Methods that use a variable which goes, or is called something else, come
+    along changed; otherwise the change is refused with their names.
+  - Code that runs while its variable is removed gets a `FieldRemoved` error at the access, and nothing else happens to it.
+  - An exception class that has an escape schema still needs a new version. The classes of the packages `Kernel-…`, `System` and `SUnit` get no variable, nor does a
     subclass of `RemoteObject`, whose sentence says what to do.
-  - `classify_class` answers `layoutChanging` and about how many objects there are. The journal keeps the methods with the
+  - `classify_class` answers `layoutChanging`, about how many objects there are, and which methods have to come along. The journal keeps the methods and the other names with the
     change, so that `replay_entry` makes the whole of it again. `RuntimeDiagnostics collections` counts these collections as
     `byLayoutChange`.
-  - **Version 0.11 stops reading a change journal at a line of such a change that has methods with it**, and sets the rest of the
+  - **Version 0.11 stops reading a change journal at a line of such a change that has methods or other names with it**, and sets the rest of the
     journal aside: it recovers nothing that follows. The project's files stay as they are. Think of it before you go back to 0.11.
 - **`manytalk lint --loop-variables`** lists the `var` temporaries that all rounds of a loop shared before this version. See "What
   to change in a program of 0.11", item 11.
@@ -678,6 +683,13 @@ The limits of 0.11.0 below hold here too, but for these two:
   applies. Offer a restart around the expression, `[ item price ] withRestart: #useValue offering: { #value -> #scalar }
   do: [ :value | value ]`, and choose that. A handler in the process itself resumes it as before.
 - **A `Fraction` divided by zero can be resumed** (see "Fixed").
+
+Two belong to the changed class layouts:
+
+- **The browser doesn't ask whether a variable that goes is one that comes.** It refuses such a header and shows the sentence. Save in two
+  steps if what the objects have may go, or use `define_class` with `renamed`, or a `ClassUpdate`.
+- **One save changes one class.** To move a variable to the class above, with what the objects hold in it, use `Behavior primReshape:`, which
+  takes several classes at once.
 
 One more was there before. It concerns tests:
 

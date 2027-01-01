@@ -478,13 +478,13 @@ a method exists in a browser tab alone, so it is `notFound`.
 ### Classes
 
 `code.classify` is the dry run of an edit. `package` is the one that the class is to be in, `class` the class that is edited;
-a header that names another one is a rename and refused.
+a header that names another one is a rename and refused. `renamed` is as for `code.defineClass`.
 
 | `kind` | Meaning |
 |---|---|
 | `noChange` | the header is as the class is |
 | `ordinary` | the comment, the category, the package under equal policies, or a class variable added. It applies in place |
-| `layoutChanging` | instance variables added behind all others, and nothing else but what is ordinary. It applies in place, to the class and to the objects that exist (§28.3) |
+| `layoutChanging` | the instance variables of an ordinary identity class, and nothing else but what is ordinary. `text` says what becomes of them, and names the methods that have to come along. It applies in place, to the class and to the objects that exist (§28.3) |
 | `descriptorChanging` | anything else that a class is made of. It is never applied to the class that exists (§28.6.1) |
 | `refused` | a rename, `Object` as the superclass, a privileged `#domain`, an unknown package, an `Extension` header, and anything beyond comment and category of a class of `Kernel-*`, `System` or `SUnit` |
 
@@ -505,9 +505,10 @@ image. `notFound` answers the header of a class that does not exist yet.
   new header, `methods` replace those of their side and selector, and the old class is retired with its instances.
 - **A name that a class has, without `newVersion`,** is a change in place. It is classified first, and a `descriptorChanging`
   or `refused` header is refused with its `classification`. `package` names the class's package, or the one that the header's
-  `#package` moves it to. New instance variables (`layoutChanging`) reach every object that exists, together with `methods`;
-  the answer has their names, `variables`, and how many objects have them now, `objects`. Any other change in place takes no
-  `methods`.
+  `#package` moves it to. Other instance variables (`layoutChanging`) reach every object that exists, together with `methods`;
+  the answer has the names of the new ones, `variables`, and how many objects changed, `objects`. `renamed`, `{ old: new }`, names
+  the variables that only get another name, and is `{}` where none does; it has to be there where one goes and another comes. Any
+  other change in place takes no `methods`.
 
 `change` is `classDefined`, `classVersioned`, `classChanged` or `noChange`. `compileFailed` has the header's line and column;
 for methods both are null and `text` lists each one that doesn't compile. `refused` has the property `package` for a kernel

@@ -116,7 +116,8 @@ CodeChangeResult >> variables [
 
 { #category : #accessing }
 CodeChangeResult >> objects [
-	"How many objects that existed have the new instance variables now, or nil."
+	"How many objects that existed have the class's other instance variables now, or nil where these
+	have not changed. variables is empty then where none was added."
 	^ objects
 ]
 
@@ -207,6 +208,7 @@ CodeChangeResult >> printOn: aStream [
 	side == #class ifTrue: [ aStream nextPutAll: ' class' ].
 	selector isNil ifFalse: [ aStream nextPutAll: ' >> '; print: selector ].
 	aStream nextPutAll: ' epoch '; print: epoch.
-	objects isNil ifFalse: [ aStream nextPutAll: ', '; print: objects; nextPutAll: ' objects have the new variables' ].
+	objects isNil ifFalse: [
+		aStream nextPutAll: ', '; print: objects; nextPutAll: ((variables isNil or: [ variables isEmpty ]) ifTrue: [ ' objects changed with the class' ] ifFalse: [ ' objects have the new variables' ]) ].
 	aStream nextPut: $)
 ]
