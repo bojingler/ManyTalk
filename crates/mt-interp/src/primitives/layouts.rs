@@ -148,11 +148,12 @@ pub fn methods_using_variables(
 ///   after the change, assembled and verified here and installed in the event;
 /// - `#update`: `{ aClass. anUpdate }` for each class whose header changes in the same event, with
 ///   what `classUpdate` takes. The methods see the class variables that it adds;
-/// - `#check`: `true` to change nothing and hear what would be refused, and how many instances there
-///   are.
+/// - `#check`: `true` to change nothing and hear what would be refused, how many instances there
+///   are, and how many of them hold something in what they would lose.
 ///
 /// Answers `{ aClass. instances. renumbered }` for each class at or below a changed one, bound to a
-/// name or not. Every refusal comes before any effect: `InvalidDeclaration` for the change itself,
+/// name or not; for a `#check` with a fourth element, the numbers of instances with something other than
+/// `nil` in each variable that goes, in the variables' order. Every refusal comes before any effect: `InvalidDeclaration` for the change itself,
 /// `CompilationError` for a method, `CodeChangeConflict` where another change of a layout or of an
 /// updated class came between, `ResourceExhausted` where the heap has no room, and in a transaction the effect gate's. Fails for
 /// an argument of another shape.

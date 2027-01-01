@@ -207,6 +207,36 @@ LayoutChangeTest >> testClassesThatNoNameLeadsToFollow [
 ]
 
 { #category : #tests }
+LayoutChangeTest >> testACheckCountsWhatWouldBeLost [
+	"For each variable that goes, in the variables' order, the instances with something other than nil in it:
+	of the class and of the one below, whose own variables stay; garbage is none of them. A renamed
+	variable loses nothing, and neither the event itself nor a check without a removal counts."
+	| name class below kept check lost |
+	name := self freshName: 'LayoutLost'.
+	class := self define: name instVars: #(#alpha #beta #gamma) classVars: #().
+	below := Behavior primDefine: {
+		#name -> (name , 'Below') asSymbol.
+		#superclass -> class.
+		#instVars -> #(#delta).
+		#package -> #'Layout-Changes' }.
+	kept := { class new. class new. below new. below new. below new }.
+	kept do: [ :each | each instVarNamed: #gamma put: 1 ].
+	(kept at: 1) instVarNamed: #alpha put: false.
+	(kept at: 3) instVarNamed: #alpha put: kept.
+	(kept at: 4) instVarNamed: #delta put: 1.
+	100 timesRepeat: [ class new instVarNamed: #alpha put: 1; instVarNamed: #beta put: 1 ].
+	check := [ :names :renamed |
+		Behavior primReshape: { #layoutEpoch -> RuntimeDiagnostics layoutEpoch. #classes -> { { class. names } }. #renamed -> renamed. #check -> true } ].
+	lost := [ :answer | { class. below } collect: [ :each | ((answer detect: [ :entry | (entry at: 1) == each ]) at: 4) asArray ] ].
+	self assert: { #(1 0 2) asArray. #(1 0 3) asArray } equals: (lost value: (check value: #() value: #())).
+	self assert: { #(2) asArray. #(3) asArray } equals: (lost value: (check value: #(#beta #alpha) value: #())).
+	self assert: { #(0 2) asArray. #(0 3) asArray } equals: (lost value: (check value: #(#first) value: { { class. #alpha. #first } })).
+	self assert: { #() asArray. #() asArray } equals: (lost value: (check value: #(#gamma #beta #alpha #delta1) value: #())).
+	self assert: 3 equals: class instSize.
+	self assert: #(3 3) asArray equals: ((Behavior primReshape: { #layoutEpoch -> RuntimeDiagnostics layoutEpoch. #classes -> { { class. #(#alpha #beta) } } }) collect: [ :each | each size ]) asArray
+]
+
+{ #category : #tests }
 LayoutChangeTest >> testWhatNoLayoutChanges [
 	"Classes that refuse every change, and names that no variable can have, each with a text that says why."
 	| class below refusal |

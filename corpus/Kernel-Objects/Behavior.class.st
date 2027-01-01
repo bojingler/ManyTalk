@@ -877,7 +877,9 @@ Behavior class >> privateReshape: aLayoutChange [
 	#check — true to change nothing and hear what would be refused.
 	Answers { aClass. instances. renumbered } for each class at or below a changed one: how many
 	instances it has, some of them perhaps garbage, and how many of its methods and blocks got
-	new slot numbers. Refused before any effect: with InvalidDeclaration the change itself — a
+	new slot numbers; for a #check with a fourth element, an Array that says for each variable that
+	goes, in their order, how many instances hold something other than nil in it. For this a
+	collection comes first, if any does, so that no garbage is among them. Refused before any effect: with InvalidDeclaration the change itself — a
 	value class, a class of the kernel's packages or of protected objects, a name that a class
 	above or below has, a removed variable that a method uses which #methods doesn't bring anew
 	(methodsUsingInstanceVariables:of:), a header change that privateUpdate: refuses; with CompilationError a method;

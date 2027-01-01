@@ -49,7 +49,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 #[cfg(feature = "reshape-stress")]
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use mt_bytecode::layout::method;
 use mt_core::layout::{class_object, export_projection, well_known_classes};
@@ -76,7 +76,7 @@ pub(crate) struct LayoutRequest {
     pub(crate) epoch: u64,
     /// Whether nothing is to be changed: what can refuse the change is asked, but for the methods that
     /// use what it removes (`methodsUsingInstanceVariables` names those), and the instances are
-    /// counted.
+    /// counted, and how many hold something in each variable that they would lose.
     pub(crate) check: bool,
     /// For the tests of old code: the methods that use what is removed stay as they are, and their
     /// accesses signal.
@@ -100,6 +100,9 @@ pub(crate) struct ReshapedClass {
 pub(crate) struct Reshaped {
     /// What became of each class at or below a changed one.
     pub(crate) classes: Vec<ReshapedClass>,
+    /// For a check: how many instances of each of them hold something other than `nil` in each variable that
+    /// they would lose, in the order of its numbers.
+    held: Vec<Vec<u64>>,
     /// Where in the scratch the Array `{ aClass. instances. renumbered }` of each of them lies, whose
     /// places nobody has filled; `None` for a caller that wanted none.
     answer: Option<usize>,
@@ -750,24 +753,35 @@ impl Interpreter {
             for (slot, value) in [class, counts[0], counts[1]].into_iter().enumerate() {
                 heap.set_slot(entry, slot, value);
             }
+            if let Some(held) = done.held.get(k) {
+                let counts = heap.slot(entry, 3);
+                for (slot, &holders) in held.iter().enumerate() {
+                    heap.set_slot(counts, slot, small(holders as i64));
+                }
+            }
         }
         Ok(answer)
     }
 
-    /// The Arrays of an answer about `classes` classes onto the scratch, the whole one at the place
-    /// answered.
+    /// The Arrays of an answer about the classes of `plan` onto the scratch, the whole one at the place
+    /// answered. A check's entries have one Array more, for what `held` counts.
     fn push_answer(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
-        classes: usize,
+        plan: &ReshapePlan,
+        held: Option<&Held>,
     ) -> Result<usize, VmError> {
         let at = self.scratch.len();
-        let answer = self.new_array(heap, process, classes)?;
+        let answer = self.new_array(heap, process, plan.maps().len())?;
         self.scratch.push(answer);
-        for k in 0..classes {
-            let entry = self.new_array(heap, process, 3)?;
+        for k in 0..plan.maps().len() {
+            let entry = self.new_array(heap, process, if held.is_some() { 4 } else { 3 })?;
             heap.set_slot(self.scratch[at], k, entry);
+            if let Some(held) = held {
+                let counts = self.new_array(heap, process, held.lost[k].len())?;
+                heap.set_slot(heap.slot(self.scratch[at], k), 3, counts);
+            }
         }
         Ok(at)
     }
@@ -833,8 +847,9 @@ impl Interpreter {
             } else {
                 None
             };
+            let held = request.check.then(|| Held::of(&plan));
             let answers = answers
-                .then(|| self.push_answer(heap, process, plan.maps().len()))
+                .then(|| self.push_answer(heap, process, &plan, held.as_ref()))
                 .transpose()?;
             let names = self.scratch.len();
             for (_, own) in &request.classes {
@@ -874,11 +889,35 @@ impl Interpreter {
                 descriptor: self.global_class(&stop, global_names::FOOTPRINT_DESCRIPTOR),
                 plan: &plan,
             };
+            let nil = self.nil;
+            let count = |heap: &SharedHeap, oop| {
+                held.iter()
+                    .for_each(|held| held.count(&plan, heap, oop, nil))
+            };
             let mut walked = if code.is_some() {
-                stop.walk(&plan, &|heap, oop| looks.wants(heap, oop))
+                stop.walk(&plan, &|heap, oop| {
+                    count(heap, oop);
+                    looks.wants(heap, oop)
+                })
+            } else if held.is_some() {
+                stop.walk(&plan, &|heap, oop| {
+                    count(heap, oop);
+                    false
+                })
             } else {
                 stop.walk(&plan, &|_, _| false)
             };
+            // Somebody is asked whether those contents may go: then about objects that are alive, and about
+            // those of the young space too, which the walk doesn't see.
+            if let Some(held) = &held
+                && !collected
+                && held.asks(stop.low_latency())
+            {
+                drop(stop);
+                heap.collect(&mut [process, self]);
+                collected = true;
+                continue;
+            }
             let mut counts = Changed::default();
             let mut descriptors = Vec::new();
             if let Some(code) = &code {
@@ -938,8 +977,10 @@ impl Interpreter {
             let mut instances = walked.instances;
             let renumbered = code.as_ref().map(|code| code.by_class());
             let renumbered = renumbered.unwrap_or_default();
-            if request.check {
-                return Ok(Ok(answer(&plan, instances, &renumbered, counts, answers)));
+            if let Some(held) = held {
+                let mut answer = answer(&plan, instances, &renumbered, counts, answers);
+                answer.held = held.counts();
+                return Ok(Ok(answer));
             }
 
             // From here on nothing is refused and nothing is allocated. A panic ends the process.
@@ -1197,11 +1238,65 @@ fn answer(
     });
     Reshaped {
         classes: classes.collect(),
+        held: Vec::new(),
         answer,
         counts: Changed {
             instances: instances.values().sum::<u64>() as usize,
             ..counts
         },
+    }
+}
+
+/// How many instances of each class of a plan hold something other than `nil` in the variables that they
+/// would lose, which a check counts, on several threads at once.
+struct Held {
+    /// For each class of the plan the numbers of those variables, each with its count.
+    lost: Vec<Vec<(usize, AtomicU64)>>,
+}
+
+impl Held {
+    fn of(plan: &ReshapePlan) -> Held {
+        let lost = |map: &SlotMap| {
+            let gone = (0..map.old_named()).filter(|slot| map.named(*slot) == To::Gone);
+            gone.map(|slot| (slot as usize, AtomicU64::new(0)))
+                .collect()
+        };
+        Held {
+            lost: plan.maps().iter().map(lost).collect(),
+        }
+    }
+
+    /// One more object that the walk met under `plan`, whose classes are those that this was made with.
+    fn count(&self, plan: &ReshapePlan, heap: &SharedHeap, oop: Oop, nil: Oop) {
+        let Some(at) = plan.position(heap.class_index(oop)) else {
+            return;
+        };
+        if self.lost[at].is_empty() || heap.is_remote(oop) {
+            return;
+        }
+        for (slot, holders) in &self.lost[at] {
+            if heap.slot(oop, *slot) != nil {
+                holders.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Whether the counts need a collection before them: something is held that perhaps nothing reaches, or
+    /// objects of a young space may lose a variable too.
+    fn asks(&self, young_space: bool) -> bool {
+        let held = |(_, holders): &(usize, AtomicU64)| holders.load(Ordering::Relaxed) > 0;
+        self.lost
+            .iter()
+            .flatten()
+            .any(|lost| young_space || held(lost))
+    }
+
+    fn counts(&self) -> Vec<Vec<u64>> {
+        let counts = |lost: &Vec<(usize, AtomicU64)>| {
+            let count = |(_, holders): &(usize, AtomicU64)| holders.load(Ordering::Relaxed);
+            lost.iter().map(count).collect()
+        };
+        self.lost.iter().map(counts).collect()
     }
 }
 
