@@ -3949,7 +3949,7 @@ text = "a slot access to an object of a shared region that an ordinary grant sus
 source = "spec/foundation_specification.md:15152"
 class = "B"
 stage = 1
-tests = ["Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testAWaitForOneSlotIsFollowedByAWaitForTheNext", "Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testAWriteWaitsForAReadOnlyBorrowAndAReadDoesNot", "Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testAnAccessWaitsForTheBorrowAndSeesWhatItLeft"]
+tests = ["Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testAWaitForOneSlotIsFollowedByAWaitForTheNext", "Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testAWriteWaitsForAReadOnlyBorrowAndAReadDoesNot", "Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testAnAccessWaitsForTheBorrowAndSeesWhatItLeft", "Conformance-SharedAccess.ConformanceWaitingSelectionTest>>testOnlyWhoeverTouchesALentSlotWaits"]
 status = "passing"
 
 [[requirement]]

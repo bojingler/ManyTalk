@@ -130,7 +130,7 @@ use std::sync::Arc;
 
 use mt_core::layout::shared_storage_object as so;
 use mt_core::{AccessWaitIdx, AttemptId, AttemptIds, LeaseIdx, Oop, Pid, Tag};
-use mt_heap::SharedHeap;
+use mt_heap::{SharedHeap, open_plan};
 use mt_ledger::{GrantClass, WaitList};
 
 use super::{Coverage, Grant, SharedCell, for_each_part};
@@ -602,6 +602,24 @@ impl AccessQueue {
     fn queue(&mut self, ticket: AccessTicket) {
         let behind = self.tickets.partition_point(|t| t.slot <= ticket.slot);
         self.tickets.insert(behind, ticket);
+    }
+
+    /// In the one visit of a change of a class's layout (§28.3): each access that waits for a variable goes on
+    /// waiting for it under the number that the variable has after the change, in the order of its slot.
+    /// Allocates nothing.
+    fn translate(&mut self) {
+        let Some(object) = self.object() else {
+            return;
+        };
+        let mut moved = false;
+        for ticket in (self.tickets.iter_mut()).filter(|ticket| ticket.awaits.is_some()) {
+            let slot = super::translated_slot(object, ticket.slot);
+            moved |= std::mem::replace(&mut ticket.slot, slot) != slot;
+        }
+        if moved {
+            (self.tickets.make_contiguous())
+                .sort_unstable_by_key(|ticket| (ticket.slot, ticket.ticket));
+        }
     }
 
     /// Whether a count's registrations hold back an establishment by the transaction aged `age`
@@ -1353,7 +1371,11 @@ impl AccessQueues {
     /// more than there were, in the room there is.
     pub(crate) fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         let mut moved = false;
+        let translating = open_plan::is_open();
         for queue in self.entries.iter_mut().filter_map(|s| s.queue.as_mut()) {
+            if translating {
+                queue.translate();
+            }
             let before = queue.key;
             match &mut queue.key {
                 QueueKey::Object(object) => visitor(object),

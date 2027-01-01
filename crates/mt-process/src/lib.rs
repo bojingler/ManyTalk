@@ -2552,7 +2552,7 @@ impl Process {
             pending.trace(visitor);
         }
         if let Some(suspended) = &mut self.authority.suspended {
-            visitor(&mut suspended.object);
+            suspended.trace(visitor);
         }
         // ADR-022 D.7: the attempt table's snapshots, results and the shells in its slots; a
         // shell a helper runs is that worker's root. A running shell holds its owner's table only

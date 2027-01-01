@@ -464,3 +464,38 @@ ConformanceWaitingSelectionTest >> testACancelledWaiterPassesItsTurnOnBeforeItsC
 	self assert: (second at: 1) observation awaitOutcome isCancelled.
 	self assert: 6 equals: slots a
 ]
+
+{ #category : #'tests - the access' }
+ConformanceWaitingSelectionTest >> testOnlyWhoeverTouchesALentSlotWaits [
+	<conforms: 'F-34.3-436'>
+	| shared array middle accesses |
+	"§4.14.5: an access that no grant suspends is unaffected by the selection. A range of an Array is lent: an access to a slot beside it, and a copy of slots
+	beside it, don't wait, and whatever touches one of its slots does."
+	shared := SharedRegion create.
+	array := shared allocateDuring: [ Array with: 1 with: 2 with: 3 with: 4 ].
+	middle := shared control registerRangeOf: array from: 2 length: 2.
+	accesses := {
+		[ array at: 1 ] asSafeCallable -> false. [ array at: 2 ] asSafeCallable -> true. [ array at: 3 put: 9 ] asSafeCallable -> true.
+		[ array basicAt: 4 ] asSafeCallable -> false. [ array size ] asSafeCallable -> false. [ array copyFrom: 4 to: 4 ] asSafeCallable -> false.
+		[ array copy ] asSafeCallable -> true. [ array replaceFrom: 1 to: 2 with: #(7 7) startingAt: 1 ] asSafeCallable -> true }.
+	accesses do: [ :access |
+		| log touch toucher |
+		log := self newLog.
+		touch := access key.
+		toucher := self
+			lend: (BorrowRequest exclusive: middle)
+			returning: [ nil ] asSafeCallable
+			while: [ :flag |
+				| future |
+				future := [
+					Processor activeProcess name: 'range436'.
+					SharedRegion awaitAccessDuring: [ touch value ].
+					ConformanceSharedAccessCase logEntry: #made in: log ] future.
+				access value
+					ifTrue: [ self untilWaits: 'range436' ]
+					ifFalse: [ self waitUntil: [ (self entriesOf: log) size = 1 ] ].
+				self assert: (access value ifTrue: [ 0 ] ifFalse: [ 1 ]) equals: (self entriesOf: log) size.
+				future ].
+		toucher value.
+		self assert: #(#made) asArray equals: (self entriesOf: log) ]
+]

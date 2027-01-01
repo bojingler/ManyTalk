@@ -390,6 +390,19 @@ fn translated(target: Oop, first: u32, len: u32) -> (u32, u32) {
     }
 }
 
+/// The slot `slot` of `object`, numbered as [`SlotProbe::first`] is, under the open plan: for whoever keeps the
+/// number of a slot at which an access waits. A removed variable gets the number of none, so that whoever waits
+/// for another one has nothing to do with it: the access is made again, and refused (§28.3).
+pub(crate) fn translated_slot(object: Oop, slot: u32) -> u32 {
+    if slot < NAMED_SLOTS || slot == u32::MAX {
+        return slot;
+    }
+    match translated(object, slot, 1) {
+        (slot, 1) => slot,
+        _ => u32::MAX,
+    }
+}
+
 /// One installed grant: what the barrier consults (ADR-018 B.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant {

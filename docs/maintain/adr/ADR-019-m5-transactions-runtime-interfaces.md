@@ -6626,6 +6626,10 @@ allocation. A return wakes everybody who waits for the grant; each looks again. 
 is gone as well. If a grant accepted meanwhile suspends it, it waits on for that one and passes the turn on. The ticket stays until the access has its
 verdict (`Process::access_ticket`, released beside the pending counts of ADR-020 I.5), so nobody passes between the wake and the access.
 
+A ticket keeps a slot's number beside an object, as a grant over a named variable does. So in the one visit of a change of a class's layout (§28.3) it takes the
+number that its variable has after it, and the tickets are put in order anew (`AccessQueues::trace`, `SuspendedAccess::trace`). One that waits for a removed
+variable gets the number of none; its access is made again and refused.
+
 A return wakes more processes than can go on where many wait for one slot: each is woken once more by the one before it. The alternative, a return that
 finds the first of each slot, would have to search the queues of all objects beneath its footprint while it may allocate nothing.
 

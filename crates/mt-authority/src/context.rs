@@ -190,6 +190,17 @@ pub struct SuspendedAccess {
     pub op: Access,
 }
 
+impl SuspendedAccess {
+    /// Visits the object. In the one visit of a change of a class's layout (§28.3) the slot takes the number that
+    /// its variable has after it.
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        if mt_heap::open_plan::is_open() {
+            self.slot = crate::grants::translated_slot(self.object, self.slot);
+        }
+        visitor(&mut self.object);
+    }
+}
+
 /// The value of an empty cache entry: no subdivision ever carries it (the table would need
 /// 2^32 entries), and the two reserved tags 0 and 1 are dispatched before any probe.
 pub(crate) const EMPTY: u32 = u32::MAX;

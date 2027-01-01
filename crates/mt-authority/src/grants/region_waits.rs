@@ -174,6 +174,91 @@ fn an_access_keeps_its_place_when_the_next_grant_returns_before_it_can_wait_for_
     );
 }
 
+/// §28.3: a change of a class's layout moves no wait. Whoever waits for a variable goes on waiting for it under its
+/// new number, in the order in which everybody began to; whoever waits for one that is removed waits for none that
+/// another one waits for; and the indexed slots keep their numbers.
+#[test]
+fn whoever_waits_for_a_variable_follows_it_to_its_new_number() {
+    use mt_core::reshape::{LayoutChange, ReshapePlan, SlotMap, Var};
+    use mt_core::{Branch, Format};
+    use mt_heap::{AllocRequest, ClassRecord, Heap, HeapConfig, RootSet, open_plan};
+    let mut heap = Heap::new(HeapConfig::default());
+    let class = ClassRecord {
+        name_symbol: Oop::NULL,
+        class_object: Oop::NULL,
+        format: Format::Pointers,
+        branch: Branch::Identity,
+        instance_size: 3,
+        superclass: None,
+        descriptor: None,
+    };
+    let class = heap.classes_mut().define(class).unwrap();
+    let request = AllocRequest::pointers(class, 3 + 4);
+    let worker = heap.worker();
+    let object = heap.alloc(worker, &mut RootSet::new(), request).unwrap();
+    let layout = |names: &str| {
+        let names = names.chars();
+        names
+            .map(|name| Var::new(class, name.to_string()))
+            .collect()
+    };
+    // a b c, then c x a: b is gone.
+    let map = SlotMap::of(LayoutChange {
+        class,
+        superclass: None,
+        ephemeron: false,
+        old: layout("abc"),
+        new: layout("cxa"),
+        renamed: Vec::new(),
+    });
+    let plan = ReshapePlan::new(vec![map.unwrap()], heap.classes().len(), 0).unwrap();
+    let mut w = World::new();
+    let tag = w.parts[0].0.tag();
+    let lease = w.lend(0, LeaseKind::ReadOnly, 7, (1, None)).unwrap();
+    let wait = |w: &mut World, pid, slot| {
+        let cell = SharedCell {
+            storage: object,
+            hash: 7,
+            slot,
+        };
+        let grant = AwaitedGrant { lease, tag };
+        match (w.t).await_grant(None, cell, Pid(pid), Access::Write, grant) {
+            AwaitGrant::Waits { ticket, next: None } => ticket,
+            other => panic!("{other:?}"),
+        }
+    };
+    let [a, b, c] = [0, 1, 2].map(|k| crate::fresh::NAMED_SLOTS + k);
+    // Two writers of each, and of an indexed slot.
+    let before: Vec<_> = (20..).zip([a, b, c, 1, a, b, c, 1]).collect();
+    let mut tickets: Vec<_> = (before.iter())
+        .map(|&(pid, slot)| wait(&mut w, pid, slot))
+        .collect();
+    w.t.access_queues.trace(&mut |_| {});
+    let slots = |w: &World| -> Vec<u32> {
+        let ticket = |&(queue, ticket)| w.t.access_queues().ticket(queue, ticket).unwrap().slot;
+        tickets.iter().map(ticket).collect()
+    };
+    assert_eq!(slots(&w), [a, b, c, 1, a, b, c, 1], "no plan is open");
+    {
+        let _open = open_plan::open(heap.shared(), &plan);
+        w.t.access_queues.trace(&mut |_| {});
+    }
+    let none = u32::MAX;
+    assert_eq!(slots(&w), [c, none, a, 1, c, none, a, 1]);
+    // One more for each comes behind those that wait already, for x behind nobody.
+    tickets.extend([(28, c), (29, a), (30, 1), (31, b)].map(|(pid, slot)| wait(&mut w, pid, slot)));
+    w.give_back(lease);
+    let order = [(0, 4), (4, 8), (2, 6), (6, 9), (3, 7), (7, 10), (1, 5)];
+    for (first, second) in order {
+        assert!(!w.t.lets_another_go_first(tickets[first]), "{first}");
+        assert!(w.t.lets_another_go_first(tickets[second]), "{second}");
+        let (queue, ticket) = tickets[first];
+        let next = w.t.leave_access_queue(queue, ticket).next;
+        assert_eq!(next, Some(Pid(20 + second as u64)), "after {first}");
+    }
+    assert!(!w.t.lets_another_go_first(tickets[11]));
+}
+
 /// One waiting access of the model.
 #[derive(Clone, Copy, Debug)]
 struct Waiting {

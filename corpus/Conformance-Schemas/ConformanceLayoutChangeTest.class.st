@@ -186,6 +186,56 @@ ConformanceLayoutChangeTest >> testALoanAndARegisteredRangeStay [
 ]
 
 { #category : #tests }
+ConformanceLayoutChangeTest >> testWhoeverWaitsForAVariableKeepsItsPlace [
+	"§28.3, §4.14.2 'Waiting order': six processes wait to write one variable of a lent object, in turn by a method and by reflection. After the third the
+	class gets a variable in front of it, so that it has another number. The sixth still writes last, in each of ten rounds: in any other order, that
+	would happen once in six times."
+	self with: #normal do: [ :class |
+		| region object |
+		region := SharedRegion create.
+		object := region allocateDuring: [ class new ].
+		1 to: 10 do: [ :round |
+			| returns writers |
+			returns := SharedStorage size: 2 initial: false.
+			writers := TaskScope run: [ :scope |
+				| started |
+				scope
+					fork: [ returns at: 2 put: true. [ returns at: 1 ] whileFalse: [ Processor yield ] ]
+					under: (BorrowRequest readOnly: region control wholeRegionFootprint).
+				self waitUntil: [ returns at: 2 ].
+				started := (1 to: 6) asArray collect: [ :number |
+					| name writer |
+					number = 4 ifTrue: [
+						Behavior primReshape: {
+							#classes -> { { class. (Array with: 'before' , round printString) , class instanceVariableNames } }.
+							#layoutEpoch -> RuntimeDiagnostics layoutEpoch } ].
+					name := 'writer' , number printString.
+					writer := Task execute: [
+						Processor activeProcess name: name.
+						SharedRegion awaitAccessDuring: [
+							number odd
+								ifTrue: [ object alpha: round * 10 + number ]
+								ifFalse: [ object instVarNamed: 'alpha' put: round * 10 + number ] ] ].
+					self waitUntil: [ RuntimeDiagnostics processes anySatisfy: [ :row |
+						(row at: 2) = name and: [ (row at: 4) == #waiting and: [ (row at: 5) == #access ] ] ] ].
+					writer ].
+				returns at: 1 put: true.
+				scope join.
+				started ].
+			writers do: [ :each | each observation value ].
+			self assert: round * 10 + 6 equals: object alpha ] ]
+]
+
+{ #category : #fixtures }
+ConformanceLayoutChangeTest >> waitUntil: aBlock [
+	"Yield until aBlock answers true; other processes make progress meanwhile."
+	1 to: 2000000 do: [ :i |
+		aBlock value ifTrue: [ ^ self ].
+		Processor yield ].
+	self fail: 'the awaited condition never held'
+]
+
+{ #category : #tests }
 ConformanceLayoutChangeTest >> testMembersOfASealedUnitAndOfOneInEscrow [
 	<conforms: 'F-34.3-593'>
 	"§28.3: sealing 'freezes no field', and a member of a unit in escrow is 'reshaped at the event,
