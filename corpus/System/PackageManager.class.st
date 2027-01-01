@@ -1450,7 +1450,7 @@ PackageManager >> applyPlain: aCodeChange origin: anOriginOrNil writer: aWriterO
 		(self expectation: expected metBy: now for: aCodeChange) ifFalse: [
 			^ CodeChangeRefusal tag: #stale text: (self staleTextOf: aCodeChange expected: expected now: now) ] ].
 	(self staleMethodOf: aCodeChange in: aPriorStateTextOrNil) ifNotNil: [ :text | ^ CodeChangeRefusal tag: #stale text: text ].
-	writer := aWriterOrNil ifNil: [ ChangeJournal writerFor: anOriginOrNil throughTools: aToolBoolean ].
+	writer := aWriterOrNil ifNil: [ self writerOfChangeFor: anOriginOrNil throughTools: aToolBoolean ].
 	result := ChangeJournal origin: anOriginOrNil writer: writer throughTools: aToolBoolean during: [
 		[ aCodeChange applyIn: self ]
 			on: CompilationError, CompileError do: [ :e | e return: (CodeChangeRefusal tag: #compileFailed text: e messageText asString) ]
@@ -1466,6 +1466,13 @@ PackageManager >> applyPlain: aCodeChange origin: anOriginOrNil writer: aWriterO
 		writer: writer
 		filesFollow: aBoolean).
 	^ result withSequence: journalSequence
+]
+
+{ #category : #journal }
+PackageManager >> writerOfChangeFor: anOriginOrNil throughTools: aBoolean [
+	"Whose a change is that names no writer: a tool's the workspace's; any other its sender's (ChangeJournal writerOfSender), so that what an evaluation in a browser's tab saves is its user's, whom Claude asks before it replaces it."
+	aBoolean ifFalse: [ ChangeJournal writerOfSender ifNotNil: [ :writer | ^ writer ] ].
+	^ ChangeJournal writerFor: anOriginOrNil throughTools: aBoolean
 ]
 
 { #category : #journal }

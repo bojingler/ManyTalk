@@ -434,7 +434,8 @@ the saved image.
   brings methods along ([part 10](web-tools-and-mcp.md#classes-definition-the-classifier-and-new-versions)). Its `removed` is how
   many values somebody has agreed to lose; the event refuses more, and the refusal says how many there are. A program that
   says nothing isn't asked, but for an evaluation or a test run of a workspace, whose change takes no values, whatever it says
-  (`applyForEvaluation:`, in the manager's turn, which knows the sender; ADR-035, K.4 item 6). The record of a class's
+  (`applyForEvaluation:`, in the manager's turn, which knows the sender; ADR-035, K.4 item 6). A change that no tool asks for and that names
+  no writer is its sender's (`writerOfChangeFor:throughTools:`): the one of an evaluation in a browser's tab is its user's. The record of a class's
   definition, new version or change names the methods that came with it (`SystemChange newMethods`), and its maker is their last writer; it stays one
   record, however many they are. A method that got a variable's new name by itself is marked there (`#rewritten`), and its last writer stays who it was.
 - **Numbers.** `objectsOfPackages:` counts the objects of an application's classes, with the dry run of a layout change that never happens.

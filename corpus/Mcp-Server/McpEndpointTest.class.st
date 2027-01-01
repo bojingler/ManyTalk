@@ -1308,6 +1308,31 @@ McpEndpointTest >> testNoWayToTheServicesIsUnchecked [
 ]
 
 { #category : #'tests - writers' }
+McpEndpointTest >> testWhatATabsEvaluationAppliesIsTheUsers [
+	"ADR-035 K.3, K.4 item 6: a change that the user's own evaluation in a tab makes through PackageManager apply: is the user's, signed so by who
+	sends it: save_method asks before it replaces the method, and a rewind names it."
+	self withUsersClassDo: [ :package :name :w |
+		| applies |
+		applies := [ :source |
+			ChangeJournal writer: 'evaluation in browser session 99' during: [
+				PackageManager apply: (MethodSave className: name side: #instance source: source category: nil epoch: nil) ].
+			SystemChangeNotifier flush ].
+		endpoint noteClosedUnit: 5 intents: #() label: nil.
+		applies value: 'evaluated ^ 1'.
+		self assert: 'evaluation in browser session 99' equals: (SystemChangeNotifier lastWriterOf: name side: #instance selector: #evaluated).
+		self
+			assert: 'save_method'
+			asksBefore: [ ((Smalltalk at: name) >> #evaluated) sourceCode ]
+			arguments: [ self saveArguments: 'evaluated ^ 2' of: #evaluated class: name in: w ]
+			others: [ :arguments | arguments at: 'source' put: 'evaluated ^ 3'; yourself ]
+			touch: [ applies value: 'evaluated ^ 4' ]
+			saying: 'replace'.
+		applies value: 'evaluated ^ 5'.
+		self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+		self assert: { name, ' >> evaluated' } equals: ((endpoint othersSinceUnit: 5 force: false) collect: [ :each | endpoint wordsOfKey: (each at: 1) ]) ]
+]
+
+{ #category : #'tests - writers' }
 McpEndpointTest >> testAnEvaluationTakesNoValuesFromObjects [
 	"§28.3, D274, ADR-035 K.4 item 6: a ClassUpdate in a workspace's evaluation, over a class of its own, is refused where
 	objects have a value in what goes, whatever it says of them, and names define_class. A variable without values goes, one
@@ -3025,6 +3050,16 @@ McpEndpointTest >> withUsersClassDo: aBlock [
 { #category : #'support - approval' }
 McpEndpointTest >> usersHeaderOf: aName in: aPackage [
 	^ 'Class { #name : #', aName, ', #superclass : #IdentityObject, #category : ''', aPackage, ''' }'
+]
+
+{ #category : #support }
+McpEndpointTest >> saveArguments: aSource of: aSelector class: aName in: aHandle [
+	"save_method's arguments for aSource, on the base that method_source answers now."
+	| read |
+	read := Dictionary new at: 'workspace' put: aHandle; at: 'class' put: aName asString; at: 'side' put: 'instance'; at: 'selector' put: aSelector asString; yourself.
+	^ (self saveArguments: aSource in: aHandle base: ((self structured: (self call: 'method_source' arguments: read)) at: 'base'))
+		at: 'class' put: aName asString;
+		yourself
 ]
 
 { #category : #'support - approval' }

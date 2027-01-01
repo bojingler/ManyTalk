@@ -644,6 +644,8 @@ with the version that has built it, or with a later one that has the same image 
   could replace your method, remove your class, and sign as a tab of the browser. Now `PackageManager` knows who sends, whichever way
   the change comes, and signs it with that. The services that keep the list of changes, the journal and your approvals do the same. An
   evaluation still runs in the image and can do harm if it means to; this way none does by mistake.
+- **What your own evaluation saves through `PackageManager apply:` is yours.** ManyTalk signed it as nobody's, so that Claude could replace it
+  without asking you. Now it has the name of your tab's session, as what you save in the browser has.
 - **`rewind_image` asks you before it takes back what somebody else has changed.** It rebuilt the image from an older unit and took along what you
   had saved in the browser since, or another session, and told only Claude where to find it again. Now the question names these changes, and how many objects go.
 - **A change that `replay_entry` can't make again, for objects have values in a variable that goes,** is refused with the call of `define_class` that makes it
