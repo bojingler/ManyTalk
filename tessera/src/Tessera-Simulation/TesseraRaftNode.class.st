@@ -147,8 +147,10 @@ TesseraRaftNode >> advanceLeaderCommitInto: someActions [
 
 { #category : #elections }
 TesseraRaftNode >> becomeLeader: aTime into: someActions [
+	"A majority voted for me. A question of mine that is still out, asked when the votes came late (askAt:random:into:), is dropped: a yes to it had me campaign as leader, and lead no more without a word."
 	role := #leader.
 	leader := id.
+	supporters := nil.
 	pausedAt := nil.
 	copies := Dictionary new.
 	underWay := Dictionary new.

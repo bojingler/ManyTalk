@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraRaftNodeTest,
 	#superclass : #TestCase,
-	#instVars : [ 'stores', 'nodes', 'pending', 'notices', 'random', 'time', 'down', 'deaf' ],
+	#instVars : [ 'stores', 'nodes', 'pending', 'notices', 'random', 'time', 'down', 'deaf', 'led' ],
 	#category : 'Tessera-Simulation-Tests'
 }
 
@@ -19,10 +19,18 @@ TesseraRaftNodeTest >> deliverAll [
 
 { #category : #helpers }
 TesseraRaftNodeTest >> dispatch: someActions from: anId [
+	"Send what the voter asks for, and keep its notices. Whoever leads says so, and says when it leads no more: on that its owner tells every home that its waiting entry is lost (TesseraNodeLoop perform:)."
+	| said does |
 	someActions do: [ :each |
 		each first = #send
 			ifTrue: [ pending add: { anId. each at: 2. each at: 3 } ]
-			ifFalse: [ notices add: { anId } , each ] ]
+			ifFalse: [
+				notices add: { anId } , each.
+				each first = #leader ifTrue: [ led at: anId put: (each at: 2) ].
+				(#(#follower #stopped) includes: each first) ifTrue: [ led removeKey: anId ifAbsent: [ nil ] ] ] ].
+	said := led at: anId ifAbsent: [ nil ].
+	does := (nodes at: anId) isLeader ifTrue: [ (nodes at: anId) term ] ifFalse: [ nil ].
+	self assert: said = does description: 'voter ' , anId printString , ' said that it leads term ' , said printString , ', and leads ' , does printString
 ]
 
 { #category : #helpers }
@@ -51,6 +59,7 @@ TesseraRaftNodeTest >> restart: anId [
 	"A crash and a restart over the node's store: a new incarnation, a follower, over the store as storage kept it (reopenStoreOf:)."
 	| incarnation |
 	(nodes at: anId) crash.
+	led removeKey: anId ifAbsent: [ nil ].
 	self reopenStoreOf: anId.
 	incarnation := (stores at: anId) epoch * 100 + time.
 	nodes at: anId put: (self nodeAt: anId incarnation: incarnation).
@@ -66,7 +75,8 @@ TesseraRaftNodeTest >> setUp [
 	random := TesseraSeededRandom seed: 7.
 	time := 0.
 	down := Set new.
-	deaf := Set new
+	deaf := Set new.
+	led := Dictionary new
 ]
 
 { #category : #tests }
@@ -255,6 +265,7 @@ TesseraRaftNodeTest >> rebuild: anId [
 	"A stop after a checksum failure and a rebuild from the peers (§2.1, L904): the node crashes, its store as storage kept it (reopenStoreOf:) is rebuilt — its log emptied, its term and vote kept where their record verifies, the rebuild refused (TesseraStoreRefused) where it does not —, and a new incarnation starts over it."
 	| incarnation |
 	(nodes at: anId) crash.
+	led removeKey: anId ifAbsent: [ nil ].
 	self reopenStoreOf: anId.
 	(stores at: anId) rebuild.
 	incarnation := (stores at: anId) epoch * 100 + time.
@@ -438,6 +449,30 @@ TesseraRaftNodeTest >> testAVoterThatWasAwayDeposesNobody [
 	self assert: (nodes at: 1) isLeader.
 	self assert: (nodes at: 3) leader equals: 1.
 	self assert: (nodes at: 3) commitIndex equals: 1
+]
+
+{ #category : #tests }
+TesseraRaftNodeTest >> testACandidateThatIsElectedLateKeepsItsTerm [
+	"A slow machine: node 1 stands in term 1 and its deadline passes before the votes come, so it asks who would vote for it in term 2. Then the votes make it the leader of term 1, and after that comes the yes for term 2. A leader wants no election: it had campaigned, and led no more without a word, so that a home whose entry waited never heard that it was lost, and answered nobody again (staging_across_homes, 2026-12-31)."
+	| votes answers position |
+	self stand: 1.
+	votes := pending asArray.
+	pending removeAll.
+	self timeout: 1.
+	self assert: ((pending collect: [ :each | (each at: 3) first ]) asArray) equals: #(#preVote #preVote) asArray.
+	2 timesRepeat: [ self deliverOne: 1 lost: false ].
+	answers := pending asArray.
+	self assert: ((answers collect: [ :each | (each at: 3) asArray ]) allSatisfy: [ :each | each first = #preVoted and: [ (each at: 4) = 2 and: [ each at: 5 ] ] ]).
+	pending removeAll.
+	pending addAll: votes.
+	2 timesRepeat: [ self deliverOne: 1 lost: false ].
+	self deliverOne: 1 lost: false.
+	self assert: (nodes at: 1) isLeader.
+	position := self propose: #[7] at: 1.
+	self assert: position asArray equals: #(1 1) asArray.
+	pending addAll: answers.
+	self deliverAll.
+	self assert: { (nodes at: 1) isLeader. (nodes at: 1) term. (nodes at: 1) commitIndex } equals: #(true 1 1) asArray
 ]
 
 { #category : #tests }

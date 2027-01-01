@@ -7597,3 +7597,20 @@ eligibility to the cut where it named an entry AFTER c, and not where it named c
 no entry has any more. The next validation writes the record anew; a process that ended before that refused to start (a record
 that names an entry in another term means damage). Both stores set it at the cut too. A store that opens a directory left so
 takes the record as one from before the checkpoint, since what a verified checkpoint covers was committed.
+
+## Implementation notes on a leader that stood against itself (2026-12-31)
+
+`staging_across_homes` failed once under load: nobody answered a request for 107 seconds although the group had a leader and its leases. The nodes' files showed one node leading term 2 and then term 4, and no entry since.
+
+- **The cause** was the vote before the vote (slice 7p, above). A candidate whose deadline passes before the votes come asks who would vote for it in the next term. Then the late votes make it the leader of this one.
+  `becomeLeader:into:` kept the question, so the late yes to it had the leader campaign (`countSupport:at:random:into:`). It led no more, and said so to nobody, since only a leader that steps down says so.
+- **What followed.** The node's loop answers the waiting entry of a home `#lost` when its voter says that it leads no more (`TesseraNodeLoop perform:`). It never heard it, so the home's turn waited for its entry. An entry of an
+  earlier term commits only with one of the leader's own (§2.1), and the home that waited was the one to propose it. Any other entry of the group ended the wait. No agreement was at stake: every rule by which a vote is given and
+  an entry committed held.
+- **The repair:** whoever is elected drops its question (`supporters`).
+- **The rule that had been missing in the tests:** after every step of every voter's test, the random schedules among them, whoever leads has said so, and whoever leads no more has said that (`TesseraRaftNodeTest dispatch:from:`).
+  The schedules of slice 7m had met the fault from the first seed on, and nobody had looked.
+- With real processes, 36 groups at a time on a Mac with 32 processors, one of each group's three nodes killed: before the repair a leader stood against itself in 26 of 108 groups, and in 29 the lead changed twice;
+  in an earlier run one home of 105 groups fell silent. With it, in 0 of 180 groups, and the lead changed twice in 14.
+- Brought about in the published 0.11.0 by a path of 1.2 s each way between the two nodes that were left, for some seconds: left alone for five minutes, the home stayed silent, for a request that it had answered long before too. A
+  request to the group's other home, the leading node started again, or every node started again in turn ended it, each time with the right answers and receipts.

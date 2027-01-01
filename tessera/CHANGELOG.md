@@ -11,6 +11,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### A leader that stood against itself (2026-12-31)
+
+- **A home no longer stops answering after an election under load.** On a slow machine a node could be elected, and at once stand for the next term, since it had asked for that before the votes came.
+  It led no more without a word, and a home whose entry waited then answered nobody (`no answer from the home within 50000 ms`) until another entry of the group was committed. No data were lost, and nothing ran twice.
+  **ManyTalk 0.11.0 has this fault.** It does not end by itself there. A request to another home of the group ends it at once, and so does starting the nodes again, one after another (tried with 0.11.0); the
+  requests that waited are then answered rightly under their keys. The nodes say nothing of it: only the callers see that no answer comes.
+- Groups under load elect a leader less often: it was mostly this that ended a leader's term.
+
 ### What crosses is told by its class (2026-12-30)
 
 - **An instance of a subclass of `Array` no longer arrives as a plain `Array`.** It is refused, as the guide had always
