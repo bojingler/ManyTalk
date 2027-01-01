@@ -1107,6 +1107,91 @@ fn an_image_carrying_a_held_or_a_lent_cell_is_refused() {
     }
 }
 
+/// Slice WS-LY2 (§28.3; ADR-005's amendment): a method that goes to a variable by name means
+/// something in its session alone, so no image is saved with one. The save names the method, whether
+/// the instruction is the method's own or that of a block deep in it, on either side of the class.
+#[test]
+fn a_save_refuses_code_that_goes_to_a_variable_by_name() {
+    let purse = "Class { #name : #Purse, #superclass : #IdentityObject, #instVars : [ 'a' ] }\n\
+                 Purse >> plain [ ^ a ]\n\
+                 Purse >> deep: x [ ^ [ [ a yourself ] ] ]\n\
+                 Purse class >> deep: x [ ^ [ [ x yourself ] ] ]";
+    let plan = plan_kernel("session-code", &[("Purse", purse)], GLOBALS);
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let (bytes, _) = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .unwrap();
+    // The side, the selector, and how many blocks deep the instruction lies.
+    for (seeded, refused) in [
+        (None, None),
+        (Some((false, "plain", 0)), Some("Purse >> plain")),
+        (Some((false, "deep:", 2)), Some("Purse >> deep:")),
+        (Some((true, "deep:", 1)), Some("Purse class >> deep:")),
+    ] {
+        let mut heap = Heap::load(&bytes, 0x4000_0000).unwrap().heap;
+        let named = |heap: &Heap, name: &str| {
+            let is_it = |oop: Oop| oop.is_reference() && heap.bytes(oop) == name.as_bytes();
+            let mut classes = heap.classes().iter();
+            classes.find(|(_, c)| is_it(c.name_symbol)).unwrap()
+        };
+        let (byte_array, _) = named(&heap, "ByteArray");
+        if let Some((class_side, selector, depth)) = seeded {
+            let mut roots = mt_heap::RootSet::new();
+            let request = mt_heap::AllocRequest::bytes(byte_array, 3).in_branch(Branch::Value);
+            let by_name = heap.alloc(heap.worker(), &mut roots, request).unwrap();
+            let code = [
+                Instruction::PushReceiverVariableByName(0),
+                Instruction::ReturnMethod,
+            ];
+            heap.set_bytes(
+                by_name,
+                &code.iter().flat_map(|i| i.encoded()).collect::<Vec<u8>>(),
+            );
+            let class = named(&heap, "Purse").1.class_object;
+            let class = if class_side {
+                let side = heap.class_index(class);
+                heap.classes().get(side).unwrap().class_object
+            } else {
+                class
+            };
+            let dictionary = MethodDictionary::of_class(&heap, class).unwrap().unwrap();
+            let (_, mut at) = dictionary
+                .entries(&heap)
+                .find(|(name, _)| heap.bytes(*name) == selector.as_bytes())
+                .unwrap();
+            for _ in 0..depth {
+                at = (method::LITERALS_START..heap.len(at))
+                    .map(|k| heap.slot(at, k))
+                    .find(|l| l.is_reference() && heap.format(*l) == Format::CompiledCode)
+                    .unwrap();
+            }
+            heap.set_slot(at, block::BYTECODES, by_name);
+        }
+        let saved = mt_boot::save_heap(
+            &mut heap,
+            byte_array,
+            &[0; 16],
+            &mut |heap, oop| {
+                heap.complete_value(oop, 1).unwrap();
+                Ok(())
+            },
+            &image_meta(&plan, true),
+            &[],
+        );
+        match (saved, refused) {
+            (Ok(_), None) => {}
+            (Err(error @ HeapBuildError::SessionCode(_)), Some(method)) => {
+                let text = error.to_string();
+                assert!(text.starts_with(method), "{text}");
+            }
+            (saved, _) => panic!("{seeded:?}: {:?}", saved.map(|image| image.len())),
+        }
+    }
+}
+
 /// The live compiler's interning (`LiveHeap::intern_symbol`; ADR-038 B) through two rehashes of the
 /// table it shares with the interpreter: it allocates the array the rule asks for, every name is one
 /// Symbol, and the image's own stay found.

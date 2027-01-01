@@ -42,7 +42,9 @@ mt-heap           shared heap, worker handles + TLABs, chunks, moving GC, safepo
                   fixpoint and the ephemeron roots' interface, the hashed, weak symbol table
                   and the Symbols' hash (`symbols`, `hash`; ADR-022 J row 5, ADR-023, ADR-038)
 mt-core           Oop tagging, header layout, IDs, error categories; the stacks' type; the plan of a
-                  changed class layout (`reshape`, §28.3), which slot of an instance goes where
+                  changed class layout (`reshape`, §28.3), which slot of an instance goes where: the
+                  collector's copy goes by it (`mt_heap`), and so does the renumbering of code
+                  (`mt_bytecode::renumber`, `mt_interp::renumbering`)
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
 mt-trust          for TESSERA the trust suite TS-1: composite and root signatures,
                   enrollment codes, keys by name in two directories, TLS's one configuration;
@@ -351,7 +353,8 @@ Inside a transaction's attempt, the scaled quantum runs as 8 sub-quanta of 1 024
   nothing moving, its pages kept after a later flush; otherwise it waits until the
   workers' steps since the last flush reach 16 a byte of its code (the payback rule) and is
   flushed whole. At the limit a working set past it, called in a cycle, compiles once in every
-  payback period instead of at every pass. Under the exit stress, and with the fixed size of the
+  payback period instead of at every pass. A changed class layout drops all code in its world
+  stop (`Region::drop_code`; A.4's amendment). Under the exit stress, and with the fixed size of the
   test knob `MANYTALK_JIT_CODE_BUDGET`, the region never grows; under the stress it is flushed at
   once.
 - **The JIT's reading** (ADR-036 as amended; WS-E11, the System view's group D). `RuntimeDiagnostics

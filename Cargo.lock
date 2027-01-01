@@ -518,6 +518,9 @@ dependencies = [
 [[package]]
 name = "mt-bytecode"
 version = "0.11.0"
+dependencies = [
+ "mt-core",
+]
 
 [[package]]
 name = "mt-compiler"

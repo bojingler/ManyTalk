@@ -65,6 +65,7 @@ mt-ledger = { path = "../mt-ledger" }
 mt-jit = { path = "../mt-jit" }
 
 [dev-dependencies]
+mt-core = { path = "../mt-core", features = ["testing"] }
 mt-boot = { path = "../mt-boot" }
 # The kernel-image tests boot the corpus, whose class-side initialisers use the facility
 # primitives (ADR-011 E); a dev-dependency cycle is permitted by cargo.

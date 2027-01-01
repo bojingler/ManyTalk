@@ -784,6 +784,7 @@ fn next_class(heap: &Heap, frame: &Frame) -> N {
                 continue;
             }
             I::PushReceiverVariable(_)
+            | I::PushReceiverVariableByName(_)
             | I::PushTemporary(_)
             | I::PushOuterTemporary { .. }
             | I::PushLiteral(_)
@@ -795,7 +796,10 @@ fn next_class(heap: &Heap, frame: &Frame) -> N {
             | I::PushThisContext
             | I::CreateBlock { .. } => return N::Push,
             I::Pop => return N::Drop,
-            I::StoreReceiverVariable(_) | I::PopStoreReceiverVariable(_) => return N::Store,
+            I::StoreReceiverVariable(_)
+            | I::PopStoreReceiverVariable(_)
+            | I::StoreReceiverVariableByName(_)
+            | I::PopStoreReceiverVariableByName(_) => return N::Store,
             I::Send { selector, arity: 2 } => {
                 let name = rt_slot(heap, frame.code, method::LITERALS_START + selector as usize)
                     .ok()

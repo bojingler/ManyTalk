@@ -197,6 +197,9 @@ pub mod level0_stats;
 #[cfg(feature = "level0-trace")]
 pub mod level0_trace;
 pub use level0::Level0Form;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use renumbering::by_hand as layouts_by_hand;
 pub mod local_grants;
 // ADR-037 (slice WS-Y3): the process-local young space's route, freezes, escapes and checks.
 mod local_route;
@@ -209,6 +212,7 @@ mod progress;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub use progress::in_appends;
+mod renumbering;
 pub mod retirement;
 pub mod rules;
 pub mod runtime;
@@ -321,6 +325,9 @@ pub enum VmError {
     Allocation(AllocError),
     /// A runtime structure did not have the expected layout (which slot or object).
     Layout(&'static str),
+    /// A changed class layout is refused before effect (§28.3): code of this class would have to
+    /// find more than 256 variables by their names.
+    NamesExhausted(mt_core::ClassIndex),
     /// A selector the runtime needs is not in the symbol table.
     MissingSelector(&'static str),
     /// A well-known class is not in the special-objects array.
@@ -412,6 +419,11 @@ impl std::fmt::Display for VmError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             VmError::Decode(e) => write!(f, "bytecode decoding failed: {e}"),
+            VmError::NamesExhausted(class) => write!(
+                f,
+                "the code of class {} would have to find more than 256 variables by name",
+                class.get()
+            ),
             VmError::Allocation(e) => write!(f, "allocation failed: {e}"),
             VmError::Layout(what) => write!(f, "unexpected object layout: {what}"),
             VmError::MissingSelector(s) => write!(f, "selector #{s} is not in the symbol table"),
@@ -692,6 +704,9 @@ pub struct World {
     /// (`mt_jit::Jit::find_or_add`, `mt_jit::Jit::with_table`), and a collection rewrites it in its
     /// stop.
     pub(crate) jit_methods: AtomicU64,
+    /// The variables that code of this session goes to by name, since a changed class layout left no
+    /// number for them (§28.3; [`renumbering`]).
+    pub(crate) variable_lists: renumbering::VariableLists,
     /// The lessons of Level 0's predictor the workers share (ADR-028 J.4 item 3; slice WS-L2.3):
     /// consulted when a worker classifies a method and at each lesson, forgotten by the reset
     /// (R.1), which moves the generation every worker's predictor compares once per quantum under
@@ -780,6 +795,7 @@ impl World {
             level0_lessons: level0_predictor::SharedLessons::with_entries(sizes.lessons),
             level0_sizes: sizes,
             class_order: class_order::ClassOrderCache::default(),
+            variable_lists: renumbering::VariableLists::new(),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
         drop(lock(&world.outcomes));

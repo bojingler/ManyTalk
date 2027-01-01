@@ -1060,3 +1060,43 @@ verified when they were made. Bytecode version, image format and runtime layout 
 
 Tests: `a_send_has_its_selectors_arguments` in `mt-bytecode`; `BytecodeVerifierTest >>
 testASendHasItsSelectorsArguments` and `testAModelWithAnotherCountIsNotAssembled`.
+
+## Amendment (slice WS-LY2: the numbers of instance variables change, and some go by name, 2027-01-01)
+
+§28.3 lets a class get other instance variables while its instances exist and its methods run. An instruction that
+reaches a variable of the receiver carries the variable's slot number, so the numbers have to follow.
+
+**Code is renumbered, not recompiled.** `mt_bytecode::renumber` writes the new numbers into a copy of the bytecodes, by
+the plan that also moves the instances' slots (`mt_core::reshape`). No instruction changes its length or its place, so a
+running activation goes on at its `pc`. The result is the compiler's: of the corpus's 10,186 instance methods whose class
+has variables, with their 20,694 blocks, none differs from the same source compiled under the changed headers
+(`mt-boot/tests/renumber.rs`, three random changes of every class). A `BYTECODES` slot gets a new `ByteArray`. The old
+one is a completed value, which nobody writes and a program may hold.
+
+**Three instructions that no image carries.** Where no number can name the variable, the access goes by name:
+
+| Opcode | Instruction | In place of |
+|---|---|---|
+| 0x0A | `pushReceiverVariableByName entry` | 0x00 |
+| 0x14 | `storeReceiverVariableByName entry` | 0x10 |
+| 0x1D | `popStoreReceiverVariableByName entry` | 0x18 |
+
+That is so for a variable that the change removed, and for one whose number has passed 255 where the instruction has one
+operand byte. The operand is an entry of a list that the session keeps for the class the code was compiled for. At each
+access the interpreter looks the variable up in the receiver's layout of that moment and carries out the ordinary
+instruction with that number, or signals `FieldRemoved` before any effect (F-34.3-595). An entry follows its variable when
+it gets another name, or when classes below take it over from their superclass. A class has at most 256 entries. An entry that no code
+uses is given back at the next change that renumbers the class; a change that needs more is refused.
+
+**Who refuses them.** They mean something in one session alone. So:
+
+- the verifier refuses them (`VerifyErrorKind::SessionOnly`), and no compiler writes them;
+- `mt_boot::save_heap`, the only writer of images, refuses a heap in which an installed method or a block of one has such an
+  instruction, and names the method;
+- the interpreter answers an error before any effect for an entry that the session never gave.
+
+**No load looks for them.** A load reads no bytecodes today, only their version. To look at some 38,000 code objects at
+every start, for what the one writer of images has refused already, would be paid by every start of every program.
+
+Bytecode version (2), image format and runtime layout are unchanged: no image has the new opcodes, and every image that
+there is means what it meant.

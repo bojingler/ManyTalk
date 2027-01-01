@@ -399,6 +399,25 @@ of the image's root (`crate::build::build_application`), and `manytalk run` star
 `--eval`. The reader keeps where the expression stands (`mt_syntax::tonel::RunExpression`), and the plan checks it before there is
 an image (`BootPlan::check_doit`), so that its errors have a line of `project.st` (ADR-035 B.2).
 
+## Code under a changed class layout
+
+An instruction that reaches an instance variable carries its slot number. Where a class gets other
+variables while the program runs (§28.3), its code is **renumbered** and not compiled again
+(`mt_bytecode::renumber`; ADR-005's amendment; WS-LY2): every installed method and block that was
+compiled for the class or one below it, and the code that only running activations, blocks or a
+program still hold.
+
+- **Instructions stay where they are**, so an activation goes on at its `pc`, a block is the same
+  block, and the result is what the compiler would write.
+- **A variable without a number goes by name.** It is removed, or its number doesn't fit the
+  instruction. Three opcodes, which only the session knows, look it up in the receiver's layout at
+  each access. Where it is gone, `FieldRemoved` is signalled before any effect.
+- **The verifier refuses these opcodes**, and the save of an image refuses a method that has one. A
+  load doesn't look for them.
+
+`mt_interp::renumbering` prepares the new bytecodes before the world stop and stores them in it. So
+far only tests call it: today a changed class is still a new version.
+
 ## The one writer
 
 Every compound code modification the tools make is one request to the `PackageManager` actor

@@ -4881,3 +4881,21 @@ printed only where the session asked for the JIT, by `--jit on` or `MANYTALK_JIT
 release gate's step `jit-default` reads the counts, which are 0 where the region was refused.
 
 Test: `a_system_that_refuses_code_is_named_to_those_who_asked_for_it`, in a sandbox that forbids generated code.
+
+## Amendment of A.4 (slice WS-LY2: all code dropped for a changed class layout, 2027-01-01)
+
+Machine code has the slot numbers of the receiver's variables in its instructions. When a class gets other instance variables
+(§28.3), the bytecodes are renumbered (ADR-005's amendment of the same date), and all machine code is dropped in the same world stop:
+not that of the affected classes alone, since an inline cache may lead into it from anywhere.
+
+It is the region's flush. Every frame's code field, every inline cache and every worker's own table go stale by the flush count, and
+the table's weak array, which also holds the methods' old bytecodes, is emptied. Two things differ from a flush for room:
+
+- **Whoever leads the stop may be inside a helper of compiled code**, for a primitive leads it. The helper's return finds the count
+  moved and leaves compiled code, as it does when another worker flushed meanwhile (B.1). The activation goes on in the interpreter, at
+  its `pc`, and comes back to compiled code when it is compiled anew.
+- **What is compiled again is no miss** (`Region::drop_code`). The growth rule counts the recompilations after a flush for room as
+  a sign of a working set that doesn't fit. Here the code was wrong, not too much.
+
+An access by name has no template. It leaves to the interpreter as an instruction that the JIT doesn't compile (`EXIT_STEP_INSTR`), and the
+code after it goes on compiled.

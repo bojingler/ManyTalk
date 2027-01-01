@@ -1010,6 +1010,17 @@ impl Region {
     /// compiled code. The runtime empties its half of the table (the methods it holds weakly).
     /// Since slice WS-K80 the region is no longer full, and its payback counts from here.
     pub fn flush(&self) {
+        self.flush_for(true);
+    }
+
+    /// [`flush`](Self::flush) because the code is wrong and not because the region is full (§28.3: a
+    /// changed class layout; slice WS-LY2): what is compiled again after it is no miss that the
+    /// growth rule counts.
+    pub fn drop_code(&self) {
+        self.flush_for(false);
+    }
+
+    fn flush_for(&self, room: bool) {
         let mut table = lock(&self.table);
         // The growth rule's memory (slice WS-K80): the methods compiled until now, whose next
         // compilation is a recompilation, a miss, where the payback rule flushes them; a
@@ -1023,7 +1034,9 @@ impl Region {
             .collect();
         flushed.sort_unstable();
         flushed.dedup();
-        if table.dead_flush {
+        if !room {
+            table.previous.clear();
+        } else if table.dead_flush {
             table.previous.retain(|h| flushed.binary_search(h).is_err());
         } else {
             table.previous = flushed;

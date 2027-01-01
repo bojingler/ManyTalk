@@ -1,0 +1,810 @@
+//! Compiled code after a change of its class's layout (§28.3; slice WS-LY2): a program goes on with
+//! the variables that it had, whatever number they have now — running activations, blocks that
+//! exist, doits, methods that only the program holds, processes that wait, machine code —, and an
+//! access to a variable that is gone signals `FieldRemoved` before effect.
+//!
+//! The changes are made by hand (`mt_interp::layouts_by_hand`): as the event makes them, but
+//! with the instances changed where they lie, so that no heap with a plan is needed. The image is
+//! the corpus and the package in `tests/renumbering/`, built once per test binary.
+#![cfg(debug_assertions)]
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+
+use mt_boot::{
+    BootOptions, BootPlan, ValuesCompleter, build_image_bytes, compile_doit_into_image,
+    open_image_bytes_with,
+};
+use mt_bytecode::{EffectCategory, Literal};
+use mt_core::reshape::{LayoutChange, Var};
+use mt_core::{Oop, Xorshift64Star};
+use mt_heap::{Heap, HeapConfig};
+use mt_interp::layouts_by_hand::{self as by_hand, Changed};
+use mt_interp::primitives::{PrimCall, PrimResult, PrimitiveEntry};
+use mt_interp::{
+    CompileRequest, CompletionFailure, Executor, Host, HostError, Interpreter, JIT_OFF, JIT_ON,
+    JIT_STRESS, Level0Form, PrimitiveRegistry, Run, ValueSemantics, VmError,
+};
+use mt_process::{Process, Termination};
+use mt_sched::{Mode, Scheduler};
+use mt_syntax::tonel::{TonelFile, parse_file, read_corpus, read_package};
+use mt_values::Values;
+
+/// What a class's own variables are after a change, and which of them are new names of old ones.
+#[derive(Clone, Debug, Default)]
+struct Step {
+    own: Vec<(&'static str, Vec<String>)>,
+    renamed: Vec<(&'static str, &'static str, &'static str)>,
+}
+
+impl Step {
+    fn new(own: &[(&'static str, &[&str])]) -> Step {
+        let own = own
+            .iter()
+            .map(|(class, own)| (*class, own.iter().map(|name| name.to_string()).collect()));
+        Step {
+            own: own.collect(),
+            renamed: Vec::new(),
+        }
+    }
+
+    fn renaming(mut self, class: &'static str, old: &'static str, new: &'static str) -> Step {
+        self.renamed.push((class, old, new));
+        self
+    }
+}
+
+/// What `Renumbered class >> change:` does, and what it has done.
+#[derive(Default)]
+struct Script {
+    steps: Vec<Step>,
+    /// The numbers from 1000 on put the variables into a random order.
+    rng: Option<Xorshift64Star>,
+    done: Vec<Changed>,
+}
+
+thread_local! {
+    /// A session's one worker is the test's thread.
+    static SCRIPT: RefCell<Option<Script>> = const { RefCell::new(None) };
+}
+
+fn with_script<R>(f: impl FnOnce(&mut Script) -> R) -> R {
+    SCRIPT.with_borrow_mut(|script| f(script.as_mut().expect("a test's script")))
+}
+
+/// The classes whose layouts change, each after its superclass. The random orders leave the last
+/// one alone.
+const CLASSES: [&str; 3] = ["Renumbered", "RenumberedBelow", "RenumberedWide"];
+
+/// The variables of `RenumberedWide`, more than one operand byte can number.
+const WIDE: usize = 260;
+
+/// The class of [`WIDE`] variables `w0` on.
+fn wide_class() -> String {
+    let vars: Vec<String> = (0..WIDE).map(|k| format!("w{k}")).collect();
+    let quoted: Vec<String> = vars.iter().map(|var| format!("'{var}'")).collect();
+    let fill: Vec<String> = (0..WIDE).map(|k| format!("w{k} := {k}.")).collect();
+    format!(
+        "\"I have more variables than an instruction of two bytes can number.\"\n\
+         Class {{ #name : #RenumberedWide, #superclass : #IdentityObject, \
+         #instVars : [ {} ], #category : 'Renumbered' }}\n\
+         RenumberedWide >> fill [ {} ]\n\
+         RenumberedWide >> all [ ^ {{ {} }} ]\n\
+         RenumberedWide >> low [ ^ w10 ]\n\
+         RenumberedWide >> high [ ^ w258 ]\n\
+         RenumberedWide >> low: x [ ^ [ w10 := x. w10 + w255 ] value ]\n",
+        quoted.join(", "),
+        fill.join(" "),
+        vars.join(". ")
+    )
+}
+
+/// The changes of all the classes under `step`.
+fn changes(heap: &Heap, step: &Step) -> Vec<LayoutChange> {
+    let layouts = CLASSES.map(|name| by_hand::layout(heap, name));
+    let index = |name: &str| layouts[CLASSES.iter().position(|c| *c == name).unwrap()].0;
+    let mut changes: Vec<LayoutChange> = Vec::new();
+    for (name, (class, superclass, old)) in CLASSES.iter().zip(&layouts) {
+        // The superclass's new layout, where it is one of these, and the class's own variables.
+        let above = changes.iter().find(|c| Some(c.class) == *superclass);
+        let mut new = above.map_or_else(Vec::new, |above| above.new.clone());
+        match step.own.iter().find(|(class, _)| class == name) {
+            Some((_, own)) => new.extend(own.iter().map(|var| Var::new(*class, var.as_str()))),
+            None => new.extend(old.iter().filter(|v| v.declarer == *class).cloned()),
+        }
+        let renamed = step
+            .renamed
+            .iter()
+            .map(|(class, was, is)| (Var::new(index(class), *was), Var::new(index(class), *is)));
+        changes.push(LayoutChange {
+            class: *class,
+            superclass: *superclass,
+            ephemeron: false,
+            renamed: renamed.filter(|(was, _)| old.contains(was)).collect(),
+            old: old.clone(),
+            new,
+        });
+    }
+    changes
+}
+
+/// `Renumbered class >> change:`.
+fn change(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    let number = call.arg(process, 0).small_integer_value().unwrap();
+    let step = with_script(|script| match usize::try_from(number) {
+        Ok(n) if n < script.steps.len() => Some(script.steps[n].clone()),
+        _ => script.rng.as_mut().map(|rng| {
+            let own = [CLASSES[0], CLASSES[1]].map(|name| {
+                let (class, _, vars) = by_hand::layout(heap, name);
+                let own = vars.into_iter().filter(|v| v.declarer == class);
+                let mut own: Vec<String> = own.map(|v| v.name.to_string()).collect();
+                for k in (1..own.len()).rev() {
+                    own.swap(k, (rng.next_u64() % (k as u64 + 1)) as usize);
+                }
+                (name, own)
+            });
+            Step {
+                own: own.into(),
+                renamed: Vec::new(),
+            }
+        }),
+    });
+    if let Some(step) = step {
+        let changes = changes(heap, &step);
+        match by_hand::change(interp, heap, process, changes) {
+            Ok(done) => with_script(|script| script.done.push(done)),
+            // Refused before effect: the program sees nil.
+            Err(VmError::NamesExhausted(_)) => return Ok(PrimResult::Return(interp.nil())),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(PrimResult::Return(call.arg(process, 0)))
+}
+
+fn registry() -> PrimitiveRegistry {
+    static OWN: OnceLock<Vec<PrimitiveEntry>> = OnceLock::new();
+    let own = OWN.get_or_init(|| {
+        vec![PrimitiveEntry::new(
+            "renumberingTestChange",
+            EffectCategory::ReflectiveModification,
+            change,
+        )]
+    });
+    PrimitiveRegistry::with(&[
+        mt_interp::primitives::PRIMITIVES,
+        mt_facilities::PRIMITIVES,
+        mt_tx::PRIMITIVES,
+        own,
+    ])
+}
+
+fn effects() -> std::collections::BTreeMap<String, EffectCategory> {
+    registry()
+        .table()
+        .into_iter()
+        .map(|(name, effect)| (name.to_string(), effect))
+        .collect()
+}
+
+fn image_bytes() -> &'static [u8] {
+    &image().0
+}
+
+/// The image, and how many methods and blocks the compiler made for the two classes that the random
+/// orders change.
+fn image() -> &'static (Vec<u8>, usize) {
+    static IMAGE: OnceLock<(Vec<u8>, usize)> = OnceLock::new();
+    fn code_objects(literals: &[Literal]) -> usize {
+        let blocks = literals.iter().filter_map(|literal| match literal {
+            Literal::Block(block) => Some(code_objects(&block.literals)),
+            _ => None,
+        });
+        1 + blocks.sum::<usize>()
+    }
+    IMAGE.get_or_init(|| {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut packages = read_corpus(&here.join("../../corpus")).expect("the corpus reads");
+        let mut own = read_package(&here.join("tests/renumbering/Renumbered")).unwrap();
+        match parse_file(Path::new("RenumberedWide.class.st"), &wide_class()).unwrap() {
+            TonelFile::Class(class) => own.classes.push(*class),
+            other => panic!("{other:?}"),
+        }
+        packages.push(own);
+        let options = BootOptions {
+            primitive_effects: effects(),
+            ..BootOptions::default()
+        };
+        let plan = BootPlan::build(&packages, &options);
+        assert!(plan.is_ok(), "{:?}", plan.errors.first());
+        let (bytes, _) = build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new()))
+            .expect("the corpus lowers into an image");
+        let own = plan
+            .methods
+            .iter()
+            .filter(|m| !m.class_side && [CLASSES[0], CLASSES[1]].contains(&m.class_name.as_str()));
+        (bytes, own.map(|m| code_objects(&m.method.literals)).sum())
+    })
+}
+
+struct Semantics(Arc<Values>);
+
+impl ValueSemantics for Semantics {
+    fn semantic_equal(
+        &self,
+        heap: &Heap,
+        a: Oop,
+        b: Oop,
+    ) -> Result<bool, mt_values::ComparisonExhausted> {
+        self.0.semantic_equal(heap, a, b)
+    }
+
+    fn semantic_hash(&self, heap: &Heap, value: Oop) -> u32 {
+        self.0.semantic_hash(heap, value)
+    }
+
+    fn complete(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
+        self.0
+            .complete(heap, value)
+            .map_err(|_| CompletionFailure::Invalid)
+    }
+
+    fn complete_bytes(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
+        self.0
+            .complete_bytes(heap, value)
+            .map_err(|_| CompletionFailure::Invalid)
+    }
+}
+
+/// Compiles the doits of `Compiler evaluate:`, as the command line's sessions do.
+struct TestHost(Arc<Values>);
+
+impl Host for TestHost {
+    fn transcript_write(&mut self, _bytes: &[u8]) {}
+
+    fn compile_and_install(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn mt_heap::Roots,
+        source: &str,
+        request: CompileRequest,
+    ) -> Result<Oop, HostError> {
+        let class = request.class.is_reference().then_some(request.class);
+        let (values, receiver) = (&self.0, request.receiver);
+        compile_doit_into_image(
+            heap,
+            roots,
+            values,
+            source,
+            receiver,
+            class,
+            &effects(),
+            true,
+        )
+        .map_err(|e| HostError::Compilation(e.to_string()))
+    }
+
+    fn net_operation(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn mt_heap::Roots,
+        _op: &str,
+        _args: &[Oop],
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+}
+
+/// How a session runs.
+#[derive(Clone, Copy, Debug)]
+struct Setting {
+    mode: Mode,
+    jit: u8,
+    frozen: bool,
+    low_latency: bool,
+    /// Every how many allocations collect, 0 for none.
+    stress: u32,
+    level0: Level0Form,
+}
+
+const REFERENCE: Setting = Setting {
+    mode: Mode::Reference { seed: 7 },
+    jit: JIT_OFF,
+    frozen: false,
+    low_latency: false,
+    stress: 0,
+    level0: Level0Form::Off,
+};
+
+/// One worker of the parallel executor, the JIT off.
+const PARALLEL: Setting = Setting {
+    mode: Mode::Parallel { workers: 1 },
+    ..REFERENCE
+};
+
+/// [`PARALLEL`] with the frozen code region formed, as every session of the command line has it.
+const FROZEN: Setting = Setting {
+    frozen: true,
+    ..PARALLEL
+};
+
+struct Session {
+    heap: Heap,
+    interp: Interpreter,
+    values: Arc<Values>,
+    stress: u32,
+}
+
+fn open(setting: Setting) -> Session {
+    let config = HeapConfig {
+        frozen: setting.frozen,
+        low_latency: setting.low_latency,
+        ..HeapConfig::default()
+    };
+    let opened = open_image_bytes_with(image_bytes(), config).expect("the image opens");
+    let persisted = opened.roots.clone();
+    let heap = opened.heap;
+    let values = Arc::new(opened.values);
+    let mut interp = Interpreter::new(&heap);
+    interp.set_registry(registry());
+    mt_facilities::install(&mut interp);
+    mt_tx::install(&mut interp);
+    interp.set_scheduler(Arc::new(Scheduler::new(setting.mode)));
+    interp.set_value_semantics(Box::new(Semantics(Arc::clone(&values))));
+    interp.world.set_level0_form(setting.level0);
+    interp.set_host(Box::new(TestHost(Arc::clone(&values))));
+    interp
+        .restore_actors(&heap, &persisted)
+        .expect("the image's actors restore");
+    if setting.jit != JIT_OFF {
+        interp
+            .world
+            .enable_jit(
+                setting.jit == JIT_STRESS,
+                mt_jit::REGION_BYTES,
+                mt_jit::REGION_BYTES,
+            )
+            .expect("a code region on this machine");
+    }
+    Session {
+        heap,
+        interp,
+        values,
+        stress: setting.stress,
+    }
+}
+
+impl Session {
+    /// `source` run with the changes that `steps` names and, for the numbers beyond them, random
+    /// orders from `seed`: what it answers as text, and what the changes went through.
+    fn eval(
+        &mut self,
+        source: &str,
+        steps: Vec<Step>,
+        seed: Option<u64>,
+    ) -> (String, Vec<Changed>) {
+        SCRIPT.set(Some(Script {
+            steps,
+            rng: seed.map(Xorshift64Star::new),
+            done: Vec::new(),
+        }));
+        let nil = self.interp.nil();
+        let method = compile_doit_into_image(
+            &mut self.heap,
+            &mut self.interp,
+            &self.values,
+            &format!("[ {source} ] value printString"),
+            nil,
+            None,
+            &effects(),
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{source}: {e}"));
+        let nil = self.interp.nil();
+        let process = self
+            .interp
+            .spawn(&mut self.heap, nil, method, &[])
+            .expect("spawn");
+        let mut executor = Executor::new(&mut self.interp, &mut self.heap);
+        let pid = executor.admit(process).expect("admitted");
+        self.heap.set_gc_stress_every(self.stress);
+        let mut executor = Executor::new(&mut self.interp, &mut self.heap);
+        let run = executor.run_until(pid, Some(500_000_000), None);
+        self.heap.set_gc_stress_every(0);
+        let answer = match &run {
+            Run::Done(v) if v.is_reference() => {
+                String::from_utf8_lossy(self.heap.bytes(*v)).into_owned()
+            }
+            Run::Terminated(Termination::Unhandled(failed)) => {
+                let exception = failed.exception;
+                let text = self.heap.slot(exception, 0);
+                let text =
+                    if text.is_reference() && self.heap.format(text) == mt_core::Format::Bytes {
+                        String::from_utf8_lossy(self.heap.bytes(text)).into_owned()
+                    } else {
+                        String::new()
+                    };
+                format!(
+                    "Unhandled {}: {text}",
+                    self.interp.class_name_of(&self.heap, exception)
+                )
+            }
+            other => format!("{other:?}"),
+        };
+        (
+            answer,
+            with_script(|script| std::mem::take(&mut script.done)),
+        )
+    }
+}
+
+/// Programs that a change of order must not touch: `Renumbered change: 1000` is a random one.
+const PROGRAMS: &[&str] = &[
+    // Activations at every depth, loops, blocks made before and after, sorting blocks, ensure:.
+    "(Renumbered new fill; yourself) run: [ :x | Renumbered change: 1000. x ]",
+    "(RenumberedBelow new fill; yourself) run: [ :x | Renumbered change: 1000. x ]",
+    // Two instances, one inside the other's run.
+    "| r | r := RenumberedBelow new. r fill. (Renumbered new fill; yourself) run: [ :x | \
+     Renumbered change: 1000. r sum + x ]",
+    // Blocks that outlive every activation of their home, called again and again.
+    "| r kept | r := RenumberedBelow new. r fill. kept := r blocks. (1 to: 12) collect: [ :i | \
+     Renumbered change: 1000. kept inject: 0 into: [ :sum :each | sum + each value ] ]",
+    // A method that only the program holds: taken out of the class, called, put back.
+    "| r m | r := Renumbered new. r fill. m := Renumbered compiledMethodAt: #sum. Renumbered \
+     removeSelector: #sum. Renumbered change: 1000. Renumbered addSelector: #total withMethod: m. \
+     Renumbered addSelector: #sum withMethod: m. r sum",
+    // Doits compiled for the class, one of them as a block that stays.
+    "| r b | r := RenumberedBelow new. r fill. b := Compiler evaluate: '[ :x | a := a + x. f * a \
+     + g ]' for: r. (1 to: 9) collect: [ :i | Renumbered change: 1000. (b value: i) + (Compiler \
+     evaluate: 'b * c + f' for: r) ]",
+    // Processes that wait in the middle of their methods.
+    "| all | all := (1 to: 4) collect: [ :k | [ | r | r := RenumberedBelow new. r fill. (r run: [ \
+     :x | Processor yield. k odd ifTrue: [ Renumbered change: 1000 ]. Processor yield. x ]) inject: k into: \
+     [ :s :e | s * 31 + e \\\\ 1000003 ] ] future ]. all collect: [ :each | each value ]",
+    // Machine code: warm before the change and after it, and a change from inside a loop.
+    "| r | r := RenumberedBelow new. r fill. (1 to: 6) collect: [ :i | Renumbered change: 1000. r \
+     warm: 2000 ]",
+];
+
+/// Every program of [`PROGRAMS`] under `setting`, without a change and under random ones.
+fn a_change_of_order_is_invisible(setting: Setting) {
+    for (k, program) in PROGRAMS.iter().enumerate() {
+        let (expected, none) = open(setting).eval(program, Vec::new(), None);
+        assert!(
+            none.is_empty() && !expected.starts_with("Unhandled"),
+            "{expected}"
+        );
+        for seed in 1..=2 {
+            let mut session = open(setting);
+            let (answer, done) = session.eval(program, Vec::new(), Some(seed * 1009));
+            assert_eq!(answer, expected, "{setting:?}, seed {seed}: {program}");
+            let code: usize = done.iter().map(|c| c.renumbered).sum();
+            assert!(code > 10, "{setting:?}, program {k}: {done:?}");
+            if setting.frozen {
+                assert!(done.iter().any(|c| c.frozen > 10), "{done:?}");
+                // The bytecodes they had are the region's garbage.
+                assert!(session.heap.code_replaced_words() > 30);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_change_of_order_is_invisible_under_the_reference_executor() {
+    a_change_of_order_is_invisible(REFERENCE);
+}
+
+#[test]
+fn a_change_of_order_is_invisible_to_machine_code() {
+    a_change_of_order_is_invisible(Setting {
+        jit: JIT_ON,
+        ..PARALLEL
+    });
+}
+
+#[test]
+fn a_change_of_order_is_invisible_with_frozen_code_at_every_exit_of_machine_code() {
+    a_change_of_order_is_invisible(Setting {
+        jit: JIT_STRESS,
+        ..FROZEN
+    });
+}
+
+#[test]
+fn a_change_of_order_is_invisible_to_frozen_code_under_collections() {
+    a_change_of_order_is_invisible(Setting {
+        jit: JIT_ON,
+        stress: 997,
+        ..FROZEN
+    });
+}
+
+#[test]
+fn a_change_of_order_is_invisible_with_a_local_space() {
+    a_change_of_order_is_invisible(Setting {
+        jit: JIT_ON,
+        low_latency: true,
+        ..FROZEN
+    });
+}
+
+#[test]
+fn a_change_of_order_is_invisible_with_a_local_space_under_collections() {
+    a_change_of_order_is_invisible(Setting {
+        low_latency: true,
+        stress: 499,
+        ..PARALLEL
+    });
+}
+
+#[test]
+fn a_change_of_order_is_invisible_under_either_level_0() {
+    for level0 in [Level0Form::Restricted, Level0Form::Broad] {
+        a_change_of_order_is_invisible(Setting {
+            level0,
+            ..REFERENCE
+        });
+    }
+}
+
+/// `RenumberedWide`'s variables with these pairs in each other's places.
+fn swapped(pairs: &[(usize, usize)]) -> Step {
+    let mut own: Vec<String> = (0..WIDE).map(|k| format!("w{k}")).collect();
+    pairs.iter().for_each(|&(a, b)| own.swap(a, b));
+    Step {
+        own: vec![("RenumberedWide", own)],
+        renamed: Vec::new(),
+    }
+}
+
+/// The settings for programs that say what they answer.
+fn everywhere() -> [Setting; 5] {
+    let reference = |level0| Setting {
+        level0,
+        ..REFERENCE
+    };
+    [
+        REFERENCE,
+        reference(Level0Form::Restricted),
+        reference(Level0Form::Broad),
+        Setting {
+            jit: JIT_ON,
+            ..FROZEN
+        },
+        Setting {
+            jit: JIT_STRESS,
+            low_latency: true,
+            ..FROZEN
+        },
+    ]
+}
+
+/// Programs whose variables go, come back, move and get other names, each with its changes and its
+/// answer: in every setting the same.
+fn losses() -> Vec<(&'static str, Vec<Step>, &'static str)> {
+    let without_b = Step::new(&[("Renumbered", &["d", "a", "other", "e", "c"])]);
+    let with_b = Step::new(&[("Renumbered", &["c", "b", "a", "d", "e"])]);
+    vec![
+        // b is gone: read, stored and popped it signals; the others go on, at other numbers.
+        (
+            "| r | r := RenumberedBelow new. r fill. r losing: [ Renumbered change: 0 ]",
+            vec![without_b.clone()],
+            "#(6 'Renumbered has no variable b any more; this code is from before it was removed' \
+             #refused #refusedToo #FieldRemoved 2 5 4 5)",
+        ),
+        // And again after it came back: nil, as an added variable is, then what is stored.
+        (
+            "| r kept | r := Renumbered new. r fill. kept := r blocks. Renumbered change: 0. \
+             { [ (kept at: 2) value ] on: FieldRemoved do: [ :e | e return: #gone ]. (kept at: 1) \
+             value. Renumbered change: 1. r b. r b: 20. (kept at: 2) value. r storeB: 3. r b. r sum }",
+            vec![without_b.clone(), with_b.clone()],
+            "#(#gone 2 1 nil a Renumbered 25 3 3 23345)",
+        ),
+        // Down to the class below: the code above finds it in an instance that has it, and only there.
+        (
+            "| r s | r := RenumberedBelow new. r fill. s := Renumbered new. s fill. Renumbered \
+             change: 0. { r b. [ s b ] on: FieldRemoved do: [ :e | e return: #gone ]. r storeB: 8. \
+             r b. r sum }",
+            vec![Step::new(&[
+                ("Renumbered", &["a", "c", "other", "d", "e"]),
+                ("RenumberedBelow", &["f", "b", "g"]),
+            ])],
+            "#(2 #gone 8 8 1834549)",
+        ),
+        // Another name in its place, then gone under that one, then back under it.
+        (
+            "| r kept | r := Renumbered new. r fill. kept := (r blocks) at: 2. Renumbered change: 0. \
+             { kept value. Renumbered change: 1. [ kept value ] on: FieldRemoved do: [ :e | e \
+             messageText ]. Renumbered change: 2. r storeB: 1. kept value }",
+            vec![
+                Step::new(&[("Renumbered", &["a", "beta", "c", "d", "e"])]).renaming(
+                    "Renumbered",
+                    "b",
+                    "beta",
+                ),
+                Step::new(&[("Renumbered", &["a", "c", "d", "other", "e"])]),
+                Step::new(&[("Renumbered", &["e", "a", "c", "d", "beta"])]),
+            ],
+            "#(7 1 'Renumbered has no variable beta any more; this code is from before it was removed' \
+             2 1 6)",
+        ),
+        // A variable of the class below goes, at a number that the class above doesn't have, in a
+        // change of both.
+        (
+            "| r | r := RenumberedBelow new. r fill. Renumbered change: 0. { [ r f ] on: FieldRemoved \
+             do: [ :e | e messageText ]. [ r sum ] on: FieldRemoved do: [ :e | e return: #gone ]. r a. \
+             r b }",
+            vec![Step::new(&[
+                ("Renumbered", &["b", "a", "c", "d", "e"]),
+                ("RenumberedBelow", &["g", "other", "spare"]),
+            ])],
+            "#('RenumberedBelow has no variable f any more; this code is from before it was removed' \
+             #gone 1 2)",
+        ),
+        // In a transaction: read and stored by name, and the store taken back with the rest.
+        (
+            "| r kept | r := Renumbered new. r fill. kept := (r blocks) at: 2. Renumbered change: 0. \
+             Renumbered change: 1. { Transaction atomic: [ r storeB: 7. kept value ]. r b. [ \
+             Transaction atomic: [ r storeB: 70. kept value. Error signal: 'x' ] ] on: \
+             Error do: [ :e | e return: #undone ]. r b. [ Renumbered change: 0. \
+             Transaction atomic: [ r storeB: 1 ] ] on: FieldRemoved do: [ :e | e return: #gone ] }",
+            vec![without_b.clone(), with_b.clone()],
+            "#(12 9 #undone 9 #gone)",
+        ),
+        // Numbers beyond 255 and back below it: an instruction of two bytes goes by name, one of
+        // five has room for every number.
+        (
+            "| r | r := RenumberedWide new. r fill. { Renumbered change: 0. r low. r high. r low: \
+             1000. r low. r all size. (r all at: 11) + (r all at: 259). Renumbered change: 1. r \
+             low. r high. (r all indexOf: 255) }",
+            vec![swapped(&[(10, 258), (255, 256)]), swapped(&[])],
+            "#(0 10 258 1255 1000 260 1258 1 1000 258 256)",
+        ),
+        // More variables to be found by name than a class can have: refused, and nothing changed.
+        (
+            "| r | r := RenumberedWide new. r fill. { Renumbered change: 0. r low. r high. r all = (0 \
+             to: 259) asArray }",
+            vec![Step {
+                own: vec![(
+                    "RenumberedWide",
+                    (0..WIDE).map(|k| format!("x{k}")).collect(),
+                )],
+                renamed: Vec::new(),
+            }],
+            "#(nil 10 258 true)",
+        ),
+    ]
+}
+
+#[test]
+fn a_variable_that_is_gone_signals_and_one_that_is_elsewhere_is_found() {
+    for (program, steps, expected) in losses() {
+        for setting in everywhere() {
+            let (answer, _) = open(setting).eval(program, steps.clone(), None);
+            assert_eq!(answer, expected, "{setting:?}: {program}");
+        }
+    }
+}
+
+/// The dictionaries lead to every block of their methods, at whatever depth, those in loops that keep
+/// a closure for each round among them: where nothing else holds code of the classes, the whole heap
+/// has no more.
+#[test]
+fn the_dictionaries_lead_to_every_block() {
+    let steps = vec![Step::new(&[("Renumbered", &["e", "d", "c", "b", "a"])])];
+    let (answer, done) = open(REFERENCE).eval("Renumbered change: 0", steps, None);
+    assert_eq!(answer, "0");
+    let [changed] = done[..] else {
+        panic!("{done:?}")
+    };
+    let made = image().1;
+    assert!(made > 30, "{made}");
+    assert_eq!((changed.code, changed.elsewhere), (made, 0), "{changed:?}");
+}
+
+/// An entry of a class's list is given back once no code uses it: 300 variables come and go, each
+/// used by a doit that the next one replaces, and a list has 256 places.
+#[test]
+fn a_list_of_names_forgets_what_no_code_uses() {
+    let steps = (0..300).map(|k| Step {
+        own: vec![(
+            "Renumbered",
+            ["a", &format!("x{k}"), "c", "d", "e"]
+                .map(String::from)
+                .into(),
+        )],
+        renamed: Vec::new(),
+    });
+    let mut session = open(REFERENCE);
+    let (answer, done) = session.eval(
+        "| r var last | r := Renumbered new. r fill. 0 to: 299 do: [ :i | (Renumbered change: i) ifNil: [ \
+         self error: 'full' ]. last := Compiler evaluate: '[ x' , i printString , ' := ' , i \
+         printString , ' ]' for: r ]. last value",
+        steps.collect(),
+        None,
+    );
+    assert_eq!((answer.as_str(), done.len()), ("299", 300));
+    let names = by_hand::names(&session.interp, &session.heap, "Renumbered");
+    assert!(names.len() <= 4, "{names:?}");
+    assert!(
+        names.contains(&vec!["b of Renumbered".to_string()]),
+        "{names:?}"
+    );
+}
+
+/// What an entry names follows its variable: to the class below that takes it over, to its new name
+/// there, and back to the first class when that gets one of the first name again.
+#[test]
+fn an_entry_follows_its_variable() {
+    let steps = vec![
+        Step::new(&[
+            ("Renumbered", &["a", "c", "other", "d", "e"]),
+            ("RenumberedBelow", &["f", "b", "g"]),
+        ]),
+        Step::new(&[("RenumberedBelow", &["beta", "g", "f"])]).renaming(
+            "RenumberedBelow",
+            "b",
+            "beta",
+        ),
+        Step::new(&[("Renumbered", &["a", "c", "d", "e", "b"])]),
+    ];
+    let b = || "b of Renumbered".to_string();
+    let expected = [
+        vec![b(), "b of RenumberedBelow".into()],
+        vec![b(), "beta of RenumberedBelow".into()],
+        vec![b(), "beta of RenumberedBelow".into()],
+    ];
+    for (n, expected) in (1..=steps.len()).zip(expected) {
+        let mut session = open(REFERENCE);
+        let changes: String = (0..n)
+            .map(|k| format!("Renumbered change: {k}. "))
+            .collect();
+        let program = format!("| r | r := RenumberedBelow new. r fill. {changes} r b");
+        let (answer, _) = session.eval(&program, steps.clone(), None);
+        assert_eq!(answer, if n == 3 { "nil" } else { "2" });
+        let names = by_hand::names(&session.interp, &session.heap, "Renumbered");
+        assert_eq!(names, [expected], "after {n}");
+    }
+}
+
+/// The slot that the heap reads a frame's new bytecodes from (`mt_heap::open_plan`) is the one that
+/// methods and blocks have them in.
+#[test]
+fn the_heap_and_the_bytecodes_agree_on_their_slot() {
+    use mt_bytecode::layout::{block, method};
+    use mt_core::reshape::ReshapePlan;
+
+    let session = open(REFERENCE);
+    let heap = &session.heap;
+    let plan = ReshapePlan::new(Vec::new(), heap.classes().len(), 0).unwrap();
+    let _open = mt_heap::open_plan::open(heap.shared(), &plan);
+    let mut seen = [0; 2];
+    for (_, record) in heap.classes().iter() {
+        let dictionary =
+            mt_heap::method_dictionary::MethodDictionary::of_class(heap, record.class_object);
+        for (_, code) in dictionary
+            .unwrap()
+            .into_iter()
+            .flat_map(|d| d.entries(heap))
+        {
+            assert_eq!(
+                mt_heap::open_plan::bytecodes(code),
+                Some(heap.slot(code, method::BYTECODES))
+            );
+            seen[0] += 1;
+            for literal in (method::LITERALS_START..heap.len(code)).map(|k| heap.slot(code, k)) {
+                if session.interp.is_runtime_block(heap, literal) {
+                    let bytecodes = mt_heap::open_plan::bytecodes(literal);
+                    assert_eq!(bytecodes, Some(heap.slot(literal, block::BYTECODES)));
+                    seen[1] += 1;
+                }
+            }
+        }
+    }
+    assert!(seen[0] > 10_000 && seen[1] > 10_000, "{seen:?}");
+}

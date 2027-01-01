@@ -132,6 +132,8 @@ pub fn candidacy_of<'a>(
         };
         for (k, &(_, instruction)) in decoded.iter().enumerate() {
             match instruction {
+                // §28.3 (slice WS-LY2): an access by name may signal that the variable is gone.
+                instruction if instruction.by_name().is_some() => return Candidacy::NONE,
                 Instruction::StoreReceiverVariable(_)
                 | Instruction::PopStoreReceiverVariable(_) => {
                     no_managed_store = false;

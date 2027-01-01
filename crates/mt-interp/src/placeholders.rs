@@ -216,6 +216,9 @@ pub mod global_names {
     pub const ERROR: &str = "Error";
     /// Signalled before effect by primitives forbidden in a transaction (ADR-006 hook 9).
     pub const TRANSACTION_EFFECT_ERROR: &str = "TransactionEffectError";
+    /// Signalled before effect by an access to an instance variable that a change of its class has
+    /// removed (§28.3).
+    pub const FIELD_REMOVED: &str = "FieldRemoved";
     /// Signalled by resuming an exception reconstructed at an abort boundary (ADR-019 A.2, L.5;
     /// §18.3).
     pub const TRANSACTION_BOUNDARY_ERROR: &str = "TransactionBoundaryError";

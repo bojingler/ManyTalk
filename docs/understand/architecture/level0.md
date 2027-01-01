@@ -64,7 +64,9 @@ Soundness rests on guards, never on an analysis (ADR-022 B, C.1; WS-L1.1).
   compiler, bytecode or image changes. It only says whether a send is worth trying: no managed
   store, no `thisContext`, an admissible primitive of the method's own, and whether its code reads
   the receiver (its slots, a send to `self`, `self` passed on or answered by a block; the method's
-  own `^ self` excepted, WS-L1.6). A loop and its send count are cost hints.
+  own `^ self` excepted, WS-L1.6). A loop and its send count are cost hints. Code that goes to a
+  variable by name, after a changed class layout
+  ([part 7](syntax-sources-image.md#code-under-a-changed-class-layout)), is no candidate.
 - **Its cost.** The summary is computed once per worker and method, its decision packed into a
   byte beside the method-cache entry, so that a method that may never speculate costs one bit test.
   The byte is in a slot of the cache's sets of two ways (since 0.7.0), as many as the cache has

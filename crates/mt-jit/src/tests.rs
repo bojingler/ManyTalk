@@ -248,6 +248,41 @@ fn the_entry_points_are_b1s_with_their_depths() {
     }
 }
 
+/// §28.3 (slice WS-LY2): the three accesses by name are left to the interpreter, which looks the
+/// variable up, and the code after each goes on compiled. The operand depths are those of the accesses by
+/// number, and a method that has one compiles on every architecture.
+#[test]
+fn an_access_by_name_is_the_interpreters_and_the_code_after_it_goes_on() {
+    use Instruction as I;
+    let code = bytecodes(&[
+        I::PushReceiverVariableByName(0),
+        I::StoreReceiverVariableByName(1),
+        I::PopStoreReceiverVariableByName(2),
+        I::PushSelf,
+        I::ReturnMethod,
+    ]);
+    let info = MethodInfo {
+        bytecodes: &code,
+        num_temps: 0,
+        num_args: 0,
+        literals: 0,
+    };
+    let analysed = crate::compile::analyse(&info).unwrap();
+    for (k, &(pc, ins, next)) in analysed.instrs.iter().enumerate().take(3) {
+        assert_eq!(
+            analysed.exit_cause(&ins),
+            Some(crate::EXIT_STEP_INSTR),
+            "{ins}"
+        );
+        assert!(analysed.is_entry[next as usize], "after {ins}");
+        assert_eq!(analysed.depth[k], Some(u32::from(pc > 0)), "before {ins}");
+    }
+    assert_eq!((analysed.depth[3], analysed.max_depth), (Some(0), 1));
+    for (_, compile, _) in ARCHITECTURES {
+        assert!(compile(&info, false, 0, 0, helpers(), 0, CodeMode::Plain).is_ok());
+    }
+}
+
 #[test]
 fn unverified_and_unresolved_code_is_refused() {
     use Instruction as I;
@@ -2600,6 +2635,39 @@ mod running {
         // Nor does a stressed region grow (slice WS-K80): its limit is its size.
         let growing = Region::growing(crate::MIN_BUDGET, 4 * crate::MIN_BUDGET, true).unwrap();
         assert_eq!(growing.limit(), crate::MIN_BUDGET);
+    }
+
+    /// Slice WS-LY2 (A.4's amendment): all code dropped because it is wrong, as a flush drops it,
+    /// but a method compiled again after it is no miss, as it is after a flush for room.
+    #[test]
+    fn code_dropped_as_wrong_is_no_working_set_that_did_not_fit() {
+        let mut code = Vec::new();
+        Instruction::PushNil.encode(&mut code);
+        Instruction::ReturnMethod.encode(&mut code);
+        let info = MethodInfo {
+            bytecodes: &code,
+            num_temps: 0,
+            num_args: 0,
+            literals: 0,
+        };
+        for (wrong, misses) in [(false, 1), (true, 0)] {
+            let region = Region::new(1 << 20, false).expect("a code region");
+            let mut jit = Jit::new(std::sync::Arc::clone(&region));
+            let idx = add(&mut jit, 1);
+            jit.compile(idx, &info).unwrap();
+            let before = region.flush_count();
+            if wrong {
+                region.drop_code();
+            } else {
+                region.flush();
+            }
+            assert_ne!(region.flush_count(), before, "the count advanced");
+            assert_eq!(region.entries(), 0, "the table emptied");
+            jit.sync();
+            let idx = add(&mut jit, 1);
+            jit.compile(idx, &info).unwrap();
+            assert_eq!(crate::lock(&region.table).misses, misses, "wrong: {wrong}");
+        }
     }
 
     /// A send that ends the run (the review of 038eee19, its test ported): the runtime keeps the

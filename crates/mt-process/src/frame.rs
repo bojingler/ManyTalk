@@ -936,6 +936,18 @@ impl Frame {
         self.base as usize + self.num_temps as usize
     }
 
+    /// While the plan of a changed class layout is open (§28.3; `mt_heap::open_plan`), takes the
+    /// bytecodes that the frame's code holds now. The frame goes on at its `pc`, for every
+    /// instruction is where it was (`mt_bytecode::renumber`). A native frame runs none of its
+    /// method's and keeps its null.
+    pub(crate) fn renew(&mut self) {
+        if !self.bytecodes.is_null()
+            && let Some(bytecodes) = mt_heap::open_plan::bytecodes(self.code)
+        {
+            self.bytecodes = bytecodes;
+        }
+    }
+
     /// Visits every oop the frame holds.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         visitor(&mut self.code);

@@ -21,6 +21,7 @@
 //! | return | `returnMethod`, `returnBlock`, `returnNonLocal` |
 //! | closure | `createBlock block copied` |
 //! | stack | `pop`, `dup` |
+//! | by name | `pushReceiverVariableByName entry` and its two `store` forms: a session's alone, where a changed class layout left no number ([`renumber`](mod@renumber)) |
 //!
 //! `pushGlobal`/`storeGlobal` read and write global and class-variable bindings held as
 //! [`Literal::Global`] and [`Literal::ClassVariable`] literals (they are shared locations
@@ -62,6 +63,9 @@
 //! - [`verify_method`] accepts a method only if every structural property listed in
 //!   [`verifier`] holds; the compiler runs it on every result, and the image builder and
 //!   the runtime run it before installing code.
+//! - [`renumber()`] gives a method the bytecodes that the compiler would give it under the changed
+//!   layout of its class, every instruction at its `pc`; where a number cannot say which variable is
+//!   meant, the access goes by name, which [`verify_method`] refuses.
 //! - Decoding and verification never panic on any byte sequence.
 //! - [`disassemble_method`] output is deterministic and used verbatim in golden tests.
 //! - [`summary::candidacy`] (ADR-022 B.3; slice M8.0) is a pure function over a method's bytecode
@@ -73,6 +77,7 @@ pub mod disassembler;
 pub mod layout;
 pub mod model;
 pub mod opcode;
+pub mod renumber;
 pub mod summary;
 pub mod verifier;
 
@@ -84,6 +89,7 @@ pub use model::{
     selector_arity,
 };
 pub use opcode::{DecodeError, Instruction, Opcode, OperandLayout, SpecialSelector};
+pub use renumber::{RenumberError, entries_used, renumber, variables_used};
 pub use verifier::{
     VerifyError, VerifyErrorKind, VerifyOptions, verify_method, verify_method_with,
 };

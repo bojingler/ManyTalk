@@ -9,3 +9,10 @@ description = "Opcode definitions and the bytecode verifier shared by compiler, 
 
 [lints]
 workspace = true
+
+[dependencies]
+# The plan of a changed class layout, which `renumber` rewrites receiver-variable numbers by.
+mt-core = { path = "../mt-core" }
+
+[dev-dependencies]
+mt-core = { path = "../mt-core", features = ["testing"] }

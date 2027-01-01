@@ -175,7 +175,8 @@ compiler's output byte for byte.
 [Packages, declarations and the image format][7.8] · [The one writer][7.9] ·
 [The in-image compiler][7.10] ·
 [How deep a source nests][7.11] ·
-[Protected selectors: equality and hashes][7.12]
+[Protected selectors: equality and hashes][7.12] ·
+[Code under a changed class layout][7.13]
 
 [7.1]: architecture/syntax-sources-image.md#standard-smalltalk-first
 [7.2]: architecture/syntax-sources-image.md#immutable-temporaries
@@ -189,6 +190,7 @@ compiler's output byte for byte.
 [7.10]: architecture/syntax-sources-image.md#the-in-image-compiler
 [7.11]: architecture/syntax-sources-image.md#how-deep-a-source-nests
 [7.12]: architecture/syntax-sources-image.md#protected-selectors-equality-and-hashes
+[7.13]: architecture/syntax-sources-image.md#code-under-a-changed-class-layout
 
 ### 8. [Level 0](architecture/level0.md)
 

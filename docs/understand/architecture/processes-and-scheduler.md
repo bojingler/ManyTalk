@@ -36,7 +36,10 @@ A `Process` is a runtime-protected identity object with:
 temps, operands, home, epoch, marker}`. The interpreter is a flat loop, and no native frame lives
 across a logical suspension point. A step reads its frame's bytecodes at the place its worker last
 located them, valid until the next round of the handshake, and decodes the instruction inline
-(WS-T0; ADR-005's amendment). `thisContext` is a lazy `ContextRef`. A context's
+(WS-T0; ADR-005's amendment). Where a class's layout changes, each frame takes its code's new
+bytecodes in the visit of that stop and goes on at its `pc` (`Frame::renew`;
+[part 7](syntax-sources-image.md#code-under-a-changed-class-layout)). `thisContext` is a lazy
+`ContextRef`. A context's
 `tempAt:put:` (`contextTempAt:put:`) stores in its mode's form, so that under `--low-latency` the
 on twin's row tests the escape predicate and without the switch the row tests nothing (ADR-037
 F.3; slice WS-Y2; [part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions), the on

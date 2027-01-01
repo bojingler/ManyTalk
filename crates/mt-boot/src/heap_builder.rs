@@ -20,6 +20,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use mt_bytecode::entries_used;
+use mt_bytecode::layout::method;
 use mt_core::layout::{class_object, special_objects};
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag, WorkerId};
 use mt_heap::method_dictionary::{Inserted, MethodDictionary};
@@ -82,6 +84,9 @@ pub enum HeapBuildError {
     NotAtRunTime(&'static str),
     /// A loaded image does not follow the boot layouts; the text names the expectation.
     Layout(&'static str),
+    /// The save of a heap in which this method, `class >> selector`, goes to a variable by name: it
+    /// means something only in the session that changed the class's layout (§28.3).
+    SessionCode(String),
 }
 
 impl fmt::Display for HeapBuildError {
@@ -107,6 +112,11 @@ impl fmt::Display for HeapBuildError {
                 )
             }
             HeapBuildError::Layout(what) => write!(f, "unexpected image layout: {what}"),
+            HeapBuildError::SessionCode(method) => write!(
+                f,
+                "{method} is from before a variable of its class was removed; no image is saved with \
+                 it: save the method again first"
+            ),
         }
     }
 }
@@ -543,6 +553,7 @@ pub fn save_heap(
     meta: &ImageMeta,
     extra: &[Oop],
 ) -> Result<Vec<u8>, HeapBuildError> {
+    refuse_session_code(heap)?;
     let mut kept = RootSet::new();
     extra.iter().for_each(|oop| kept.push(*oop));
     trim_subclasses(heap, &mut kept)?;
@@ -557,6 +568,59 @@ pub fn save_heap(
     persisted.push(oop);
     persisted.extend(kept.iter().copied());
     Ok(heap.save(&mut [&mut persisted], meta)?)
+}
+
+/// Refuses a heap in which an installed method, or a block at any depth of one, has an instruction
+/// that goes to a variable by name (`mt_bytecode::renumber`; §28.3, slice WS-LY2): its operand is an
+/// entry in a list that this session keeps and no image does. A load reads no bytecodes, so the save
+/// is where the promise of `BYTECODE_VERSION` 2 is kept. Code that no class has installed is not
+/// looked at; the interpreter refuses such an instruction before any effect where the session never
+/// gave its entry.
+fn refuse_session_code(heap: &Heap) -> Result<(), HeapBuildError> {
+    for (_, record) in heap.classes().iter() {
+        // A dictionary of another shape is the loader's to refuse.
+        let Ok(Some(dictionary)) = MethodDictionary::of_class(heap, record.class_object) else {
+            continue;
+        };
+        for (selector, method) in dictionary.entries(heap) {
+            let mut waiting = vec![method];
+            while let Some(code) = waiting.pop() {
+                let bytecodes = heap.slot(code, method::BYTECODES);
+                let mut by_name = false;
+                entries_used(heap.bytes(bytecodes), &mut |_| by_name = true);
+                if by_name {
+                    return Err(HeapBuildError::SessionCode(format!(
+                        "{} >> {}",
+                        class_text(heap, record.class_object),
+                        String::from_utf8_lossy(heap.bytes(selector)),
+                    )));
+                }
+                waiting.extend(
+                    (method::LITERALS_START..heap.len(code))
+                        .map(|k| heap.slot(code, k))
+                        .filter(|literal| {
+                            literal.is_reference() && heap.format(*literal) == Format::CompiledCode
+                        }),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A class's name, and a metaclass's as `Name class`.
+fn class_text(heap: &Heap, class: Oop) -> String {
+    let name = |class: Oop| {
+        let name = heap.slot_checked(class, class_object::NAME)?;
+        (name.is_reference() && heap.format(name) == Format::Bytes)
+            .then(|| String::from_utf8_lossy(heap.bytes(name)).into_owned())
+    };
+    name(class)
+        .or_else(|| {
+            let instance = heap.slot_checked(class, class_object::THIS_CLASS)?;
+            name(instance).map(|name| format!("{name} class"))
+        })
+        .unwrap_or_else(|| "a class without a name".into())
 }
 
 /// The direct subclasses a `SUBCLASSES` Array holds: `class_object::subclass_count`, the count

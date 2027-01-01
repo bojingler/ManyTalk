@@ -352,6 +352,7 @@ fn stack_effect(ins: &Instruction) -> (u32, u32) {
     use Instruction as I;
     match *ins {
         I::PushReceiverVariable(_)
+        | I::PushReceiverVariableByName(_)
         | I::PushTemporary(_)
         | I::PushOuterTemporary { .. }
         | I::PushLiteral(_)
@@ -362,10 +363,12 @@ fn stack_effect(ins: &Instruction) -> (u32, u32) {
         | I::PushFalse
         | I::PushThisContext => (0, 1),
         I::StoreReceiverVariable(_)
+        | I::StoreReceiverVariableByName(_)
         | I::StoreTemporary(_)
         | I::StoreOuterTemporary { .. }
         | I::StoreGlobal(_) => (1, 1),
         I::PopStoreReceiverVariable(_)
+        | I::PopStoreReceiverVariableByName(_)
         | I::PopStoreTemporary(_)
         | I::PopStoreOuterTemporary { .. }
         | I::PopStoreGlobal(_)
@@ -1379,6 +1382,10 @@ fn exit_cause(ins: &Instruction, temps: usize, literals: usize) -> Option<u32> {
     use Instruction as I;
     match *ins {
         I::ReturnNonLocal => Some(EXIT_STEP_NONLOCAL),
+        // §28.3 (slice WS-LY2): the variable is looked up in the receiver's layout at each access.
+        I::PushReceiverVariableByName(_)
+        | I::StoreReceiverVariableByName(_)
+        | I::PopStoreReceiverVariableByName(_) => Some(EXIT_STEP_INSTR),
         I::PushThisContext => Some(EXIT_STEP_CONTEXT),
         I::StoreGlobal(_) | I::PopStoreGlobal(_) => Some(EXIT_STEP_STORE),
         I::Send { selector, .. } | I::SuperSend { selector, .. } => {

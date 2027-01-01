@@ -2425,6 +2425,10 @@ impl Process {
         let stack = stack.min(self.stack.len());
         self.stack[stack..].iter_mut().for_each(&mut *visitor);
         let frame = frame.min(self.frames.len());
+        // §28.3 (slice WS-LY2): the visit of a changed class layout. Asked once, for a deep stack.
+        if mt_heap::open_plan::is_open() {
+            self.frames[frame..].iter_mut().for_each(Frame::renew);
+        }
         self.frames[frame..]
             .iter_mut()
             .for_each(|f| f.trace(visitor));

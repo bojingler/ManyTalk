@@ -63,6 +63,8 @@ pub enum VerifyErrorKind {
     TemporaryIndex,
     /// A receiver-variable index out of range.
     ReceiverVariableIndex,
+    /// An access to a receiver variable by name, which only a session's renumbered code has.
+    SessionOnly,
     /// An outer access naming no enclosing scope or slot.
     OuterScope,
     /// A jump to something that is not an instruction boundary.
@@ -543,6 +545,15 @@ impl Verifier<'_> {
             I::StoreReceiverVariable(i) | I::PopStoreReceiverVariable(i) => {
                 self.check_receiver_variable(pc, i)?;
                 deps.references_self = true;
+            }
+            I::PushReceiverVariableByName(_)
+            | I::StoreReceiverVariableByName(_)
+            | I::PopStoreReceiverVariableByName(_) => {
+                return self.fail(
+                    VerifyErrorKind::SessionOnly,
+                    Some(pc),
+                    format!("{instruction} belongs to the session that changed its class's layout"),
+                );
             }
             I::PushSelf => deps.references_self = true,
             I::PushTemporary(i) => self.check_temporary(unit, pc, i)?,

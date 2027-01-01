@@ -102,6 +102,9 @@ enum Exec {
     /// back to it, and the process parks on `WaitReason::Checkpoint` under a `ReExecute` frame,
     /// executing the instruction again after the release.
     Level0Hold(mt_core::CheckpointId),
+    /// The instruction goes to a variable of the receiver by name (§28.3; `crate::renumbering`):
+    /// it is executed as the one that has the variable's number of this moment.
+    ByName(u16),
     /// Control transferred; the step result.
     Control(Step),
 }
@@ -154,7 +157,7 @@ pub(crate) fn step<M: Mode>(
     // place (`fetch::CodePlaces`; located once per activation and after a round of the handshake,
     // `rt_bytes`'s answer), and the decode is inlined (`Instruction::decode_inline`, `decode`'s
     // answer). The slice ends here, before `exec` borrows the heap mutably.
-    let (instruction, next) = match interp
+    let (mut instruction, next) = match interp
         .code_places
         .fetch(heap, bytecodes)
         .map(|code| Instruction::decode_inline(code, pc))
@@ -170,8 +173,19 @@ pub(crate) fn step<M: Mode>(
     // The measuring build `interp-stats` (slice WS-J0A): the bytecode by its opcode.
     #[cfg(feature = "interp-stats")]
     crate::interp_stats::bytecode(instruction.opcode());
-    match exec::<M>(interp, heap, process, fi, pc, instruction) {
-        Exec::Next => {}
+    let ended = loop {
+        match exec::<M>(interp, heap, process, fi, pc, instruction) {
+            // One pass more and no second call, so that the instructions stay inlined here.
+            Exec::ByName(entry) => match interp.variable_by_name(heap, process, fi, entry) {
+                Ok(Some(slot)) => instruction = instruction.at_slot(slot),
+                Ok(None) => return interp.field_removed(heap, process, fi, instruction),
+                Err(e) => return Step::Error(e),
+            },
+            ended => break ended,
+        }
+    };
+    match ended {
+        Exec::Next | Exec::ByName(_) => {}
         Exec::Retry => process.frames[fi].pc = pc as u32,
         Exec::Wait(lease) => {
             process.frames[fi].pc = pc as u32;
@@ -586,6 +600,17 @@ fn exec<M: Mode>(
                     )))
                 }
             }
+        }
+        I::PushReceiverVariableByName(entry) => Ok(Exec::ByName(entry)),
+        I::StoreReceiverVariableByName(entry) | I::PopStoreReceiverVariableByName(entry) => {
+            // ADR-022 E.1 row 10, as for a store by number, and here before the store may signal
+            // that its variable is gone. The chain's stores are logged in place.
+            if !M::CHAIN
+                && let Some(e) = level0_barrier::<M>(interp, heap, process)
+            {
+                return Ok(e);
+            }
+            Ok(Exec::ByName(entry))
         }
         I::PushTemporary(n) => {
             let v = interp.read_temp(heap, process, fi, n as usize)?;

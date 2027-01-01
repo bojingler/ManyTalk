@@ -15,6 +15,13 @@
 //! prefix before an instruction without byte operands is a decoding error, as is a non-zero
 //! `hi2` before an instruction with a single operand.
 //!
+//! **Three instructions no image carries** (§28.3; ADR-005's amendment of slice WS-LY2):
+//! `pushReceiverVariableByName`, `storeReceiverVariableByName` and
+//! `popStoreReceiverVariableByName` stand where a changed class layout left no number for a
+//! receiver variable (`crate::renumber`). Their byte is an entry of the list of variables that the
+//! session keeps for the class the code was compiled for, so they mean something in that session
+//! alone: no compiler writes them, the verifier refuses them, and no image is saved with one.
+//!
 //! Safepoints (ADR-002, ADR-003, ADR-006 hook 3) are every send — `send`, `superSend` and
 //! `sendSpecial`, whose fast path falls back to an ordinary send — and `jumpBackward`.
 //! Nothing else may suspend, so a loop without a send still reaches a safepoint once per
@@ -46,6 +53,9 @@ pub enum Opcode {
     PushFalse = 0x08,
     /// Push a lazy `ContextRef` for the current frame.
     PushThisContext = 0x09,
+    /// Push the receiver's variable that entry `n` of the class's list names (this session's
+    /// alone; see the module documentation).
+    PushReceiverVariableByName = 0x0A,
     /// Store the top of stack into instance variable `n`, keeping it on the stack.
     StoreReceiverVariable = 0x10,
     /// Store the top of stack into temporary `n`, keeping it on the stack.
@@ -54,6 +64,9 @@ pub enum Opcode {
     StoreOuterTemporary = 0x12,
     /// Store the top of stack into the binding at literal `n`, keeping it on the stack.
     StoreGlobal = 0x13,
+    /// Store the top of stack into the receiver's variable that entry `n` names, keeping it on the
+    /// stack (this session's alone).
+    StoreReceiverVariableByName = 0x14,
     /// Pop the top of stack into instance variable `n`.
     PopStoreReceiverVariable = 0x18,
     /// Pop the top of stack into temporary `n`.
@@ -65,6 +78,9 @@ pub enum Opcode {
     /// Pop the top of stack to initialise the immutable binding in temporary slot `n` (an
     /// inlined binding-block parameter or loop variable); never a rebinding.
     PopBindTemporary = 0x1C,
+    /// Pop the top of stack into the receiver's variable that entry `n` names (this session's
+    /// alone).
+    PopStoreReceiverVariableByName = 0x1D,
     /// Send the selector at literal `n` with `arity` arguments. Safepoint.
     Send = 0x20,
     /// Send to `super` the selector at literal `n` with `arity` arguments. Safepoint.
@@ -162,7 +178,7 @@ pub enum OperandLayout {
 
 impl Opcode {
     /// All opcodes, in numeric order.
-    pub const ALL: [Opcode; 33] = [
+    pub const ALL: [Opcode; 36] = [
         Opcode::PushReceiverVariable,
         Opcode::PushTemporary,
         Opcode::PushOuterTemporary,
@@ -173,15 +189,18 @@ impl Opcode {
         Opcode::PushTrue,
         Opcode::PushFalse,
         Opcode::PushThisContext,
+        Opcode::PushReceiverVariableByName,
         Opcode::StoreReceiverVariable,
         Opcode::StoreTemporary,
         Opcode::StoreOuterTemporary,
         Opcode::StoreGlobal,
+        Opcode::StoreReceiverVariableByName,
         Opcode::PopStoreReceiverVariable,
         Opcode::PopStoreTemporary,
         Opcode::PopStoreOuterTemporary,
         Opcode::PopStoreGlobal,
         Opcode::PopBindTemporary,
+        Opcode::PopStoreReceiverVariableByName,
         Opcode::Send,
         Opcode::SuperSend,
         Opcode::SendSpecial,
@@ -222,6 +241,9 @@ impl Opcode {
             | PopStoreTemporary
             | PopStoreGlobal
             | PopBindTemporary
+            | PushReceiverVariableByName
+            | StoreReceiverVariableByName
+            | PopStoreReceiverVariableByName
             | SendSpecial => OperandLayout::Byte,
             PushOuterTemporary
             | StoreOuterTemporary
@@ -257,6 +279,9 @@ impl Opcode {
             PopStoreOuterTemporary => "popStoreOuterTemporary",
             PopStoreGlobal => "popStoreGlobal",
             PopBindTemporary => "popBindTemporary",
+            PushReceiverVariableByName => "pushReceiverVariableByName",
+            StoreReceiverVariableByName => "storeReceiverVariableByName",
+            PopStoreReceiverVariableByName => "popStoreReceiverVariableByName",
             Send => "send",
             SuperSend => "superSend",
             SendSpecial => "sendSpecial",
@@ -433,6 +458,12 @@ pub enum Instruction {
     PopStoreGlobal(u16),
     /// `popBindTemporary n`
     PopBindTemporary(u16),
+    /// `pushReceiverVariableByName entry`
+    PushReceiverVariableByName(u16),
+    /// `storeReceiverVariableByName entry`
+    StoreReceiverVariableByName(u16),
+    /// `popStoreReceiverVariableByName entry`
+    PopStoreReceiverVariableByName(u16),
     /// `send selector arity`
     Send {
         /// Literal index of the selector symbol.
@@ -528,6 +559,9 @@ impl Instruction {
             I::PopStoreOuterTemporary { .. } => Opcode::PopStoreOuterTemporary,
             I::PopStoreGlobal(_) => Opcode::PopStoreGlobal,
             I::PopBindTemporary(_) => Opcode::PopBindTemporary,
+            I::PushReceiverVariableByName(_) => Opcode::PushReceiverVariableByName,
+            I::StoreReceiverVariableByName(_) => Opcode::StoreReceiverVariableByName,
+            I::PopStoreReceiverVariableByName(_) => Opcode::PopStoreReceiverVariableByName,
             I::Send { .. } => Opcode::Send,
             I::SuperSend { .. } => Opcode::SuperSend,
             I::SendSpecial(_) => Opcode::SendSpecial,
@@ -559,6 +593,9 @@ impl Instruction {
             | I::PopStoreTemporary(n)
             | I::PopStoreGlobal(n)
             | I::PopBindTemporary(n)
+            | I::PushReceiverVariableByName(n)
+            | I::StoreReceiverVariableByName(n)
+            | I::PopStoreReceiverVariableByName(n)
             | I::Jump(n)
             | I::JumpIfTrue(n)
             | I::JumpIfFalse(n)
@@ -607,6 +644,30 @@ impl Instruction {
         )
     }
 
+    /// The entry of an access to a receiver variable by name, `None` for every other instruction
+    /// (see the module documentation).
+    pub fn by_name(&self) -> Option<u16> {
+        match *self {
+            Instruction::PushReceiverVariableByName(entry)
+            | Instruction::StoreReceiverVariableByName(entry)
+            | Instruction::PopStoreReceiverVariableByName(entry) => Some(entry),
+            _ => None,
+        }
+    }
+
+    /// The instruction that an access by name stands for where its variable has the number `slot`;
+    /// every other instruction as it is.
+    pub fn at_slot(self, slot: u16) -> Instruction {
+        match self {
+            Instruction::PushReceiverVariableByName(_) => Instruction::PushReceiverVariable(slot),
+            Instruction::StoreReceiverVariableByName(_) => Instruction::StoreReceiverVariable(slot),
+            Instruction::PopStoreReceiverVariableByName(_) => {
+                Instruction::PopStoreReceiverVariable(slot)
+            }
+            other => other,
+        }
+    }
+
     /// Whether the instruction is a jump of any kind.
     pub fn is_jump(&self) -> bool {
         matches!(
@@ -640,12 +701,15 @@ impl Instruction {
             | I::PushNil
             | I::PushTrue
             | I::PushFalse
+            | I::PushReceiverVariableByName(_)
             | I::PushThisContext => (0, 1),
             I::StoreReceiverVariable(_)
+            | I::StoreReceiverVariableByName(_)
             | I::StoreTemporary(_)
             | I::StoreOuterTemporary { .. }
             | I::StoreGlobal(_) => (1, 1),
             I::PopStoreReceiverVariable(_)
+            | I::PopStoreReceiverVariableByName(_)
             | I::PopStoreTemporary(_)
             | I::PopStoreOuterTemporary { .. }
             | I::PopStoreGlobal(_)
@@ -768,6 +832,9 @@ impl Instruction {
             Opcode::PopStoreOuterTemporary => I::PopStoreOuterTemporary { level: a, index: b },
             Opcode::PopStoreGlobal => I::PopStoreGlobal(a),
             Opcode::PopBindTemporary => I::PopBindTemporary(a),
+            Opcode::PushReceiverVariableByName => I::PushReceiverVariableByName(a),
+            Opcode::StoreReceiverVariableByName => I::StoreReceiverVariableByName(a),
+            Opcode::PopStoreReceiverVariableByName => I::PopStoreReceiverVariableByName(a),
             Opcode::Send => I::Send {
                 selector: a,
                 arity: b,
@@ -862,7 +929,7 @@ impl Instruction {
             }
             byte::POP => Ok((I::Pop, pc + 1)),
             byte::DUP => Ok((I::Dup, pc + 1)),
-            // `ext`, and a byte that is no opcode.
+            // `ext`, the accesses by name, and a byte that is no opcode.
             _ => Instruction::decode_out_of_line(code, pc),
         }
     }
@@ -964,6 +1031,9 @@ mod tests {
             I::PopStoreOuterTemporary { level: 3, index: 1 },
             I::PopStoreGlobal(6),
             I::PopBindTemporary(7),
+            I::PushReceiverVariableByName(2),
+            I::StoreReceiverVariableByName(0),
+            I::PopStoreReceiverVariableByName(255),
             I::Send {
                 selector: 9,
                 arity: 2,
