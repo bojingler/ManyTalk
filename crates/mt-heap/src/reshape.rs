@@ -208,8 +208,9 @@ impl Short {
 
 impl std::fmt::Display for Short {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Rounded up: what is missing is never 0.
-        let mib = |words: usize| words.saturating_mul(8).div_ceil(1 << 20);
+        // What is missing is rounded up, so never 0, and the three numbers agree.
+        let missing = self.missing_words().saturating_mul(8).div_ceil(1 << 20);
+        let there = self.limit_words.saturating_mul(8) >> 20;
         let (what, advice) = match self.limit {
             Limit::Reservation => (
                 "the address space of the heap",
@@ -230,10 +231,8 @@ impl std::fmt::Display for Short {
         };
         write!(
             f,
-            "{} MiB more than {what}, {} MiB needed and {} MiB there: {advice}",
-            mib(self.missing_words()),
-            mib(self.needed_words),
-            mib(self.limit_words)
+            "{missing} MiB more than {what}, {} MiB needed and {there} MiB there: {advice}",
+            there + missing
         )
     }
 }
