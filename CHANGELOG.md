@@ -433,7 +433,8 @@ them now: rename yours.
   `TransactionFailure` outside that answers `true` to `isAllocationLimit`. The two limits nest, and `allocationLimit:key:during:`
   shares `uncounted:key:` with `stepLimit:key:during:`. A transaction may be up to 1 MiB past the limit when it ends, and a block that
   has passed it never answers. The process's stack counts by its greatest height, but for the first MiB, so an endless recursion ends
-  there too; a transaction's log of writes does not count. Nothing has such a limit unless a program sets it.
+  there too; a transaction's log of writes does not count. One exception: a recursion through activations with tens of thousands of variables
+  each can pass the limit between two looks, and may still answer. Nothing has such a limit unless a program sets it.
 - **A project says what it runs** (D273; ADR-035's amendment). With `#run : 'Account demo'` in its `project.st`, `manytalk run
   --project ../bank` needs no `--eval`. The image that `build` makes of it runs it too, `manytalk run
   bank/build/Bank.mtimage`, in the image format as it was. An expression that cannot run is said with its line and column by

@@ -471,7 +471,8 @@ Transaction class >> allocationLimit: aByteCount during: aBlock [
 	A request larger than what is left is refused before it is served. The transaction may be up to 1 MiB past the
 	limit when it ends, but aBlock never answers after it has passed it. The process's stack counts by its greatest
 	height, but for the first MiB above the one it has now, so that an endless recursion ends here too; it is looked at
-	every 1,024 steps. An inner limit only lowers an
+	every 1,024 steps. So a recursion through activations with tens of thousands of variables each can pass the limit
+	between two looks, by some MiB or by hundreds of them, and may still answer. An inner limit only lowers an
 	outer one. A transaction-compatible collection or reduction inside is refused with TransactionEffectError, since
 	what its members allocate would not count, and so is this message inside such a member."
 	^ [ self privateAllocationLimit: aByteCount key: nil during: aBlock ] ensure: [ self privateLimitsRead ]
