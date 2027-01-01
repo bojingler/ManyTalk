@@ -867,7 +867,7 @@ fn a_forged_region_descriptor_hands_no_home_region_over() {
              o := OwnedRegion basicNew. o instVarAt: 1 put: fd. \
              sent := (1 to: id - 1) reject: [ :n | fd instVarAt: 1 put: n. \
                  (outcome value: [ | args | args := Array with: \
-                     (TransferResult root: later unit: (TransferUnit define: o)). \
+                     (TransferArgument root: later unit: (TransferUnit define: o)). \
                      rec send: #receive: withArguments: args ]) == #OwnershipError ]. \
              { sent size. outcome value: [ later at: 5 ] }",
         ),
@@ -894,6 +894,8 @@ fn a_forged_transfer_unit_or_result_transfers_nothing() {
                 [ TransferResult root: 3 unit: bad. #made ]. \
                 [ TransferResult root: root unit: fu. #made ]. \
                 [ rec send: #receive: with: fr. #sent ]. \
+                [ rec send: #receive: with: TransferArgument basicNew. #sent ]. \
+                [ rec send: #receive: with: (TransferArgument root: root unit: fu). #sent ]. \
                 [ region descriptor isSealed ]. \
                 [ (TransferResult root: root unit: u) class name ]. \
                 [ u unseal. region descriptor isSealed ] } \
@@ -901,7 +903,7 @@ fn a_forged_transfer_unit_or_result_transfers_nothing() {
                      (#(#unsealed #made #sent true false #TransferResult) includes: r) \
                          ifTrue: [ r ] ifFalse: [ #refused ] ]",
         ),
-        "#(#refused #refused #refused #refused #refused true #TransferResult false)",
+        "#(#refused #refused #refused #refused #refused #refused #refused true #TransferResult false)",
         "a unit or a result the program made transfers and unseals nothing",
     );
 }

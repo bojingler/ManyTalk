@@ -3726,9 +3726,7 @@ not by a test of each: a row that turns out to be met gets its test and stage 1.
   object for a result collection of the region selects the region itself
 - **waiting-access selection** (§4.14.5): 15 rows — an extent in which accesses to the objects of a
   shared region wait for a grant
-- **transfer arguments** (§15.11.2): 13 rows — a message carries a unit in a one-shot argument object. Until then a send and a
-  request take a transfer-result descriptor in its place, which §7.5 and §15.11.1 don't allow (F-34.3-912)
-- **actor creation by transfer** (§15.12): 14 rows — an actor starts with a unit that its creator hands
+- **actor creation by transfer** (§15.12): 15 rows — an actor starts with a unit that its creator hands
   over
 
 ### Stricter than §28.3's table

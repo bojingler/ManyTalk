@@ -2083,3 +2083,26 @@ Tests: `MessageSenderTest`; the services' in ADR-035's note.
     *Closed:* yes, as built.
 12. **Answering `self` from a request** (C.5)? Default: the actor's reference.
     *Closed:* the actor's reference, as built.
+
+## Amendment (a unit goes with a transfer argument, 2027-01-01)
+
+§15.11.2 to §15.11.5; replaces the "transfer envelope" of B.2 and B.4. There a `TransferResult` among the arguments moved its unit, which
+§7.5 and §15.11.1 don't allow. It is refused now with `BoundaryViolation`, whose text names `TransferArgument root:unit:` (the
+administrator, 2027-01-01).
+
+**The object.** A `TransferArgument` is runtime-protected and has the unit's descriptor, the root and its state
+(`mt_core::layout::transfer_argument`). The message takes along the object itself. So everybody who holds it sees `Accepted`, which
+§15.11.2 asks for, and "the same argument reached more than once" is one object. The class is found by its name and is no well-known class.
+
+**The boundary finds the arguments.** §15.11.2 lets one lie in a value. So the walk that judges a message's arguments
+(`boundary::validate_message`) notes each one that it comes to (`MessageWalk`), and refuses it at every other boundary. It notes as well into which
+sealed regions of the sender something refers. Whether these go along is known once every argument has been looked at, since a reference may
+come before the argument that names its unit. What is left over is refused as the reference it is.
+
+**What is asked, in which order** (`Interpreter::check_unit`, before the message is built and again inside the stop): the argument's state, which
+everybody may know; who owns the unit, and whoever does not learns nothing else; the actor owns it already; the unit is
+dissolved; something is lent. Then the unit's members (`judge_units`), outside the stop. `TransferUnit >> unseal` follows the same
+order now: it told a previous owner whether the unit had been dissolved.
+
+**The acceptance** is B.4's: inside the stop the message is accepted, each argument becomes `Accepted`, and the regions move, all or
+none. What refuses a message has written nothing, so every argument is what it was.

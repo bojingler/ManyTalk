@@ -807,10 +807,18 @@ ActorTest >> testClosingTurnsArrivalAtActorClosedIsRecorded [
 ]
 
 { #category : #support }
+ActorTest class >> argumentFor: aBlock [
+	"A transfer argument for a new unit: aBlock allocates in its region and answers the root."
+	| region root |
+	region := OwnedRegion create.
+	root := region allocateDuring: aBlock.
+	^ TransferArgument root: root unit: (TransferUnit define: region)
+]
+
+{ #category : #support }
 ActorTest >> newEnvelope: aSymbol [
-	"A transfer envelope: a sealed unit owned by the current process whose root holds aSymbol
-	(TransferResult build:, §33.5)."
-	^ TransferResult build: [ Array with: aSymbol ]
+	"A transfer argument for a sealed unit of the current process whose root holds aSymbol (§15.11.2)."
+	^ ActorTest argumentFor: [ Array with: aSymbol ]
 ]
 
 { #category : #tests }
@@ -818,17 +826,19 @@ ActorTest >> testEnvelopeMovesItsUnitIntoTheActor [
 	"ADR-017 B.4, §15.2 items 2–3: an accepted envelope's region becomes the actor's — the turn
 	reads and changes it and may unseal it — and the sender loses its authority: a retained
 	alias faults with OwnershipError."
-	| log actor envelope root |
+	| log actor envelope root unit |
 	log := self newLog.
 	actor := self recorderOn: log named: 'receiving'.
 	envelope := self newEnvelope: #payload.
 	root := envelope root.
+	unit := envelope unit.
 	self assert: #payload equals: (root at: 1).
 	actor send: #receive: with: envelope.
 	self settle: actor.
 	self assert: #(#payload #changedByTheActor) asArray equals: (self entriesOf: log) asArray.
 	self should: [ root at: 1 ] raise: OwnershipError.
-	self should: [ envelope unit unseal ] raise: TransferStateError
+	self should: [ envelope unit ] raise: OwnershipError.
+	self should: [ unit unseal ] raise: OwnershipError
 ]
 
 { #category : #tests }
@@ -844,7 +854,7 @@ ActorTest >> testAUnitOfWhichAPartIsLentStaysWithItsSender [
 		footprint := part == #whole
 			ifTrue: [ region control wholeRegionFootprint ]
 			ifFalse: [ region control registerRangeOf: root from: 1 length: 1 ].
-		envelope := TransferResult root: root unit: (TransferUnit define: region).
+		envelope := TransferArgument root: root unit: (TransferUnit define: region).
 		flag := SharedStorage size: 1 initial: 0.
 		TaskScope run: [ :scope | | borrower |
 			borrower := scope
@@ -866,7 +876,7 @@ ActorTest >> foreignRoot [
 	an Array of two elements — of a unit an envelope moved into an actor (ADR-017 B.4)."
 	| actor envelope root |
 	actor := self recorderOn: nil named: 'owningTheUnit'.
-	envelope := TransferResult build: [ Array with: #secret with: #private ].
+	envelope := ActorTest argumentFor: [ Array with: #secret with: #private ].
 	root := envelope root.
 	actor send: #receive: with: envelope.
 	self settle: actor.
@@ -986,7 +996,7 @@ ActorTest >> testCancelledWaitingSenderTransfersNothing [
 	actor send: #note: with: #queued.
 	sender := Task execute: [
 		Processor activeProcess name: 'envelopeSender'.
-		actor send: #receive: with: (TransferResult build: [ Array with: #never ]).
+		actor send: #receive: with: (ActorTest argumentFor: [ Array with: #never ]).
 		#sent ].
 	self waitUntil: [ self isProcessNamed: 'envelopeSender' waitingOn: #mailbox ].
 	sender cancel.
@@ -1011,7 +1021,7 @@ ActorTest >> testClosingLeavesWaitingEnvelopesWithTheirSenders [
 	actor send: #note: with: #queued.
 	waiter := Task execute: [ | envelope |
 		Processor activeProcess name: 'closedEnvelopeSender'.
-		envelope := TransferResult build: [ Array with: #keptBySender ].
+		envelope := ActorTest argumentFor: [ Array with: #keptBySender ].
 		[ actor send: #receive: with: envelope. #transferred ]
 			on: ActorUnavailable
 			do: [ :e | envelope unit unseal. e return: (envelope root at: 1) ] ].

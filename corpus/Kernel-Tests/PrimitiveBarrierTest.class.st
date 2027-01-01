@@ -6,7 +6,7 @@ OwnershipError. ADR-002 states the rule in its note on primitives (WS-K1).
 
 Each test makes storage foreign the way an actor transfer does (§34.1: actor-private isolation
 must hold through retained aliases, reflection and native interfaces). It builds an object in a
-transfer unit (TransferResult build:, §33.5) and sends the envelope to a
+transfer unit (§15.11.2) and sends the envelope to a
 PrimitiveBarrierTestKeeper actor, which owns the unit from acceptance on (ADR-017 B.4). It then
 passes its retained alias to one primitive. A plain access through the alias signals
 OwnershipError, and so does the primitive, before any effect. The keeper then reports, from
@@ -44,12 +44,12 @@ PrimitiveBarrierTest >> withKeeper: aBlock [
 
 { #category : #support }
 PrimitiveBarrierTest >> foreign: aBlock keptBy: aKeeper [
-	"Build aBlock's result in a fresh transfer unit (TransferResult build:, §33.5), send the
+	"Build aBlock's result in a fresh transfer unit (§15.11.2), send the
 	envelope to aKeeper, and answer the retained alias of the root once the keeper's turn has
 	taken it. The process may still compare the alias and send messages to it, but the contents
 	are the actor's: existing aliases keep no revoked authority (§4.6)."
 	| envelope root |
-	envelope := TransferResult build: aBlock.
+	envelope := ActorTest argumentFor: aBlock.
 	root := envelope root.
 	aKeeper send: #keep: with: envelope.
 	(aKeeper request: #yourself) value.

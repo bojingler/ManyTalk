@@ -67,7 +67,7 @@ ToolSessionTest >> testReportsAFailureInsideARefusingRegion [
 	"Section 4.12.2: an evaluation that fails inside allocateDuring: with a region it sealed or handed over is answered with its own failure — text, stack and warnings —, though the session's handler runs under that selection; the refusal itself is answered as such, and the next evaluation runs as ever."
 	| sealed handedOver replies |
 	sealed := '| region | region := OwnedRegion create. region allocateDuring: [ TransferUnit define: region. '.
-	handedOver := '| region arguments receiver | receiver := (Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | spec name: ''receiver''; arguments: (SharedStorage size: 8 initial: 0) ])) reference. arguments := Array new: 1. region := OwnedRegion create. region allocateDuring: [ | root | root := Array with: 1. arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)). receiver send: #receive: withArguments: arguments. '.
+	handedOver := '| region arguments receiver | receiver := (Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | spec name: ''receiver''; arguments: (SharedStorage size: 8 initial: 0) ])) reference. arguments := Array new: 1. region := OwnedRegion create. region allocateDuring: [ | root | root := Array with: 1. arguments at: 1 put: (TransferArgument root: root unit: (TransferUnit define: region)). receiver send: #receive: withArguments: arguments. '.
 	{ sealed , 'nil foo ]'.
 	  sealed , '#(1 2) at: 7 ]'.
 	  '| region var n | n := 1. region := OwnedRegion create. region allocateDuring: [ TransferUnit define: region. [ n + 1 ] future value ]'.
@@ -100,7 +100,7 @@ ToolSessionTest >> testAFailuresTextIsMadeUnderASelectionThatAdmitsAllocations [
 	error := (self ask: session op: 'eval.evaluate' args: (self args: { 'source'. '[ :holder | holder held first allocateDuring: [ (CachingTextErrorFixture new printed: holder held last; yourself) signal ] ]'. 'arguments'. { holder } })) at: 'error'.
 	self assert: 'evaluationFailed' equals: (error at: 'tag').
 	self assert: ((error at: 'text') includesSubstring: 'failed with a caching object').
-	result := self ask: session op: 'eval.evaluate' args: (self args: { 'source'. '[ :holder | | receiver | receiver := (Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | spec name: ''receiver''; arguments: (SharedStorage size: 8 initial: 0) ])) reference. receiver send: #receive: with: (TransferResult root: holder held last unit: (TransferUnit define: holder held first)). #sent ]'. 'arguments'. { holder } }).
+	result := self ask: session op: 'eval.evaluate' args: (self args: { 'source'. '[ :holder | | receiver | receiver := (Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | spec name: ''receiver''; arguments: (SharedStorage size: 8 initial: 0) ])) reference. receiver send: #receive: with: (TransferArgument root: holder held last unit: (TransferUnit define: holder held first)). #sent ]'. 'arguments'. { holder } }).
 	self deny: (result includesKey: 'error').
 	self assert: '#sent' equals: ((result at: 'result') at: 'printString')
 ]
@@ -1775,7 +1775,7 @@ ToolSessionTest >> foreignAliasKeptBy: aControlHolder [
 	| control envelope root |
 	control := Actor spawn: ToolSessionInspectFixture with: (ActorSpec named: 'toolInspectKeeper').
 	aControlHolder at: 1 put: control.
-	envelope := TransferResult build: [ Array with: #toolInspectSecret with: 42 ].
+	envelope := ToolSessionInspectFixture argumentFor: [ Array with: #toolInspectSecret with: 42 ].
 	root := envelope root.
 	control reference send: #keep: with: envelope.
 	(control reference request: #yourself) value.

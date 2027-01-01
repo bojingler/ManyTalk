@@ -246,7 +246,7 @@ ConformanceLayoutChangeTest >> testARemovedVariableTakesItsReferenceAway [
 		held at: 1 put: (OrderedCollection with: #private).
 		member perform: #beta: with: (held at: 1).
 		unit := TransferUnit define: region.
-		envelope := TransferResult root: member unit: unit.
+		envelope := TransferArgument root: member unit: unit.
 		actor := Actor spawn: class.
 		self should: [ (actor reference request: #alpha: with: envelope) value ] raise: BoundaryViolation.
 		self assert: unit isSealed.
@@ -657,7 +657,7 @@ ConformanceLayoutChangeTest >> testAUnitWhoseClassHasChanged [
 		other perform: #beta: with: OrderedCollection new.
 		actor := Actor spawn: class.
 		try := [ :aUnit |
-			[ actor reference request: #alpha: with: (TransferResult root: root unit: aUnit).
+			[ actor reference request: #alpha: with: (TransferArgument root: root unit: aUnit).
 				#accepted ]
 					on: BoundaryViolation
 					do: [ :e | e return: #BoundaryViolation ] ].
@@ -688,7 +688,7 @@ ConformanceLayoutChangeTest >> testAUnitWhoseClassHasLostAVariable [
 		outcomes := OrderedCollection new.
 		try := [ | tried |
 			tried := TransferUnit define: region.
-			outcomes add: ([ actor reference request: #beta: with: (TransferResult root: root unit: tried).
+			outcomes add: ([ actor reference request: #beta: with: (TransferArgument root: root unit: tried).
 				#accepted ]
 					on: BoundaryViolation
 					do: [ :e | tried unseal. e return: #BoundaryViolation ]) ].

@@ -267,7 +267,7 @@ SelectedRegionTest >> testACollectionsResultIsRefusedThoughItsChildrenAllocateEl
 		unit unseal.
 		outcomes at: 3 put: (self class outcomeOf: [
 			array parallelCollect: [ :each | each ] under: plan ]).
-		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)).
+		arguments at: 1 put: (TransferArgument root: root unit: (TransferUnit define: region)).
 		receiver send: #receive: withArguments: arguments.
 		outcomes at: 4 put: (self class outcomeOf: [
 			array parallelCollect: [ :each | SelectedRegionTest startChild: each in: log ] under: plan ]).
@@ -309,7 +309,7 @@ SelectedRegionTest >> testEveryAllocationIntoARegionHandedOverIsRefused [
 	region := OwnedRegion create.
 	region allocateDuring: [ | root |
 		root := Array with: #payload.
-		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)).
+		arguments at: 1 put: (TransferArgument root: root unit: (TransferUnit define: region)).
 		receiver send: #receive: withArguments: arguments.
 		kept at: 1 put: (self outcomesOf: allocations into: atOnce).
 		[ (log at: 1) = 2 ] whileFalse: [ Processor yield ].
@@ -334,7 +334,7 @@ SelectedRegionTest >> testAUnitOverARegionHandedOverIsRefusedAsNotOwned [
 	region := OwnedRegion create.
 	region allocateDuring: [ | root |
 		root := Array with: #payload.
-		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)) ].
+		arguments at: 1 put: (TransferArgument root: root unit: (TransferUnit define: region)) ].
 	outcomes at: 1 put: (self class outcomeOf: [ TransferUnit define: region ]).
 	receiver send: #receive: withArguments: arguments.
 	outcomes at: 2 put: (self class outcomeOf: [ TransferUnit define: region ]).
@@ -361,7 +361,7 @@ SelectedRegionTest >> testChildrenAreNotAcceptedIntoARegionHandedOver [
 	region := OwnedRegion create.
 	region allocateDuring: [ | root |
 		root := Array with: #payload.
-		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)).
+		arguments at: 1 put: (TransferArgument root: root unit: (TransferUnit define: region)).
 		receiver send: #receive: withArguments: arguments.
 		#(0 6) do: [ :base |
 			base = 6 ifTrue: [ [ (log at: 1) = 2 ] whileFalse: [ Processor yield ] ].
@@ -399,7 +399,7 @@ SelectedRegionTest >> testAnExceptionIsNoMemberOfASelectedRegion [
 		copyAfter := before copy.
 		outcomes at: 1 put: (self class outcomeOf: [ TransferResult root: before unit: unit ]).
 		outcomes at: 2 put: (self class outcomeOf: [ TransferResult root: after unit: unit ]).
-		arguments at: 1 put: (TransferResult root: root unit: unit).
+		arguments at: 1 put: (TransferArgument root: root unit: unit).
 		receiver send: #receive: withArguments: arguments ].
 	[ (log at: 1) = 2 ] whileFalse: [ Processor yield ].
 	outcomes at: 3 put: (self class outcomeOf: [ before messageText ]).
@@ -436,7 +436,7 @@ SelectedRegionTest >> outcomeOfSendingAfter: aBlock [
 	root := region allocateDuring: [ | object | object := CachingPrintFixture new. aBlock value: object. object ].
 	((root instVarAt: 1) isNil) ifTrue: [ ^ #notPrinted ].
 	outcome := self class outcomeOf: [
-		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)).
+		arguments at: 1 put: (TransferArgument root: root unit: (TransferUnit define: region)).
 		receiver send: #receive: withArguments: arguments ].
 	outcome = #made ifTrue: [ [ (log at: 1) = 2 ] whileFalse: [ Processor yield ] ].
 	^ outcome
@@ -483,7 +483,7 @@ SelectedRegionTest >> testReportingLeavesTheSelectedDomainOnlyWhereItRefuses [
 		self assert: AllocationDomain current == region control.
 		unit unseal.
 		note value: 10 value: region control.
-		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)).
+		arguments at: 1 put: (TransferArgument root: root unit: (TransferUnit define: region)).
 		receiver send: #receive: withArguments: arguments.
 		note value: 13 value: region control ].
 	[ (slots at: 1) = 2 ] whileFalse: [ Processor yield ].
@@ -536,7 +536,7 @@ SelectedRegionTest >> testASelectionComesBackWhenItsRegionWasHandedOverMeanwhile
 		root := Array with: #payload.
 		outcomes at: 1 put: (self class outcomeOf: [
 			inner allocateDuring: [
-				arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: outer)).
+				arguments at: 1 put: (TransferArgument root: root unit: (TransferUnit define: outer)).
 				receiver send: #receive: withArguments: arguments.
 				Array new: 1 ] ]).
 		outcomes at: 2 put: AllocationDomain current == outer control.
@@ -628,7 +628,7 @@ SelectedRegionTest >> testRestoringSelectsNoRegionOfAnotherOwner [
 	arguments := Array new: 1.
 	region := OwnedRegion create.
 	region allocateDuring: [ arguments at: 1 put: (Array with: #payload) ].
-	arguments at: 1 put: (TransferResult root: (arguments at: 1) unit: (TransferUnit define: region)).
+	arguments at: 1 put: (TransferArgument root: (arguments at: 1) unit: (TransferUnit define: region)).
 	receiver send: #receive: withArguments: arguments.
 	[ (log at: 1) = 2 ] whileFalse: [ Processor yield ].
 	outcomes at: 1 put: (self class outcomeOf: [ region allocateDuring: [ Array new: 1 ] ]).

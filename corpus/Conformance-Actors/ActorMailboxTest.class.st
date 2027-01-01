@@ -2,7 +2,7 @@
 ADR-017 B.2–B.5, E.2). Capacity counts accepted messages whose turns have not started; a full
 rejecting mailbox refuses a send with MailboxFull before acceptance, a full waiting mailbox parks
 the sender — no record, no reservation, no transfer — until a slot is handed to it. Every sender
-here carries a transfer envelope (a TransferResult): whatever happens before acceptance leaves
+here carries a unit (a TransferArgument): whatever happens before acceptance leaves
 the unit with the sender, acceptance moves it into the actor.
 
 - C-6-007 ('mailbox-full rejection without transfer'): a full rejecting mailbox of capacity 1
@@ -50,7 +50,7 @@ ActorMailboxTest >> sendingTask: aRole to: anActorReference keeping: aSymbol req
 	unseals its unit and answers what the root holds, which proves the unit is still its own."
 	^ Task execute: [ | envelope |
 		Processor activeProcess name: aRole.
-		envelope := TransferResult build: [ Array with: aSymbol ].
+		envelope := ConformanceActorCase argumentFor: [ Array with: aSymbol ].
 		[ aBoolean
 			ifTrue: [ (anActorReference request: #receive: with: envelope) value ]
 			ifFalse: [ anActorReference send: #receive: with: envelope ].
@@ -149,7 +149,7 @@ ActorMailboxTest >> testCancellationBeforeAcceptanceLeavesTheWaitingSendUnaccept
 	self runSchedule: script during: [ | sender |
 		sender := Task execute: [ | envelope |
 			Processor activeProcess name: 'sender008a'.
-			envelope := TransferResult build: [ Array with: #keptBySender ].
+			envelope := ConformanceActorCase argumentFor: [ Array with: #keptBySender ].
 			[ actor request: #receive: with: envelope ] ensure: [ kept at: 1 put: (envelope root at: 1) ] ].
 		self waitUntil: [ self isProcessNamed: 'sender008a' waitingOn: #mailbox ].
 		flag at: 1 put: 1.
@@ -196,7 +196,7 @@ ActorMailboxTest >> testAcceptanceBeforeCancellationKeepsTheAcceptedMessage [
 	self runSchedule: script during: [ | sender |
 		sender := Task execute: [ | envelope |
 			Processor activeProcess name: 'sender008b'.
-			envelope := TransferResult build: [ Array with: #keptBySender ].
+			envelope := ConformanceActorCase argumentFor: [ Array with: #keptBySender ].
 			[ actor request: #receive: with: envelope ]
 				ensure: [ kept at: 1 put: ([ envelope root at: 1 ] on: OwnershipError do: [ :e | e return: #movedToTheActor ]) ] ].
 		self waitUntil: [ self isProcessNamed: 'sender008b' waitingOn: #mailbox ].
@@ -292,7 +292,7 @@ ActorMailboxTest >> testCancellingAQueuedRequestLeavesItsUnitWithTheActor [
 	self assert: #ownershipError equals: (actor request: #touchRetained) value.
 	actor send: #holdUntil: with: flag.
 	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
-	withdrawn := actor request: #receive: with: (TransferResult root: root unit: unit).
+	withdrawn := actor request: #receive: with: (TransferArgument root: root unit: unit).
 	self assert: 1 equals: ((self rowOf: actor) at: 4).
 	self assertNoAccessTo: root of: unit.
 	withdrawn cancel.
@@ -428,7 +428,7 @@ ActorMailboxTest >> raceAnAcceptanceWithACancellationAt: aSymbol [
 	actor send: #note: with: #queued.
 	sender := Task execute: [ | envelope |
 		Processor activeProcess name: 'sender556'.
-		envelope := TransferResult build: [ Array with: #keptBySender ].
+		envelope := ConformanceActorCase argumentFor: [ Array with: #keptBySender ].
 		[ actor request: #receive: with: envelope. [ true ] whileTrue: [ Processor yield ] ]
 			ensure: [ kept at: 1 put: ([ envelope root at: 1 ] on: OwnershipError do: [ :e | e return: #movedToTheActor ]) ] ].
 	self waitUntil: [ self isProcessNamed: 'sender556' waitingOn: #mailbox ].

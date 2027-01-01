@@ -283,7 +283,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     ```smalltalk
     names := OrderedCollection new.
     region allocateDuring: [ report := Report new. source := ReadStream on: names. report readFrom: source ].
-    printer send: #print: with: (TransferResult root: report unit: (TransferUnit define: region))
+    printer send: #print: with: (TransferArgument root: report unit: (TransferUnit define: region))
     ```
 
     The stream lies in the region and refers to `names`, which stays here. In 0.11.0 the send was accepted, since `report`
@@ -355,6 +355,37 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
     `roundTo:` follows `rounded`. Every other number is rounded as before.
 
+34. **A unit goes to an actor in a `TransferArgument`, no longer in a `TransferResult`.** *With an error.* A `send:` or `request:` with a
+    `TransferResult` signals `BoundaryViolation`, whose text names what to write instead, and the unit stays yours. The
+    specification has always had it so (§7.5, §15.11); 0.11 took the one for the other. Where you wrote
+
+    ```smalltalk
+    printer send: #print: with: (TransferResult root: report unit: unit).
+    printer send: #print: with: (TransferResult build: [ Report from: data ])
+    ```
+
+    write
+
+    ```smalltalk
+    printer send: #print: with: (TransferArgument root: report unit: unit).
+
+    region := OwnedRegion create.
+    report := region allocateDuring: [ Report from: data ].
+    printer send: #print: with: (TransferArgument root: report unit: (TransferUnit define: region))
+    ```
+
+    There is no `build:` for a message: what it did are the three lines. The actor's method asks the argument for `root` and `unit`
+    as before, and for `region`, if it wants to go on building there. Four things are different:
+
+    - An argument goes once. Who passes the unit on makes a new one: `TransferArgument root: argument root unit: argument unit`.
+    - The sender's `argument root` and `argument unit` signal `OwnershipError` after the send. Keep the root in a variable if you want to
+      show that it is out of reach. `argument state` is `#accepted` then.
+    - `unit unseal` and `TransferResult root:unit:` by somebody who no longer owns the unit are always `OwnershipError`. It was
+      `TransferStateError` if the new owner had dissolved the unit.
+    - It may lie in a read-only Array or a value that you send, and other arguments may refer into the unit.
+
+    A future, a task and a callback of `parallelCollectTransfer:` answer a `TransferResult` as before.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -377,6 +408,9 @@ them now: rename yours.
 
 ### Added
 
+- **`TransferArgument` hands a unit to an actor in a message** (§15.11; ADR-017's amendment). Its `state` tells whoever holds it whether a
+  message has been accepted with it. Whatever refuses a message, the argument can be sent again. See "What to change in a program of
+  0.11", number 34.
 - **Who receives a unit gets its region** (§4.17.5; ADR-011's amendment). Until now the claimant of a result could use the objects, but
   neither dissolve the unit nor allocate in its region nor hand it on. Now `receiver region` answers the region of what has been claimed,
   `results regionAt: i` that of a position in the answer of `parallelCollectTransfer:`, and `OwnedRegion containing: anObject` that of
@@ -1762,7 +1796,7 @@ as fast (at least 2.5; D263). 0.10.2 read 10.08, 8.66 and 3.70 in the same night
   [the staged-conformance statement](docs/maintain/conformance.md#the-staged-conformance-statement-of-manytalk-011).
 - **A `TransferResult` is taken as the argument of a message** (§7.5, §15.11; a known deviation, noted on 2027-01-01): a one-way
   send and a request move its unit to the actor. The specification has a `TransferArgument` for that, which 0.11 doesn't
-  know, and 0.12 is to refuse the `TransferResult`. Embedded in another argument, or among the arguments of a new actor, it is refused
+  know, and 0.12 refuses the `TransferResult`. Embedded in another argument, or among the arguments of a new actor, it is refused
   with `BoundaryViolation` already. In 0.11.1 too.
 - **While a shared region is selected, `parallelCollect:` answers a collection in that region, but the objects that
   its block creates still belong to the calling process**: another process that takes one out of the collection gets

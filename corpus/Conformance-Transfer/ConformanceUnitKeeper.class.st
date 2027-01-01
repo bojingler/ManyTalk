@@ -45,7 +45,7 @@ ConformanceUnitKeeper >> dissolveWhatTheReceiverHas [
 { #category : #changing }
 ConformanceUnitKeeper >> regionAfterHandingItOn: anActor [
 	"What the receiver answers once I have handed the claimed unit on."
-	anActor send: #receive: with: (TransferResult root: root unit: (TransferUnit define: member region)).
+	anActor send: #receive: with: (TransferArgument root: root unit: (TransferUnit define: member region)).
 	^ [ member region. #none ] on: Error do: [ :e | e return: e class name asSymbol ]
 ]
 
@@ -93,7 +93,7 @@ ConformanceUnitKeeper >> spoilAt: anInteger [
 { #category : #passing }
 ConformanceUnitKeeper >> passOnTo: anActorReference [
 	"Try to pass the unit on."
-	^ [ anActorReference send: #receive: with: (TransferResult root: root unit: unit).
+	^ [ anActorReference send: #receive: with: (TransferArgument root: root unit: unit).
 		#accepted ]
 			on: Error
 			do: [ :e | e return: e class name asSymbol ]
@@ -102,7 +102,7 @@ ConformanceUnitKeeper >> passOnTo: anActorReference [
 { #category : #passing }
 ConformanceUnitKeeper >> refusalOfPassingOnTo: anActorReference [
 	"The text of the exception that refuses it."
-	^ [ anActorReference send: #receive: with: (TransferResult root: root unit: unit).
+	^ [ anActorReference send: #receive: with: (TransferArgument root: root unit: unit).
 		'accepted' ]
 			on: BoundaryViolation
 			do: [ :e | e return: e messageText ]
@@ -196,7 +196,7 @@ ConformanceUnitKeeper >> waitFor: aSymbol thenReach: anotherSymbol [
 ConformanceUnitKeeper >> designate: anEnvelope thenSendItTo: anActorReference [
 	"The weak array that my root holds designates the root of another unit, which I pass on."
 	(root at: 1) at: 1 put: anEnvelope root.
-	anActorReference send: #receive: with: (TransferResult root: anEnvelope root unit: anEnvelope unit)
+	anActorReference send: #receive: with: (TransferArgument root: anEnvelope root unit: anEnvelope unit)
 ]
 
 { #category : #producing }
@@ -212,7 +212,7 @@ ConformanceUnitKeeper >> sendWithMyselfAsKeyTo: anActorReference [
 	the turn goes on."
 	| region |
 	region := OwnedRegion create.
-	^ [ anActorReference send: #receive: with: (TransferResult
+	^ [ anActorReference send: #receive: with: (TransferArgument
 			root: (ConformanceUnitHoldersTest rootIn: region withEphemeronKey: Actor current)
 			unit: (TransferUnit define: region)).
 		#accepted ]
@@ -322,7 +322,7 @@ ConformanceUnitKeeper >> sendAUnitWithAStrayTo: anActorReference [
 	region := OwnedRegion create.
 	own := OrderedCollection new.
 	region allocateDuring: [ Array with: own ].
-	(anActorReference request: #hold: with: (TransferResult
+	(anActorReference request: #hold: with: (TransferArgument
 		root: (region allocateDuring: [ Array with: #root ])
 		unit: (TransferUnit define: region))) value
 ]
@@ -333,7 +333,7 @@ ConformanceUnitKeeper >> sendAUnitWhoseStrayMyMemberHasTo: anActorReference [
 	| region |
 	region := OwnedRegion create.
 	self class referTheFirstOf: root toAStrayIn: region.
-	^ [ anActorReference send: #hold: with: (TransferResult
+	^ [ anActorReference send: #hold: with: (TransferArgument
 			root: (region allocateDuring: [ Array with: #root ])
 			unit: (TransferUnit define: region)).
 		#accepted ]
@@ -361,5 +361,5 @@ ConformanceUnitKeeper >> send: aCount unitsFilledByChildrenTo: anActorReference 
 		| region filled |
 		region := OwnedRegion create.
 		filled := region allocateDuring: [ #(1 2 3) parallelCollect: [ :i | Array with: i ] ].
-		(anActorReference request: #hold: with: (TransferResult root: filled unit: (TransferUnit define: region))) value ]
+		(anActorReference request: #hold: with: (TransferArgument root: filled unit: (TransferUnit define: region))) value ]
 ]

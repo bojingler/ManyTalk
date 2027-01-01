@@ -255,8 +255,8 @@ ToolSession class >> inspectedTextLimit [
 
 { #category : #constants }
 ToolSession class >> protocolClassNames [
-	"The classes whose instances inspect.object calls protocol objects (kind protocol; ADR-021 D.3): the protocol classes of the runtime's boundary table (ADR-011 C.5, mt_authority::boundary::BoundaryKinds), whose instances cross every boundary as references and grant only through their own protocol — futures, cancellation capabilities, processes, transfer receivers, shared references, safe callables, compiled code with its capture manifests, value descriptors, outcomes with their failure and cancellation descriptions, transfer units, actor references and shared regions. The table's other protocol objects, classes and metaclasses, are inspect.object's kind class."
-	^ #(#Future #CancellationCapability #Process #TransferReceiver #SharedReference #SafeCallable #CompiledMethod #CompiledBlock #CaptureManifest #ValueDescriptor #Outcome #FailureDescription #CancellationDescription #TransferUnit #ActorReference #SharedRegion)
+	"The classes whose instances inspect.object calls protocol objects (kind protocol; ADR-021 D.3): the protocol classes of the runtime's boundary table (ADR-011 C.5, mt_authority::boundary::BoundaryKinds), whose instances cross every boundary as references and grant only through their own protocol — futures, cancellation capabilities, processes, transfer receivers, shared references, safe callables, compiled code with its capture manifests, value descriptors, outcomes with their failure and cancellation descriptions, transfer units, actor references and shared regions; and transfer arguments, which cross with a message to an actor alone. The table's other protocol objects, classes and metaclasses, are inspect.object's kind class."
+	^ #(#Future #CancellationCapability #Process #TransferReceiver #SharedReference #SafeCallable #CompiledMethod #CompiledBlock #CaptureManifest #ValueDescriptor #Outcome #FailureDescription #CancellationDescription #TransferUnit #ActorReference #SharedRegion #TransferArgument)
 ]
 
 { #category : #constants }

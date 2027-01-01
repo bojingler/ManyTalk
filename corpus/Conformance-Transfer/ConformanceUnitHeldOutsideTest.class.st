@@ -15,7 +15,7 @@ ConformanceUnitHeldOutsideTest class >> holderAndEnvelope [
 		region := OwnedRegion create.
 		member := region allocateDuring: [ Array new: 1 ].
 		root := region allocateDuring: [ Array with: member ].
-		(Array with: member) -> (TransferResult root: root unit: (TransferUnit define: region)) ]
+		(Array with: member) -> (TransferArgument root: root unit: (TransferUnit define: region)) ]
 ]
 
 { #category : #support }
@@ -37,7 +37,7 @@ ConformanceUnitHeldOutsideTest >> testAVariableOfAProcessThatWaits [
 	root := region allocateDuring: [ Array with: member ].
 	outcome := (self actor
 		request: #spoil:thenPassOnTo:
-		with: (TransferResult root: root unit: (TransferUnit define: region))
+		with: (TransferArgument root: root unit: (TransferUnit define: region))
 		with: self actor) value.
 	self assert: #BoundaryViolation equals: outcome.
 	self should: [ member at: 1 ] raise: OwnershipError
@@ -155,7 +155,7 @@ ConformanceUnitHeldOutsideTest class >> envelopeWithItsMemberIn: anArray [
 	region := OwnedRegion create.
 	member := region allocateDuring: [ Array new: 1 ].
 	anArray at: 1 put: member.
-	^ TransferResult root: (region allocateDuring: [ Array with: member ]) unit: (TransferUnit define: region)
+	^ TransferArgument root: (region allocateDuring: [ Array with: member ]) unit: (TransferUnit define: region)
 ]
 
 { #category : #'tests - variables' }
@@ -334,7 +334,7 @@ ConformanceUnitHeldOutsideTest class >> weakArraysAndEnvelope [
 		key := { #a. #key } asReadOnlyCopy.
 		root := region allocateDuring: [ Array with: #root with: (Ephemeron key: key value: 5) ].
 		{ WeakArray with: key. WeakArray with: (Array with: #unrelated) }
-			-> (TransferResult root: root unit: (TransferUnit define: region)) ]
+			-> (TransferArgument root: root unit: (TransferUnit define: region)) ]
 ]
 
 { #category : #'tests - variables' }
@@ -377,7 +377,7 @@ ConformanceUnitHeldOutsideTest class >> envelopeWith: unit leading: way into: an
 	anArray at: 1 put: (way == #weak
 		ifTrue: [ WeakArray with: holder ]
 		ifFalse: [ ConformanceUnitHoldersTest endedActivationWith: holder ]).
-	^ TransferResult root: root unit: (TransferUnit define: region)
+	^ TransferArgument root: root unit: (TransferUnit define: region)
 ]
 
 { #category : #'tests - actors' }
@@ -506,7 +506,7 @@ ConformanceUnitHeldOutsideTest class >> keepWhileComputing: cells sendingTo: anA
 	region := OwnedRegion create.
 	member := region allocateDuring: [ Array new: 1 ].
 	root := region allocateDuring: [ Array with: member ].
-	(anActorReference request: #receive: with: (TransferResult root: root unit: (TransferUnit define: region))) value.
+	(anActorReference request: #receive: with: (TransferArgument root: root unit: (TransferUnit define: region))) value.
 	cells at: 1 put: true.
 	n := 0.
 	[ (cells at: 2) == true ] whileFalse: [ n := n + 1 \\ 1000 ].
@@ -518,7 +518,7 @@ ConformanceUnitHeldOutsideTest >> envelope: aBlock [
 	"A unit of its own with what aBlock answers."
 	| region |
 	region := OwnedRegion create.
-	^ TransferResult root: (region allocateDuring: aBlock) unit: (TransferUnit define: region)
+	^ TransferArgument root: (region allocateDuring: aBlock) unit: (TransferUnit define: region)
 ]
 
 { #category : #'tests - several' }
@@ -532,7 +532,7 @@ ConformanceUnitHeldOutsideTest >> testAThirdOwner [
 	held := Array with: (root at: 2).
 	second := self actor.
 	third := self actor.
-	(second request: #receive: with: (TransferResult root: root unit: (TransferUnit define: region))) value.
+	(second request: #receive: with: (TransferArgument root: root unit: (TransferUnit define: region))) value.
 	root := nil.
 	(second request: #spoil) value.
 	self assert: #accepted equals: (second request: #passOnTo: with: third) value.
@@ -554,7 +554,7 @@ ConformanceUnitHeldOutsideTest class >> footprintAndEnvelope [
 		another := OwnedRegion create.
 		array := another allocateDuring: [ Array with: member ].
 		(another control registerRangeOf: array from: 1 length: 1)
-			-> (TransferResult root: root unit: (TransferUnit define: region)) ]
+			-> (TransferArgument root: root unit: (TransferUnit define: region)) ]
 ]
 
 { #category : #'tests - several' }
@@ -594,7 +594,7 @@ ConformanceUnitHeldOutsideTest >> testWhatAScopeOfAnEarlierOwnerKeeps [
 { #category : #support }
 ConformanceUnitHeldOutsideTest >> hand: aRoot of: aRegion to: anActorReference [
 	"In a method of its own, so that no variable keeps the root."
-	(anActorReference request: #receive: with: (TransferResult root: aRoot unit: (TransferUnit define: aRegion))) value
+	(anActorReference request: #receive: with: (TransferArgument root: aRoot unit: (TransferUnit define: aRegion))) value
 ]
 
 { #category : #'tests - several' }
@@ -697,7 +697,7 @@ ConformanceUnitHeldOutsideTest class >> build: aPlan in: aRegion [
 		(aPlan at: #links) doWithIndex: [ :pair :i |
 			pair doWithIndex: [ :to :k | to = 0 ifFalse: [ (nodes at: i) at: k + 1 put: (nodes at: to) ] ].
 			weak at: i put: (nodes at: i) ].
-		{ TransferResult root: nodes unit: (TransferUnit define: aRegion).
+		{ TransferArgument root: nodes unit: (TransferUnit define: aRegion).
 			(aPlan at: #heldHere) collect: [ :i | nodes at: i ].
 			weak } ]
 ]
@@ -827,5 +827,5 @@ ConformanceUnitHeldOutsideTest class >> regionKeeping: aBlock in: anArray [
 	region := OwnedRegion create.
 	root := region allocateDuring: [ (1 to: 20000) asArray collect: [ :i | Array with: i ] ].
 	anArray at: 1 put: (aBlock value: (root at: 1)).
-	^ TransferResult root: root unit: (TransferUnit define: region)
+	^ TransferArgument root: root unit: (TransferUnit define: region)
 ]

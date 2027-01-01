@@ -210,9 +210,17 @@ ConformanceActorCase >> quiescentLedgerCounts [
 		, counts printString
 ]
 
+{ #category : #support }
+ConformanceActorCase class >> argumentFor: aBlock [
+	"A transfer argument for a new unit: aBlock allocates in its region and answers the root."
+	| region root |
+	region := OwnedRegion create.
+	root := region allocateDuring: aBlock.
+	^ TransferArgument root: root unit: (TransferUnit define: region)
+]
+
 { #category : #transfer }
 ConformanceActorCase >> newEnvelope: aSymbol [
-	"A transfer envelope: a sealed unit owned by the current process whose root holds aSymbol
-	(TransferResult build:, §33.5)."
-	^ TransferResult build: [ Array with: aSymbol ]
+	"A transfer argument for a sealed unit of the current process whose root holds aSymbol (§15.11.2)."
+	^ ConformanceActorCase argumentFor: [ Array with: aSymbol ]
 ]

@@ -33,9 +33,7 @@ TransferResult class >> root: anObject unit: aTransferUnit [
 	owns entirely, §4.18.2) and anObject, storage in the unit or a value whose embedded
 	references are admissible for the recipient after transfer. Forbidden in a transaction."
 	<primitive: #transferResultCreate>
-	(aTransferUnit isKindOf: TransferUnit) ifFalse: [ ^ InvalidArgument signal: 'root:unit: takes a TransferUnit' ].
-	aTransferUnit isSealed ifFalse: [ ^ TransferStateError signal: 'the unit has been dissolved' ].
-	^ OwnershipError signal: 'the producer must own the whole unit it publishes'
+	^ InvalidArgument signal: 'root:unit: takes a TransferUnit'
 ]
 
 { #category : #accessing }

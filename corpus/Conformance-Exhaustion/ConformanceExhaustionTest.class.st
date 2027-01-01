@@ -296,13 +296,15 @@ ConformanceExhaustionTest >> testASendAtExhaustionIsAResourceFailureBeforeAccept
 	<conforms: 'C-6-018'>
 	<conforms: 'X-27.6.10-08'>
 	<conforms: 'F-34.3-142'>
-	| actor envelope before var refused |
+	| actor region root envelope before var refused |
 	"Foundation §15.10, §27.6.10, Companion §3.7 (slice A14): an admission failure at a send
 	(operation #actorSend) signals ResourceExhausted, never MailboxFull: no message is accepted,
-	the footprint is unchanged and the transfer envelope the send carried stays the sender's."
+	the footprint is unchanged and the transfer argument the send carried stays the sender's."
 	actor := (Actor spawn: OrderedCollection) reference.
 	(actor request: #yourself) value.
-	envelope := TransferResult build: [ Array with: #stays ].
+	region := OwnedRegion create.
+	root := region allocateDuring: [ Array with: #stays ].
+	envelope := TransferArgument root: root unit: (TransferUnit define: region).
 	before := self footprint.
 	self failAt: #beforeCompoundAcceptance class: #admission operation: #actorSend during: [
 		refused := [ actor send: #value: with: envelope. #accepted ]
@@ -310,6 +312,7 @@ ConformanceExhaustionTest >> testASendAtExhaustionIsAResourceFailureBeforeAccept
 			do: [ :e | e return: #exhausted ] ].
 	self assert: refused == #exhausted.
 	self assert: before equals: self footprint.
+	self assert: #prepared equals: envelope state.
 	self assert: envelope unit isSealed.
 	envelope unit unseal.
 	self assert: #stays equals: (envelope root at: 1).

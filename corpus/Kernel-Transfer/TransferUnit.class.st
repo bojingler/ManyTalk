@@ -53,12 +53,10 @@ TransferUnit >> isSealed [
 
 { #category : #sealing }
 TransferUnit >> unseal [
-	"Dissolve the unit (§4.17.3): the region is unsealed again. Only the owner may, and only
-	while the unit is neither in escrow nor being accepted; a unit that was already dissolved
-	answers TransferStateError."
+	"Dissolve the unit (§4.17.3): the region is unsealed again. OwnershipError for everybody but the region's
+	owner, a previous owner included; TransferStateError for the owner if the unit has been dissolved already."
 	<primitive: #transferUnitUnseal>
-	self isSealed ifFalse: [ ^ TransferStateError signal: 'the unit is already dissolved' ].
-	^ OwnershipError signal: 'only the owner of the region may unseal it'
+	^ TransferStateError signal: 'the unit is already dissolved'
 ]
 
 { #category : #printing }

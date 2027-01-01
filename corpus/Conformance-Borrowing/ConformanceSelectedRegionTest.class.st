@@ -141,7 +141,7 @@ ConformanceSelectedRegionTest >> testATransferredSelectedRegionRefusesItsPreviou
 	outcomes := Array new: 4.
 	count := 0.
 	region allocateDuring: [
-		arguments at: 1 put: (TransferResult root: (Array with: 1) unit: (TransferUnit define: region)).
+		arguments at: 1 put: (TransferArgument root: (Array with: 1) unit: (TransferUnit define: region)).
 		control reference send: #dissolve: withArguments: arguments.
 		outcomes at: 1 put: (self outcomeOf: [ Array new: 1 ]).
 		inEscrow := [ count := count + 1 ].
@@ -200,7 +200,7 @@ ConformanceSelectedRegionTest >> testABlockStoredInTheRegionKeepsItFromATransfer
 	self deny: (self is: block aMemberOf: region).
 	unit := TransferUnit define: region.
 	self
-		should: [ control reference send: #dissolve: with: (TransferResult root: root unit: unit) ]
+		should: [ control reference send: #dissolve: with: (TransferArgument root: root unit: unit) ]
 		raise: BoundaryViolation.
 	control close.
 	self assert: region isSealed.
@@ -213,7 +213,7 @@ ConformanceSelectedRegionTest >> testABlockStoredInTheRegionKeepsItFromATransfer
 
 { #category : #'tests - what a child left' }
 ConformanceSelectedRegionTest class >> leave: aSymbol in: region [
-	"region, the sender's, sealed, as a TransferResult. Its root is an Array that a settled child
+	"region, the sender's, sealed, as a TransferArgument. Its root is an Array that a settled child
 	allocated there under its default allocation lease, with a block, a context or an exception of
 	that child in it."
 	| root |
@@ -230,7 +230,7 @@ ConformanceSelectedRegionTest class >> leave: aSymbol in: region [
 				left ].
 			scope join.
 			child value ] ].
-	^ TransferResult root: root unit: (TransferUnit define: region)
+	^ TransferArgument root: root unit: (TransferUnit define: region)
 ]
 
 { #category : #'tests - what a child left' }
@@ -253,7 +253,7 @@ ConformanceSelectedRegionTest >> testWhatAChildLeftOfItsOwnKeepsTheRegionFromATr
 		envelope unit unseal.
 		envelope root at: 1 put: nil.
 		self assert: #made equals: (self outcomeOf: [
-			control reference send: #dissolve: with: (TransferResult root: envelope root unit: (TransferUnit define: region)) ]) asSymbol.
+			control reference send: #dissolve: with: (TransferArgument root: envelope root unit: (TransferUnit define: region)) ]) asSymbol.
 		control close.
 		endpoint := TransferReceiver new.
 		producer := Task execute: [ ConformanceSelectedRegionTest leave: kind in: OwnedRegion create ] transferTo: endpoint.
@@ -273,7 +273,7 @@ ConformanceSelectedRegionTest >> testAVariableStaysWithItsBlocksCreatorWhenTheRe
 	counter := 0.
 	region allocateDuring: [
 		block := [ counter := counter + 1 ].
-		arguments at: 1 put: (TransferResult root: (Array with: 1) unit: (TransferUnit define: region)).
+		arguments at: 1 put: (TransferArgument root: (Array with: 1) unit: (TransferUnit define: region)).
 		accepted := self outcomeOf: [ control reference send: #dissolve: withArguments: arguments ].
 		counter := counter + 1.
 		block value ].

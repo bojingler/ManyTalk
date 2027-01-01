@@ -3391,11 +3391,11 @@ impl AuthorityTables {
         Ok(())
     }
 
-    /// A transfer envelope's acceptance (§15.2 items 2–3; ADR-017 B.4): the region `unit` seals
+    /// The acceptance of a unit with a message (§15.2 items 2–3, §15.11.3; ADR-017 B.4): the region `unit` seals
     /// moves from `principal` straight to `recipient` (an actor's domain), without escrow. The
     /// region stays sealed until the new owner unseals it, as after a claim (§4.17.3).
     /// `OwnershipError` unless `principal` owns the region, `TransferStateError` unless `unit`
-    /// seals it outside escrow. The caller runs it inside a world stop, after every envelope of
+    /// seals it outside escrow. The caller runs it inside a world stop, after every unit of
     /// the message was checked (all or none), and flushes the sender's caches afterwards
     /// (ADR-015 H4), so a retained alias faults.
     pub fn transfer_to(
@@ -3836,7 +3836,7 @@ mod tests {
     }
 
     #[test]
-    fn a_transfer_envelope_moves_a_sealed_region_into_the_actor() {
+    fn a_unit_in_a_message_moves_into_the_actor_sealed() {
         // ADR-017 B.4: the sender's sealed region becomes the actor's, still sealed; the sender
         // loses authority, the actor's turn gains it and may unseal.
         let mut t = AuthorityTables::new();

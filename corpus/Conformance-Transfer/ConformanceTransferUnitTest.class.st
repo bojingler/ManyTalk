@@ -382,7 +382,7 @@ ConformanceTransferUnitTest >> testAStrayThatAWeakReferenceOfTheUnitDesignates [
 	region := OwnedRegion create.
 	root := self class rootWithAWeakStrayIn: region.
 	keeper := self actor.
-	(keeper request: #receive: with: (TransferResult root: root unit: (TransferUnit define: region))) value.
+	(keeper request: #receive: with: (TransferArgument root: root unit: (TransferUnit define: region))) value.
 	self assert: #cleared equals: (keeper request: #referentChangedTo: with: #changed) value.
 	result := TransferReceiver new.
 	[ | made |
@@ -434,7 +434,7 @@ ConformanceTransferUnitTest >> weakArrayAndKeeperOfAWeakUnit [
 		weak := WeakArray with: member.
 		root := region allocateDuring: [ Array with: (WeakArray with: member) ].
 		keeper := self actor.
-		(keeper request: #receive: with: (TransferResult root: root unit: (TransferUnit define: region))) value.
+		(keeper request: #receive: with: (TransferArgument root: root unit: (TransferUnit define: region))) value.
 		weak -> keeper ]
 ]
 

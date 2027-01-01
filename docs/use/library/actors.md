@@ -44,14 +44,43 @@ log := (Actor
 `spec unbounded` takes away the limit of its own; what the whole image can hold remains one. `spec priority: 2` and `spec pool: #secondary` say
 [how soon and where](futures.md#priority-and-pool) it works. `spec name: 'log'` names it, for [whoever looks](runtime-diagnostics.md).
 
+## Hand over what you have built
+
+What you send has to be a value, or it has to become the actor's. Build it in a [region](../../understand/ownership.md), and send the
+whole region with a `TransferArgument`. Nothing is copied, however large it is:
+
+```smalltalk
+| region names shop |
+region := OwnedRegion create.
+names := region allocateDuring: [ OrderedCollection with: 'ink' with: 'pen' ].
+shop := (Actor spawn: OrderedCollection) reference.
+shop send: #add: with: (TransferArgument root: names unit: (TransferUnit define: region)).
+[ names size ] on: OwnershipError do: [ :error | 'not mine any more' ]
+"=> 'not mine any more'"
+```
+
+The actor's method gets the argument, and asks it for what it holds:
+
+```text
+adopt: argument
+    names := argument root.
+    argument region unit unseal
+```
+
+`root` is enough for using the object. Dissolve the unit, as the last line does, if the actor wants to allocate more in the region. To
+hand it on, make a new argument: each goes once. Until a message has been accepted, all of it is yours, and after a refusal you
+can send the same argument again.
+
 ## Errors
 
 | Error | When |
 |---|---|
 | the actor's own error | at `value` of a `request:`. After a `send:` it is reported in the transcript, and the actor goes on |
 | `MailboxFull` | the mailbox is full |
-| `BoundaryViolation` | an argument or a reply that belongs to one process or actor. For a region that you hand over, a `TransferResult` as the argument, also an object in it that refers to what stays with you, as long as you hold that object: the text names its class. Let go of it first, or make it outside the region |
+| `BoundaryViolation` | an argument or a reply that belongs to one process or actor. A `TransferResult`, which is what a task answers: send a `TransferArgument`. For a region that you hand over, also an object in it that refers to what stays with you, as long as you hold that object: the text names its class. Let go of it first, or make it outside the region |
 | `BorrowConflict` | a region that you hand over while a part of it is lent |
+| `TransferStateError` | a `TransferArgument` that has gone already, or whose unit has been dissolved |
+| `OwnershipError` | a unit that is no longer yours |
 | `TransactionEffectError` | `spawn:`, `send:` or `request:` inside a transaction |
 
 Two actors that wait for each other's reply wait for ever:

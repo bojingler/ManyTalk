@@ -196,6 +196,8 @@ pub mod safe_callable_template {
 pub mod global_names {
     /// Class of `OwnedRegion control`.
     pub const REGION_CONTROL: &str = "RegionControl";
+    /// The class of a unit's argument in a message (§15.11.2).
+    pub const TRANSFER_ARGUMENT: &str = "TransferArgument";
     /// Class of `OwnedRegion descriptor`.
     pub const REGION_DESCRIPTOR: &str = "RegionDescriptor";
     /// The class whose class side selects allocation domains (`select:during:`; §4.12.2).

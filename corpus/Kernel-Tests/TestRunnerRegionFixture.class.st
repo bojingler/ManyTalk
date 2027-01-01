@@ -33,7 +33,7 @@ TestRunnerRegionFixture >> whenArmedInARegionHandedOver: aBlock [
 	region := OwnedRegion create.
 	region allocateDuring: [ | root |
 		root := Array with: #payload.
-		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)).
+		arguments at: 1 put: (TransferArgument root: root unit: (TransferUnit define: region)).
 		receiver send: #receive: withArguments: arguments.
 		aBlock value ]
 ]

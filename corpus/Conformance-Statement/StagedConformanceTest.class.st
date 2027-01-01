@@ -415,7 +415,7 @@ StagedConformanceTest >> testToolsReachNoOtherProcessContext [
 		self deny: (Smalltalk includesKey: name) ].
 	self deny: (WebAssets paths anySatisfy: [ :path | path includesSubstring: 'debugger' ]).
 	control := Actor spawn: ToolSessionInspectFixture with: (ActorSpec named: 'statementKeeper').
-	envelope := TransferResult build: [ Array with: #statementSecret with: 8 ].
+	envelope := ToolSessionInspectFixture argumentFor: [ Array with: #statementSecret with: 8 ].
 	root := envelope root.
 	control reference send: #keep: with: envelope.
 	(control reference request: #yourself) value.

@@ -1776,6 +1776,24 @@ pub mod transfer_result {
     pub const SLOT_COUNT: usize = 2;
 }
 
+/// A `TransferArgument` (§15.11.2; ADR-017's amendment on units in messages): one sealed unit and a root for a
+/// message to an actor. Runtime-protected, and one object for everybody who holds it: the message takes it
+/// along as it is. The class is found by its name and is no well-known class.
+pub mod transfer_argument {
+    /// The [`super::transfer_unit`] descriptor.
+    pub const UNIT: usize = 0;
+    /// The root: storage in the unit, or a value.
+    pub const ROOT: usize = 1;
+    /// SmallInteger: [`PREPARED`] or [`ACCEPTED`].
+    pub const STATE: usize = 2;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 3;
+    /// Created, and accepted with no message: the unit is its owner's.
+    pub const PREPARED: i64 = 0;
+    /// Accepted with a message. Terminal.
+    pub const ACCEPTED: i64 = 1;
+}
+
 /// A `TransferReceiver` (ADR-011 C.2, C.5; §4.18–4.20): the single-recipient endpoint through
 /// which an exclusive result moves. Runtime-protected; while the endpoint record lives,
 /// [`transfer_receiver::ENDPOINT`] indexes it, and the terminal state, the result and the origin

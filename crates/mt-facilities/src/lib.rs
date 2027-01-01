@@ -211,6 +211,24 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Transfer units (§4.17)
     entry("transferUnitDefine", E::Authority, transfer::unit_define),
     entry("transferUnitUnseal", E::Authority, transfer::unit_unseal),
+    // The argument by which a message hands a unit over (§15.11.2): making one changes no authority, and its
+    // state is a lifecycle observation as `transferState` is.
+    entry(
+        "transferArgumentCreate",
+        E::ManagedReadWrite,
+        transfer::argument_create,
+    ),
+    entry(
+        "transferArgumentPart",
+        E::ManagedReadWrite,
+        transfer::argument_part,
+    ),
+    entry_tx(
+        "transferArgumentIsAccepted",
+        E::ProcessState,
+        TxClass::Forbidden,
+        transfer::argument_is_accepted,
+    ),
     // Future observation (§9.2–9.3, §9.8; ADR-011 F.3)
     // ADR-019: a lifecycle observation of another execution (H.2).
     entry_tx(
@@ -608,8 +626,9 @@ mod tests {
         // `lowSpaceChanges`, `scopeCancel`, a scope's cancellation by its owner (§10.5), the
         // four rows of restart offers (§19.12.9), the four of a shared storage's ranges
         // (§4.14.1), the two of a scope's next settled child (§10.3), `actorSenderBinding`, and
-        // `transferRegion` and `arrayRegionAt`, the region of a received unit (§4.17.5).
-        assert_eq!(PRIMITIVES.len(), 92);
+        // `transferRegion` and `arrayRegionAt`, the region of a received unit (§4.17.5), and the
+        // three rows of a transfer argument (§15.11.2).
+        assert_eq!(PRIMITIVES.len(), 95);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());

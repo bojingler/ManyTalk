@@ -5220,7 +5220,7 @@ def foreign_holder_doit(suffix):
     throw-away server."""
     return ("| keeper envelope root | "
             f"keeper := (Actor spawn: ToolSessionInspectFixture with: (ActorSpec named: 'inspect keeper {suffix}')) reference. "
-            f"envelope := TransferResult build: [ Array with: #secret{suffix} with: 42 ]. "
+            f"envelope := ToolSessionInspectFixture argumentFor: [ Array with: #secret{suffix} with: 42 ]. "
             "root := envelope root. "
             "keeper send: #keep: with: envelope. "
             "(keeper request: #yourself) value. "

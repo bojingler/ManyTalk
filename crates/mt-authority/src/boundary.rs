@@ -121,6 +121,7 @@
 //! unit's state. No boundary verdict has a position's decider: a boundary check compares domains
 //! no preceding establishment changes (ADR-020 D.3).
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 use mt_core::layout::{
@@ -160,6 +161,7 @@ fn boundary_decider(verdict: Result<(), Violation>) -> Decided<Result<(), Violat
             | Violation::Context
             | Violation::Exception
             | Violation::TransferDescriptorOutsidePublication
+            | Violation::TransferArgumentOutsideMessage
             | Violation::GivesAccess
             | Violation::TooLarge
             | Violation::PlanUnderLease,
@@ -278,6 +280,8 @@ pub enum Violation {
     Exception,
     /// A `TransferResult` outside the publication of its unit (§7.5).
     TransferDescriptorOutsidePublication,
+    /// A `TransferArgument` at another boundary than that of a message to an actor (§15.11.1).
+    TransferArgumentOutsideMessage,
     /// In a failure summary ([`Mode::Summary`]), a reference that does more than describe, or a
     /// request (§19.12.3).
     GivesAccess,
@@ -332,6 +336,9 @@ impl Violation {
             Violation::TransferDescriptorOutsidePublication => {
                 "a TransferResult crosses only as the result of a transfer-mode child"
             }
+            Violation::TransferArgumentOutsideMessage => {
+                "a TransferArgument hands a unit to an actor, in a message, and crosses no other boundary"
+            }
             Violation::GivesAccess => {
                 "a failure summary cannot hold a reference that gives its holder access"
             }
@@ -346,6 +353,74 @@ impl Violation {
                 "an object allocated inside the aborted transaction cannot cross its abort boundary: it is discarded with the attempt"
             }
         }
+    }
+}
+
+impl Violation {
+    /// [`describe`](Self::describe) for an argument of a message or of an actor's creation: a
+    /// `TransferResult` there says what takes its place (§15.11.1).
+    pub const fn describe_argument(self) -> &'static str {
+        match self {
+            Violation::TransferDescriptorOutsidePublication => {
+                "a TransferResult is what a producer answers, and no argument of a message: send TransferArgument root: aRoot unit: aUnit in its place"
+            }
+            other => other.describe(),
+        }
+    }
+}
+
+/// What the arguments of a message carry along (§15.11.2, §15.11.3), noted by [`validate_message`].
+#[derive(Debug)]
+pub struct MessageWalk {
+    /// Who sends it.
+    sender: Principal,
+    carried: RefCell<Carried>,
+}
+
+/// The findings of a [`MessageWalk`].
+#[derive(Debug, Default)]
+pub struct Carried {
+    /// The transfer arguments, each once: the same one reached again is one transfer. No roots: nothing may
+    /// allocate before the caller has made them such.
+    pub arguments: Vec<Oop>,
+    /// The sealed regions of the sender into which something refers, with the violation that it is unless
+    /// the region goes along with the message.
+    pub into: Vec<(RegionId, Violation)>,
+}
+
+impl MessageWalk {
+    /// For a message that `sender` sends.
+    pub fn new(sender: impl Into<Principal>) -> MessageWalk {
+        MessageWalk {
+            sender: sender.into(),
+            carried: RefCell::default(),
+        }
+    }
+
+    /// What has been found.
+    pub fn carried(self) -> Carried {
+        self.carried.into_inner()
+    }
+
+    fn note_argument(&self, argument: Oop) {
+        let found = &mut self.carried.borrow_mut().arguments;
+        if !found.contains(&argument) {
+            found.push(argument);
+        }
+    }
+
+    /// Whether the region `id` is a unit of the sender's, and if so notes that something refers into it.
+    fn refers_into(&self, tables: &AuthorityTables, id: RegionId, otherwise: Violation) -> bool {
+        let unit = (tables.region(id)).is_some_and(|region| {
+            region.sealed.is_some() && region.escrow.is_none() && self.sender.holds(region.domain)
+        });
+        if unit {
+            let into = &mut self.carried.borrow_mut().into;
+            if into.iter().all(|&(noted, _)| noted != id) {
+                into.push((id, otherwise));
+            }
+        }
+        unit
     }
 }
 
@@ -406,6 +481,8 @@ pub struct BoundaryKinds {
     /// no recipient reads (`FootprintDescriptor >> target` asks who may), so a descriptor crosses without
     /// a question for it (§4.11.2: it grants nothing).
     descriptor: Option<ClassIndex>,
+    /// `TransferArgument`, added by name: it crosses with a message to an actor alone (§15.11.1).
+    transfer_argument: Option<ClassIndex>,
 }
 
 impl BoundaryKinds {
@@ -451,7 +528,13 @@ impl BoundaryKinds {
             plan_elements: collect(&[w::BORROW_REQUEST, w::ALLOCATION_REQUEST]),
             requests: collect(&[w::BORROW_REQUEST, w::ALLOCATION_REQUEST]),
             descriptor: None,
+            transfer_argument: None,
         }
+    }
+
+    /// Names the class of the transfer arguments.
+    pub fn set_transfer_argument(&mut self, class: ClassIndex) {
+        self.transfer_argument = Some(class);
     }
 
     /// Names the class of the footprint descriptors.
@@ -580,6 +663,9 @@ enum Extra<'a> {
     /// [`validate_store_into`]: nothing more; the reference goes into storage of this
     /// subdivision.
     Store(SubdivisionId),
+    /// [`validate_message`]: transfer arguments, and references into the sender's units, which the caller
+    /// has to find among those that go along.
+    Message(&'a MessageWalk),
 }
 
 /// Whether `extra` admits the identity object `oop` (tagged `tag`): its storage lies in what the
@@ -595,6 +681,14 @@ fn extra_admits(
 ) -> bool {
     match extra {
         Extra::None | Extra::Store(_) => false,
+        Extra::Message(walk) => tables.region_of_tag(tag).is_some_and(|region| {
+            let owner = tables.region(region).map(|r| r.domain);
+            let otherwise = match owner {
+                Some(Domain::Actor(_)) => Violation::ActorOwned,
+                _ => Violation::ProcessOwned { tag },
+            };
+            walk.refers_into(tables, region, otherwise)
+        }),
         Extra::Borrowed(pid) => {
             let hash = heap.ident_hash(oop);
             tables
@@ -613,7 +707,8 @@ fn extra_admits(
 /// the storage's holder: no escape.
 fn note_escape(tables: &AuthorityTables, tag: Tag, extra: Extra<'_>) {
     let target = match extra {
-        Extra::Plan(_) => return,
+        // What lies in a unit that goes along stays where it is.
+        Extra::Plan(_) | Extra::Message(_) => return,
         Extra::None => None,
         Extra::Borrowed(pid) => tables.default_sub_of(mt_core::Pid(pid)),
         Extra::Store(target) => Some(target),
@@ -684,6 +779,13 @@ fn classify(
     // is; an instance a program made itself has its owner's tag and hides nothing (§28.2).
     if let Some(class) = class {
         if tag == Tag::RUNTIME && kinds.pass.contains(&class) {
+            return Ok(Next::Stop);
+        }
+        if tag == Tag::RUNTIME && Some(class) == kinds.transfer_argument {
+            let Extra::Message(walk) = extra else {
+                return Err(Violation::TransferArgumentOutsideMessage);
+            };
+            walk.note_argument(oop);
             return Ok(Next::Stop);
         }
         if kinds.owner_bound.contains(&class) {
@@ -975,6 +1077,33 @@ pub fn validate(
         root,
         recipient,
         mode,
+    ))
+}
+
+/// [`validate`] for one argument of a message to `actor` (§15.11.3; ADR-017 B.2): transfer arguments cross
+/// with it, in a value or a read-only Array too, and so does a reference into a unit of the sender's.
+/// `walk` notes both for all arguments of the message, and the caller decides once it has seen every
+/// argument whether those units go along. Allocates nothing on the heap.
+pub fn validate_message(
+    heap: &Heap,
+    tables: &crate::shared_tables::SharedTables,
+    argument: Oop,
+    actor: ActorId,
+    walk: &MessageWalk,
+) -> Decided<Result<(), Violation>> {
+    heap.local_escape(argument);
+    if !argument.is_reference() || passes_unseen(heap, argument, Mode::RepeatedSharing) {
+        return boundary_free();
+    }
+    let tables = tables.read();
+    boundary_decider(self::walk(
+        heap,
+        &tables,
+        tables.boundary_kinds(),
+        argument,
+        Recipient::Actor(actor),
+        Mode::RepeatedSharing,
+        Extra::Message(walk),
     ))
 }
 

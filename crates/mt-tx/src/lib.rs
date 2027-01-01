@@ -493,14 +493,15 @@ mod tests {
         // (transactional).
         // `elementAt` and `elementAtPut`, a collection's element, are transactional as `basicAt` is.
         // `ownedRegionContaining`, `regionUnit`, `transferRegion` and `arrayRegionAt` (§4.17.5), which observe
-        // who owns a region, are transactional.
+        // who owns a region, are transactional; so are `transferArgumentCreate` and `transferArgumentPart`
+        // (§15.11.2). `transferArgumentIsAccepted`, a lifecycle observation, is forbidden.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
         // ADR-011's amendment "who else holds an object of a unit": `transferStopStats`, the stops that transfers
         // have taken, a diagnostic.
-        assert_eq!(entries.len(), 409);
+        assert_eq!(entries.len(), 412);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -509,8 +510,8 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 54),
-                ("forbidden", 135),
-                ("transactional", 220),
+                ("forbidden", 136),
+                ("transactional", 222),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -559,6 +560,7 @@ mod tests {
                 ("taskCancel", F),
                 ("taskPriority", F),
                 ("taskSetPriority", F),
+                ("transferArgumentIsAccepted", F),
                 ("transferResultCreate", F),
                 ("transferState", F),
             ]

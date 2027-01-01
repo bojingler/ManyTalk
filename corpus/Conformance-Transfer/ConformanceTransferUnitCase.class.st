@@ -56,7 +56,7 @@ ConformanceTransferUnitCase >> send: aRoot of: aRegion collecting: aSymbol [
 	aSymbol == #beforeTheUnit ifTrue: [ RuntimeDiagnostics collectGarbage ].
 	unit := TransferUnit define: aRegion.
 	aSymbol == #beforeTheTransfer ifTrue: [ RuntimeDiagnostics collectGarbage ].
-	outcome := [ self actor send: #receive: with: (TransferResult root: aRoot unit: unit).
+	outcome := [ self actor send: #receive: with: (TransferArgument root: aRoot unit: unit).
 		#accepted ]
 			on: Error
 			do: [ :e | e return: e class name asSymbol ].

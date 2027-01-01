@@ -5600,10 +5600,9 @@ group = "Actors"
 text = "a send carrying a transfer argument: after acceptance the sender’s retained alias, unit descriptor, region control capability, and argument each signaling `OwnershipError`, and the receiving turn obtaining the root and the region control capability from the delivered argument, dissolving the unit, and allocating into its region"
 source = "spec/foundation_specification.md:15322"
 class = "B"
-stage = 10
-awaits = "transfer arguments"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceTransferArgumentTest>>testWhatTheSenderHasLeftAndWhatTheTurnGets"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-558"
@@ -5611,10 +5610,9 @@ group = "Actors"
 text = "a send whose unit holds an outgoing reference into sender-owned storage being rejected before acceptance: no message accepted, the argument still `Prepared`, the sender’s access unchanged, and the same argument accepted by a later send once the reference is removed"
 source = "spec/foundation_specification.md:15323"
 class = "B"
-stage = 10
-awaits = "transfer arguments"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceTransferArgumentTest>>testAReferenceOutOfTheUnitRefusesIt"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-559"
@@ -5632,10 +5630,9 @@ group = "Actors"
 text = "two transfer arguments of one message naming the same unit, and an accepted argument offered again, each rejected with `TransferStateError`"
 source = "spec/foundation_specification.md:15325"
 class = "B"
-stage = 10
-awaits = "transfer arguments"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceTransferArgumentTest>>testAUnitNamedTwice"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-561"
@@ -5643,10 +5640,9 @@ group = "Actors"
 text = "an accepted argument offered again, to the same actor and to another actor: `TransferStateError` in each case although the sender no longer owns the unit, the argument still `Accepted`, the unit still owned by the first actor, and the first message delivered with its argument"
 source = "spec/foundation_specification.md:15326"
 class = "B"
-stage = 10
-awaits = "transfer arguments"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceTransferArgumentTest>>testAnAcceptedArgumentOfferedAgain"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-562"
@@ -5654,10 +5650,9 @@ group = "Actors"
 text = "a `Prepared` argument whose unit the sender has dissolved being rejected with `TransferStateError`: the argument still `Prepared`, the region unsealed and accepting the sender’s allocations, and no later send of the argument accepted"
 source = "spec/foundation_specification.md:15327"
 class = "B"
-stage = 10
-awaits = "transfer arguments"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceTransferArgumentTest>>testAUnitThatHasBeenDissolved"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-563"
@@ -5665,10 +5660,9 @@ group = "Actors"
 text = "a `Prepared` argument whose unit has left the sender through another argument being rejected with `OwnershipError`, also when it is offered to the actor that now owns the unit, and whether or not that actor has dissolved the unit: the argument still `Prepared`, and the unit unchanged"
 source = "spec/foundation_specification.md:15328"
 class = "B"
-stage = 10
-awaits = "transfer arguments"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceTransferArgumentTest>>testAUnitThatHasLeftTheSender"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-564"
@@ -5676,10 +5670,9 @@ group = "Actors"
 text = "a message with two transfer arguments of which one was accepted before: no message accepted, the other argument still `Prepared` with its unit sealed and with the sender, and that argument accepted by a later send"
 source = "spec/foundation_specification.md:15329"
 class = "B"
-stage = 10
-awaits = "transfer arguments"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceTransferArgumentTest>>testOneOfTwoArgumentsHasBeenAccepted"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-565"
@@ -5688,7 +5681,7 @@ text = "actor creation with an argument that an earlier send has accepted being 
 source = "spec/foundation_specification.md:15330"
 class = "B"
 stage = 10
-awaits = "transfer arguments"
+awaits = "actor creation by transfer"
 tests = []
 status = "missing"
 
@@ -5698,10 +5691,9 @@ group = "Actors"
 text = "a transfer argument captured for an independent future or passed to a structured child being rejected with `BoundaryViolation`, and one returned as a reply failing the request with a safe boundary failure, ownership unchanged in each case"
 source = "spec/foundation_specification.md:15331"
 class = "B"
-stage = 10
-awaits = "transfer arguments"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceTransferArgumentTest>>testTheOtherBoundaries"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-912"
@@ -5709,10 +5701,9 @@ group = "Actors"
 text = "a transfer-result descriptor as an argument of a one-way send, of a request and of an actor creation, and embedded in an argument value: each rejected with `BoundaryViolation` before acceptance, the unit still sealed and with the sender, and a transfer argument for the same unit accepted afterwards"
 source = "spec/foundation_specification.md:15332"
 class = "B"
-stage = 10
-awaits = "transfer arguments"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceTransferArgumentTest>>testATransferResultIsNoTransferArgument"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-567"
@@ -5720,10 +5711,9 @@ group = "Actors"
 text = "another argument of the same message referring into the transferred unit being accepted and usable by the receiving turn"
 source = "spec/foundation_specification.md:15333"
 class = "B"
-stage = 10
-awaits = "transfer arguments"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transfer.ConformanceTransferArgumentTest>>testReferencesIntoTheUnitGoAlong"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-568"
@@ -5731,10 +5721,9 @@ group = "Actors"
 text = "an input transfer accepted while a turn of the receiving actor is inside a transaction that has read shared storage: no transaction being established with that read preceding a later shared write of the sender and a read, through a retained reference, of what the sender wrote to the unit after it (§15.11.4)"
 source = "spec/foundation_specification.md:15334"
 class = "B"
-stage = 10
-awaits = "transfer arguments"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Kernel-Tests.AuthorityReturnTest>>testAUnitAcceptedByTheActorWhoseTurnRunsTheAttempt"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-569"
@@ -5742,10 +5731,9 @@ group = "Actors"
 text = "an ordinary access of that turn through the retained reference succeeding after the acceptance, and a transaction that the turn enters after such an access reading the unit"
 source = "spec/foundation_specification.md:15335"
 class = "B"
-stage = 10
-awaits = "transfer arguments"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Kernel-Tests.AuthorityReturnTest>>testAUnitThatComesBackWhileTheTurnGoesOn"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-570"

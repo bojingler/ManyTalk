@@ -66,7 +66,7 @@ region := OwnedRegion create.
 list := region allocateDuring: [ OrderedCollection with: 'ink' with: 'pen' ].
 unit := TransferUnit define: region.
 keeper := (Actor spawn: OrderedCollection) reference.
-keeper send: #add: with: (TransferResult root: list unit: unit).
+keeper send: #add: with: (TransferArgument root: list unit: unit).
 { list == list. [ list size ] on: OwnershipError do: [ :error | error class ] }
 "=> #(true OwnershipError)"
 ```

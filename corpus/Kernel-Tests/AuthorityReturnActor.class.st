@@ -24,7 +24,7 @@ AuthorityReturnActor >> setLog: aLog [
 AuthorityReturnActor >> keepAliasAndSendTo: anActorReference [
 	"The attempt reads the flag, then the unit's root by the alias once it came back."
 	| envelope root seen |
-	envelope := TransferResult build: [ (Array new: 1) at: 1 put: 0; yourself ].
+	envelope := ActorTest argumentFor: [ (Array new: 1) at: 1 put: 0; yourself ].
 	root := envelope root.
 	anActorReference send: #changeAndReturn:to: with: envelope with: Actor current.
 	seen := AuthorityReturnTest attemptRound: 'message' flag: log reading: [ root at: 1 ].
@@ -33,11 +33,32 @@ AuthorityReturnActor >> keepAliasAndSendTo: anActorReference [
 ]
 
 { #category : #turns }
+AuthorityReturnActor >> readOnceItIsBack: anActorReference [
+	"The turn goes on until the unit is this actor's again: an ordinary read by the alias then succeeds, and so does
+	one in a transaction that begins after it."
+	| envelope root var plain |
+	envelope := ActorTest argumentFor: [ (Array new: 1) at: 1 put: 0; yourself ].
+	root := envelope root.
+	anActorReference send: #changeAndReturnAtOnce:to: with: envelope with: Actor current.
+	log at: 1 put: ([ root at: 1 ] on: OwnershipError do: [ :e | e return: #refused ]).
+	[ (plain := [ root at: 1 ] on: OwnershipError do: [ :e | e return: nil ]) isNil ] whileTrue: [ Processor yield ].
+	log at: 2 put: plain.
+	log at: 3 put: (Transaction atomic: [ root at: 1 ])
+]
+
+{ #category : #turns }
+AuthorityReturnActor >> changeAndReturnAtOnce: anEnvelope to: anActorReference [
+	[ (log at: 1) = #refused ] whileFalse: [ Processor yield ].
+	anEnvelope root at: 1 put: 5.
+	anActorReference send: #accept: with: (TransferArgument root: anEnvelope root unit: anEnvelope unit)
+]
+
+{ #category : #turns }
 AuthorityReturnActor >> changeAndReturn: anEnvelope to: anActorReference [
 	Checkpoint await: (AuthorityReturnTest mark: #attemptRead round: 'message').
 	log at: 1 put: 1.
 	anEnvelope root at: 1 put: 1.
-	anActorReference send: #accept: with: anEnvelope.
+	anActorReference send: #accept: with: (TransferArgument root: anEnvelope root unit: anEnvelope unit).
 	Checkpoint reach: (AuthorityReturnTest mark: #givenBack round: 'message')
 ]
 

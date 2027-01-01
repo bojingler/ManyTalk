@@ -65,11 +65,14 @@
 use std::sync::Arc;
 
 use mt_authority::boundary::{Mode, Recipient, validate};
-use mt_authority::{AuthorityContext, Domain, Principal, RegionId, SubdivisionId, UnitId};
+use mt_authority::{
+    AuthorityContext, Carried, Domain, MessageWalk, Principal, RegionId, SubdivisionId, UnitId,
+    validate_message,
+};
 use mt_core::layout::{
     actor_control, actor_failure_report, actor_message, actor_reference, actor_spec,
-    cancellation_description, process_object, task_object, transfer_receiver, transfer_result,
-    transfer_unit, well_known_classes,
+    cancellation_description, process_object, task_object, transfer_argument, transfer_receiver,
+    transfer_result, transfer_unit, well_known_classes,
 };
 use mt_core::{
     ActorId, AllocationClass, ChildIdx, FaultOperation, InjectionPoint, Oop, Pid, PoolId, Tag,
@@ -488,8 +491,8 @@ impl Interpreter {
         }
     }
 
-    /// The region, unit and root a `TransferResult` names (a transfer envelope, ADR-017 B.2; a
-    /// transfer-mode result, C.3), or `None` for anything else.
+    /// The region, unit and root a `TransferResult` names (a transfer-mode result, C.3), or `None` for
+    /// anything else.
     pub fn transfer_result_parts(
         &self,
         heap: &Heap,
@@ -1395,7 +1398,7 @@ pub fn prim_spawn(
                 process,
                 call,
                 well_known_classes::BOUNDARY_VIOLATION,
-                violation.describe(),
+                violation.describe_argument(),
             );
         }
     }
@@ -1707,9 +1710,9 @@ pub fn prim_send(
     if state != ActorState::Accepting {
         return interp.refuse_send(heap, process, call, mark, Refusal::Unavailable);
     }
-    // 2. The arguments (§15.1, §34.1): admissible for the actor, or transfer envelopes whose
-    //    units the sender owns sealed (B.2; their outgoing references are validated inside the
-    //    acceptance stop).
+    // 2. The arguments (§15.1, §34.1): admissible for the actor, with the transfer arguments among them or
+    //    within them, whose units the sender owns sealed (§15.11.3; B.2). What refers into such a unit goes
+    //    along. The units' members are judged at the acceptance.
     //    The Array is read through the barrier with the sender's authority (the A4.7 review):
     //    one the sender may not read faults with OwnershipError before any effect.
     let values = match crate::primitives::read_arguments(interp, heap, process, arguments, count) {
@@ -1720,47 +1723,30 @@ pub fn prim_send(
     // where another process can put something else into it that nobody has looked at.
     interp.scratch.push(call.arg(process, 0));
     interp.scratch.extend_from_slice(&values);
-    let mut envelopes: Vec<Envelope> = Vec::new();
-    for (i, argument) in values.into_iter().enumerate() {
-        if interp.is_instance_of_well_known(heap, argument, well_known_classes::TRANSFER_RESULT) {
-            match interp.check_envelope(heap, process, argument, i) {
-                Ok(envelope) if envelopes.iter().all(|e| e.region != envelope.region) => {
-                    envelopes.push(envelope);
-                }
-                Ok(_) => {
-                    return interp.refuse_send(
-                        heap,
-                        process,
-                        call,
-                        mark,
-                        Refusal::WellKnown(
-                            well_known_classes::TRANSFER_STATE_ERROR,
-                            "a unit travels in one envelope of a message",
-                        ),
-                    );
-                }
-                Err(refusal) => return interp.refuse_send(heap, process, call, mark, refusal),
-            }
-            continue;
-        }
-        if let Err(violation) = validate(
-            heap,
-            &interp.authority,
-            argument,
-            Recipient::Actor(aid),
-            Mode::RepeatedSharing,
-        )
-        .verdict
+    let walk = MessageWalk::new(&process.authority);
+    for argument in values {
+        if let Err(violation) =
+            validate_message(heap, &interp.authority, argument, aid, &walk).verdict
         {
             return interp.refuse_send(
                 heap,
                 process,
                 call,
                 mark,
-                Refusal::WellKnown(well_known_classes::BOUNDARY_VIOLATION, violation.describe()),
+                Refusal::WellKnown(
+                    well_known_classes::BOUNDARY_VIOLATION,
+                    violation.describe_argument(),
+                ),
             );
         }
     }
+    let carried = walk.carried();
+    let units = match interp.check_units(heap, process, aid, &carried) {
+        Ok(units) => units,
+        Err(refusal) => return interp.refuse_send(heap, process, call, mark, refusal),
+    };
+    // The transfer arguments behind the message's own, to find them again after an allocation.
+    interp.scratch.extend_from_slice(&carried.arguments);
     // 3. Capacity (Companion §3.1–3.3): a rejecting mailbox refuses, a waiting one parks the
     //    sender — no record, no reservation, no transfer while it waits.
     if let Some(out) = interp.admit_or_wait(heap, process, call, mark, aid, admission) {
@@ -1805,8 +1791,11 @@ pub fn prim_send(
         let mut roots: [&mut dyn Roots; 1] = [process];
         interp.new_actor_message(heap, &mut roots, mark, mark + 1, count, told, kind, sender)?
     };
+    let first = mark + 1 + count;
+    let carried = interp.scratch[first..first + units.len()].to_vec();
     interp.scratch.truncate(mark);
     interp.scratch.push(message);
+    interp.scratch.extend_from_slice(&carried);
     let (handle, task) = if kind == MessageKind::Request {
         let future = {
             let mut roots: [&mut dyn Roots; 1] = [process];
@@ -1822,12 +1811,13 @@ pub fn prim_send(
         // no scheduling permission, so priority: is refused with OwnershipError.
         rt_set_slot(heap, task, task_object::PERMISSIONS, small(0))?;
         interp.scratch.push(task);
-        (Some(mark + 1), Some(mark + 2))
+        let slots = interp.scratch.len();
+        (Some(slots - 2), Some(slots - 1))
     } else {
         (None, None)
     };
     // 6. The runtime-internal checkpoint before acceptance (ADR-011 A.1): a hold accepts
-    //    nothing — a slot handed to this sender stays held for it, its envelopes stay its own —
+    //    nothing — a slot handed to this sender stays held for it, its units stay its own —
     //    and the reissued send revalidates from step 0.
     if let Some(out) =
         interp.runtime_checkpoint(heap, process, call, "actorSendBeforeAcceptance", true)
@@ -1836,15 +1826,15 @@ pub fn prim_send(
         return out;
     }
     // 7. Acceptance (§15.2), revalidating eligibility and capacity under the actor's lock; a
-    //    slot handed to this sender is consumed. With envelopes it runs inside a world stop
-    //    (B.4): the envelopes are revalidated, the message accepted, and every unit's region
-    //    moved into the actor — all or none.
+    //    slot handed to this sender is consumed. With units it runs inside a world stop (B.4): the
+    //    transfer arguments are looked at again, the message is accepted, and every unit's region moves
+    //    into the actor — all or none.
     let (_, accepted) = loop {
         // Closed and reclaimed since step 1: refused like any terminated actor.
         let Some((pool, band)) = ledger.with_actor(aid, |r| (r.pool, r.band)) else {
             return interp.refuse_send(heap, process, call, mark, Refusal::Unavailable);
         };
-        // The handle is filled in where the acceptance holds (inside the stop with envelopes,
+        // The handle is filled in where the acceptance holds (inside the stop with units,
         // whose start may wait for another worker's collection; the A4.7 review).
         let Some(pid) = interp.sched.next_pid().map(Pid) else {
             return interp.refuse_send(
@@ -1876,16 +1866,16 @@ pub fn prim_send(
             task,
             endpoint,
         };
-        let outcome = if envelopes.is_empty() {
+        let outcome = if units.is_empty() {
             interp
                 .accept_bound(heap, aid, &mut reservation, init, kind, sender, binding)
-                .map_err(EnvelopeRefusal::Refused)
+                .map_err(UnitRefusal::Refused)
         } else {
-            interp.accept_with_envelopes(
+            interp.accept_with_units(
                 heap,
                 process,
                 aid,
-                &envelopes,
+                &units,
                 &mut reservation,
                 init,
                 kind,
@@ -1894,18 +1884,18 @@ pub fn prim_send(
         };
         match outcome {
             Ok(accepted) => break accepted,
-            Err(EnvelopeRefusal::Refused(Refused::Unavailable)) => {
+            Err(UnitRefusal::Refused(Refused::Unavailable)) => {
                 return interp.refuse_send(heap, process, call, mark, Refusal::Unavailable);
             }
             // The capacity was taken since step 3: refused or parked as there, nothing
             // accepted; with room again (a waiting mailbox freed a slot meanwhile) the
             // acceptance is retried at once.
-            Err(EnvelopeRefusal::Refused(Refused::Full)) => {
+            Err(UnitRefusal::Refused(Refused::Full)) => {
                 if let Some(out) = interp.admit_or_wait(heap, process, call, mark, aid, admission) {
                     return out;
                 }
             }
-            Err(EnvelopeRefusal::Envelope(refusal)) => {
+            Err(UnitRefusal::Unit(refusal)) => {
                 return interp.refuse_send(heap, process, call, mark, refusal);
             }
         }
@@ -1929,7 +1919,8 @@ pub fn prim_send(
 }
 
 /// What a request binds inside its acceptance (ADR-017 B.2 step 8): the scratch slots of the
-/// message, of its reply handle and `Task`, and a transfer reply's endpoint.
+/// message, behind which its transfer arguments stand, of its reply handle and `Task`, and a transfer
+/// reply's endpoint.
 #[derive(Clone, Copy, Debug)]
 struct Binding {
     message: usize,
@@ -1938,74 +1929,142 @@ struct Binding {
     endpoint: Option<mt_core::EndpointIdx>,
 }
 
-/// One transfer envelope of a message (ADR-017 B.2, B.4): the argument position and the unit.
+/// The unit of one transfer argument of a message (§15.11.2; ADR-017 B.2, B.4).
 #[derive(Clone, Copy, Debug)]
-struct Envelope {
-    index: usize,
+struct Unit {
     region: RegionId,
     unit: UnitId,
 }
 
-/// Why an acceptance with envelopes accepted nothing.
-enum EnvelopeRefusal {
+/// Why an acceptance with units accepted nothing.
+enum UnitRefusal {
     /// The mailbox or the actor refused (B.2 steps 1 and 3, revalidated).
     Refused(Refused),
-    /// An envelope no longer holds (B.4: revalidated inside the stop).
-    Envelope(Refusal),
+    /// A unit cannot go (§15.11.3: looked at again inside the stop).
+    Unit(Refusal),
+}
+
+/// What a `TransferArgument` holds ([`Interpreter::transfer_argument_parts`]).
+#[derive(Clone, Copy, Debug)]
+pub struct TransferArgumentParts {
+    /// The region of its unit.
+    pub region: RegionId,
+    /// The unit that sealed the region when the argument was made.
+    pub unit: UnitId,
+    /// The root.
+    pub root: Oop,
+    /// Whether a message has been accepted with it.
+    pub accepted: bool,
 }
 
 impl Interpreter {
-    /// Step 2 for a `TransferResult` argument (B.2): its unit must seal, outside escrow, a region
-    /// the sender owns — `OwnershipError` for another principal's region, `TransferStateError`
-    /// for a dissolved or escrowed unit or a malformed descriptor, `BorrowConflict` while a part of it
-    /// is lent.
-    fn check_envelope(
+    /// What `argument` holds, or `None` for anything but a `TransferArgument` that the runtime made
+    /// (`transferArgumentCreate`): runtime-protected, which no instance of a program's making is.
+    pub fn transfer_argument_parts(
+        &self,
+        heap: &Heap,
+        argument: Oop,
+    ) -> Option<TransferArgumentParts> {
+        if !argument.is_reference()
+            || heap.tag(argument) != Tag::RUNTIME
+            || heap.len(argument) < transfer_argument::SLOT_COUNT
+            || self.global_class(heap, global_names::TRANSFER_ARGUMENT)
+                != heap.class_index_of(argument)
+        {
+            return None;
+        }
+        let unit = rt_slot(heap, argument, transfer_argument::UNIT).ok()?;
+        let (region, unit) = self.transfer_unit_parts(heap, unit)?;
+        Some(TransferArgumentParts {
+            region,
+            unit,
+            root: rt_slot(heap, argument, transfer_argument::ROOT).ok()?,
+            accepted: rt_int(heap, argument, transfer_argument::STATE).ok()?
+                != transfer_argument::PREPARED,
+        })
+    }
+
+    /// The units that go along with a message to `aid`: those of the transfer arguments in `carried`, each
+    /// fit to go by itself ([`check_unit`](Self::check_unit)), none named twice, and all of them that the
+    /// other arguments refer into.
+    fn check_units(
         &self,
         heap: &Heap,
         process: &Process,
-        envelope: Oop,
-        index: usize,
-    ) -> Result<Envelope, Refusal> {
-        let Some((region, unit, _)) = self.transfer_result_parts(heap, envelope) else {
-            return Err(Refusal::WellKnown(
-                well_known_classes::TRANSFER_STATE_ERROR,
-                "a transfer envelope names a TransferUnit and its root",
-            ));
-        };
-        let Some(record) = self.authority.region(region) else {
-            // A retired region's owner is gone (ADR-018 G.3): the sender is not it, as before the
-            // batch ran.
-            if region.0 < self.authority.next_region_id() {
+        aid: ActorId,
+        carried: &Carried,
+    ) -> Result<Vec<Unit>, Refusal> {
+        let sender = Principal::of(&process.authority);
+        let mut units: Vec<Unit> = Vec::with_capacity(carried.arguments.len());
+        for &argument in &carried.arguments {
+            let unit = self.check_unit(heap, sender, aid, argument)?;
+            if units.iter().any(|other| other.region == unit.region) {
                 return Err(Refusal::WellKnown(
-                    well_known_classes::OWNERSHIP_ERROR,
-                    "only the owner of a unit may send it in an envelope",
+                    well_known_classes::TRANSFER_STATE_ERROR,
+                    "two transfer arguments of one message name the same unit",
                 ));
             }
-            return Err(Refusal::WellKnown(
+            units.push(unit);
+        }
+        let stays = (carried.into.iter())
+            .find(|(region, _)| units.iter().all(|unit| unit.region != *region));
+        match stays {
+            Some((_, violation)) => Err(Refusal::WellKnown(
+                well_known_classes::BOUNDARY_VIOLATION,
+                violation.describe_argument(),
+            )),
+            None => Ok(units),
+        }
+    }
+
+    /// Whether the unit of the transfer argument `argument` may go from `sender` to `aid`, as far as its
+    /// members don't decide (§15.11.3): the argument's state first, which everybody may know, then who
+    /// owns the unit, and only its owner learns more.
+    fn check_unit(
+        &self,
+        heap: &Heap,
+        sender: Principal,
+        aid: ActorId,
+        argument: Oop,
+    ) -> Result<Unit, Refusal> {
+        let refused = |class, why| Err(Refusal::WellKnown(class, why));
+        let Some(parts) = self.transfer_argument_parts(heap, argument) else {
+            return refused(
                 well_known_classes::TRANSFER_STATE_ERROR,
-                "the envelope's unit names no region",
-            ));
+                "the transfer argument names no unit",
+            );
         };
-        if !Principal::of(&process.authority).holds(record.domain) {
-            return Err(Refusal::WellKnown(
+        let TransferArgumentParts { region, unit, .. } = parts;
+        if parts.accepted {
+            return refused(
+                well_known_classes::TRANSFER_STATE_ERROR,
+                "the transfer argument has been accepted with another message: it goes once",
+            );
+        }
+        // A retired region's owner is gone (ADR-018 G.3): the sender is not it.
+        let record = self.authority.region(region);
+        let Some(record) = record.filter(|record| sender.holds(record.domain)) else {
+            return refused(
                 well_known_classes::OWNERSHIP_ERROR,
-                "only the owner of a unit may send it in an envelope",
-            ));
+                "only the owner of a unit may hand it over",
+            );
+        };
+        if record.domain == Domain::Actor(aid) {
+            return refused(
+                well_known_classes::TRANSFER_STATE_ERROR,
+                "the actor owns the unit already",
+            );
         }
         if record.sealed != Some(unit) || record.escrow.is_some() {
-            return Err(Refusal::WellKnown(
+            return refused(
                 well_known_classes::TRANSFER_STATE_ERROR,
-                "the envelope's unit no longer seals its region",
-            ));
+                "the unit of the transfer argument has been dissolved",
+            );
         }
         if self.authority.read().region_has_grants(region) {
             return Err(UNIT_IS_LENT);
         }
-        Ok(Envelope {
-            index,
-            region,
-            unit,
-        })
+        Ok(Unit { region, unit })
     }
 
     /// The endpoint of a request in transfer mode (D.1; ADR-011 C.6): the receiver must be the
@@ -2041,47 +2100,40 @@ impl Interpreter {
             ))
     }
 
-    /// Step 7 with envelopes (B.4). First every unit is judged by all of its members
+    /// Step 7 with units (B.4). First every unit is judged by all of its members
     /// ([`judge_units`](Self::judge_units); §4.17.4, Companion §3.5), which the sender alone could change
     /// meanwhile, and it is in here. Then, inside a world stop — the quiescence round of ADR-015 H4,
-    /// after which the sender's retained aliases fault — every envelope is revalidated (the
-    /// sender still owns the region, the unit still seals it, no part of it is lent; §15.11.3), the
-    /// message is accepted, and every unit's region moves into the actor's domain, staying sealed
-    /// (§4.17.3): all or none, nothing allocated inside the stop. The message, the reply handle and the `Task`
-    /// are read from the scratch holder inside the stop (`binding`, `accept_bound`),
-    /// since leading it may wait through another worker's collection.
+    /// after which the sender's retained aliases fault — every transfer argument is looked at again
+    /// ([`check_unit`](Self::check_unit)), the message is accepted, the arguments are `Accepted`, and every
+    /// unit's region moves into the actor's domain, staying sealed (§4.17.3): all or none, nothing allocated
+    /// inside the stop. The message, its transfer arguments, the reply handle and the `Task` are read from
+    /// the scratch holder inside the stop (`binding`, `accept_bound`), since leading it may wait through
+    /// another worker's collection.
     #[allow(clippy::too_many_arguments)]
-    fn accept_with_envelopes(
+    fn accept_with_units(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         aid: ActorId,
-        envelopes: &[Envelope],
+        units: &[Unit],
         reservation: &mut mt_ledger::Reservation<'_>,
         init: ChildInit,
         kind: MessageKind,
         binding: Binding,
-    ) -> Result<(ChildIdx, Accepted), EnvelopeRefusal> {
+    ) -> Result<(ChildIdx, Accepted), UnitRefusal> {
         let principal = Principal::of(&process.authority);
         let sender = Pid(process.pid);
         let ledger = Arc::clone(&self.ledger);
         let authority = Arc::clone(&self.authority);
+        let arguments = binding.message + 1..binding.message + 1 + units.len();
         // Before the stop, since the walk takes as long as the unit is large, and what the sender holds.
         let mark = self.scratch.len();
-        for envelope in envelopes {
-            let arguments = rt_slot(
-                heap,
-                self.scratch[binding.message],
-                actor_message::ARGUMENTS,
-            )
-            .unwrap_or(Oop::NULL);
-            let root = rt_slot(heap, arguments, envelope.index)
-                .ok()
-                .and_then(|result| self.transfer_result_parts(heap, result))
-                .map_or(Oop::NULL, |(.., root)| root);
-            self.scratch.push(root);
+        for at in arguments.clone() {
+            let parts = self.transfer_argument_parts(heap, self.scratch[at]);
+            self.scratch
+                .push(parts.map_or(Oop::NULL, |parts| parts.root));
         }
-        let regions: Vec<_> = envelopes.iter().map(|envelope| envelope.region).collect();
+        let regions: Vec<_> = units.iter().map(|unit| unit.region).collect();
         let judged = self.judge_units(
             heap,
             process,
@@ -2091,66 +2143,35 @@ impl Interpreter {
             Afterwards::GoesOn,
         );
         self.scratch.truncate(mark);
-        judged.map_err(|why| EnvelopeRefusal::Envelope(Refusal::Boundary(why)))?;
+        judged.map_err(|why| UnitRefusal::Unit(Refusal::Boundary(why)))?;
         let outcome = {
             let mut stop = self.stop_world(heap, process);
             let heap: &mut Heap = &mut stop;
-            let message = self.scratch[binding.message];
-            let arguments = rt_slot(heap, message, actor_message::ARGUMENTS).unwrap_or(Oop::NULL);
-            let mut checked = Ok(());
-            for envelope in envelopes {
-                let current = rt_slot(heap, arguments, envelope.index)
-                    .ok()
-                    .and_then(|result| self.transfer_result_parts(heap, result));
-                let Some((region, unit, _)) = current else {
-                    checked = Err(Refusal::WellKnown(
-                        well_known_classes::TRANSFER_STATE_ERROR,
-                        "a transfer envelope names a TransferUnit and its root",
-                    ));
-                    break;
-                };
-                let record = authority.region(region);
-                if !record.as_ref().is_some_and(|r| principal.holds(r.domain)) {
-                    checked = Err(Refusal::WellKnown(
-                        well_known_classes::OWNERSHIP_ERROR,
-                        "only the owner of a unit may send it in an envelope",
-                    ));
-                    break;
+            let checked = (arguments.clone())
+                .try_for_each(|at| {
+                    self.check_unit(heap, principal, aid, self.scratch[at])
+                        .map(drop)
+                })
+                .map_err(UnitRefusal::Unit);
+            checked.and_then(|()| {
+                let accepted = self
+                    .accept_bound(heap, aid, reservation, init, kind, sender, binding)
+                    .map_err(UnitRefusal::Refused)?;
+                for (at, unit) in arguments.zip(units) {
+                    let moved = authority.transfer_to(
+                        unit.region,
+                        unit.unit,
+                        principal,
+                        Domain::Actor(aid),
+                    );
+                    debug_assert!(moved.is_ok(), "checked inside the same stop");
+                    let accepted = small(transfer_argument::ACCEPTED);
+                    let _ = rt_set_slot(heap, self.scratch[at], transfer_argument::STATE, accepted);
+                    self.leave_out(heap, unit.region);
+                    ledger.add_actor_region(aid, unit.region.0);
                 }
-                if record.is_none_or(|r| r.sealed != Some(unit) || r.escrow.is_some()) {
-                    checked = Err(Refusal::WellKnown(
-                        well_known_classes::TRANSFER_STATE_ERROR,
-                        "the envelope's unit no longer seals its region",
-                    ));
-                    break;
-                }
-                if authority.read().region_has_grants(region) {
-                    checked = Err(UNIT_IS_LENT);
-                    break;
-                }
-            }
-            match checked {
-                Err(refusal) => Err(EnvelopeRefusal::Envelope(refusal)),
-                Ok(()) => {
-                    match self.accept_bound(heap, aid, reservation, init, kind, sender, binding) {
-                        Err(refused) => Err(EnvelopeRefusal::Refused(refused)),
-                        Ok(accepted) => {
-                            for envelope in envelopes {
-                                let moved = authority.transfer_to(
-                                    envelope.region,
-                                    envelope.unit,
-                                    principal,
-                                    Domain::Actor(aid),
-                                );
-                                debug_assert!(moved.is_ok(), "checked inside the same stop");
-                                self.leave_out(heap, envelope.region);
-                                ledger.add_actor_region(aid, envelope.region.0);
-                            }
-                            Ok(accepted)
-                        }
-                    }
-                }
-            }
+                Ok(accepted)
+            })
         };
         // The sender's retained aliases into the moved regions reach the slow path from now on
         // (ADR-015 H4): its own caches are flushed here, every other worker flushed the process
@@ -2163,7 +2184,7 @@ impl Interpreter {
     /// The acceptance of step 7 with step 8's bindings in its critical section (the A4.7
     /// review): the reply handle is filled into `init` and read with the message and the `Task`
     /// from the scratch holder here, where nothing moves until the acceptance answers (no
-    /// allocation follows; with envelopes the world is stopped); inside the actor's lock the
+    /// allocation follows; with units the world is stopped); inside the actor's lock the
     /// handles name the record and a transfer reply's endpoint its producer, before any worker
     /// can start, withdraw, drain or settle the message.
     #[allow(clippy::too_many_arguments)]

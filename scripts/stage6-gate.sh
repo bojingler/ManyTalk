@@ -173,7 +173,7 @@ soak_filters=(
     --filter 'ToolSessionTest>>testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics'
     --filter 'ToolSessionTest>>testOrdersTheAttemptsAsTheirFamiliesTree'
     --filter SharedCacheTest --filter WriteOnceTest --filter PackageManagerTest
-    --filter CleanupCancellationTest
+    --filter CleanupCancellationTest --filter AuthorityReturnTest
 )
 # The fault-injection build's reference run: the classes of the rows' injection tests.
 reference_fi_filters=(

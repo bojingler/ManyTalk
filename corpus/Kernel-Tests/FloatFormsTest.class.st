@@ -193,7 +193,7 @@ FloatFormsTest >> testWhatAWeakReferenceBesideAUnitLeadsTo [
 	root := region allocateDuring: [ Array withAll: floats ].
 	(Actor spawn: OrderedCollection) reference
 		send: #add:
-		with: (TransferResult root: root unit: (TransferUnit define: region)).
+		with: (TransferArgument root: root unit: (TransferUnit define: region)).
 	self should: [ root at: 1 ] raise: OwnershipError.
 	(weak at: 1) ifNotNil: [ :array |
 		floats withIndexDo: [ :each :i | self assert: each == (array at: i) ] ]

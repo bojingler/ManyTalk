@@ -276,7 +276,7 @@ fn compiled_allocation_is_refused_under_a_sealed_and_a_handed_over_region() {
                  1 to: 1200 do: [ :i | \
                  i = 301 ifTrue: [ unit := TransferUnit define: region ]. \
                  i = 601 ifTrue: [ unit unseal ]. \
-                 i = 901 ifTrue: [ arguments at: 1 put: (TransferResult root: root unit: \
+                 i = 901 ifTrue: [ arguments at: 1 put: (TransferArgument root: root unit: \
                  (TransferUnit define: region)). \
                  receiver send: #receive: withArguments: arguments ]. \
                  [ self make: 1. made := made + 1 ] on: errors do: [ :e | \

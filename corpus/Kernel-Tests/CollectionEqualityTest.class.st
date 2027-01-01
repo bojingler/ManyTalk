@@ -159,7 +159,7 @@ CollectionEqualityTest >> testComparingAndHashingReadWhatIsCompared [
 	{ Set. Bag. Stack } do: [ :class | | region moved |
 		region := OwnedRegion create.
 		moved := region allocateDuring: [ class with: 1 ].
-		(Actor spawn: OrderedCollection) reference send: #add: with: (TransferResult root: moved unit: (TransferUnit define: region)).
+		(Actor spawn: OrderedCollection) reference send: #add: with: (TransferArgument root: moved unit: (TransferUnit define: region)).
 		self should: [ moved = (class with: 1) ] raise: OwnershipError.
 		self should: [ (class with: 1) = moved ] raise: OwnershipError.
 		self should: [ moved hash ] raise: OwnershipError ]

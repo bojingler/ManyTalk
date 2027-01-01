@@ -116,7 +116,7 @@ soak_filters=(
     --filter AllocationLeaseTest --filter TaskScopeTest --filter ParallelCollectionTest
     --filter ReductionTest --filter StructuredPlanTest --filter StructuredTurnTest
     --filter CapturePlanTest --filter TransactionTest --filter TransactionLitmusTest
-    --filter WriteOnceTest --filter CleanupCancellationTest
+    --filter WriteOnceTest --filter CleanupCancellationTest --filter AuthorityReturnTest
     --filter SharedRegionTest --filter AwaitAccessTest --filter TransactionFailureTest
     --filter SharedDictionaryTest --filter SharedQueueTest
 )

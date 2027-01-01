@@ -269,10 +269,10 @@ ConformanceRegionControlTest >> testACollectionOfResultsThatGoesOn [
 		#(1 2) parallelCollectTransfer: [ :each | TransferResult root: each unit: (TransferUnit define: OwnedRegion create) ] ].
 	actor := self actor.
 	region := results regionAt: 1.
-	actor send: #receive: with: (TransferResult root: 1 unit: region unit).
+	actor send: #receive: with: (TransferArgument root: 1 unit: region unit).
 	self assert: #OwnershipError equals: (self nameOf: [ results regionAt: 1 ]).
 	self assert: (results regionAt: 2) unit isSealed.
-	actor send: #receive: with: (TransferResult root: results unit: (TransferUnit define: home)).
+	actor send: #receive: with: (TransferArgument root: results unit: (TransferUnit define: home)).
 	self assert: #(#OwnershipError #OwnershipError) equals: (actor request: #namesOfTheRegionsOfMyRoot) value.
 	self assert: #OwnershipError equals: (self nameOf: [ results at: 2 ]).
 	self assert: (results regionAt: 2) unit isSealed
@@ -291,6 +291,6 @@ ConformanceRegionControlTest >> testTheUnitOfARegion [
 	self assert: region unit isNil.
 	root := self claimed at: 2.
 	"The unit as it came, still sealed, by the descriptor that its region has."
-	self actor send: #receive: with: (TransferResult root: root unit: (OwnedRegion containing: root) unit).
+	self actor send: #receive: with: (TransferArgument root: root unit: (OwnedRegion containing: root) unit).
 	self assert: #OwnershipError equals: (self nameOf: [ root at: 1 ])
 ]

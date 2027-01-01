@@ -353,7 +353,7 @@ ActorReclamationTest >> testAReclaimedReferenceKeepsItsIdentityAndRefusesEverySe
 	self should: [ reference send: #note: with: #late ] raise: ActorUnavailable.
 	self should: [ reference send: #note: withArguments: #(#late) ] raise: ActorUnavailable.
 	self should: [ reference request: #yourself ] raise: ActorUnavailable.
-	envelope := TransferResult build: [ Array with: #keptBySender ].
+	envelope := ActorTest argumentFor: [ Array with: #keptBySender ].
 	self should: [ reference send: #receive: with: envelope ] raise: ActorUnavailable.
 	self assert: envelope unit isSealed.
 	self assert: #keptBySender equals: (envelope root at: 1).
@@ -370,7 +370,7 @@ ActorReclamationTest >> testAReclaimedActorsRegionStaysInaccessible [
 	actor runs on its own state."
 	| owner envelope root log successor |
 	owner := self recorderNamed: 'unitOwner' on: nil.
-	envelope := TransferResult build: [ Array with: #secret with: #private ].
+	envelope := ActorTest argumentFor: [ Array with: #secret with: #private ].
 	root := envelope root.
 	owner reference send: #receive: with: envelope.
 	(owner reference request: #yourself) value.

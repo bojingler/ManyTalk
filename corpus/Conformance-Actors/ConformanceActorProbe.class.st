@@ -379,7 +379,7 @@ ConformanceActorProbe >> coordinateTransferTo: anActorReference [
 	| me |
 	me := Actor current.
 	Task execute: [ | envelope outcome |
-		envelope := TransferResult build: [ Array with: #fromTheCoordinator ].
+		envelope := ConformanceActorCase argumentFor: [ Array with: #fromTheCoordinator ].
 		anActorReference send: #receive: with: envelope.
 		outcome := [ envelope root at: 1. #readable ] on: OwnershipError do: [ :e | e return: #ownershipError ].
 		me send: #coordinated: with: outcome ]

@@ -516,6 +516,7 @@ AuthorityReturnTest >> testALayerTakesReturnedAuthorityUnderTheTransactionsView 
 
 { #category : #tests }
 AuthorityReturnTest >> testAUnitAcceptedByTheActorWhoseTurnRunsTheAttempt [
+	<conforms: 'F-34.3-568'>
 	"The turn sent the unit away and kept an alias; the other actor's turn writes the unit and
 	sends it back while the first turn's attempt runs: from the message's acceptance on the unit
 	is the actor's, not from the turn that will handle the message (§14.2, §15.2)."
@@ -532,6 +533,23 @@ AuthorityReturnTest >> testAUnitAcceptedByTheActorWhoseTurnRunsTheAttempt [
 	self assert: #(1 1) asArray equals: { log at: 2. log at: 3 }.
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'message').
 	self assert: 0 equals: (self arrivalsAt: #mixed round: 'message')
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAUnitThatComesBackWhileTheTurnGoesOn [
+	<conforms: 'F-34.3-569'>
+	"§15.11.4: the turn that is active at the acceptance uses the unit from then on, and a transaction that it begins later
+	reads what the other actor wrote."
+	| log first second |
+	log := SharedStorage size: 3 initial: 0.
+	first := (Actor
+		spawn: AuthorityReturnActor
+		with: (ActorSpec build: [ :spec | spec name: 'firstOfTwo'; arguments: log ])) reference.
+	second := (Actor
+		spawn: AuthorityReturnActor
+		with: (ActorSpec build: [ :spec | spec name: 'secondOfTwo'; arguments: log ])) reference.
+	(first request: #readOnceItIsBack: with: second) value.
+	self assert: { #refused. 5. 5 } equals: { log at: 1. log at: 2. log at: 3 }
 ]
 
 { #category : #tests }

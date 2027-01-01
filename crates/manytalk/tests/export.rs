@@ -279,6 +279,7 @@ fn an_exported_package_lists_its_classes_sorted_and_each_reads_back() {
         [
             "Kernel-Transfer/EndpointOutcome.class.st",
             "Kernel-Transfer/TransferAbandoned.class.st",
+            "Kernel-Transfer/TransferArgument.class.st",
             "Kernel-Transfer/TransferReceiver.class.st",
             "Kernel-Transfer/TransferResult.class.st",
             "Kernel-Transfer/TransferUnit.class.st",

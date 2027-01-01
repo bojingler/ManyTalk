@@ -510,9 +510,13 @@ runtime of milestone M3; WS-A4 built its core.
 - **Messages.** Every accepted message is a child record whose turn process materialises when the
   turn starts, so a queued message has no process and no scheduling decision can start it early
   (§13.1).
-- **Acceptance** follows §15.2 under the actor's lock, inside a world stop when transfer envelopes
-  move regions into the actor. A region of which a part is lent is refused with `BorrowConflict`, and one with a
-  member that may not go along with `BoundaryViolation`
+- **Acceptance** follows §15.2 under the actor's lock, inside a world stop when the message has transfer
+  arguments, whose regions move into the actor then (§15.11.3).
+- **A transfer argument** is one runtime-protected object for the sender, the message and the actor, so its state,
+  `Prepared` or `Accepted`, is the same for all. The walk over a message's arguments finds it in a value too, and notes what
+  refers into the sender's units (`boundary::validate_message`). Then its state is asked, who owns the unit, whether the unit is still
+  there and whether something of it is lent (`Interpreter::check_unit`), before the message is made and once more in the
+  stop. A member that may not go along is a `BoundaryViolation`
   ([the members of a unit](ownership-and-authority.md#the-quiescence-handshake)).
 - **Mailboxes** reject (`MailboxFull`) or let senders wait with a FIFO hand-off (Companion §3).
 - **Requests** answer a `Task`. **Closing** runs the seven steps of §15.7.

@@ -1342,7 +1342,7 @@ fn looks_in(mut s: Session, build: &str) -> u64 {
          actor := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'sink')) reference. \
          region := OwnedRegion create. \
          root := {build}. \
-         actor send: #receive: with: (TransferResult root: root unit: (TransferUnit define: region)). \
+         actor send: #receive: with: (TransferArgument root: root unit: (TransferUnit define: region)). \
          own size"
     );
     assert_eq!(s.int(&source), 1, "{build}");
@@ -1412,7 +1412,7 @@ fn what_was_left_behind_is_looked_at_once() {
          region := OwnedRegion create. \
          root := region allocateDuring: [ (1 to: 50) asArray collect: [ :i | Array with: i ] ]. \
          stops := [ (RuntimeDiagnostics transferStops) at: 1 ]. \
-         ((actors at: 1) request: #receive: with: (TransferResult root: root unit: (TransferUnit define: region))) value. \
+         ((actors at: 1) request: #receive: with: (TransferArgument root: root unit: (TransferUnit define: region))) value. \
          ((actors at: 1) request: #passOnTo: with: (actors at: 2)) value. \
          ((actors at: 2) request: #spoil) value. \
          make := stops value. \
@@ -1436,7 +1436,7 @@ fn who_has_received_a_unit_asks_nobody_about_its_own() {
     let source = "| actor region stops three | \
          actor := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'keeper')) reference. \
          region := OwnedRegion create. \
-         (actor request: #receive: with: (TransferResult \
+         (actor request: #receive: with: (TransferArgument \
            root: (region allocateDuring: [ (1 to: 40) asArray collect: [ :i | Array with: i ] ]) \
            unit: (TransferUnit define: region))) value. \
          three := [ 3 timesRepeat: [ | receiver | \
@@ -1488,7 +1488,7 @@ fn a_unit_that_comes_back_and_is_not_claimed_ends_with_its_process() {
     let source = "| actor region | \
          actor := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'keeper')) reference. \
          region := OwnedRegion create. \
-         (actor request: #receive: with: (TransferResult \
+         (actor request: #receive: with: (TransferArgument \
            root: (region allocateDuring: [ Array with: 7 ]) unit: (TransferUnit define: region))) value. \
          (actor request: #giveBack withArguments: #() transferTo: TransferReceiver new) value. \
          7";
@@ -1508,7 +1508,7 @@ fn units_that_children_fill_stop_nobody() {
          actor := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'keeper')) reference. \
          next := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'next')) reference. \
          region := OwnedRegion create. \
-         (actor request: #receive: with: (TransferResult \
+         (actor request: #receive: with: (TransferArgument \
            root: (region allocateDuring: [ Array with: 7 ]) unit: (TransferUnit define: region))) value. \
          before := RuntimeDiagnostics transferStops at: 1. \
          (actor request: #send:unitsFilledByChildrenTo: with: 20 with: next) value. \
@@ -1533,7 +1533,7 @@ fn a_received_region_is_gone_through_only_for_something_left_behind() {
     let given = "| actor region answer | \
          actor := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'keeper')) reference. \
          region := OwnedRegion create. \
-         (actor request: #receive: with: (TransferResult \
+         (actor request: #receive: with: (TransferArgument \
            root: (region allocateDuring: [ (1 to: 2000) asArray collect: [ :i | Array with: i ] ]) \
            unit: (TransferUnit define: region))) value. \
          answer := [ :selector :arguments | | receiver | \
@@ -1561,7 +1561,7 @@ fn after_a_collection_one_walk_through_the_heap_finds_the_regions_again() {
          make := [ | region root | \
            region := OwnedRegion create. \
            root := region allocateDuring: [ (1 to: 50) collect: [ :i | Array with: i ] ]. \
-           TransferResult root: root unit: (TransferUnit define: region) ]. \
+           TransferArgument root: root unit: (TransferUnit define: region) ]. \
          (first request: #receive: with: make value) value. \
          (second request: #receive: with: make value) value. \
          RuntimeDiagnostics collectGarbage. \

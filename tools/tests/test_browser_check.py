@@ -892,7 +892,7 @@ class InspectDoitTest(unittest.TestCase):
     def test_the_foreign_holder_holds_an_actors_alias(self):
         doit = bc.foreign_holder_doit("7")
         self.assertIn("Actor spawn: ToolSessionInspectFixture with: (ActorSpec named: 'inspect keeper 7')", doit)
-        self.assertIn("envelope := TransferResult build: [ Array with: #secret7 with: 42 ].", doit)
+        self.assertIn("envelope := ToolSessionInspectFixture argumentFor: [ Array with: #secret7 with: 42 ].", doit)
         self.assertLess(doit.index("root := envelope root."), doit.index("keeper send: #keep: with: envelope."))
         self.assertIn("(keeper request: #yourself) value.", doit)
         self.assertTrue(doit.endswith("ToolSessionInspectFixture holding: root"))

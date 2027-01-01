@@ -197,6 +197,7 @@ pub mod level0_predictor;
 pub mod level0_stats;
 #[cfg(feature = "level0-trace")]
 pub mod level0_trace;
+pub use actors::TransferArgumentParts;
 pub use level0::Level0Form;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
@@ -1369,6 +1370,11 @@ impl Interpreter {
         }
         if let Some(descriptor) = interp.global_class(heap, "FootprintDescriptor") {
             kinds.set_descriptor(descriptor);
+        }
+        if let Some(argument) =
+            interp.global_class(heap, placeholders::global_names::TRANSFER_ARGUMENT)
+        {
+            kinds.set_transfer_argument(argument);
         }
         interp.authority.set_boundary_kinds(kinds);
         interp.traces_shared = true;

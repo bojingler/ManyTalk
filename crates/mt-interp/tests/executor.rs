@@ -2311,7 +2311,7 @@ fn a_reclaimed_actors_unit_stays_out_of_reach_of_the_slots_next_actor() {
     let mut s = Session::open(1, None);
     let (run, _) = s.eval(
         "| owner envelope | owner := (Actor spawn: ActorTestRecorder with: (ActorSpec named: \
-         'owner')) reference. envelope := TransferResult build: [ Array with: #secret ]. \
+         'owner')) reference. envelope := ActorTest argumentFor: [ Array with: #secret ]. \
          owner send: #receive: with: envelope. (owner request: #yourself) value. owner",
     );
     let Run::Done(owner_reference) = run else {

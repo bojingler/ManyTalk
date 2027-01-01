@@ -602,25 +602,10 @@ pub fn result_create(
     let Some((region, unit)) = interp.transfer_unit_parts(heap, unit_object) else {
         return fail();
     };
-    let Some(record) = interp.authority.region(region) else {
-        return fail();
-    };
-    if record.sealed != Some(unit) {
-        return fail();
+    if let Some(out) = crate::transfer::unit_in_hand(interp, heap, process, call, region, unit) {
+        return out;
     }
-    if !Principal::of(&process.authority).holds(record.domain) {
-        // The body signals `OwnershipError` (§4.18.2: the producer must own the whole unit;
-        // a turn produces from a region of its actor, ADR-017 A.3).
-        return fail();
-    }
-    let root_ok = !root.is_reference() || {
-        let tag = heap.tag(root);
-        tag == Tag::VALUE
-            || tag == Tag::RUNTIME
-            || tag.0 == mt_core::layout::IMAGE_SHARED_TAG
-            || interp.authority.region_of_tag(tag) == Some(region)
-    };
-    if !root_ok {
+    if !crate::transfer::is_root_of(interp, heap, region, root) {
         return signal_well_known(
             interp,
             heap,

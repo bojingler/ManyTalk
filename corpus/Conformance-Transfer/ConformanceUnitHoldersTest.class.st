@@ -391,8 +391,8 @@ ConformanceUnitHoldersTest >> testTwoUnitsInOneMessage [
 		time == #never ifFalse: [ RuntimeDiagnostics collectGarbage ].
 		outcome := [ self actor
 			send: #receive:besides:
-			with: (TransferResult root: (roots at: 1) unit: (TransferUnit define: first))
-			with: (TransferResult root: (roots at: 2) unit: (TransferUnit define: second)).
+			with: (TransferArgument root: (roots at: 1) unit: (TransferUnit define: first))
+			with: (TransferArgument root: (roots at: 2) unit: (TransferUnit define: second)).
 			#accepted ]
 				on: Error
 				do: [ :e | e return: e class name asSymbol ].
@@ -517,7 +517,7 @@ ConformanceUnitHoldersTest >> testAUnitThatSomebodyElseHadBefore [
 	region := OwnedRegion create.
 	root := region allocateDuring: [ Array with: (Array new: 1) ].
 	keeper := self actor.
-	(keeper request: #receive:besides: with: (TransferResult root: root unit: (TransferUnit define: region)) with: nil) value.
+	(keeper request: #receive:besides: with: (TransferArgument root: root unit: (TransferUnit define: region)) with: nil) value.
 	root := nil.
 	region := nil.
 	(keeper request: #spoil) value.
@@ -638,7 +638,7 @@ ConformanceUnitHoldersTest >> testARootThatIsNoMember [
 		| region outcome |
 		region := OwnedRegion create.
 		self rootIn: region.
-		outcome := [ self actor send: #receive: with: (TransferResult root: root unit: (TransferUnit define: region)).
+		outcome := [ self actor send: #receive: with: (TransferArgument root: root unit: (TransferUnit define: region)).
 			#accepted ]
 				on: BoundaryViolation
 				do: [ :e | e return: #BoundaryViolation ].
@@ -738,7 +738,7 @@ ConformanceUnitHoldersTest class >> sendAListOf: anInteger holdingOneOf: another
 	region := OwnedRegion create.
 	list := region allocateDuring: [ self linkedWithReferencesBack: anInteger ].
 	mine := self linkedWithReferencesBack: anotherInteger.
-	anActorReference send: #receive: with: (TransferResult root: list unit: (TransferUnit define: region)).
+	anActorReference send: #receive: with: (TransferArgument root: list unit: (TransferUnit define: region)).
 	^ ((self referencesBackOf: mine) allSatisfy: [ :each | each ])
 		and: [ (anActorReference request: #referencesBack) value allSatisfy: [ :each | each ] ]
 ]
@@ -814,7 +814,7 @@ ConformanceUnitHoldersTest >> testTheRefusalSaysWhoHoldsWhat [
 	region := OwnedRegion create.
 	root := self rootIn: region.
 	stray := self class strayIn: region.
-	text := [ self actor send: #receive: with: (TransferResult root: root unit: (TransferUnit define: region)). '' ]
+	text := [ self actor send: #receive: with: (TransferArgument root: root unit: (TransferUnit define: region)). '' ]
 		on: BoundaryViolation
 		do: [ :e | e return: e messageText ].
 	self assert: (text includesSubstring: 'its root does not reach').
@@ -1063,7 +1063,7 @@ ConformanceUnitHoldersTest >> sendTheGraphOf: seed [
 	region := OwnedRegion create.
 	built := self class build: plan in: region holding: numbers.
 	actor := self actor.
-	outcome := [ actor send: #receive: with: (TransferResult root: (built at: 1) unit: (TransferUnit define: region)).
+	outcome := [ actor send: #receive: with: (TransferArgument root: (built at: 1) unit: (TransferUnit define: region)).
 		#accepted ]
 			on: BoundaryViolation
 			do: [ :e | e return: #BoundaryViolation ].

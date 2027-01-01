@@ -59,11 +59,11 @@ ByteCopyTest >> withKeeper: aBlock [
 
 { #category : #support }
 ByteCopyTest >> foreign: aBlock keptBy: aKeeper [
-	"Build aBlock's result in a fresh transfer unit (TransferResult build:, §33.5), send the
+	"Build aBlock's result in a fresh transfer unit (§15.11.2), send the
 	envelope to aKeeper, and answer the retained alias of the root once the keeper's turn has
 	taken it: its contents are the actor's (§4.6), as in PrimitiveBarrierTest."
 	| envelope root |
-	envelope := TransferResult build: aBlock.
+	envelope := ActorTest argumentFor: aBlock.
 	root := envelope root.
 	aKeeper send: #keep: with: envelope.
 	(aKeeper request: #yourself) value.

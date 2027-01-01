@@ -402,7 +402,7 @@ EvaluationWaitTest >> testAUnitIsHandedOverAfterAWait [
 		sent := OrderedCollection new.
 		sum := [ | part | part := [ :each | kept first + each ]. (part value: 1) + (1 / 0) ]
 			on: ZeroDivide
-			do: [ :e | sent add: ([ receiver send: #keepOpen: with: (TransferResult root: root unit: (TransferUnit define: region)). #accepted ] on: Error do: [ :x | x return: x class name ]). e pass ].
+			do: [ :e | sent add: ([ receiver send: #keepOpen: with: (TransferArgument root: root unit: (TransferUnit define: region)). #accepted ] on: Error do: [ :x | x return: x class name ]). e pass ].
 		{ sum. sent first. kept first }').
 	names := (waiting at: 'stack') collect: [ :each | each at: 'selector' ].
 	self assert: (names includes: 'on:do:').
