@@ -11,6 +11,17 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### Repairs in ManyTalk 0.11.1 (2027-01-01)
+
+Beside the next point. No file changes its form, so a node can go back to 0.11.0.
+
+- **The log of a node with several homes is shortened as far as every home's checkpoint reaches.** With checkpoints made in turn nothing was dropped, and the log grew until the storage was nearly full.
+- **A machine's loss no longer passes to another one.** A node that had lost the checkpoint file of one of its homes sent the others alone, and the receiver dropped its own of that home. Such checkpoints are refused.
+  The node that lost the file still does not notice it as it starts.
+- **A power failure within the append after a shortened log no longer looks like damage.**
+- **The guide says what happens when a node finds damage:** as it starts, its process ends with an error; later it runs on and answers nobody.
+- **Still open:** do not raise the number of homes of a deployment that has been running. The repair needs a file that 0.11.0 does not read; it comes with the next version.
+
 ### A leader that stood against itself (2026-12-31)
 
 - **A home no longer stops answering after an election under load.** On a slow machine a node could be elected, and at once stand for the next term, since it had asked for that before the votes came.

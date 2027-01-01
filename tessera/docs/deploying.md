@@ -600,10 +600,12 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
   than the margin stops no commit; once every voter's lease has ended, nothing commits until the
   authority is back and grants again (§7.2). While it is down no session is issued.
 - **Damage stops a node** (§2.1, §7.3): a record that fails its checksum, anywhere but a half
-  written tail, stops its voter; it is never skipped or repaired by guessing. The process runs on and
-  answers nobody, and says so in one line: `tessera node 2 at 512 ms: stopped the log of node 2 …`. Watch
-  for it: the group goes on without the node, and bears no other loss meanwhile. Rebuilding a voter from
-  its peers is not yet a command.
+  written tail, stops its voter; it is never skipped or repaired by guessing.
+  Found while the node runs, its process runs on and answers nobody, and says so in one line:
+  `tessera node 2 at 512 ms: stopped the log of node 2 …`. Found as the node starts, its process ends, with the
+  reason on its standard error: `Unhandled TesseraLogFault: … fails its checksum: node 2 stops`. To start it again
+  changes nothing, so let a service manager give up after a few attempts. Watch for both: the group goes on
+  without the node, and bears no other loss meanwhile. Rebuilding a voter from its peers is not yet a command.
 - **Do not empty a node's data directory** to have it start again. What a voter acknowledged and whom it
   voted for would be gone, and requests that were answered could be lost with it. A node whose `raft`
   directory was emptied finds the file `raft-begun` beside it and does not begin anew. Its place in the
