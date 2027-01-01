@@ -172,6 +172,8 @@ pub struct ActorInit {
     pub band: u8,
     /// The reporter of one-way failures (C.6), or `nil`.
     pub reporter: Oop,
+    /// Whether the creator has named the reporter. Otherwise it is the default one.
+    pub reporter_named: bool,
     /// The declared initialization environment (C.3), `nil` in M3.
     pub environment: Oop,
     /// The spawning process.
@@ -218,6 +220,9 @@ pub struct ActorRecord {
     pub band: u8,
     /// The reporter (C.6), or `nil`.
     pub reporter: Oop,
+    /// Whether the creator has named the reporter. Otherwise it is the default one, which a failed start that has been reported
+    /// already is not told once more.
+    pub reporter_named: bool,
     /// The declared initialization environment (C.3), `nil` in M3.
     pub environment: Oop,
     /// The spawning process (the principal of the spawner's control, E.2).
@@ -697,6 +702,7 @@ impl Ledger {
             pool: init.pool,
             band: init.band,
             reporter: init.reporter,
+            reporter_named: init.reporter_named,
             environment: init.environment,
             spawner: init.spawner,
             queue: VecDeque::new(),
@@ -779,6 +785,7 @@ impl Ledger {
                 pool: init.pool,
                 band: init.band,
                 reporter: init.reporter,
+                reporter_named: init.reporter_named,
                 environment: init.environment,
                 spawner: Pid(0),
                 queue: VecDeque::new(),
@@ -1346,6 +1353,7 @@ mod tests {
                 pool: PoolId::DEFAULT,
                 band: 1,
                 reporter: Oop::NULL,
+                reporter_named: true,
                 environment: Oop::NULL,
                 spawner: Pid(1),
             },
@@ -2138,6 +2146,7 @@ mod tests {
             pool: PoolId::DEFAULT,
             band: 1,
             reporter: Oop::NULL,
+            reporter_named: true,
             environment: Oop::NULL,
             spawner: Pid(9),
         }

@@ -2164,6 +2164,18 @@ settlement is that of any other: no new kind was needed.
 occur here, which the text allows: nobody can tell it from a turn that was cancelled before its first step. An init turn that
 ends without a receiver closes the actor, also if it was cancelled and not failed.
 
+**Who hears of a failed start** (§15.4), whether or not anybody asks the handle:
+
+| The start fails | Reported as the exception ends the process | The default reporter, the Transcript | A reporter that the creator has named |
+|---|---|---|---|
+| by an exception that nobody handles | once, with its place | not again | told |
+| by a receiver that is none, or by a turn that can't be started | nothing: no exception has been on its way | told | told |
+| for want of memory | the runtime's line on the process that ran out | told | told |
+| of `Actor spawn:`, in any of these ways | as above | told | told |
+
+So no failed start is silent, and a cancelled one is none. The report calls it `#initialization`, since `newActorBehaviour:` is nothing that the creator has
+written. `Actor class` says whether the reporter is the default one, as it is `Actor class` that fills it in.
+
 **By transfer** there is no init message, and the `Future` is published with the reference in the same step. What the bindings of an
 evaluation are for its turns, no init turn can declare. So the creator hands them over, and they are compared with its own.
 

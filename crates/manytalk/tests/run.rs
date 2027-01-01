@@ -2264,6 +2264,44 @@ fn an_error_is_reported_with_its_text_and_who_receives_it() {
          (list request: #size) value",
     );
     assert_eq!(said[0], "Unhandled Error: Collection is empty");
+    // No failed start of an actor is silent, whether or not anybody asks the handle (§15.12.3): an exception is told once, and
+    // what is no receiver by the Transcript. `Actor spawn:` has no handle, and both tell of it.
+    for (start, ends_with, told) in [
+        (
+            "Actor createWith: [ 1 / 0 ] asSafeCallable arguments: #()",
+            "The initialization of an actor ended with ZeroDivide: division by zero",
+            None,
+        ),
+        (
+            "Actor createWith: [ [ 3 ] ] asSafeCallable arguments: #()",
+            "",
+            Some("actor (unnamed): #initialization failed: BoundaryViolation: "),
+        ),
+        (
+            "Actor spawn: ActorTestFailingInit",
+            "Unhandled Error: the init turn failed",
+            Some("actor (unnamed): #newActorBehaviour: failed: Error: the init turn failed"),
+        ),
+    ] {
+        let output = eval(
+            &image,
+            &format!(
+                "| made | made := ({start}) reference. \
+                 [ made state == #terminated ] whileFalse: [ Processor yield ]. \
+                 Transcript flush. 7"
+            ),
+        );
+        assert_eq!(stderr(&output).lines().next().unwrap_or(""), ends_with);
+        let shown = stdout(&output);
+        let lines: Vec<&str> = shown.lines().filter(|l| l.starts_with("actor ")).collect();
+        match told {
+            Some(told) => assert!(
+                lines.len() == 1 && lines[0].starts_with(told),
+                "{start}: {shown}"
+            ),
+            None => assert_eq!(lines, [""; 0], "{start}"),
+        }
+    }
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 

@@ -370,12 +370,18 @@ ConformanceExhaustionTest >> testActorCreationAdmissionFailureEstablishesNothing
 ConformanceExhaustionTest >> testAnInitializationThatCannotBeStarted [
 	"Foundation §15.12.2, §15.12.3: after the acceptance a lack of resources is no refusal any more. The creation answers, the initialization has failed,
 	the actor ends without a turn, and the unit stays with it. An actor from a unit has no first turn, so nothing can fail there."
-	| region root argument var creation |
+	| region root argument var creation tests log reporter |
+	tests := ActorTest new.
+	log := tests newLog.
+	reporter := tests recorderOn: log named: 'reporter'.
+	(reporter request: #yourself) value.
 	region := OwnedRegion create.
 	root := region allocateDuring: [ Array with: 1 ].
 	argument := TransferArgument root: root unit: (TransferUnit define: region).
 	self failAt: #afterChildAcceptance class: #application operation: #actorTurn during: [
-		creation := Actor createWith: [ :it | it root ] asSafeCallable arguments: { argument } ].
+		creation := Actor createWith: [ :it | it root ] asSafeCallable arguments: { argument } spec: (ActorSpec reporter: reporter) ].
+	(reporter request: #yourself) value.
+	self assert: #(#failed #initialization) asArray equals: (tests entriesOf: log) asArray.
 	self assert: creation initialization awaitOutcome isFailed.
 	self assert: creation reference state == #terminated.
 	self should: [ creation reference send: #size ] raise: ActorUnavailable.

@@ -2334,7 +2334,7 @@ impl<'vm> Executor<'vm> {
                     // turn whose frames filled the heap leaves no room, and its report goes
                     // without a description.
                     Settled::Failed(description, minimal)
-                        if description.is_null() && !turn.observed =>
+                        if description.is_null() && turn.kind != MessageKind::Request =>
                     {
                         Some(
                             self.interp

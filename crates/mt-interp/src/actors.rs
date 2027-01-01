@@ -122,10 +122,12 @@ pub struct ActorSymbols {
     pub failed: Oop,
     /// `#discarded`
     pub discarded: Oop,
+    /// `#initialization`, what a report calls the start of an actor whose creator has a handle for it.
+    pub initialization: Oop,
 }
 
 impl ActorSymbols {
-    const NAMES: [&'static str; 11] = [
+    const NAMES: [&'static str; 12] = [
         "runOn:",
         "newActorBehaviour:",
         "actorFailure:",
@@ -137,9 +139,10 @@ impl ActorSymbols {
         "terminated",
         "failed",
         "discarded",
+        "initialization",
     ];
 
-    fn slots(&mut self) -> [&mut Oop; 11] {
+    fn slots(&mut self) -> [&mut Oop; 12] {
         [
             &mut self.run_on,
             &mut self.new_actor_behaviour,
@@ -152,6 +155,7 @@ impl ActorSymbols {
             &mut self.terminated,
             &mut self.failed,
             &mut self.discarded,
+            &mut self.initialization,
         ]
     }
 
@@ -432,17 +436,10 @@ impl Interpreter {
         self.settle_record(heap, queued.idx, failed);
         self.ledger.with_actor(aid, |r| r.failures += 1);
         // The message is still the active turn: its selector is read from the record (the
-        // materialisation allocated, a GC point).
-        let selector = self
-            .ledger
-            .with_actor(aid, |r| r.active.map(|a| a.message))
-            .flatten()
-            .and_then(|m| rt_slot(heap, m, actor_message::SELECTOR).ok())
-            .unwrap_or(self.nil);
+        // materialisation allocated, a GC point). No exception has told of this failure.
+        let selector = self.what_failed(heap, aid, observed);
         let kind = self.actor_symbol(heap, |s| s.failed);
-        let reported = if observed {
-            Ok(())
-        } else {
+        let reported = {
             let mut roots: [&mut dyn Roots; 1] = [&mut *process];
             self.report(heap, &mut roots, aid, queued.pid, selector, kind, Oop::NULL)
         };
@@ -784,6 +781,32 @@ impl Interpreter {
         Ok(true)
     }
 
+    /// What a report says has failed, while the turn is the active one: the selector of its message, or `#initialization` for
+    /// a start of which the creator has a handle (§15.12.1). `newActorBehaviour:` is nothing that it has written.
+    fn what_failed(&mut self, heap: &Heap, aid: ActorId, start_observed: bool) -> Oop {
+        if start_observed {
+            return self.actor_symbol(heap, |s| s.initialization);
+        }
+        (self.ledger)
+            .with_actor(aid, |r| r.active.map(|a| a.message))
+            .flatten()
+            .and_then(|m| rt_slot(heap, m, actor_message::SELECTOR).ok())
+            .unwrap_or(self.nil)
+    }
+
+    /// Whether the failure of the start `turn` has been told where the default reporter would tell it again: an exception that
+    /// nobody has handled is reported as it ends the process, with its place. A reporter that the creator has named is told of
+    /// every failure (§15.4), and every other failure is told by the reporter alone: a receiver that is none, for
+    /// example. So no failed start is silent, whether or not anybody asks the handle.
+    fn has_told_of_the_start(&self, process: &Process, turn: Turn) -> bool {
+        let told = matches!(
+            process.state,
+            mt_process::ProcessState::Terminated(mt_process::Termination::Unhandled(_))
+        );
+        let named = self.ledger.with_actor(turn.actor, |r| r.reporter_named);
+        turn.observed && told && named == Some(false)
+    }
+
     /// The turn end of ADR-017 C.4, after settlement proper (no zone is armed): `failure` is
     /// the safe `FailureDescription` of a turn that settled `Failed` (`Oop::NULL` for a minimal
     /// one), `None` when the turn did not fail. A failed one-way turn is reported (C.6), a
@@ -806,13 +829,8 @@ impl Interpreter {
         let mut fault = Ok(());
         if let Some(description) = failure {
             self.ledger.with_actor(aid, |r| r.failures += 1);
-            if !turn.observed {
-                let selector = self
-                    .ledger
-                    .with_actor(aid, |r| r.active.map(|a| a.message))
-                    .flatten()
-                    .and_then(|m| rt_slot(heap, m, actor_message::SELECTOR).ok())
-                    .unwrap_or(self.nil);
+            if turn.kind != MessageKind::Request && !self.has_told_of_the_start(process, turn) {
+                let selector = self.what_failed(heap, aid, turn.observed);
                 let failed = self.actor_symbol(heap, |s| s.failed);
                 let mut roots: [&mut dyn Roots; 1] = [&mut *process];
                 fault = self.report(heap, &mut roots, aid, pid, selector, failed, description);
@@ -1337,7 +1355,7 @@ pub fn prim_spawn(
     create(interp, heap, process, call, Creating::Spawned)
 }
 
-/// `Actor class >> privateCreate: aBehaviourClass spec: anActorSpec` (§15.12.1, by construction): as
+/// `Actor class >> privateCreate: aBehaviourClass spec: anActorSpec reporterIsDefault: aBoolean` (§15.12.1, by construction): as
 /// [`prim_spawn`], but a unit may go along with the behaviour's arguments, the behaviour is judged
 /// ([`mt_authority::validate_receiver`]), and it answers an `Array` of the reference, the control and the
 /// handle for the initialization.
@@ -1500,6 +1518,9 @@ fn create(
         units,
         spec: mark,
         environment: environment.len(),
+        // `Actor class` fills in the default one, and says so where it makes a difference.
+        reporter_named: creating != Creating::Constructed
+            || call.arg(process, 2) != interp.boolean(true),
     };
     let out = create_judged(interp, heap, process, call, &request);
     interp.scratch.truncate(mark);
@@ -1517,6 +1538,8 @@ struct Request {
     units: Vec<Unit>,
     spec: usize,
     environment: usize,
+    /// Whether the creator has named the reporter.
+    reporter_named: bool,
 }
 
 impl Request {
@@ -1825,6 +1848,7 @@ impl Interpreter {
                 pool: fields.pool,
                 band: fields.band,
                 reporter,
+                reporter_named: request.reporter_named,
                 environment,
                 spawner,
             },

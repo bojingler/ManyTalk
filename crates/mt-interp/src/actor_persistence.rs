@@ -379,6 +379,8 @@ impl Interpreter {
                 pool: PoolId(pool),
                 band,
                 reporter: field(e::REPORTER)?,
+                // It has started, and nothing else asks.
+                reporter_named: true,
                 environment: field(e::ENVIRONMENT)?,
                 spawner: Pid(0),
             };

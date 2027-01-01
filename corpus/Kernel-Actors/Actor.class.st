@@ -96,12 +96,13 @@ Actor class >> createWith: aSafeCallable arguments: anArray [
 Actor class >> createWith: aSafeCallable arguments: anArray spec: anActorSpec [
 	"Create an actor by construction (spec §15.12): its first turn evaluates aSafeCallable with the elements of anArray, and what that answers is
 	the receiver of its turns. Answers an ActorCreation. Its initialization completes with the actor's reference, or fails as the initializer
-	does, or is cancelled if the actor is terminated first; in the last two cases the actor ends without a turn.
+	does, or is cancelled if the actor is terminated first; in the last two cases the actor ends without a turn. A failure is
+	reported too, whether or not anybody asks the initialization: to the reporter of anActorSpec, or in the Transcript.
 	aSafeCallable and every argument must be able to cross to the actor (BoundaryViolation): an ordinary block can't. A TransferArgument among
 	the arguments gives the actor its unit. What the initializer answers must be the actor's own storage or data for repeated sharing, and
 	no block, context or exception. anActorSpec describes the actor as for spawn:with:, without arguments; nil for an ordinary one. In a
 	transaction it signals TransactionEffectError."
-	| creation spec |
+	| creation spec isDefault |
 	anArray isArray ifFalse: [ ^ InvalidArgument signal: 'the arguments of an initializer are an Array' ].
 	(aSafeCallable isKindOf: SafeCallable)
 		ifTrue: [
@@ -109,11 +110,12 @@ Actor class >> createWith: aSafeCallable arguments: anArray spec: anActorSpec [
 				ifFalse: [ ^ InvalidArgument signal: 'the initializer takes ', aSafeCallable numArgs printString, ' arguments and is given ', anArray size printString ] ]
 		ifFalse: [ aSafeCallable isBlock ifFalse: [ ^ InvalidArgument signal: 'an initializer is a safe callable' ] ].
 	creation := ActorCreation basicNew.
-	spec := ((self withDefaultReporter: (self specWithoutArguments: anActorSpec)) ifNil: [ ActorSpec named: nil ])
+	isDefault := (self specWithoutArguments: anActorSpec) isNil or: [ anActorSpec reporter isNil ].
+	spec := ((self withDefaultReporter: anActorSpec) ifNil: [ ActorSpec named: nil ])
 		withArguments: { aSafeCallable. anArray asReadOnlyCopy } asReadOnlyCopy.
 	^ creation setParts: (ChangeJournal isEvaluation
-		ifTrue: [ self privateCreate: ChangeJournalCarrier spec: (ChangeJournalCarrier spec: spec for: ActorCreation) ]
-		ifFalse: [ self privateCreate: ActorCreation spec: spec ])
+		ifTrue: [ self privateCreate: ChangeJournalCarrier spec: (ChangeJournalCarrier spec: spec for: ActorCreation) reporterIsDefault: isDefault ]
+		ifFalse: [ self privateCreate: ActorCreation spec: spec reporterIsDefault: isDefault ])
 ]
 
 { #category : #private }
@@ -136,9 +138,10 @@ Actor class >> environmentOfTheEvaluation [
 ]
 
 { #category : #private }
-Actor class >> privateCreate: aBehaviourClass spec: anActorSpec [
+Actor class >> privateCreate: aBehaviourClass spec: anActorSpec reporterIsDefault: aBoolean [
 	"The actorCreateWith primitive: as privateSpawn:spec:, and it answers the reference, the control and the handle for the
-	initialization, which aBehaviourClass newActorBehaviour: decides."
+	initialization, which aBehaviourClass newActorBehaviour: decides. aBoolean says that the creator has named no reporter: the
+	default one isn't told of an exception in the initialization that has been reported already."
 	<primitive: #actorCreateWith>
 	^ InvalidArgument signal: 'an actor is created by Actor createWith:arguments:'
 ]

@@ -370,3 +370,22 @@ ConformanceActorCreationTest >> testACleanupOfTheCancellationThatFails [
 		assert: #Error
 		equals: (self outcomeOf: ConformanceCreatedActor waitingWithACleanupThatFails) initialization awaitOutcome failureDescription tag
 ]
+
+{ #category : #'tests - by construction' }
+ConformanceActorCreationTest >> testAReporterHearsOfEveryFailedStart [
+	"§15.12.1, §15.4: the reporter is part of the request. It is told of an exception and of a receiver that is none, whether or not anybody asks the
+	handle. A start that is cancelled is no failure. What the Transcript shows is in the binary's tests (run.rs)."
+	| tests log reporter |
+	tests := ActorTest new.
+	log := tests newLog.
+	reporter := tests recorderOn: log named: 'reporter'.
+	{ [ 1 / 0 ] asSafeCallable. [ [ 3 ] ] asSafeCallable } do: [ :initializer |
+		| creation |
+		creation := Actor createWith: initializer arguments: { } spec: (ActorSpec reporter: reporter).
+		self waitUntil: [ creation reference state == #terminated ] ].
+	(Actor createWith: [ SystemClock sleepMillis: 3600000 ] asSafeCallable arguments: { } spec: (ActorSpec reporter: reporter)) control terminate.
+	(reporter request: #yourself) value.
+	self
+		assert: #(#failed #initialization #failed #initialization) asArray
+		equals: (tests entriesOf: log) asArray
+]

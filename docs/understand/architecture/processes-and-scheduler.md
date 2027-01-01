@@ -509,7 +509,8 @@ runtime of milestone M3; WS-A4 built its core.
   (`Interpreter::accept_creation`; §15.12.2), inside a world stop if units go along. `Actor spawn:` answers the control.
   `createWith:arguments:` and `createFrom:` answer a handle for the start as well: the `Future` of the init message, or
   one that is complete, where the root of a unit is the receiver and no init turn runs. What an initializer answers is
-  judged then (`validate_receiver`). An actor without a receiver closes.
+  judged then (`validate_receiver`). An actor without a receiver closes, and its reporter hears of it, unless that is the
+  Transcript and the exception has been reported already (`has_told_of_the_start`).
 - **Turn authority** is an `actor` field of the turn's `AuthorityContext`, admitted by the slow path
   of the barrier.
 - **Messages.** Every accepted message is a child record whose turn process materialises when the

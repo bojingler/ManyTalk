@@ -1242,6 +1242,7 @@ impl Interpreter {
             pool: _,
             band: _,
             spawner: _,
+            reporter_named: _,
             pending: _,
             handed: _,
             turns: _,

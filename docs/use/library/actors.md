@@ -97,7 +97,8 @@ creation initialization value.
 
 Both answer three things. `reference` is for everybody who sends to the actor, and `control` ends it (`creation control terminate`).
 `initialization` is a future that completes once the actor can take messages. If the block fails, it fails with the
-same error, and the actor ends. `Actor spawn:` answers the control alone, and nobody learns from it that a start has failed.
+same error, and the actor ends. You are told of it even if you never ask: in the Transcript, or by the `reporter` of your `ActorSpec`.
+`Actor spawn:` answers the control alone, so a program doesn't learn from it that a start has failed.
 
 ## Errors
 
