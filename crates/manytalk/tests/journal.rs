@@ -2072,6 +2072,10 @@ fn save_on(mcp: &mut Mcp, workspace: &str, source: &str) -> String {
 /// from the journal: the method is in one file, in none never, and the project builds.
 #[test]
 fn a_process_that_ends_at_any_write_leaves_a_moved_method_in_one_file() {
+    if !cfg!(debug_assertions) {
+        println!("skipped: the knob is in debug builds alone");
+        return;
+    }
     for stop in 1..=7 {
         let Some(project) = shapes(&format!("stop-{stop}")) else {
             return;

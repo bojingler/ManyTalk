@@ -2976,6 +2976,10 @@ fn reply_to(stream: &mut TcpStream, id: u32) -> String {
 /// places with what to do. Both ways, out of the class's file and back into it.
 #[test]
 fn a_server_that_ends_at_any_write_leaves_a_moved_method_in_a_file() {
+    if !cfg!(debug_assertions) {
+        println!("skipped: the knob is in debug builds alone");
+        return;
+    }
     let corpus = repo_root().join("corpus");
     if !corpus.is_dir() {
         println!("skipped: no corpus directory");

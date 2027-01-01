@@ -281,11 +281,14 @@ fn ignores_case(root: &Path) -> bool {
     }
 }
 
-/// A test knob (`serve`'s and `mcp`'s own tests): with `MANYTALK_TEST_STOP_AT_WRITE=n` the process ends at once at
+/// A test knob of the debug builds (`serve`'s and `mcp`'s own tests): with `MANYTALK_TEST_STOP_AT_WRITE=n` the process ends at once at
 /// the n-th point that a write of a source file passes, three for each: before the temporary file, before its rename
 /// and after it. What is on disk then is what a crash leaves there. It says so, so that a value inherited from
 /// the environment is never silent.
 fn stop_at_write(point: &str, file: &str) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
     static PASSED: AtomicU64 = AtomicU64::new(0);
     let Some(at) = std::env::var("MANYTALK_TEST_STOP_AT_WRITE")
         .ok()
