@@ -159,3 +159,10 @@ ConformanceUnitKeeper >> designate: anEnvelope thenSendItTo: anActorReference [
 	(root at: 1) at: 1 put: anEnvelope root.
 	anActorReference send: #receive: with: (TransferResult root: anEnvelope root unit: anEnvelope unit)
 ]
+
+{ #category : #producing }
+ConformanceUnitKeeper >> designateAndAnswer: anEnvelope [
+	"The same with the unit as my answer, which waits until somebody claims it."
+	(root at: 1) at: 1 put: anEnvelope root.
+	^ TransferResult root: anEnvelope root unit: anEnvelope unit
+]

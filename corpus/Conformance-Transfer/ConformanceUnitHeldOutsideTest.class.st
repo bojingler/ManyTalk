@@ -176,6 +176,24 @@ ConformanceUnitHeldOutsideTest >> testWhatWaitsInAMessage [
 	self assert: #(#BoundaryViolation #BoundaryViolation #accepted) asArray equals: outcomes asArray
 ]
 
+{ #category : #'tests - several' }
+ConformanceUnitHeldOutsideTest >> testWhatWaitsToBeClaimed [
+	"The same with a unit that is the answer of a request and waits for this process to claim it."
+	| keeper receiver outcomes claimed |
+	keeper := self actor.
+	receiver := TransferReceiver new.
+	outcomes := OrderedCollection new.
+	(keeper request: #receive: with: (self envelope: [ Array with: (WeakArray new: 1) ])) value.
+	keeper request: #designateAndAnswer: withArguments: { self envelope: [ Array with: #another ] } transferTo: receiver.
+	outcomes add: (keeper request: #passOnTo: with: self actor) value.
+	claimed := Array with: receiver claim.
+	outcomes add: (keeper request: #passOnTo: with: self actor) value.
+	self assert: #another equals: ((claimed at: 1) at: 1).
+	claimed at: 1 put: nil.
+	outcomes add: (keeper request: #passOnTo: with: self actor) value.
+	self assert: #(#BoundaryViolation #BoundaryViolation #accepted) asArray equals: outcomes asArray
+]
+
 { #category : #support }
 ConformanceUnitHeldOutsideTest >> envelope: aBlock [
 	"A unit of its own with what aBlock answers."
