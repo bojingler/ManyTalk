@@ -121,7 +121,7 @@
 // which #build relies on, and the element would render nothing (see mt-transcript.js).
 
 import { client, selectView } from './app.js';
-import { changeLog, changedBy, diffElement, lineDiff, originLabel, writerOf } from './mt-changes.js';
+import { changeLog, changedBy, diffElement, lineDiff, originLabel, workspaceNumbers, writerOf } from './mt-changes.js';
 
 /** Whether a file code.diskChanges listed is one the poll could not read (slice WS-K45b): its target is the whole file. */
 function unreadFile(file) {
@@ -930,6 +930,7 @@ class MtBrowser extends HTMLElement {
         }
       }),
       changeLog.events.on('change', (data) => this.#onStreamChange(data)),
+      workspaceNumbers.events.on('known', () => this.#applyMarks()),
       // The project's floor changed (ADR-035 K.7; slice WS-MV10): what the writer before changed is
       // listed in the bar of Load from disk…, read again.
       client.events.on('session.floor', () => this.#scheduleDisk()),
@@ -2509,7 +2510,7 @@ class MtBrowser extends HTMLElement {
       return;
     }
     if (this.isPackageDirty) {
-      this.#setStatus(`The package ${form.name} ${data.kind === 'packageRemoved' ? 'was removed' : 'changed'} by ${who} while you edited it: compare the two below.`, 'changed');
+      this.#setStatus(`The package ${form.name} ${data.kind === 'packageRemoved' ? 'was removed' : 'changed'} by ${who} while you edited it: compare the two above.`, 'changed');
       this.#heading.dataset.changed = 'elsewhere';
       await this.#openPackageConflict(data.kind === 'packageRemoved' ? null : undefined);
       return;
@@ -2554,10 +2555,10 @@ class MtBrowser extends HTMLElement {
     const plan = refreshPlan(this.#selection, data, own, this.isDirty || this.isClassDirty);
     const { protocol, selector } = this.#selection;
     if (plan.source === 'mark') {
-      this.#setStatus(`${data.class} >> ${data.selector} changed by ${who} while you edited it: compare the two below.`, 'changed');
+      this.#setStatus(`${data.class} >> ${data.selector} changed by ${who} while you edited it: compare the two above.`, 'changed');
       this.#heading.dataset.changed = 'elsewhere';
     } else if (plan.source === 'removed') {
-      this.#setStatus(`${data.class} >> ${data.selector} was removed by ${who}${this.isDirty ? ' while you edited it: compare below — Keep mine adds yours again' : ''}.`, 'changed');
+      this.#setStatus(`${data.class} >> ${data.selector} was removed by ${who}${this.isDirty ? ' while you edited it: compare above — Keep mine adds yours again' : ''}.`, 'changed');
       this.#heading.dataset.changed = 'elsewhere';
     }
     if (plan.lists === 'protocols') {
@@ -2599,7 +2600,7 @@ class MtBrowser extends HTMLElement {
     const removed = data.kind === 'classRemoved';
     if (editing !== null && editing.klass === data.class && !editing.readOnly && editing.selector !== null && this.#selection.classHash === null) {
       if (this.isDirty) {
-        this.#setStatus(`${data.class} ${removed ? 'was removed' : changeWord(data.kind)} by ${who} while you edited ${methodName(editing)}: compare the two below.`, 'changed');
+        this.#setStatus(`${data.class} ${removed ? 'was removed' : changeWord(data.kind)} by ${who} while you edited ${methodName(editing)}: compare the two above.`, 'changed');
         this.#heading.dataset.changed = 'elsewhere';
         await this.#openMethodConflict(data);
         return;
@@ -2616,7 +2617,7 @@ class MtBrowser extends HTMLElement {
     }
     const classEditing = this.#classEditing;
     if (classEditing !== null && classEditing.klass === data.class && this.isClassDirty) {
-      this.#setStatus(`${data.class} ${removed ? 'was removed' : changeWord(data.kind)} by ${who} while you edited it: compare the two below.`, 'changed');
+      this.#setStatus(`${data.class} ${removed ? 'was removed' : changeWord(data.kind)} by ${who} while you edited it: compare the two above.`, 'changed');
       this.#heading.dataset.changed = 'elsewhere';
       await this.#openClassConflict(data);
       return;
@@ -3149,7 +3150,7 @@ class MtBrowser extends HTMLElement {
       await this.#openMethodConflict(null);
       return;
     }
-    if (tag === 'refused') {
+    if (tag === 'refused' || tag === 'readOnly') {
       this.#setStatus(refusalText('Not saved', error), 'error', tagOf(error));
       return;
     }
@@ -3839,6 +3840,7 @@ class MtBrowser extends HTMLElement {
 
   /** Marks the listed packages, classes and selectors a workspace depends on (markOf), with who in the item's title. */
   #applyMarks() {
+    workspaceNumbers.learn(this.#marks?.workspaces ?? []);
     const { package: pkg, klass, side } = this.#selection;
     for (const name of LISTS) {
       for (const item of this.#lists[name].children) {
@@ -5183,13 +5185,17 @@ function classificationStatus(view) {
   if (view.kind === 'descriptorChanging') {
     return view.offer
       ? `Not saved: the existing class can't take this change (${properties}). Create new version makes a new class with it.`
-      : `Not saved: the existing class can't take this change (${properties}), and there is no new version. The reason is below.`;
+      : `Not saved: the existing class can't take this change (${properties}), and there is no new version. The reason is above.`;
   }
-  return `Not saved (${properties}). The reason is below.`;
+  return `Not saved (${properties}). The reason is above.`;
 }
 
 /** A refusal's status line: what did not happen, the error's text and the properties it concerns. */
 function refusalText(prefix, error) {
+  if (error && error.tag === 'readOnly') {
+    // The image's words are for an agent too, which may attach to the writer's server.
+    return `${prefix}: this page is read-only. The bar at the top says who is writing the project.`;
+  }
   const details = error && error.details ? error.details : {};
   const properties = Array.isArray(details.properties) && details.properties.length ? ` (${details.properties.join(', ')})` : '';
   return `${prefix}: ${error && error.message ? error.message : String(error)}${properties}`;

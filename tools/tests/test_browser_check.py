@@ -1389,6 +1389,30 @@ CHANGES_JS = (Path(__file__).resolve().parents[2] / "web" / "mt-changes.js").rea
 PROCESSES_JS = (Path(__file__).resolve().parents[2] / "web" / "mt-processes.js").read_text(encoding="utf-8")
 
 
+class WriterInWordsTest(unittest.TestCase):
+    """The banner of a read-only page (app.js's writerInWords): every description that the command gives of the
+    process that writes a project, read in its source, is one that the page has words for."""
+
+    def test_every_description_in_the_source_is_known(self):
+        serve, mcp = ((Path(__file__).resolve().parents[2] / "crates" / "manytalk" / "src" / name).read_text(encoding="utf-8")
+                      for name in ("serve.rs", "mcp.rs"))
+        described = re.findall(r'"(manytalk serve[^"]* on port \{port\}[^"]*)"', serve.split("fn writer_description")[1].split("\n}\n")[0])
+        starting = re.findall(r'"(manytalk serve[^"]*, starting)"', serve)
+        stdio = re.search(r'const STDIO_WRITER: &str =\s*"([^"]*)"', mcp).group(1)
+        self.assertEqual((len(described), len(starting)), (2, 2))
+        for text in described:
+            self.assertEqual(bc.writer_in_words("process 1 — " + text.replace("{port}", "8796"))[0], "ManyTalk on port 8796")
+        for text in starting:
+            self.assertEqual(bc.writer_in_words("process 1 — " + text)[0], "Another ManyTalk")
+        self.assertEqual(bc.writer_in_words("process 1 — " + stdio)[0], "Claude Code")
+        self.assertEqual(bc.writer_in_words("another process — another manytalk serving this project")[0], "Another ManyTalk")
+        self.assertIn(stdio, " ".join(bc.WRITERS))
+
+    def test_the_banner_speaks_of_the_page(self):
+        for writer in bc.WRITERS:
+            self.assertNotRegex(bc.read_only_banner(writer), r"(?i)mcp|process \d|attach|token")
+
+
 class SeveralWritersTest(unittest.TestCase):
     """The --edit leg's several writers (ADR-035 K.3; slice WS-MV2): the mirrors of the page's pure
     helpers — who made a change (originLabel), the line difference (lineDiff), the compare view's
@@ -1396,8 +1420,11 @@ class SeveralWritersTest(unittest.TestCase):
     doits the leg evaluates, checked against the page's text where it words them."""
 
     def test_origins_are_named(self):
-        self.assertEqual(bc.origin_label("workspace w2"), "Claude, workspace w2")
-        self.assertEqual(bc.origin_label("evaluation in workspace w2"), "an evaluation in Claude, workspace w2")
+        numbers = {"w07a": 5}
+        self.assertEqual(bc.origin_label("workspace w07a", numbers=numbers), "Claude, workspace 5")
+        self.assertEqual(bc.origin_label("evaluation in workspace w07a", numbers=numbers), "an evaluation in Claude, workspace 5")
+        # a handle says nothing to a person: without its number there is no more to say than Claude
+        self.assertEqual(bc.origin_label("workspace w99", numbers=numbers), "Claude")
         self.assertEqual(bc.origin_label("browser session 3"), "browser session 3")
         self.assertEqual(bc.origin_label("browser session 3", own_session=3), "this tab")
         self.assertEqual(bc.origin_label("evaluation in browser session 3", own_session=3), "an evaluation in this tab")
@@ -1405,10 +1432,18 @@ class SeveralWritersTest(unittest.TestCase):
         self.assertEqual(bc.origin_label(None), "a writer that did not say who")
         self.assertEqual(bc.origin_label("recovery"), "the change journal's recovery")
         self.assertEqual(bc.origin_label("disk"), "a file on disk")
-        for line in ("return `Claude, ${word}`;", "return Number(session[1]) === ownSession ? 'this tab' : `browser session ${session[1]}`;",
-                     "return `an evaluation in ${originLabel(word.slice(evaluation.length), ownSession)}`;",
+        for line in ("return number === null ? 'Claude' : `Claude, workspace ${number}`;", "return Number(session[1]) === ownSession ? 'this tab' : `browser session ${session[1]}`;",
+                     "return `an evaluation in ${originLabel(word.slice(evaluation.length), ownSession, numbers)}`;",
                      "return 'a writer that did not say who';", "return 'the change journal\\'s recovery';"):
             self.assertIn(line, CHANGES_JS)
+
+    def test_a_change_on_disk_is_named_as_one_in_the_image(self):
+        method = {"class": "Foo", "side": "class", "selector": "bar:"}
+        for kind in ("methodAdded", "methodChanged", "methodRemoved", "methodOnDisk"):
+            self.assertEqual(bc.change_subject({"kind": kind, **method}), "Foo class >> bar:")
+        self.assertEqual(bc.change_subject({"kind": "packageOnDisk", "class": "P"}), "package P")
+        self.assertEqual(bc.change_subject({"kind": "classOnDisk", "class": "Foo"}), "Foo")
+        self.assertIn("if (METHOD_KINDS.includes(kind) || kind === 'methodOnDisk') {", CHANGES_JS)
 
     def test_the_line_difference_keeps_what_both_share(self):
         self.assertEqual(bc.line_diff("a\nb\nc", "a\nb\nc"), [("same", "a"), ("same", "b"), ("same", "c")])
@@ -1467,12 +1502,14 @@ class SeveralWritersTest(unittest.TestCase):
 
     def test_the_activity_is_worded(self):
         self.assertEqual(bc.activity_text({"kind": "sessionOpened", "session": 3, "role": "tab"}, 3), "session 3 (this tab) opened")
-        self.assertEqual(bc.activity_text({"kind": "workspaceClosed", "session": 5, "role": "mcp"}), "MCP workspace session 5 closed")
+        self.assertEqual(bc.activity_text({"kind": "workspaceClosed", "session": 5, "role": "mcp"}), "Claude's workspace 5 closed")
+        self.assertEqual(bc.activity_text({"kind": "workspaceOpened", "session": 5, "role": "mcp", "name": "5"}), "Claude's workspace 5 opened")
+        self.assertEqual(bc.activity_text({"kind": "workspaceOpened", "session": 5, "role": "mcp", "name": "review"}), "Claude's workspace 5 (review) opened")
         self.assertEqual(bc.activity_text({"kind": "evaluationStarted", "session": 4, "role": "tab"}), "an evaluation started in session 4")
         self.assertEqual(bc.activity_text({"kind": "evaluationCancelled", "session": 4, "role": "tab"}), "an evaluation was cancelled in session 4")
         self.assertEqual(bc.activity_text({"kind": "gap", "lost": 2}), "2 more went by unheard: the tables are sampled")
         for line in ("return `an evaluation started in ${who}`;", "return `an evaluation was cancelled in ${who}`;",
-                     "const who = `${event.role === 'mcp' ? 'MCP workspace session' : 'session'} ${event.session ?? '?'}"):
+                     "const who = `${event.role === 'mcp' ? 'Claude\\'s workspace' : 'session'} ${event.session ?? '?'}"):
             self.assertIn(line, PROCESSES_JS)
 
     def test_the_leg_floods_more_than_a_views_queue_holds(self):

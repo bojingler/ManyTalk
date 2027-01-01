@@ -535,6 +535,11 @@ a start. The package manager's turn checks it again against the state the write 
 check (`PackageManager class >> expectationOf:`, the expectation list the class pane's base uses
 too).
 
+**What a person reads.** A workspace has a handle for the calls and the records, and a number, its session's, which
+is its name for people: in the text of an approval, and in every view of the page, *Claude, workspace 5*
+(`originLabel`, over [`server.workspaces`](web-protocol.md#the-server)). That text tells the time of the other change as a span
+(`McpTask class >> agoOf:now:`), for the image knows no time zone; texts for an agent have UTC.
+
 **Approval.** A write whose target's latest writer is another asks the user by MCP elicitation,
 in the form the client's era supports:
 

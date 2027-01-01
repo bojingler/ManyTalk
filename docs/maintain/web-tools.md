@@ -318,6 +318,9 @@ cp corpus/Web-Tools/ToolSessionEditFixture.class.st build/disk-sources/Web-Tools
 target/release/manytalk serve --sources-dir build/disk-sources --port 8789 > build/serve-disk.log 2>&1 < /dev/null &
 MT_DISK_DIR=build/disk-sources python3 tools/browser_check.py --disk 'http://127.0.0.1:8789/?token=…' build/disk.png
 kill %1
+# these two start servers of their own besides, one on the port of the server they are given:
+MT_MANYTALK=target/release/manytalk MT_IMAGE=build/kernel.mtimage python3 tools/browser_check.py --restart 'http://127.0.0.1:8788/?token=…' build/restart.png
+MT_MANYTALK=$PWD/target/release/manytalk python3 tools/browser_check.py --agent 'http://127.0.0.1:8788/?token=…' build/agent.png
 ```
 
 Every mode waits, once the page reports connected, until every tool element is defined: the modules
@@ -772,6 +775,28 @@ with **Wait at errors**:
 
 `wait.ok` summarises. The leg writes a method and changes the limit for a while: a throw-away server.
 
+### The restart check
+
+The restart check (`--restart`) has an evaluation running in the Workspace and a class typed in the Browser that was never
+saved. It stops the server, sees that the page only waits, and starts another server on the same port. Then:
+
+- the page says that ManyTalk was started again, and tries no further connection;
+- the Workspace reacts again, its text can be selected, and its status line says that the evaluation ended with its server;
+  the typed class is there, and **Save** says why it can't be saved;
+- something that is no address, the old address and one of another port are each answered with what to do, and open nothing;
+- the line that the new server printed opens a fresh page in a tab of its own, with a new session that evaluates and the
+  Workspace's text, while the old page stays as it is.
+
+### The agent check
+
+The agent check (`--agent`) makes a project in a temporary directory, serves it with `--mcp`, and works in it as a tab and,
+over HTTP, as an agent. It reads every view for the name of the agent's workspace, *Claude, workspace \<n\>*: the row of its
+process and of its running evaluation, a change, the mark of what it read, and a question for the user's approval; its handle
+is in none of them, and the question says how long ago the other change was. A second server then serves the project
+read-only: its page says who writes and what to do, also at a refused save, without a word of MCP, and, when the first server
+has stopped, that it can save. Last, the page's words for each description that a writer gives of itself are compared with
+the check's.
+
 ### The System check
 
 The System check (`--system`, slice WS-E10.2) opens the System view with a real click on its menu
@@ -871,6 +896,7 @@ What came with which slice, and where it is decided. A later change stands in th
 | The Approvals view | WS-MV3b | ADR-035 K.4 item 6 as amended; D142 |
 | Don't ask again, and the standing grants | WS-MV7, WS-MV8 | ADR-035 K.4; D144, D145, D146 |
 | The workspace: warnings, the stack, Inspect it | slice A13; WS-E8.4; WS-E8.3 | ADR-021 D.5; D37 question 2 (no debugger) |
+| One name for an agent's workspace, and a page after a new start of its server | after 0.11.0 | ADR-008's and ADR-035's notes of 2027-01-01 |
 | Wait at errors | | D243, D267; ADR-035's notes on a waiting evaluation; §§5.5, 18 |
 | A cancelled evaluation that does not end | WS-LIM | ADR-035's notes of the slice; §8.3 |
 | The reports of errors on the Transcript | WS-E8.4 | ADR-021 D.5 |

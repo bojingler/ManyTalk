@@ -37,28 +37,76 @@ const SHOWN_LIMIT = 300;
 const DIFF_CELLS = 1_000_000;
 const SINCE_KEY = 'manytalk.changes';
 const METHOD_KINDS = ['methodAdded', 'methodChanged', 'methodRemoved'];
+const WORKSPACE = 'workspace ';
+
+/**
+ * The numbers of the agents' workspaces, by handle: a record names a workspace by its handle, and a
+ * person knows it by the number that every view and Claude Code's dialog give it. Read from the image
+ * (server.workspaces) once a handle turns up that is not known; 'known' on `events` as there are more.
+ */
+class WorkspaceNumbers {
+  events = new EventBus();
+  #numbers = new Map();
+  #asked = new Set();
+  #reading = false;
+
+  constructor() {
+    // A new run of the image has new workspaces.
+    client.events.on('session.attached', () => this.#asked.clear());
+  }
+
+  /** The number of the workspace, or null while it is not known. */
+  get(handle) {
+    return this.#numbers.get(handle) ?? null;
+  }
+
+  /** Learns the numbers of the workspaces that these words of origin name. */
+  async learn(origins) {
+    const unknown = origins.map(writerOf).filter((word) => word.startsWith(WORKSPACE)).map((word) => word.slice(WORKSPACE.length))
+      .filter((handle) => !this.#numbers.has(handle) && !this.#asked.has(handle));
+    if (unknown.length === 0 || this.#reading || !client.isConnected) {
+      return;
+    }
+    this.#reading = true;
+    unknown.forEach((handle) => this.#asked.add(handle));
+    try {
+      const answer = await client.request('server.workspaces');
+      for (const each of answer?.workspaces ?? []) {
+        this.#numbers.set(each.workspace, each.session);
+      }
+      this.events.emit('known');
+    } catch {
+      // They are called Claude without a number.
+    } finally {
+      this.#reading = false;
+    }
+  }
+}
+
+export const workspaceNumbers = new WorkspaceNumbers();
 
 /**
  * Who made a change, in words (ADR-035 K.3: origins named), from the record's writer: 'workspace
- * w2' is Claude's MCP workspace ("Claude, workspace w2"), 'mcp' Claude's call that named no
- * workspace, 'browser session 3' a tab ("this tab" when `ownSession` is 3), 'evaluation in …' an
+ * w07a…' is an agent's MCP workspace, called by its number ("Claude, workspace 5"; `numbers` has it by
+ * the handle, and without one it is "Claude"), 'mcp' Claude's call that named no workspace, 'browser session 3' a tab ("this tab" when `ownSession` is 3), 'evaluation in …' an
  * evaluation of either, 'recovery' the change journal's replay, 'disk' a file changed under the
  * image (K.8). Pure: mirrored by tools/browser_check.py.
  */
-export function originLabel(origin, ownSession = null) {
+export function originLabel(origin, ownSession = null, numbers = workspaceNumbers) {
   const word = typeof origin === 'string' ? origin : '';
   if (word === '') {
     return 'a writer that did not say who';
   }
   const evaluation = 'evaluation in ';
   if (word.startsWith(evaluation)) {
-    return `an evaluation in ${originLabel(word.slice(evaluation.length), ownSession)}`;
+    return `an evaluation in ${originLabel(word.slice(evaluation.length), ownSession, numbers)}`;
   }
   if (word === 'evaluation') {
     return 'an evaluation';
   }
-  if (word.startsWith('workspace ')) {
-    return `Claude, ${word}`;
+  if (word.startsWith(WORKSPACE)) {
+    const number = numbers.get(word.slice(WORKSPACE.length)) ?? null;
+    return number === null ? 'Claude' : `Claude, workspace ${number}`;
   }
   if (word === 'mcp') {
     return 'Claude';
@@ -82,7 +130,6 @@ export function writerOf(origin) {
   return word.startsWith('evaluation in ') ? word.slice('evaluation in '.length) : word;
 }
 
-/** What a change concerns, in words: 'Shape >> area', 'Shape class >> new', the class, or the package. */
 /**
  * A change's kind as the Changes view shows it (slice WS-K45b): a record of a file on disk that is
  * back at its base reads returned on disk, one of a file the poll could not read not Tonel on disk.
@@ -98,12 +145,16 @@ export function kindLabel(change) {
   return kind;
 }
 
+/**
+ * What a change concerns, in words: 'Shape >> area', 'Shape class >> new', the class, or the package; for a
+ * record of a file on disk (ADR-035 K.8) as for a change in the image. Pure: mirrored by tools/browser_check.py.
+ */
 export function changeSubject(change) {
   const kind = String(change.kind ?? '');
-  if (METHOD_KINDS.includes(kind)) {
+  if (METHOD_KINDS.includes(kind) || kind === 'methodOnDisk') {
     return `${change.class}${change.side === 'class' ? ' class' : ''} >> ${change.selector}`;
   }
-  if (kind === 'packageDefined' || kind === 'packageChanged' || kind === 'packageRemoved') {
+  if (['packageDefined', 'packageChanged', 'packageRemoved', 'packageOnDisk'].includes(kind)) {
     return `package ${change.class}`;
   }
   return String(change.class ?? '');
@@ -127,7 +178,7 @@ export function timeLabel(change) {
   return date === null ? '' : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-/** "changed by Claude, workspace w2, 10:42": who made a change and when, for a status line. */
+/** "changed by Claude, workspace 5, 10:42": who made a change and when, for a status line. */
 export function changedBy(change, ownSession = null) {
   const time = timeLabel(change);
   return `${originLabel(change.origin, ownSession)}${time ? `, ${time}` : ''}`;
@@ -356,6 +407,7 @@ class MtChanges extends HTMLElement {
     this.#unsubscribe.push(
       changeLog.events.on('change', () => this.#scheduleRender()),
       changeLog.events.on('reset', () => this.#scheduleRender()),
+      workspaceNumbers.events.on('known', () => this.#scheduleRender()),
     );
     document.addEventListener('mt-follow', this.#onFollow);
     document.addEventListener('mt-view', this.#onView);
@@ -470,6 +522,7 @@ class MtChanges extends HTMLElement {
     const own = client.session?.number ?? null;
     const filter = this.#filter.value;
     const writers = changeLog.writers;
+    workspaceNumbers.learn(writers);
     this.#fillSelect(this.#filter, [['', 'Every writer'], ...writers.map((word) => [word, originLabel(word, own)])], filter);
     this.#fillFollow();
     this.#shown = changeLog.entries.filter((entry) => filter === '' || writerOf(entry.origin) === filter).slice(0, SHOWN_LIMIT);

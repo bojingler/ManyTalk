@@ -10553,3 +10553,12 @@ workspace answers, the gate, two answers, a late one, every row of the cancels, 
 `EvaluationWaitTest`: the cancel by first and last request, a time that is up before a long cleanup. `tests/mcp.rs`: the loop in a
 project, each choice, the journal's file, the end of the input, under both executors. `tests/serve.rs`: the client goes away and
 another answers, two clients at once, an event stream, the stop. `supervisor.rs`: the deadline.
+
+## Note (2027-01-01): what a person reads of an agent's workspace
+
+*(K.3, K.4, K.7.)* The handle of a workspace was made for calls, and a person met it in the Changes view, as `workspace w07a…`, beside
+`session 5 [mcp] w1` in the Processes view and `workspace 5` in the dialog. The number is its name for people now, in every view: the listener
+keeps the numbers of the workspaces that the endpoint announces, closed ones too, and answers them to a tab (`server.workspaces`). Records and the
+journal keep the handle. The dialog tells the time of the other writer's change as a span, for the image knows no time zone; texts that
+an agent reads keep UTC. The process that writes a project goes on describing itself for both readers, and the page has words of its own
+for each of these descriptions (`writerInWords`), which a test holds against the command's source.

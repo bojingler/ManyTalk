@@ -5539,6 +5539,20 @@ ToolSessionTest >> testTheManagerComparesAClassBaseInItsTurn [
 			self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }) ]
 ]
 
+{ #category : #'tests - activity' }
+ToolSessionTest >> testNamesTheWorkspacesOfAgentsByTheirNumbers [
+	"server.workspaces {}: the listener's { handle. session number } as { workspace, session }, by which the page calls a workspace everywhere by its number; unavailable without a listener."
+	| listener session answer |
+	self assert: 'unavailable' equals: ((self errorOf: (self ask: (ToolSession on: connection) op: 'server.workspaces' args: Dictionary new)) at: 'tag').
+	listener := Actor spawn: ToolSessionListenerFixture.
+	session := ToolSession on: connection.
+	session listener: listener reference.
+	answer := [ ((self ask: session op: 'server.workspaces' args: Dictionary new) at: 'result') at: 'workspaces' ] ensure: [ listener close ].
+	self assert: 1 equals: answer size.
+	self assert: 'w00000000000000ab' equals: (answer first at: 'workspace').
+	self assert: 5 equals: (answer first at: 'session')
+]
+
 { #category : #'tests - approvals' }
 ToolSessionTest >> testGrantsAreListedGivenAndRevokedFromTheTab [
 	"The grants of the administrator's decision D145 (slice WS-MV7), the listener played by ToolSessionListenerFixture: an overwrite's approval asked for a Claude Code session lists its third choice, grant, and approvals.answer with it puts { number. #grant. the tab's session number } on the endpoint's queue; a grant the endpoint recorded is listed by approvals.list (grants) and pushed as an approval event of kind granted; approvals.revoke puts { number. #revoke. the tab's session number } on the queue — notFound for no such grant, refused for a session that is no live tab's, badRequest without a number —; the endpoint's end of it is pushed as grantEnded and the list is empty again."

@@ -322,6 +322,14 @@ McpEndpointTest >> testDiscoveryAnswersEveryRevisionTheIdentityAndTheInstruction
 	self assert: McpEndpoint listTtlMillis equals: (result at: 'ttlMs')
 ]
 
+{ #category : #'tests - approval' }
+McpEndpointTest >> testTellsAPersonHowLongAgoSomethingWas [
+	"McpTask class >> agoOf:now: for the dialog's text: no clock of another time zone beside the clocks of one's own screen."
+	#(#(0 'less than a minute ago') #(59999 'less than a minute ago') #(60000 '1 minute ago') #(3599999 '59 minutes ago') #(3600000 '1 hour ago')
+		#(172799999 '47 hours ago') #(172800000 '2 days ago') #(-5000 'less than a minute ago'))
+		do: [ :pair | self assert: (pair at: 2) equals: (McpTask agoOf: 1000000000 now: 1000000000 + (pair at: 1)) ]
+]
+
 { #category : #'tests - protocol' }
 McpEndpointTest >> testAnIdIsAStringOrAnIntegerOf64Bits [
 	"MCP's base protocol, both eras: a request's id is a string or an integer, never null. A longer integer than manytalk mcp keeps a request under is refused as well, and no refusal carries what is no id."

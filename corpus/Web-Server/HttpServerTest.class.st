@@ -552,6 +552,24 @@ HttpServerTest >> testHandsACancelOfAnMcpWorkspacesEvaluationToTheEndpoint [
 ]
 
 { #category : #tests }
+HttpServerTest >> testKnowsTheNumberOfAWorkspaceByItsHandleAlsoOnceItIsClosed [
+	"workspaceNumbers: the handle that the endpoint wrote into the control cell's fourth cell and the session number, oldest first, a closed workspace's too, each once; a cell that holds no handle adds nothing; and no more than workspaceNumbersLimit of them."
+	| server control |
+	server := self server.
+	self assert: server workspaceNumbers isEmpty.
+	control := SharedStorage size: 7 initial: nil.
+	server addMcpWorkspace: 4 control: control.
+	control at: 4 put: 'w00000000000000ab'.
+	server addMcpWorkspace: 5 control: control; addMcpWorkspace: 5 control: control; removeMcpWorkspace: 5.
+	self assert: { { 'w00000000000000ab'. 5 } } equals: (server workspaceNumbers collect: [ :each | each asArray ]).
+	1 to: HttpServer workspaceNumbersLimit do: [ :number |
+		control at: 4 put: 'w', number printString.
+		server addMcpWorkspace: number + 5 control: control ].
+	self assert: HttpServer workspaceNumbersLimit equals: server workspaceNumbers size.
+	self assert: 'w1' equals: (server workspaceNumbers first at: 1)
+]
+
+{ #category : #tests }
 HttpServerTest >> testAnUpgradePresentsItsSessionOnlyWithTheToken [
 	"The session id travels as the session query parameter of the upgrade (D42, slice WS-E9.0) and is checked only after the token: a wrong token is 403 whatever id is presented, so the id grants nothing the token does not; after an upgrade with the token the handler answers the presented id, which the connection task asks the listener about."
 	| server handler writer socket |

@@ -516,7 +516,7 @@ server.
 - **A second Claude Code session** in the project attaches to the same server through the same
   `.mcp.json`: one image, one lock, each session in workspaces of its own.
 - **The browser beside.** Each workspace is a session row of the Processes view
-  (`session <n> [mcp] <name>`, its evaluator beside it); a tab's **Cancel…** cancels a workspace's
+  (*Claude, workspace \<n\>*, the name that it has in every view of the page, its evaluator beside it); a tab's **Cancel…** cancels a workspace's
   evaluation, and **Stop server…** stops the server and every workspace with it. The browser and
   the agent hold separate tokens: the page's token opens the page and `/ws` alone, the MCP token
   `/mcp` alone (section 8).

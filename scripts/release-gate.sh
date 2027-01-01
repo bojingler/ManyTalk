@@ -147,8 +147,9 @@
 #      --inspect, WS-E9.0's durable sessions' --reload, --busy, --cancel-evaluation and
 #      --takeover, WS-E9.2's --cancel (D37, question 6) and --workers (D43), WS-E10.1's
 #      --menus (the browser's pane menus), WS-E10.2's --system (the System reporter), WS-MV5's
-#      --disk (a file changed on disk, Load from disk…; a scratch sources directory) and --wait (an
-#      evaluation that waits at its error, D243) — each
+#      --disk (a file changed on disk, Load from disk…; a scratch sources directory), --wait (an
+#      evaluation that waits at its error, D243), --restart (a page that outlives its server) and
+#      --agent (an agent beside the page, a read-only second server) — each
 #      against a
 #      throw-away manytalk serve --port 0 of its own (the release binary over DIR's image), with
 #      MT_DEVTOOLS_PORT passed through, the URL read from the serving line and never printed,
@@ -436,11 +437,13 @@ jit_off_fi_soak_filters=(
 # takeover; since slice WS-E10.1 the browser's pane menus (--menus); and since slice WS-E10.2 the
 # System reporter's leg (its GC buttons and its tunables, --system); and since slice WS-MV5 a file
 # changed on disk and Load from disk… (--disk, ADR-035 K.8); and an evaluation that waits at its error
-# (--wait, D243).
+# (--wait, D243); and a page that outlives its server (--restart), and an agent beside the page with a
+# read-only second server (--agent), which start servers of their own.
 browser_flags=(
     '' --two-tabs --actor-cycle --regions --attempts --edit --inspect
     --reload --busy --cancel-evaluation --takeover
     --cancel --workers --menus --system --disk --wait
+    --restart --agent
 )
 # Every step's log has its session tokens redacted once the step has ended (step 4 prints none).
 redact_pl='s/token=[^\s&"\x27<>\\]+/token=\xe2\x80\xa6/g'

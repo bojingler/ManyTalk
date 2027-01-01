@@ -50,6 +50,17 @@
       <button type="button" id="session-new" class="mt-button"
               title="Forget this tab's session id and connect anew: a new session of its own for this tab">New session</button>
     </div>
+    <div id="restart-notice" class="mt-session-notice mt-restart-notice" role="alert" hidden>
+      <span class="mt-session-notice-text">ManyTalk was started again, and this page belongs to the start before: nothing can be evaluated or saved here any more, but what you typed is still here to copy.</span>
+      <form id="restart-form" class="mt-token mt-restart-form" autocomplete="off">
+        <label for="restart-address">The new address</label>
+        <input id="restart-address" name="address" type="password" autocomplete="off" spellcheck="false"
+               inputmode="url" placeholder="as the terminal shows it" required>
+        <button type="submit" class="mt-button"
+                title="Open the new address in a tab of its own, with the Workspace's text; this page stays as it is">Open a fresh page</button>
+      </form>
+      <span id="restart-note" class="mt-restart-note" role="status"></span>
+    </div>
     <div id="approvals-banner" class="mt-approvals-banner" role="alert" hidden>
       <span id="approvals-banner-text" class="mt-approvals-banner-text"></span>
       <button type="button" id="approvals-review" class="mt-button"

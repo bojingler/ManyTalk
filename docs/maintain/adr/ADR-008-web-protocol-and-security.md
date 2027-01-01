@@ -1590,3 +1590,25 @@ amends the two amendments above, "loopback only", for `run` alone.
 `netConnectBegin` came with it: a connection that is begun and answered at once, since a peer beyond
 loopback may take a round trip to answer, or never answer. The rest is ADR-T01's implementation notes
 of slice 7l.
+
+## Note (2027-01-01): a page that outlives its server
+
+A page that was open when its server ended and another one was started on the same port tried its old token for ever. It can't
+learn from the browser why a WebSocket was not opened. After such a failure it asks for `/web/style.css`, which has been public
+from the beginning and carries no token. If that is answered and the next WebSocket fails too, the page asks once for itself, `GET
+/?token=…` with its token, and `403` is the answer of another start. The page then stops, and its evaluation's request is given up, so that the
+workspace can be used to select and copy. Any other answer leaves it trying: a page that took its own server for another one, because
+only the WebSocket failed, would give up an evaluation that still runs.
+
+The request with the token is the one that loads the page, to the address that the page came from and that the WebSocket carries
+the token to at every try. The token that it puts on the browser's console, as a failed request, is one that opens nothing. Considered and left out:
+
+- **The server tells the page the new token, or an address to go to.** Whoever reaches the port could ask the same. The token is
+  shown once, to the person who started the server, and that stays so.
+- **The page goes on in place with the new token.** The image is a new one: objects, regions and epochs are gone, and a class that
+  was defined in the image alone does not exist. The page that the new address opens begins as every page does.
+
+The new address is typed or pasted by the person. The page takes the token out of it if it names this page's port on loopback, and opens
+`/?token=…` in a tab of its own, where it is what the printed address is; nothing keeps it in the old page. The browser gives the new tab a
+copy of the old one's `sessionStorage`, so the workspace's text and the dead session's id come along, and that id starts a new
+session, as an unknown one does.

@@ -41,6 +41,8 @@ import { client, selectedView, selectView, timeLeft } from './app.js';
 import { inspectedObject } from './mt-inspector.js';
 
 const TEXT_KEY = 'manytalk.workspace';
+// A line that holds a comment and nothing else.
+const COMMENT_LINE = /^\s*"(?:[^"]|"")*"\s*$/;
 // After a choice the panel stands still this long: the next wait, a refusal or the result mostly comes
 // sooner and takes its place without a flicker.
 const GOING_ON_MS = 300;
@@ -80,6 +82,9 @@ export function evaluationProblem(error) {
   }
   if (tag === 'takenOver') {
     return 'This session continues in another tab, which shows the evaluation\'s outcome.';
+  }
+  if (tag === 'restarted') {
+    return 'The evaluation ended with its server: ManyTalk was started again.';
   }
   if (tag === 'evaluationWaiting') {
     return 'Not run: an evaluation waits at its error. Choose first how it goes on.';
@@ -169,9 +174,17 @@ class MtWorkspace extends HTMLElement {
     if (selectionStart !== selectionEnd) {
       return { text: value.slice(selectionStart, selectionEnd), start: selectionStart, end: selectionEnd };
     }
-    const start = value.lastIndexOf('\n', selectionStart - 1) + 1;
+    let start = value.lastIndexOf('\n', selectionStart - 1) + 1;
     const nextBreak = value.indexOf('\n', selectionStart);
     const end = nextBreak === -1 ? value.length : nextBreak;
+    if (COMMENT_LINE.test(value.slice(start, end))) {
+      // An example pasted with its answer in a comment: what the comment belongs to is meant.
+      const before = value.slice(0, start).split('\n');
+      before.pop();
+      while (before.length > 0 && before[before.length - 1].trim() !== '') {
+        start -= before.pop().length + 1;
+      }
+    }
     return { text: value.slice(start, end), start, end };
   }
 
@@ -409,7 +422,7 @@ class MtWorkspace extends HTMLElement {
 
   #onWaitEnded(reason) {
     this.#setLead(WAIT_ENDS[reason] ?? '');
-    if (reason === 'sessionEnded' || reason === 'takenOver') {
+    if (reason === 'sessionEnded' || reason === 'takenOver' || reason === 'restarted') {
       this.#setStack([]);
       this.#setStatus(evaluationProblem({ tag: reason }), 'error');
       this.#focusEnd();

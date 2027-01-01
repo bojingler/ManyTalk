@@ -77,7 +77,7 @@
 // session, as a connection task's row does.
 // MCP workspaces (ADR-035 C.4; slice WS-MC1a): an agent's workspace is a durable session too, its
 // front process named "session <n> mcp <name>" and its evaluator "session <n> evaluations"; the
-// row shows the role word mcp with the workspace's name, and an evaluation of such a session says
+// row calls it Claude, workspace <n>, with the name that the agent gave it, and an evaluation of such a session says
 // so. A workspace is the MCP endpoint's, not a connection of the listener: its row has no
 // server.cancelConnection, while its evaluation's row keeps Cancel… (server.cancelEvaluation).
 // The view refreshes on demand ("Refresh") and, when the checkbox is on, every second while the
@@ -127,6 +127,8 @@ import { describeTally, formatValue, processLabel, tableOf } from './mt-regions.
 
 // The name of an MCP workspace's front process (ToolSession class >> processNameFor:role:name:).
 const MCP_SESSION = /^session (\d+) mcp (.+)$/;
+/** What an agent's workspace is called, here as in the other views (mt-changes.js's originLabel). */
+const workspaceLabel = (number) => `Claude, workspace ${number}`;
 
 const COLUMNS = [
   ['pid', 'Pid'],
@@ -458,14 +460,14 @@ const ACTIVITY_LIMIT = 50;
  * An activity event in words (ADR-035 K.3; slice WS-MV2): { kind, session, role, name } — kind one
  * of sessionOpened, sessionClosed, workspaceOpened, workspaceClosed, evaluationStarted,
  * evaluationEnded, evaluationCancelled, gap — as "session 3 (this tab) opened", "an evaluation
- * started in MCP workspace session 5". Pure: mirrored by tools/browser_check.py.
+ * started in Claude's workspace 5". Pure: mirrored by tools/browser_check.py.
  */
 export function activityText(event, ownSession = null) {
   const kind = String(event.kind ?? '');
   if (kind === 'gap') {
     return `${event.lost ?? 'some'} more went by unheard: the tables are sampled`;
   }
-  const who = `${event.role === 'mcp' ? 'MCP workspace session' : 'session'} ${event.session ?? '?'}${event.session === ownSession && event.role !== 'mcp' ? ' (this tab)' : ''}${event.name ? ` ${event.name}` : ''}`;
+  const who = `${event.role === 'mcp' ? 'Claude\'s workspace' : 'session'} ${event.session ?? '?'}${event.session === ownSession && event.role !== 'mcp' ? ' (this tab)' : ''}${event.name && event.name !== String(event.session) ? ` (${event.name})` : ''}`;
   switch (kind) {
     case 'sessionOpened':
     case 'workspaceOpened':
@@ -886,14 +888,14 @@ class MtProcesses extends HTMLElement {
           td.textContent = value === null || value === undefined ? (key === 'name' ? '(unnamed)' : '') : String(value);
         }
         if (key === 'name' && workspace !== null) {
-          td.textContent = `session ${workspace[1]}  [mcp] ${workspace[2]}`;
-          td.title = `The MCP workspace ${workspace[2]}: an agent's durable session (role mcp), the MCP endpoint's`;
+          td.textContent = `${workspaceLabel(workspace[1])}${workspace[2] === workspace[1] ? '' : ` (${workspace[2]})`}`;
+          td.title = `An agent's durable session (role mcp), the MCP endpoint's: the process ${row.name}`;
         }
         if (key === 'name' && isSelf) {
           td.textContent += '  ← this connection';
         } else if (key === 'name' && evaluation !== null) {
-          const role = workspaces.has(evaluation.session) ? ` [mcp] ${workspaces.get(evaluation.session)}` : '';
-          td.textContent += evaluation.own ? '  ← this tab\'s evaluation' : `  ← session ${evaluation.session}${role}'s evaluation`;
+          const whose = workspaces.has(evaluation.session) ? workspaceLabel(evaluation.session) : `session ${evaluation.session}`;
+          td.textContent += evaluation.own ? '  ← this tab\'s evaluation' : `  ← ${whose}'s evaluation`;
         }
         tr.append(td);
       }

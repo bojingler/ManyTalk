@@ -659,8 +659,9 @@ When an agent would replace what another writer made, the MCP endpoint asks the 
 
 An approval is `{ approval, kind, workspace, session, tool, message, choices, askedAt, expiresAt, state, decision?,
 answeredBy? }`: its number; `write`, or `accept` for files that differ; who asks, and with which tool; the text for the user
-with the difference; `choices: { yes, no, yesMeans, noMeans, grant?, grantMeans? }`, the words to answer with and what they
-mean; the times in milliseconds of the wall clock; `pending` or `answered`.
+with the difference, in which the time of the other change is told from `askedAt` backwards, *4 minutes ago*; `choices: {
+yes, no, yesMeans, noMeans, grant?, grantMeans? }`, the words to answer with and what they mean; the times in milliseconds of
+the wall clock; `pending` or `answered`.
 
 A grant is `{ grant, client, session, by, at, approval, writer }`: its number, the agent's session and the workspace's
 number, who gave it (`the dialog`, `browser session 3`) and when, the approval with which it came, and the writer who need
@@ -977,6 +978,7 @@ space](heap-and-collector.md#the-process-local-young-space) explains the words.
 | `server.evaluations {}` | `{ evaluations: [{ pid, session, evaluator, own }] }`: the turn that each session's evaluator runs now, an evaluation or for a moment another request. `own` is true for the asking session's |
 | `server.cancelEvaluation { pid }` | true, once the cancel was handed to the session whose evaluation runs in the process: this one, another tab's, or an agent's workspace |
 | `server.cancelConnection { pid }` | true, once the process that serves another tab was asked to end. Its session ends with its evaluation, the socket closes with the status 1000, and the client connects to a new session |
+| `server.workspaces {}` | `{ workspaces: [{ workspace, session }] }`: the agents' workspaces of this run, open and closed, the last 256, by the handle that a change's `origin` and `workspace` name and the session's number. A client calls a workspace by its number, as the MCP endpoint does in the text of an approval |
 | `server.stop {}` | true. Then the listener stops, every connection closes, and the command exits with 0 |
 
 `server.cancelConnection` of the own process is `ownConnection`. A process that serves no tab, or runs no evaluation, is
@@ -991,13 +993,16 @@ hands events to whoever listens. Some habits of the page that another client may
 reads it; it applies more than 16 waiting notices as one reading afresh; it reads the marks of what agents depend on every 5
 seconds while the Browser is shown; it asks `code.findClass` once typing has paused for 120 ms. An image that starts again
 counts its epochs from 0, so after a reconnection the page compares the text that it started from, and then takes that text's
-epoch anew. There is one `<mt-transcript>`, which the menu moves into the view that shows it. Each tool is a custom element
-in a file of its own:
+epoch anew. After a new start of the server the old token opens nothing, and a browser does not tell its page why a
+connection was not opened: the page asks for `/web/style.css`, which needs no token, and if that is answered twice and no
+connection opened, it asks for itself with its token. At `403` it stops trying and says so ([the
+tokens](web-server-and-sessions.md#tokens-and-origins)). There is one `<mt-transcript>`, which the menu moves into the view
+that shows it. Each tool is a custom element in a file of its own:
 
 | Tool | Element, file | Operations |
 |---|---|---|
 | Browser | `<mt-browser>`, `web/mt-browser.js` | `code.*`, `changes.watch`, `changes.marks`, and `eval.evaluate` from the editor |
-| Changes | `<mt-changes>`, `web/mt-changes.js` | `changes.subscribe`, `changes.list`, `changes.versions` |
+| Changes | `<mt-changes>`, `web/mt-changes.js` | `changes.subscribe`, `changes.list`, `changes.versions`, `server.workspaces` |
 | Approvals | `<mt-approvals>`, `web/mt-approvals.js` | `approvals.*` |
 | Workspace | `<mt-workspace>`, `web/mt-workspace.js` | `eval.evaluate`, `eval.choose` |
 | Transcript | `<mt-transcript>`, `web/mt-transcript.js` | `transcript.*` |

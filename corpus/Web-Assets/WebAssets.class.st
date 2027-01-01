@@ -77,7 +77,7 @@ WebAssets class >> join: pieces [
 
 { #category : #assets }
 WebAssets class >> indexHtml [
-	"web/index.html, 10243 bytes, in 2 literals of at most 8192 bytes."
+	"web/index.html, 11172 bytes, in 2 literals of at most 8192 bytes."
 	^ (self join: {
 		'<!doctype html>
 <html lang="en">
@@ -131,6 +131,17 @@ WebAssets class >> indexHtml [
       <button type="button" id="session-new" class="mt-button"
               title="Forget this tab''s session id and connect anew: a new session of its own for this tab">New session</button>
     </div>
+    <div id="restart-notice" class="mt-session-notice mt-restart-notice" role="alert" hidden>
+      <span class="mt-session-notice-text">ManyTalk was started again, and this page belongs to the start before: nothing can be evaluated or saved here any more, but what you typed is still here to copy.</span>
+      <form id="restart-form" class="mt-token mt-restart-form" autocomplete="off">
+        <label for="restart-address">The new address</label>
+        <input id="restart-address" name="address" type="password" autocomplete="off" spellcheck="false"
+               inputmode="url" placeholder="as the terminal shows it" required>
+        <button type="submit" class="mt-button"
+                title="Open the new address in a tab of its own, with the Workspace''s text; this page stays as it is">Open a fresh page</button>
+      </form>
+      <span id="restart-note" class="mt-restart-note" role="status"></span>
+    </div>
     <div id="approvals-banner" class="mt-approvals-banner" role="alert" hidden>
       <span id="approvals-banner-text" class="mt-approvals-banner-text"></span>
       <button type="button" id="approvals-review" class="mt-button"
@@ -172,7 +183,8 @@ WebAssets class >> indexHtml [
       <section class="mt-pane mt-pane-full" aria-labelledby="approvals-heading">
         <h2 id="approvals-heading" class="mt-pane-title">Approvals</h2>
         <mt-approvals></mt-approvals>
-      </section>
+'.
+		'      </section>
     </section>
     <section id="view-workspace" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-workspace" data-view="workspace" hidden>
       <section class="mt-pane" aria-labelledby="workspace-heading">
@@ -188,8 +200,7 @@ WebAssets class >> indexHtml [
       <section class="mt-pane mt-pane-full mt-transcript-host" aria-labelledby="transcript-full-heading">
         <h2 id="transcript-full-heading" class="mt-pane-title">Transcript</h2>
       </section>
-'.
-		'    </section>
+    </section>
     <section id="view-processes" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-processes" data-view="processes" hidden>
       <section class="mt-pane mt-pane-full" aria-labelledby="processes-heading">
         <h2 id="processes-heading" class="mt-pane-title">Processes</h2>
@@ -232,7 +243,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 40061 bytes, in 5 literals of at most 8192 bytes."
+	"web/app.js, 45343 bytes, in 6 literals of at most 8192 bytes."
 	^ (self join: {
 		'// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
@@ -308,6 +319,8 @@ const WAITING_KEY = ''manytalk.waiting'';
 // secondsLeft is rounded up and the end of the time travels a moment: a wait that ends without a
 // choice this close to its time has ended by it.
 const TIME_IS_UP_MS = 2_000;
+// How long the page waits for a word from a server that has not opened the connection.
+const ANSWER_WAIT_MS = 5_000;
 // The image notices a closed connection a moment later than the page.
 const AWAY_MARGIN_MS = 1_000;
 // The answers to eval.choose that refuse the choice: the evaluation waits on, or its end is on its way.
@@ -403,12 +416,12 @@ function remembersWait() {
 }
 
 function rememberWait(on) {
-  try {
+'.
+		'  try {
     if (on) {
       sessionStorage.setItem(WAITING_KEY, ''yes'');
     } else {
-'.
-		'      sessionStorage.removeItem(WAITING_KEY);
+      sessionStorage.removeItem(WAITING_KEY);
     }
   } catch {
     // Storage unavailable: a page loaded after the wait''s end shows the error alone.
@@ -440,14 +453,16 @@ function rememberedWork() {
 /**
  * The connection to the image. States: ''disconnected'' (will reconnect), ''connecting'',
  * ''connected'', ''unauthorized'' (no token, or the token was refused: waits for a new one),
- * ''takenOver'' (a newer tab took this tab''s session over: waits for reconnectHere or newSession).
+ * ''takenOver'' (a newer tab took this tab''s session over: waits for reconnectHere or newSession),
+ * ''restarted'' (another start of the server answers at this address, which does not know this page''s
+ * token: the end, for nobody but a person can learn the new token).
  * Local events on `events`: ''client.state'' with the new state, ''client.evaluating'' with whether
  * an evaluation of the session runs, ''client.worked'' as somebody first evaluates or saves
  * something, ''session.attached'' with the session (its id left out); ''client.waiting'' with the wait
  * of an evaluation that stands at its error (see waiting), or null as it ends, ''client.waitTick'' as a
  * second of it has passed, and ''client.waitEnded'' when no choice of this page ended it, with why:
  * ''time'', ''cancelled'', ''away'' (this page was gone and nobody chose), or the tag of what ended the
- * session''s connection to this page (''sessionEnded'', ''takenOver'', ...).
+ * session''s connection to this page (''sessionEnded'', ''takenOver'', ''restarted'', ...).
  * Server push events are emitted under their own names (''transcript.output'', ...);
  * ''eval.completed'' only when no request of this page waits for it (a reloaded page).
  */
@@ -474,6 +489,7 @@ export class MtClient {
   #tickTimer = 0;
   #awayTimer = 0;
   #graceMillis = 60_000;
+  #refusals = 0;
   #hasWorked = rememberedWork();
 
   constructor(url) {
@@ -583,11 +599,14 @@ export class MtClient {
     const session = this.#sessionId ? `&session=${encodeURIComponent(this.#sessionId)}` : '''';
     const socket = new WebSocket(`${this.#url}?token=${encodeURIComponent(this.#token)}${session}`);
     this.#socket = socket;
+    let opened = false;
     this.#setState(''connecting'');
     socket.addEventListener(''open'', () => {
       if (socket !== this.#socket) {
         return;
       }
+      opened = true;
+      this.#refusals = 0;
       this.#authorized = true;
       this.#retryMs = RECONNECT_MIN_MS;
       clearTimeout(this.#attachTimer);
@@ -623,20 +642,59 @@ export class MtClient {
       if (this.#awayTimer === 0 && (chosen || this.#waiting !== null)) {
         const left = chosen ? Infinity : Math.max(0, this.#waiting.until - performance.now());
         this.#awayTimer = setTimeout(() => this.#awayTooLong(), Math.min(this.#graceMillis, left) + AWAY_MARGIN_MS);
-      }
+'.
+		'      }
       if (this.#state === ''takenOver'') {
         return;
       }
       if (this.#authorized) {
         this.#setState(''disconnected'');
-        this.#retryTimer = setTimeout(() => this.connect(), this.#retryMs);
-        this.#retryMs = Math.min(this.#retryMs * 2, RECONNECT_MAX_MS);
+        this.#tryAgain(opened);
       } else {
-'.
-		'        this.#giveUpEvaluation(''unauthorized'', ''the image refused the session token'');
+        this.#giveUpEvaluation(''unauthorized'', ''the image refused the session token'');
         this.#setState(''unauthorized'');
       }
     });
+  }
+
+  /**
+   * Connects again after a while. A browser does not say why a connection did not open. If the server
+   * answers all the same, twice, with a style sheet for which nobody needs the token, the page asks for
+   * itself: the server refuses that when it is another start, for each start makes a new token.
+   */
+  async #tryAgain(opened) {
+    const answers = !opened && (await this.#ask(''/web/style.css'')) === 200;
+    this.#refusals = answers ? this.#refusals + 1 : 0;
+    const refused = this.#refusals > 1 && (await this.#ask(`/?token=${encodeURIComponent(this.#token)}`)) === 403;
+    if (this.#state !== ''disconnected'' || this.#socket !== null) {
+      return; // Somebody connected or disconnected meanwhile.
+    }
+    if (refused) {
+      this.#giveUpEvaluation(''restarted'', ''the server that it ran in has ended'');
+      this.#setState(''restarted'');
+      return;
+    }
+    clearTimeout(this.#retryTimer);
+    this.#retryTimer = setTimeout(() => this.connect(), this.#refusals === 1 ? RECONNECT_MIN_MS : this.#retryMs);
+    this.#retryMs = Math.min(this.#retryMs * 2, RECONNECT_MAX_MS);
+  }
+
+  /** The status with which the server answers a request for `path`, or null if it does not answer. */
+  async #ask(path) {
+    try {
+      const answer = await fetch(path, { cache: ''no-store'', signal: AbortSignal.timeout(ANSWER_WAIT_MS) });
+      await answer.text();
+      return answer.status;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Why nothing is sent now. */
+  #notConnected() {
+    return new MtError(''disconnected'', this.#state === ''restarted''
+      ? ''ManyTalk was started again, and this page belongs to the start before''
+      : ''not connected to the image'');
   }
 
   /** Closes the connection and stops reconnecting. */
@@ -666,7 +724,7 @@ export class MtClient {
   request(op, args = {}) {
     return new Promise((resolve, reject) => {
       if (!this.isConnected || this.#socket === null) {
-        reject(new MtError(''disconnected'', ''not connected to the image''));
+        reject(this.#notConnected());
         return;
       }
       if (op === ''eval.evaluate'' && this.#waiting !== null) {
@@ -807,7 +865,8 @@ export class MtClient {
    * The connection has been closed for as long as the image waits for a page to come back, or for a
    * choice: the evaluation has given up, and this page ends its wait as the image did. Its outcome comes
    * with the next connection, if there is one. After a choice (no wait is known then) the outcome is not
-   * waited for any longer either, so that the page can be used again.
+'.
+		'   * waited for any longer either, so that the page can be used again.
    */
   #awayTooLong() {
     this.#awayTimer = 0;
@@ -860,8 +919,7 @@ export class MtClient {
     this.#choice = null;
     const error = message.error ? errorOf(message.error) : null;
     if (error !== null && CHOICE_REFUSED.includes(error.tag)) {
-'.
-		'      if (this.#waiting !== null) {
+      if (this.#waiting !== null) {
         rememberWait(true);
         this.events.emit(''client.waiting'', this.waiting);
       }
@@ -1034,21 +1092,41 @@ const STATE_LABELS = {
   connected: ''Connected'',
   unauthorized: ''Not connected: enter the session token printed at startup'',
   takenOver: ''This session continues in another tab'',
+  restarted: ''Not connected: ManyTalk was started again'',
 };
 
 const form = document.getElementById(''token-form'');
 const input = document.getElementById(''token'');
 const status = document.getElementById(''status'');
 const notice = document.getElementById(''session-notice'');
+const restart = document.getElementById(''restart-notice'');
 
 /** How long the notice of a take-over stays (slice WS-MV10). */
 const FLOOR_NOTICE_MS = 60000;
 let floorTimer = null;
 
 /**
- * The banner of the project''s floor (ADR-035 K6 (b), K.7): read-only, naming the process that
- * writes the project; gone once this server writes — after a take-over (slice WS-MV10) it says so
- * for a while, naming the writer that ended and where the files that writer changed are taken in.
+ * Who writes the project, for somebody who works with this page: { who, then }, `then` what makes this
+ * page the writer. The image''s words (`writer`, ADR-035 K6 (b)) are for an agent as well, and name its
+ * endpoint: "process 4711 — manytalk serve --mcp on port 8796: attach to its server to write (…)".
+ * Pure: mirrored by tools/browser_check.py, whose tests hold it against the words in the command''s source.
+ */
+export function writerInWords(writer) {
+  const what = writer.replace(/^(?:process \d+|another process) — /, '''');
+'.
+		'  const port = /^manytalk serve\b.* on port (\d+)\b/.exec(what);
+  if (port !== null) {
+    return { who: `ManyTalk on port ${port[1]}`, then: ''Work in that one\''s page, or stop it: then this page can save.'' };
+  }
+  return what.startsWith(''manytalk mcp'')
+    ? { who: ''Claude Code'', then: ''This page can save once that session of Claude Code has ended.'' }
+    : { who: ''Another ManyTalk'', then: ''This page can save once that one has ended.'' };
+}
+
+/**
+ * The banner of the project''s floor (ADR-035 K6 (b), K.7): read-only, naming who writes the project;
+ * gone once this server writes — after a take-over (slice WS-MV10) it says so for a while, naming the
+ * writer that ended and where the files that writer changed are taken in.
  */
 function showFloor(writer, before, setAside = null) {
   const floor = document.getElementById(''floor-notice'');
@@ -1058,29 +1136,23 @@ function showFloor(writer, before, setAside = null) {
   const text = floor.querySelector(''.mt-floor-notice-text'');
   clearTimeout(floorTimer);
   floor.dataset.state = writer === null ? ''writes'' : ''readOnly'';
+  floor.hidden = writer === null && before === null;
+  if (!text) {
+    return;
+  }
   if (writer !== null) {
-    floor.hidden = false;
-    if (text) {
-      text.textContent = before === null
-        ? `Read-only: ${writer}. This server browses, evaluates and tests; every save is refused.`
-        : `Read-only: the writer changed, ${writer} writes the project now. Every save here is still refused.`;
-    }
+    const { who, then } = writerInWords(writer);
+    text.textContent = `Read-only: ${who} is writing this project${before === null ? '''' : '' now''}. You can read, evaluate and test here, but not save. ${then}`;
     return;
   }
   if (before === null) {
-    floor.hidden = true;
-    if (text) {
-      text.textContent = '''';
-    }
+    text.textContent = '''';
     return;
   }
-  floor.hidden = false;
-  if (text) {
-    // The review of slice WS-MV10: a session the writer left without its stop was set aside.
-    const aside = setAside === null ? ''''
-      : ` It ended without its stop: its change journal was not recovered — what it installed by evaluation and did not write is gone — and is kept under ${setAside}.`;
-    text.textContent = `This server writes the project now: ${before} ended.${aside} Saves are written; a file the writer before changed is listed above the browser — Load from disk… takes it in.`;
-  }
+  // The review of slice WS-MV10: a session the writer left without its stop was set aside.
+  const aside = setAside === null ? ''''
+    : ` It was cut off: code that it had changed and that is in no file is lost. What it did is kept under ${setAside}.`;
+  text.textContent = `You can save here now: ${writerInWords(before).who} has ended.${aside} If it changed files, the Browser lists them: Load from disk… takes them in.`;
   floorTimer = setTimeout(() => { floor.hidden = true; }, FLOOR_NOTICE_MS);
 }
 
@@ -1104,8 +1176,7 @@ function showLowSpace(reading) {
   }
   const live = Number(reading?.liveWords);
   const bound = Number(reading?.boundWords);
-'.
-		'  const share = bound > 0 ? `${Math.floor((100 * live) / bound)} % of the heap''s bound live` : ''the heap near its bound'';
+  const share = bound > 0 ? `${Math.floor((100 * live) / bound)} % of the heap''s bound live` : ''the heap near its bound'';
   text.textContent = state === ''critical''
     ? `Critical: collections in a row freed almost nothing — the image is at its memory bound (${share}). A larger --heap-limit at the next start, or less held in the image, would help.`
     : state === ''low''
@@ -1145,6 +1216,14 @@ if (form && input && status) {
     if (notice) {
       notice.hidden = state !== ''takenOver'';
     }
+    if (restart) {
+      restart.hidden = state !== ''restarted'';
+      if (state === ''restarted'') {
+        // What these said was of the server that has ended.
+        showFloor(null, null);
+        showLowSpace(null);
+      }
+    }
     if (state === ''unauthorized'') {
       input.focus();
     }
@@ -1175,6 +1254,56 @@ if (notice) {
   }
 }
 
+/**
+ * The token of an address as the server prints it, or of the line that holds it, or of a token alone:
+ * { token }, or { problem } with what to do instead. `port` is this page''s: another port is another
+ * server''s, to which this page doesn''t lead, because what is kept of its text is kept for this one.
+ */
+export function tokenOfAddress(text, port = location.port) {
+  const word = /http:\/\/\S+/.exec(text)?.[0] ?? text.trim();
+  if (/^[0-9a-f]{32}$/i.test(word)) {
+    return { token: word };
+  }
+  let address = null;
+  try {
+    address = new URL(word);
+  } catch {
+    // Said below.
+  }
+  const token = address?.searchParams.get(''token'') ?? '''';
+  if (!/^[0-9a-f]{32}$/i.test(token)) {
+    return { problem: ''Copy the whole address, from http:// to its end.'' };
+  }
+  if (![''127.0.0.1'', ''localhost''].includes(address.hostname) || address.port !== port) {
+    return { problem: ''This address is another server\''s. Open it in a new tab of your browser.'' };
+  }
+  return { token };
+}
+
+if (restart) {
+  const address = document.getElementById(''restart-address'');
+  const note = document.getElementById(''restart-note'');
+  document.getElementById(''restart-form'').addEventListener(''submit'', (event) => {
+    event.preventDefault();
+    const found = tokenOfAddress(address.value);
+    if (found.token !== undefined && found.token === rememberedToken()) {
+      note.textContent = ''This is the address from before. Copy the one that ManyTalk shows now.'';
+      return;
+    }
+    if (found.problem) {
+      note.textContent = found.problem;
+      return;
+    }
+    address.value = '''';
+    // A tab of its own, so that this page and every text in it stay. The browser gives the new tab a copy
+    // of what this one keeps (sessionStorage), and so the Workspace''s text comes along.
+    const opened = window.open(`/?token=${encodeURIComponent(found.token)}`, ''_blank'');
+    note.textContent = opened === null
+      ? ''Your browser did not let this page open a tab. Open the address in a new tab yourself.''
+      : ''The fresh page is open in a tab of its own. This page stays as it is: close it once you have copied what you need.'';
+  });
+}
+
 const initialToken = tokenFromQuery() || rememberedToken();
 if (initialToken) {
   rememberToken(initialToken);
@@ -1182,7 +1311,8 @@ if (initialToken) {
 client.connect(initialToken);
 
 // ---------------------------------------------------------------------------------------------
-// Main menu: one view at a time.
+'.
+		'// Main menu: one view at a time.
 
 const VIEW_KEY = ''manytalk.view'';
 const menu = document.querySelector(''.mt-menu'');
@@ -1272,6 +1402,7 @@ const WAIT_ENDS = {
   away: ''The waiting evaluation gave up.'',
   cancelled: ''The waiting evaluation was cancelled.'',
   sessionEnded: ''The waiting evaluation ended with its session.'',
+  restarted: ''The waiting evaluation ended with its server.'',
 };
 let waitEnd = null;
 
@@ -1413,7 +1544,7 @@ customElements.define(''mt-transcript'', MtTranscript);
 
 { #category : #assets }
 WebAssets class >> mtWorkspaceJs [
-	"web/mt-workspace.js, 33861 bytes, in 5 literals of at most 8192 bytes."
+	"web/mt-workspace.js, 34452 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-workspace>: a textarea whose selection (or current line) is evaluated by the image.
 // "Do it" (Ctrl/Cmd-D) shows the result''s printString in the status line; "Print it"
@@ -1458,6 +1589,8 @@ import { client, selectedView, selectView, timeLeft } from ''./app.js'';
 import { inspectedObject } from ''./mt-inspector.js'';
 
 const TEXT_KEY = ''manytalk.workspace'';
+// A line that holds a comment and nothing else.
+const COMMENT_LINE = /^\s*"(?:[^"]|"")*"\s*$/;
 // After a choice the panel stands still this long: the next wait, a refusal or the result mostly comes
 // sooner and takes its place without a flicker.
 const GOING_ON_MS = 300;
@@ -1497,6 +1630,9 @@ export function evaluationProblem(error) {
   }
   if (tag === ''takenOver'') {
     return ''This session continues in another tab, which shows the evaluation\''s outcome.'';
+  }
+  if (tag === ''restarted'') {
+    return ''The evaluation ended with its server: ManyTalk was started again.'';
   }
   if (tag === ''evaluationWaiting'') {
     return ''Not run: an evaluation waits at its error. Choose first how it goes on.'';
@@ -1556,13 +1692,13 @@ class MtWorkspace extends HTMLElement {
     if (client.waiting !== null) {
       this.#onWaiting(client.waiting);
     }
-    this.#showResumed(client.takeOutcome());
+'.
+		'    this.#showResumed(client.takeOutcome());
     window.addEventListener(''pagehide'', this.#remember);
   }
 
   #onAttached(session) {
-'.
-		'    if (session && session.resumed && session.evaluating && client.waiting === null) {
+    if (session && session.resumed && session.evaluating && client.waiting === null) {
       this.#setStatus(''Evaluating: the evaluation started before this page connected runs on; its answer shows here.'', ''busy'');
     }
   }
@@ -1587,9 +1723,17 @@ class MtWorkspace extends HTMLElement {
     if (selectionStart !== selectionEnd) {
       return { text: value.slice(selectionStart, selectionEnd), start: selectionStart, end: selectionEnd };
     }
-    const start = value.lastIndexOf(''\n'', selectionStart - 1) + 1;
+    let start = value.lastIndexOf(''\n'', selectionStart - 1) + 1;
     const nextBreak = value.indexOf(''\n'', selectionStart);
     const end = nextBreak === -1 ? value.length : nextBreak;
+    if (COMMENT_LINE.test(value.slice(start, end))) {
+      // An example pasted with its answer in a comment: what the comment belongs to is meant.
+      const before = value.slice(0, start).split(''\n'');
+      before.pop();
+      while (before.length > 0 && before[before.length - 1].trim() !== '''') {
+        start -= before.pop().length + 1;
+      }
+    }
     return { text: value.slice(start, end), start, end };
   }
 
@@ -1776,7 +1920,8 @@ class MtWorkspace extends HTMLElement {
   // ---- an evaluation that waits at its error ----------------------------------------------------
 
   /** The wait begins, a choice for it is on its way or has been refused, or, with null, it is over. */
-  #onWaiting(wait) {
+'.
+		'  #onWaiting(wait) {
     clearTimeout(this.#goingOn);
     this.#setBusy(client.evaluating);
     if (wait === null) {
@@ -1785,8 +1930,7 @@ class MtWorkspace extends HTMLElement {
       // editor, which was closed to them.
       this.#focusDue = this.#waitChoices.contains(active) || active === this.#waitLead || active === this.#textarea
         || (this.#returnFocus && active === document.body);
-'.
-		'      this.#returnFocus = false;
+      this.#returnFocus = false;
       this.#waitChoices.replaceChildren();
       this.#waitChoices.hidden = true;
       this.#setLead('''');
@@ -1828,7 +1972,7 @@ class MtWorkspace extends HTMLElement {
 
   #onWaitEnded(reason) {
     this.#setLead(WAIT_ENDS[reason] ?? '''');
-    if (reason === ''sessionEnded'' || reason === ''takenOver'') {
+    if (reason === ''sessionEnded'' || reason === ''takenOver'' || reason === ''restarted'') {
       this.#setStack([]);
       this.#setStatus(evaluationProblem({ tag: reason }), ''error'');
       this.#focusEnd();
@@ -1982,7 +2126,8 @@ class MtWorkspace extends HTMLElement {
     const row = this.#choiceRow(''restart'', label, `The restart ${restart.name}, which the program offers`, () => {
       const choice = { choice: ''restart'', restart: restart.name };
       if (count > 0) {
-        choice.sources = fields.map((field) => field.value);
+'.
+		'        choice.sources = fields.map((field) => field.value);
       }
       return choice;
     });
@@ -1994,8 +2139,7 @@ class MtWorkspace extends HTMLElement {
   }
 
   #valueRow() {
-'.
-		'    const row = this.#choiceRow(''value'', ''Go on with this value'', ''The value takes the place of what failed'', () => ({ choice: ''value'', sources: [field.value] }));
+    const row = this.#choiceRow(''value'', ''Go on with this value'', ''The value takes the place of what failed'', () => ({ choice: ''value'', sources: [field.value] }));
     const field = this.#field(row, ''The value to go on with'');
     return row;
   }
@@ -2193,7 +2337,8 @@ class MtWorkspace extends HTMLElement {
     }
 
     this.#status = document.createElement(''div'');
-    this.#status.className = ''mt-workspace-status'';
+'.
+		'    this.#status.className = ''mt-workspace-status'';
     this.#status.id = ''mt-workspace-status'';
     this.#status.setAttribute(''role'', ''status'');
     this.#status.dataset.kind = ''idle'';
@@ -2201,8 +2346,7 @@ class MtWorkspace extends HTMLElement {
     this.#warnings = document.createElement(''ul'');
     this.#warnings.className = ''mt-workspace-warnings'';
     this.#warnings.setAttribute(''aria-label'', ''Compiler warnings'');
-'.
-		'    this.#warnings.hidden = true;
+    this.#warnings.hidden = true;
 
     this.#stack = document.createElement(''ol'');
     this.#stack.className = ''mt-workspace-stack'';
@@ -2240,7 +2384,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 236468 bytes, in 30 literals of at most 8192 bytes."
+	"web/mt-browser.js, 236872 bytes, in 30 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -2366,7 +2510,7 @@ WebAssets class >> mtBrowserJs [
 // which #build relies on, and the element would render nothing (see mt-transcript.js).
 
 import { client, selectView } from ''./app.js'';
-import { changeLog, changedBy, diffElement, lineDiff, originLabel, writerOf } from ''./mt-changes.js'';
+import { changeLog, changedBy, diffElement, lineDiff, originLabel, workspaceNumbers, writerOf } from ''./mt-changes.js'';
 
 /** Whether a file code.diskChanges listed is one the poll could not read (slice WS-K45b): its target is the whole file. */
 function unreadFile(file) {
@@ -3179,6 +3323,7 @@ class MtBrowser extends HTMLElement {
         }
       }),
       changeLog.events.on(''change'', (data) => this.#onStreamChange(data)),
+      workspaceNumbers.events.on(''known'', () => this.#applyMarks()),
       // The project''s floor changed (ADR-035 K.7; slice WS-MV10): what the writer before changed is
       // listed in the bar of Load from disk…, read again.
       client.events.on(''session.floor'', () => this.#scheduleDisk()),
@@ -3274,11 +3419,11 @@ class MtBrowser extends HTMLElement {
   /**
    * What differs on disk as the bar shows it, and the Load from disk… dialog (ADR-035 K.8; slice
    * WS-MV5): { shown, text, files: [{ path, hash, targets: [{ key, state }] }], dialog: { open,
-   * files: [{ path, targets: [{ key, state, keep }] }], status } }. For the browser check.
+'.
+		'   * files: [{ path, targets: [{ key, state, keep }] }], status } }. For the browser check.
    */
   get disk() {
-'.
-		'    const files = this.#diskFiles.map((file) => ({ path: file.path, hash: file.hash,
+    const files = this.#diskFiles.map((file) => ({ path: file.path, hash: file.hash,
       targets: (file.targets ?? []).map((target) => ({ key: target.key, state: target.state })) }));
     const open = this.#loadDialog !== null && this.#loadDialog.open;
     const keeps = open ? [...this.#loadList.querySelectorAll(''input[type="checkbox"]'')] : [];
@@ -3440,9 +3585,9 @@ class MtBrowser extends HTMLElement {
     this.#diskText.className = ''mt-browser-disk-text'';
     this.#diskBar.append(this.#diskText, this.#button(''Load from disk…'', ''Show what changed on disk and take it into the image'', () => this.loadFromDisk()));
     const dialog = document.createElement(''dialog'');
-    dialog.className = ''mt-browser-dialog mt-browser-load'';
 '.
-		'    dialog.setAttribute(''aria-labelledby'', ''browser-load-title'');
+		'    dialog.className = ''mt-browser-dialog mt-browser-load'';
+    dialog.setAttribute(''aria-labelledby'', ''browser-load-title'');
     const title = document.createElement(''h3'');
     title.className = ''mt-browser-dialog-title'';
     title.id = ''browser-load-title'';
@@ -3623,10 +3768,10 @@ class MtBrowser extends HTMLElement {
     this.#selection = { ...this.#selection, protocol: name, selector: null };
     this.#markSelected(''protocols'', name);
     const selectors = JSON.parse(item.dataset.selectors);
-    this.#fillList(''selectors'', selectors.map((selector) => ({ value: selector, label: selector })), null);
-    this.#returnToClass();
 '.
-		'    this.#updateTools();
+		'    this.#fillList(''selectors'', selectors.map((selector) => ({ value: selector, label: selector })), null);
+    this.#returnToClass();
+    this.#updateTools();
   }
 
   /** Selects a selector and shows the method source in the editor (read-only for a derived method or a retired version''s). */
@@ -3816,12 +3961,12 @@ class MtBrowser extends HTMLElement {
     if (view.apply) {
       return this.#defineClass(editing, definition, comment, false, view);
     }
-    this.#setStatus(classificationStatus(view), view.kind === ''noChange'' ? ''idle'' : view.offer ? ''changed'' : ''error'');
+'.
+		'    this.#setStatus(classificationStatus(view), view.kind === ''noChange'' ? ''idle'' : view.offer ? ''changed'' : ''error'');
     return false;
   }
 
-'.
-		'  /** Create new version: the class pane''s header defined as a new version of the class (code.defineClass newVersion: true; ADR-021 C.5). */
+  /** Create new version: the class pane''s header defined as a new version of the class (code.defineClass newVersion: true; ADR-021 C.5). */
   async createNewVersion() {
     const editing = this.#classEditing;
     if (editing === null || editing.mode !== ''edit'') {
@@ -4019,10 +4164,10 @@ class MtBrowser extends HTMLElement {
     }
     this.#packageForm = { name, base: { requires: Array.isArray(kept.base.requires) ? kept.base.requires : [],
       comment: typeof kept.base.comment === ''string'' ? kept.base.comment : '''', state: typeof kept.base.state === ''string'' ? kept.base.state : null } };
-    this.#packageRequires.value = String(kept.requires ?? '''');
-    this.#packageComment.value = String(kept.comment ?? '''');
 '.
-		'    this.#setStatus(`Your unsaved requirements and comment of ${name} are back; Save compares them if the package changed since.`, ''changed'');
+		'    this.#packageRequires.value = String(kept.requires ?? '''');
+    this.#packageComment.value = String(kept.comment ?? '''');
+    this.#setStatus(`Your unsaved requirements and comment of ${name} are back; Save compares them if the package changed since.`, ''changed'');
     return true;
   }
 
@@ -4193,10 +4338,10 @@ class MtBrowser extends HTMLElement {
     }
   }
 
-  /** Shows the Tonel export of the selected package (''package'') or class (''class'') (code.export). */
-  async exportSelected(what) {
 '.
-		'    const { package: pkg, klass, classHash } = this.#selection;
+		'  /** Shows the Tonel export of the selected package (''package'') or class (''class'') (code.export). */
+  async exportSelected(what) {
+    const { package: pkg, klass, classHash } = this.#selection;
     if (what === ''class'' && classHash !== null) {
       return;
     }
@@ -4389,9 +4534,9 @@ class MtBrowser extends HTMLElement {
   }
 
   /**
-   * Browses the list''s method at `index` — a retired row''s after the rows, a method of a bound class that still holds a removed
 '.
-		'   * class''s binding —: its package, class, side, protocol and selector selected in the four lists, its source shown.
+		'   * Browses the list''s method at `index` — a retired row''s after the rows, a method of a bound class that still holds a removed
+   * class''s binding —: its package, class, side, protocol and selector selected in the four lists, its source shown.
    */
   async openReference(index) {
     const shown = this.#references;
@@ -4559,12 +4704,12 @@ class MtBrowser extends HTMLElement {
       items.push({ kind: ''classes'', package: pkg });
     }
     if (klass !== null && classHash === null) {
-      items.push({ kind: ''definition'', class: klass }, { kind: ''comment'', class: klass }, { kind: ''protocols'', class: klass, side });
+'.
+		'      items.push({ kind: ''definition'', class: klass }, { kind: ''comment'', class: klass }, { kind: ''protocols'', class: klass, side });
       if (selector !== null) {
         items.push({ kind: ''method'', class: klass, side, selector });
       }
-'.
-		'    }
+    }
     const editing = this.#editing;
     if (editing !== null && editing.selector !== null && (editing.klass !== klass || editing.side !== side || editing.selector !== selector)) {
       items.push({ kind: ''method'', class: editing.klass, side: editing.side, selector: editing.selector });
@@ -4758,16 +4903,16 @@ class MtBrowser extends HTMLElement {
    * Another writer''s change of the package Edit package… shows (the review of slice WS-K45, 4; as a
    * class pane''s): under unsaved text the compare view opens — theirs read again, absent for a
    * package removed —; an unmodified pane is read again, or closed with a sentence when the package
-   * was removed. Any other package''s change leaves the pane alone.
+'.
+		'   * was removed. Any other package''s change leaves the pane alone.
    */
   async #afterPackageChange(data, who) {
     const form = this.#packageForm;
-'.
-		'    if (!this.#packageEditing || form === null || this.#packagePane.hidden || data.class !== form.name) {
+    if (!this.#packageEditing || form === null || this.#packagePane.hidden || data.class !== form.name) {
       return;
     }
     if (this.isPackageDirty) {
-      this.#setStatus(`The package ${form.name} ${data.kind === ''packageRemoved'' ? ''was removed'' : ''changed''} by ${who} while you edited it: compare the two below.`, ''changed'');
+      this.#setStatus(`The package ${form.name} ${data.kind === ''packageRemoved'' ? ''was removed'' : ''changed''} by ${who} while you edited it: compare the two above.`, ''changed'');
       this.#heading.dataset.changed = ''elsewhere'';
       await this.#openPackageConflict(data.kind === ''packageRemoved'' ? null : undefined);
       return;
@@ -4812,10 +4957,10 @@ class MtBrowser extends HTMLElement {
     const plan = refreshPlan(this.#selection, data, own, this.isDirty || this.isClassDirty);
     const { protocol, selector } = this.#selection;
     if (plan.source === ''mark'') {
-      this.#setStatus(`${data.class} >> ${data.selector} changed by ${who} while you edited it: compare the two below.`, ''changed'');
+      this.#setStatus(`${data.class} >> ${data.selector} changed by ${who} while you edited it: compare the two above.`, ''changed'');
       this.#heading.dataset.changed = ''elsewhere'';
     } else if (plan.source === ''removed'') {
-      this.#setStatus(`${data.class} >> ${data.selector} was removed by ${who}${this.isDirty ? '' while you edited it: compare below — Keep mine adds yours again'' : ''''}.`, ''changed'');
+      this.#setStatus(`${data.class} >> ${data.selector} was removed by ${who}${this.isDirty ? '' while you edited it: compare above — Keep mine adds yours again'' : ''''}.`, ''changed'');
       this.#heading.dataset.changed = ''elsewhere'';
     }
     if (plan.lists === ''protocols'') {
@@ -4857,7 +5002,7 @@ class MtBrowser extends HTMLElement {
     const removed = data.kind === ''classRemoved'';
     if (editing !== null && editing.klass === data.class && !editing.readOnly && editing.selector !== null && this.#selection.classHash === null) {
       if (this.isDirty) {
-        this.#setStatus(`${data.class} ${removed ? ''was removed'' : changeWord(data.kind)} by ${who} while you edited ${methodName(editing)}: compare the two below.`, ''changed'');
+        this.#setStatus(`${data.class} ${removed ? ''was removed'' : changeWord(data.kind)} by ${who} while you edited ${methodName(editing)}: compare the two above.`, ''changed'');
         this.#heading.dataset.changed = ''elsewhere'';
         await this.#openMethodConflict(data);
         return;
@@ -4874,7 +5019,7 @@ class MtBrowser extends HTMLElement {
     }
     const classEditing = this.#classEditing;
     if (classEditing !== null && classEditing.klass === data.class && this.isClassDirty) {
-      this.#setStatus(`${data.class} ${removed ? ''was removed'' : changeWord(data.kind)} by ${who} while you edited it: compare the two below.`, ''changed'');
+      this.#setStatus(`${data.class} ${removed ? ''was removed'' : changeWord(data.kind)} by ${who} while you edited it: compare the two above.`, ''changed'');
       this.#heading.dataset.changed = ''elsewhere'';
       await this.#openClassConflict(data);
       return;
@@ -4925,11 +5070,11 @@ class MtBrowser extends HTMLElement {
         if (generation === this.#referencesGeneration && this.#references === shown) {
           const all = [...shown.rows, ...shown.retired];
           const selected = shown.selected === null || !all[shown.selected] ? null : referenceLabel(all[shown.selected]).label;
-          shown.answer = answer;
+'.
+		'          shown.answer = answer;
           shown.rows = [...answer.methods];
           shown.retired = [...(answer.retired ?? [])];
-'.
-		'          const index = selected === null ? -1 : [...shown.rows, ...shown.retired].findIndex((row) => referenceLabel(row).label === selected);
+          const index = selected === null ? -1 : [...shown.rows, ...shown.retired].findIndex((row) => referenceLabel(row).label === selected);
           shown.selected = index === -1 ? null : index;
           this.#showReferences();
         }
@@ -5114,11 +5259,11 @@ class MtBrowser extends HTMLElement {
   #onMenuKeyDown(pane, event) {
     const items = [...this.#menus[pane].menu.querySelectorAll(''[role="menuitem"]'')];
     const current = items.indexOf(document.activeElement);
-    if (event.key === ''ArrowDown'' || event.key === ''ArrowUp'') {
+'.
+		'    if (event.key === ''ArrowDown'' || event.key === ''ArrowUp'') {
       event.preventDefault();
       const step = event.key === ''ArrowDown'' ? 1 : -1;
-'.
-		'      items[(current + step + items.length) % items.length].focus();
+      items[(current + step + items.length) % items.length].focus();
     } else if (event.key === ''Home'' || event.key === ''End'') {
       event.preventDefault();
       items[event.key === ''Home'' ? 0 : items.length - 1].focus();
@@ -5298,9 +5443,9 @@ class MtBrowser extends HTMLElement {
       }
       // What was selected while the protocols were requested wins over what the caller saw
       // before: a save''s own reload may have selected the saved method meanwhile, and its own
-      // code.changed event must not clear that selection (a selector no longer listed is dropped
 '.
-		'      // below all the same). Found by the --edit leg once the save compiled in the image (slice
+		'      // code.changed event must not clear that selection (a selector no longer listed is dropped
+      // below all the same). Found by the --edit leg once the save compiled in the image (slice
       // WS-B6.3), where the event reaches the page right after the save''s reply.
       if (this.#selection.protocol !== null && this.#selection.protocol !== protocol) {
         protocol = this.#selection.protocol;
@@ -5410,7 +5555,7 @@ class MtBrowser extends HTMLElement {
       await this.#openMethodConflict(null);
       return;
     }
-    if (tag === ''refused'') {
+    if (tag === ''refused'' || tag === ''readOnly'') {
       this.#setStatus(refusalText(''Not saved'', error), ''error'', tagOf(error));
       return;
     }
@@ -5472,11 +5617,11 @@ class MtBrowser extends HTMLElement {
   #editorSelection() {
     const { value, selectionStart, selectionEnd } = this.#editor;
     if (selectionStart !== selectionEnd) {
-      return { text: value.slice(selectionStart, selectionEnd), start: selectionStart, end: selectionEnd };
+'.
+		'      return { text: value.slice(selectionStart, selectionEnd), start: selectionStart, end: selectionEnd };
     }
     const start = value.lastIndexOf(''\n'', selectionStart - 1) + 1;
-'.
-		'    const nextBreak = value.indexOf(''\n'', selectionStart);
+    const nextBreak = value.indexOf(''\n'', selectionStart);
     const end = nextBreak === -1 ? value.length : nextBreak;
     return { text: value.slice(start, end), start, end };
   }
@@ -5643,10 +5788,10 @@ class MtBrowser extends HTMLElement {
     };
     const yours = this.#yoursText();
     this.#compareColumns.replaceChildren(
-      column(''base'', view.titles.base, conflict.base === null ? plain(''(absent: a new one)'') : plain(conflict.base)),
-      column(''theirs'', view.titles.theirs, conflict.theirs === null ? plain(''(absent: removed, or not there)'') : diffElement(lineDiff(conflict.base, conflict.theirs))),
 '.
-		'      column(''yours'', view.titles.yours, diffElement(lineDiff(conflict.base, yours))),
+		'      column(''base'', view.titles.base, conflict.base === null ? plain(''(absent: a new one)'') : plain(conflict.base)),
+      column(''theirs'', view.titles.theirs, conflict.theirs === null ? plain(''(absent: removed, or not there)'') : diffElement(lineDiff(conflict.base, conflict.theirs))),
+      column(''yours'', view.titles.yours, diffElement(lineDiff(conflict.base, yours))),
     );
     this.#comparePane.dataset.mode = conflict.mode;
     this.#comparePane.hidden = false;
@@ -5808,15 +5953,15 @@ class MtBrowser extends HTMLElement {
     (conflict.kind === ''method'' ? this.#editor : conflict.kind === ''package'' ? this.#packageComment : this.#headerEditor).focus();
   }
 
-  /** Put mine back: the text Take theirs set aside, back in the editor as unsaved text over the image''s version. */
+'.
+		'  /** Put mine back: the text Take theirs set aside, back in the editor as unsaved text over the image''s version. */
   putMineBack() {
     const undo = rememberedUndo();
     if (undo === null) {
       return;
     }
     if (undo.kind === ''method'' && this.#editing !== null && this.#editing.klass === undo.klass && this.#editing.side === undo.side
-'.
-		'      && (this.#editing.selector === undo.selector || this.#editing.selector === null)) {
+      && (this.#editing.selector === undo.selector || this.#editing.selector === null)) {
       this.#editor.value = undo.text;
       this.#protocolInput.value = undo.category ?? UNCLASSIFIED;
     } else if (undo.kind === ''class'' && this.#classEditing !== null && this.#classEditing.klass === undo.klass) {
@@ -5962,14 +6107,14 @@ class MtBrowser extends HTMLElement {
    */
   async #onStreamChange(data) {
     const own = this.#ownSession;
-    if (own !== null && typeof data.origin === ''string'' && data.origin === `evaluation in browser session ${own}`) {
+'.
+		'    if (own !== null && typeof data.origin === ''string'' && data.origin === `evaluation in browser session ${own}`) {
       this.#takeNotice({ ...data, view: VIEW_NAME });
     }
     if (this.#following === null || writerOf(data.origin) !== this.#following) {
       return;
     }
-'.
-		'    if (data.kind !== ''methodAdded'' && data.kind !== ''methodChanged'') {
+    if (data.kind !== ''methodAdded'' && data.kind !== ''methodChanged'') {
       return;
     }
     // One at a time, the latest save waiting (the review of slice WS-MV2, m4): a burst of saves
@@ -6104,6 +6249,7 @@ class MtBrowser extends HTMLElement {
 
   /** Marks the listed packages, classes and selectors a workspace depends on (markOf), with who in the item''s title. */
   #applyMarks() {
+    workspaceNumbers.learn(this.#marks?.workspaces ?? []);
     const { package: pkg, klass, side } = this.#selection;
     for (const name of LISTS) {
       for (const item of this.#lists[name].children) {
@@ -6168,13 +6314,13 @@ class MtBrowser extends HTMLElement {
 
   /** Shows the classes flat (false) or as the hierarchy (true), keeping the selection; the choice is kept for a reload. */
   showHierarchy(hierarchy) {
-    this.#hierarchy = hierarchy === true;
+'.
+		'    this.#hierarchy = hierarchy === true;
     for (const button of this.#viewButtons) {
       button.setAttribute(''aria-pressed'', String((button.dataset.view === ''hierarchy'') === this.#hierarchy));
     }
     this.#fillClasses(this.#classEntries);
-'.
-		'    this.#markSelected(''classes'', this.#selection.klass === null ? null : classKey(this.#selection.klass, this.#selection.classHash));
+    this.#markSelected(''classes'', this.#selection.klass === null ? null : classKey(this.#selection.klass, this.#selection.classHash));
     this.#updateTools();
   }
 
@@ -6366,7 +6512,8 @@ class MtBrowser extends HTMLElement {
       delete this.#classificationBox.dataset.kind;
       this.#newVersionButton.hidden = true;
       return;
-    }
+'.
+		'    }
     this.#classificationBox.textContent = view.label;
     this.#classificationBox.dataset.kind = view.kind;
     this.#classificationBox.hidden = false;
@@ -6374,8 +6521,7 @@ class MtBrowser extends HTMLElement {
   }
 
   #showExport() {
-'.
-		'    const { subject, files } = this.#exporting;
+    const { subject, files } = this.#exporting;
     this.#heading.textContent = `Tonel of ${subject}  ·  ${files.length} file${files.length === 1 ? '''' : ''s''}`;
     delete this.#heading.dataset.changed;
     const exporting = this.#exporting;
@@ -6602,14 +6748,14 @@ class MtBrowser extends HTMLElement {
     if (textarea === this.#headerEditor && this.#insertTab(textarea, event)) {
       return;
     }
-    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === ''s'') {
+'.
+		'    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === ''s'') {
       event.preventDefault();
       this.saveClass();
     }
   }
 
-'.
-		'  /** The class pane''s two text areas as laid out — each one''s height, minimum and base (padding and border) — with their total; null while they are not laid out (the pane or its view hidden). */
+  /** The class pane''s two text areas as laid out — each one''s height, minimum and base (padding and border) — with their total; null while they are not laid out (the pane or its view hidden). */
   #dividerPanes() {
     const measure = (textarea) => {
       const style = getComputedStyle(textarea);
@@ -6790,11 +6936,11 @@ class MtBrowser extends HTMLElement {
     this.#editNote = document.createElement(''span'');
     this.#editNote.className = ''mt-browser-editnote'';
     this.#editNote.hidden = true;
-    const methodUndo = this.#button(''Put mine back'', ''Put back the text Take theirs set aside, unsaved, over the image\''s version'', () => this.putMineBack());
+'.
+		'    const methodUndo = this.#button(''Put mine back'', ''Put back the text Take theirs set aside, unsaved, over the image\''s version'', () => this.putMineBack());
     methodUndo.hidden = true;
     this.#undoButtons.push(methodUndo);
-'.
-		'    this.#editBar.append(this.#saveButton, this.#revertButton, methodUndo, this.#editNote, protocolLabel);
+    this.#editBar.append(this.#saveButton, this.#revertButton, methodUndo, this.#editNote, protocolLabel);
 
     this.#classPane = this.#buildClassPane();
     this.#packagePane = this.#buildPackagePane();
@@ -6950,11 +7096,11 @@ class MtBrowser extends HTMLElement {
     this.#dialogList.hidden = !find;
     this.#dialogList.replaceChildren();
     this.#dialogAccept.textContent = find ? ''Browse'' : ''Add'';
-    this.#dialogAccept.title = find ? ''Browse the class chosen (Enter)'' : ''Add the empty protocol (Enter)'';
+'.
+		'    this.#dialogAccept.title = find ? ''Browse the class chosen (Enter)'' : ''Add the empty protocol (Enter)'';
     this.#dialogStatus.textContent = find ? ''No class yet: type part of its name.'' : '''';
     this.#dialog.dataset.mode = mode;
-'.
-		'    this.#dialog.showModal();
+    this.#dialog.showModal();
     this.#dialogInput.focus();
   }
 
@@ -7135,13 +7281,13 @@ class MtBrowser extends HTMLElement {
     const pane = document.createElement(''div'');
     pane.className = ''mt-browser-compare'';
     pane.setAttribute(''role'', ''region'');
-    pane.setAttribute(''aria-label'', ''Conflict: the base, theirs and yours side by side'');
+'.
+		'    pane.setAttribute(''aria-label'', ''Conflict: the base, theirs and yours side by side'');
     pane.hidden = true;
     const bar = document.createElement(''div'');
     bar.className = ''mt-toolbar mt-browser-compare-bar'';
     this.#compareHeading = document.createElement(''span'');
-'.
-		'    this.#compareHeading.className = ''mt-browser-compare-heading'';
+    this.#compareHeading.className = ''mt-browser-compare-heading'';
     this.#compareHeading.setAttribute(''role'', ''alert'');
     this.#compareButtons = {
       keep: this.#button(''Keep mine'', ''Save yours over theirs, theirs as the base: their text stays in view here'', () => this.keepMine()),
@@ -7290,15 +7436,15 @@ class MtBrowser extends HTMLElement {
         item.setAttribute(''role'', ''separator'');
       } else {
         const [label, action] = entry;
-        item.className = ''mt-browser-menu-item'';
+'.
+		'        item.className = ''mt-browser-menu-item'';
         item.setAttribute(''role'', ''menuitem'');
         item.tabIndex = -1;
         item.textContent = label;
         item.dataset.action = action;
         item.addEventListener(''click'', () => this.#chooseMenuEntry(item));
       }
-'.
-		'      menu.append(item);
+      menu.append(item);
     }
     menu.addEventListener(''keydown'', (event) => this.#onMenuKeyDown(name, event));
     return menu;
@@ -7455,19 +7601,24 @@ function classificationStatus(view) {
   if (view.kind === ''descriptorChanging'') {
     return view.offer
       ? `Not saved: the existing class can''t take this change (${properties}). Create new version makes a new class with it.`
-      : `Not saved: the existing class can''t take this change (${properties}), and there is no new version. The reason is below.`;
+      : `Not saved: the existing class can''t take this change (${properties}), and there is no new version. The reason is above.`;
   }
-  return `Not saved (${properties}). The reason is below.`;
+  return `Not saved (${properties}). The reason is above.`;
 }
 
 /** A refusal''s status line: what did not happen, the error''s text and the properties it concerns. */
 function refusalText(prefix, error) {
+  if (error && error.tag === ''readOnly'') {
+    // The image''s words are for an agent too, which may attach to the writer''s server.
+    return `${prefix}: this page is read-only. The bar at the top says who is writing the project.`;
+  }
   const details = error && error.details ? error.details : {};
   const properties = Array.isArray(details.properties) && details.properties.length ? ` (${details.properties.join('', '')})` : '''';
   return `${prefix}: ${error && error.message ? error.message : String(error)}${properties}`;
 }
 
-/** What kind of refusal `error` is, for the status line''s `data-tag`: its reason, else its tag. */
+'.
+		'/** What kind of refusal `error` is, for the status line''s `data-tag`: its reason, else its tag. */
 function tagOf(error) {
   return String(error?.details?.reason ?? error?.tag ?? '''');
 }
@@ -7479,8 +7630,7 @@ function formatPragma(pragma) {
   if (!selector.endsWith('':'') || args.length === 0) {
     return `<${selector}${args.length ? ` ${args.join('' '')}` : ''''}>`;
   }
-'.
-		'  const parts = selector.split('':'').filter(Boolean);
+  const parts = selector.split('':'').filter(Boolean);
   const words = parts.map((part, i) => `${part}: ${args[i] ?? ''''}`);
   return `<${words.join('' '')}>`;
 }
@@ -7495,7 +7645,7 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtChangesJs [
-	"web/mt-changes.js, 24810 bytes, in 4 literals of at most 8192 bytes."
+	"web/mt-changes.js, 26953 bytes, in 4 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-changes>: the Changes view (ADR-035 K.3; the administrator''s decision D140; slice WS-MV2) and
 // the page''s log of the image''s one ordered stream of code changes, which the browser reads too.
@@ -7536,28 +7686,76 @@ const SHOWN_LIMIT = 300;
 const DIFF_CELLS = 1_000_000;
 const SINCE_KEY = ''manytalk.changes'';
 const METHOD_KINDS = [''methodAdded'', ''methodChanged'', ''methodRemoved''];
+const WORKSPACE = ''workspace '';
+
+/**
+ * The numbers of the agents'' workspaces, by handle: a record names a workspace by its handle, and a
+ * person knows it by the number that every view and Claude Code''s dialog give it. Read from the image
+ * (server.workspaces) once a handle turns up that is not known; ''known'' on `events` as there are more.
+ */
+class WorkspaceNumbers {
+  events = new EventBus();
+  #numbers = new Map();
+  #asked = new Set();
+  #reading = false;
+
+  constructor() {
+    // A new run of the image has new workspaces.
+    client.events.on(''session.attached'', () => this.#asked.clear());
+  }
+
+  /** The number of the workspace, or null while it is not known. */
+  get(handle) {
+    return this.#numbers.get(handle) ?? null;
+  }
+
+  /** Learns the numbers of the workspaces that these words of origin name. */
+  async learn(origins) {
+    const unknown = origins.map(writerOf).filter((word) => word.startsWith(WORKSPACE)).map((word) => word.slice(WORKSPACE.length))
+      .filter((handle) => !this.#numbers.has(handle) && !this.#asked.has(handle));
+    if (unknown.length === 0 || this.#reading || !client.isConnected) {
+      return;
+    }
+    this.#reading = true;
+    unknown.forEach((handle) => this.#asked.add(handle));
+    try {
+      const answer = await client.request(''server.workspaces'');
+      for (const each of answer?.workspaces ?? []) {
+        this.#numbers.set(each.workspace, each.session);
+      }
+      this.events.emit(''known'');
+    } catch {
+      // They are called Claude without a number.
+    } finally {
+      this.#reading = false;
+    }
+  }
+}
+
+export const workspaceNumbers = new WorkspaceNumbers();
 
 /**
  * Who made a change, in words (ADR-035 K.3: origins named), from the record''s writer: ''workspace
- * w2'' is Claude''s MCP workspace ("Claude, workspace w2"), ''mcp'' Claude''s call that named no
- * workspace, ''browser session 3'' a tab ("this tab" when `ownSession` is 3), ''evaluation in …'' an
+ * w07a…'' is an agent''s MCP workspace, called by its number ("Claude, workspace 5"; `numbers` has it by
+ * the handle, and without one it is "Claude"), ''mcp'' Claude''s call that named no workspace, ''browser session 3'' a tab ("this tab" when `ownSession` is 3), ''evaluation in …'' an
  * evaluation of either, ''recovery'' the change journal''s replay, ''disk'' a file changed under the
  * image (K.8). Pure: mirrored by tools/browser_check.py.
  */
-export function originLabel(origin, ownSession = null) {
+export function originLabel(origin, ownSession = null, numbers = workspaceNumbers) {
   const word = typeof origin === ''string'' ? origin : '''';
   if (word === '''') {
     return ''a writer that did not say who'';
   }
   const evaluation = ''evaluation in '';
   if (word.startsWith(evaluation)) {
-    return `an evaluation in ${originLabel(word.slice(evaluation.length), ownSession)}`;
+    return `an evaluation in ${originLabel(word.slice(evaluation.length), ownSession, numbers)}`;
   }
   if (word === ''evaluation'') {
     return ''an evaluation'';
   }
-  if (word.startsWith(''workspace '')) {
-    return `Claude, ${word}`;
+  if (word.startsWith(WORKSPACE)) {
+    const number = numbers.get(word.slice(WORKSPACE.length)) ?? null;
+    return number === null ? ''Claude'' : `Claude, workspace ${number}`;
   }
   if (word === ''mcp'') {
     return ''Claude'';
@@ -7581,7 +7779,6 @@ export function writerOf(origin) {
   return word.startsWith(''evaluation in '') ? word.slice(''evaluation in ''.length) : word;
 }
 
-/** What a change concerns, in words: ''Shape >> area'', ''Shape class >> new'', the class, or the package. */
 /**
  * A change''s kind as the Changes view shows it (slice WS-K45b): a record of a file on disk that is
  * back at its base reads returned on disk, one of a file the poll could not read not Tonel on disk.
@@ -7597,12 +7794,16 @@ export function kindLabel(change) {
   return kind;
 }
 
+/**
+ * What a change concerns, in words: ''Shape >> area'', ''Shape class >> new'', the class, or the package; for a
+ * record of a file on disk (ADR-035 K.8) as for a change in the image. Pure: mirrored by tools/browser_check.py.
+ */
 export function changeSubject(change) {
   const kind = String(change.kind ?? '''');
-  if (METHOD_KINDS.includes(kind)) {
+  if (METHOD_KINDS.includes(kind) || kind === ''methodOnDisk'') {
     return `${change.class}${change.side === ''class'' ? '' class'' : ''''} >> ${change.selector}`;
   }
-  if (kind === ''packageDefined'' || kind === ''packageChanged'' || kind === ''packageRemoved'') {
+  if ([''packageDefined'', ''packageChanged'', ''packageRemoved'', ''packageOnDisk''].includes(kind)) {
     return `package ${change.class}`;
   }
   return String(change.class ?? '''');
@@ -7626,7 +7827,8 @@ export function timeLabel(change) {
   return date === null ? '''' : date.toLocaleTimeString([], { hour: ''2-digit'', minute: ''2-digit'' });
 }
 
-/** "changed by Claude, workspace w2, 10:42": who made a change and when, for a status line. */
+'.
+		'/** "changed by Claude, workspace 5, 10:42": who made a change and when, for a status line. */
 export function changedBy(change, ownSession = null) {
   const time = timeLabel(change);
   return `${originLabel(change.origin, ownSession)}${time ? `, ${time}` : ''''}`;
@@ -7680,8 +7882,7 @@ export function lineDiff(before, after) {
 
 /** A <pre> showing `ops` (lineDiff''s), each line a span marked with its op and prefixed ''+'', ''-'' or '' ''. */
 export function diffElement(ops, className = ''mt-diff'') {
-'.
-		'  const pre = document.createElement(''pre'');
+  const pre = document.createElement(''pre'');
   pre.className = className;
   pre.tabIndex = 0;
   for (const { op, text } of ops) {
@@ -7856,6 +8057,7 @@ class MtChanges extends HTMLElement {
     this.#unsubscribe.push(
       changeLog.events.on(''change'', () => this.#scheduleRender()),
       changeLog.events.on(''reset'', () => this.#scheduleRender()),
+      workspaceNumbers.events.on(''known'', () => this.#scheduleRender()),
     );
     document.addEventListener(''mt-follow'', this.#onFollow);
     document.addEventListener(''mt-view'', this.#onView);
@@ -7871,7 +8073,8 @@ class MtChanges extends HTMLElement {
     document.removeEventListener(''mt-view'', this.#onView);
   }
 
-  /** The changes listed, newest first: [{ seq, kind, class, side, selector, origin, package, label, who, time }]. */
+'.
+		'  /** The changes listed, newest first: [{ seq, kind, class, side, selector, origin, package, label, who, time }]. */
   get shown() {
     return this.#shown.map((entry) => ({ ...entry, label: changeSubject(entry), who: originLabel(entry.origin, client.session?.number ?? null), time: timeLabel(entry) }));
   }
@@ -7919,8 +8122,7 @@ class MtChanges extends HTMLElement {
       note.className = ''mt-changes-note'';
       note.textContent = versions.previous === null || versions.previous === undefined
         ? ''A new method: every line is added.''
-'.
-		'        : versions.source === null || versions.source === undefined
+        : versions.source === null || versions.source === undefined
           ? ''The method was removed: every line of the version before is gone.''
           : ''The difference to the version before: - its lines, + this change\''s.'';
       this.#detailBody.replaceChildren(note, diffElement(ops));
@@ -7971,6 +8173,7 @@ class MtChanges extends HTMLElement {
     const own = client.session?.number ?? null;
     const filter = this.#filter.value;
     const writers = changeLog.writers;
+    workspaceNumbers.learn(writers);
     this.#fillSelect(this.#filter, [['''', ''Every writer''], ...writers.map((word) => [word, originLabel(word, own)])], filter);
     this.#fillFollow();
     this.#shown = changeLog.entries.filter((entry) => filter === '''' || writerOf(entry.origin) === filter).slice(0, SHOWN_LIMIT);
@@ -8071,7 +8274,8 @@ class MtChanges extends HTMLElement {
     followLabel.textContent = ''Follow '';
     this.#followSelect = document.createElement(''select'');
     this.#followSelect.className = ''mt-changes-follow'';
-    this.#followSelect.setAttribute(''aria-label'', ''Follow a workspace: the Browser opens each method it saves'');
+'.
+		'    this.#followSelect.setAttribute(''aria-label'', ''Follow a workspace: the Browser opens each method it saves'');
     this.#followSelect.title = ''Follow a workspace: the Browser opens each method it saves as it saves it'';
     this.#followSelect.addEventListener(''change'', () => {
       const browser = document.querySelector(''mt-browser'');
@@ -8123,8 +8327,7 @@ class MtChanges extends HTMLElement {
     this.#detailBody.className = ''mt-changes-body'';
     this.#detail.append(detailBar, this.#detailBody);
 
-'.
-		'    this.#status = document.createElement(''div'');
+    this.#status = document.createElement(''div'');
     this.#status.className = ''mt-changes-status'';
     this.#status.setAttribute(''role'', ''status'');
     this.append(bar, this.#list, this.#detail, this.#status);
@@ -8137,7 +8340,7 @@ customElements.define(''mt-changes'', MtChanges);
 
 { #category : #assets }
 WebAssets class >> mtApprovalsJs [
-	"web/mt-approvals.js, 16947 bytes, in 3 literals of at most 8192 bytes."
+	"web/mt-approvals.js, 17375 bytes, in 3 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-approvals>: the Approvals view and the banner over the tools (ADR-035 K.4 item 6 as
 // amended; the administrator''s decision D142; slice WS-MV3b).
@@ -8242,6 +8445,12 @@ class ApprovalLog {
   constructor() {
     client.events.on(''session.attached'', () => this.#subscribe());
     client.events.on(''approval'', (data) => this.#take(data ?? {}));
+    client.events.on(''client.state'', (state) => {
+      if (state === ''restarted'') {
+        // Nobody can answer them any more.
+        this.#replace([], []);
+      }
+    });
     if (client.isConnected && client.session) {
       this.#subscribe();
     }
@@ -8311,15 +8520,15 @@ class ApprovalLog {
     const kept = this.#approvals.get(number);
     if (kept) {
       kept.state = ''answered'';
-      kept.decision = decision;
+'.
+		'      kept.decision = decision;
       kept.answeredBy = client.session?.number ?? null;
       this.events.emit(''changed'');
     }
     return reply;
   }
 
-'.
-		'  /** The user''s Revoke of grant `number` (D145); answers the reply or throws. The grantEnded event removes it. */
+  /** The user''s Revoke of grant `number` (D145); answers the reply or throws. The grantEnded event removes it. */
   async revoke(number) {
     return client.request(''approvals.revoke'', { grant: number });
   }
@@ -8496,7 +8705,7 @@ class MtApprovals extends HTMLElement {
     li.dataset.state = each.state;
     const heading = document.createElement(''h3'');
     heading.className = ''mt-approvals-heading'';
-    const who = Number.isInteger(each.session) ? `Claude, workspace session ${each.session}` : ''Claude'';
+    const who = Number.isInteger(each.session) ? `Claude, workspace ${each.session}` : ''Claude'';
     heading.textContent = `Approval ${each.approval} · ${each.tool} · ${who}`;
     const text = document.createElement(''pre'');
     text.className = ''mt-diff mt-approvals-text'';
@@ -8515,6 +8724,10 @@ class MtApprovals extends HTMLElement {
       if (Number.isFinite(each.expiresAt)) {
         status.dataset.expires = String(each.expiresAt);
         status.textContent = `answerable for ${timeLeftLabel(each.expiresAt - Date.now())}`;
+        if (Number.isFinite(each.askedAt)) {
+          // The text says how long before the question something was changed.
+          status.title = `Asked at ${new Date(each.askedAt).toLocaleTimeString([], { hour: ''2-digit'', minute: ''2-digit'' })}`;
+        }
       }
       const offered = [[each.choices?.yes, each.choices?.yesMeans]];
       if (typeof each.choices?.grant === ''string'') {
@@ -8523,7 +8736,8 @@ class MtApprovals extends HTMLElement {
       }
       offered.push([each.choices?.no, each.choices?.noMeans]);
       for (const [word, means] of offered) {
-        const button = document.createElement(''button'');
+'.
+		'        const button = document.createElement(''button'');
         button.type = ''button'';
         button.className = ''mt-button'';
         button.dataset.decision = String(word);
@@ -8533,8 +8747,7 @@ class MtApprovals extends HTMLElement {
         actions.append(button);
       }
     } else {
-'.
-		'      const by = Number.isInteger(each.answeredBy) ? ` in browser session ${each.answeredBy}` : '''';
+      const by = Number.isInteger(each.answeredBy) ? ` in browser session ${each.answeredBy}` : '''';
       status.textContent = `Answered ${each.decision ?? ''''}${by}: the image settles it when Claude''s call comes back.`;
     }
     const error = this.#errors.get(each.approval);
@@ -8557,7 +8770,7 @@ customElements.define(''mt-approvals'', MtApprovals);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 91941 bytes, in 12 literals of at most 8192 bytes."
+	"web/mt-processes.js, 92190 bytes, in 12 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/understand/architecture/web-protocol.md). Two kinds of facts, labelled as such in the page:
@@ -8638,7 +8851,7 @@ WebAssets class >> mtProcessesJs [
 // session, as a connection task''s row does.
 // MCP workspaces (ADR-035 C.4; slice WS-MC1a): an agent''s workspace is a durable session too, its
 // front process named "session <n> mcp <name>" and its evaluator "session <n> evaluations"; the
-// row shows the role word mcp with the workspace''s name, and an evaluation of such a session says
+// row calls it Claude, workspace <n>, with the name that the agent gave it, and an evaluation of such a session says
 // so. A workspace is the MCP endpoint''s, not a connection of the listener: its row has no
 // server.cancelConnection, while its evaluation''s row keeps Cancel… (server.cancelEvaluation).
 // The view refreshes on demand ("Refresh") and, when the checkbox is on, every second while the
@@ -8689,6 +8902,8 @@ import { describeTally, formatValue, processLabel, tableOf } from ''./mt-regions
 
 // The name of an MCP workspace''s front process (ToolSession class >> processNameFor:role:name:).
 const MCP_SESSION = /^session (\d+) mcp (.+)$/;
+/** What an agent''s workspace is called, here as in the other views (mt-changes.js''s originLabel). */
+const workspaceLabel = (number) => `Claude, workspace ${number}`;
 
 const COLUMNS = [
   [''pid'', ''Pid''],
@@ -8817,12 +9032,12 @@ const AUTO_REFRESH_MS = 1000;
 
 /** "1 transaction" or "2 transactions". */
 function counted(count, noun, plural = `${noun}s`) {
-  return `${count} ${count === 1 ? noun : plural}`;
+'.
+		'  return `${count} ${count === 1 ? noun : plural}`;
 }
 
 /** Whether a diag.attempts record is a speculative attempt of restricted Level 0 (ADR-022 N.1). */
-'.
-		'export function isLevelZeroAttempt(row) {
+export function isLevelZeroAttempt(row) {
   return Boolean(row) && row.kind === ''level0'';
 }
 
@@ -8993,14 +9208,14 @@ export function describeEdge(edge, context = {}) {
     return `${who} waits for a request to ''${edge.target}'', ${where}${behind}`;
   }
   if (edge.targetPid !== null && edge.targetPid !== undefined) {
-    return `${who} waits on a ${edge.waitKind} produced by ${process(edge.targetPid)}`;
+'.
+		'    return `${who} waits on a ${edge.waitKind} produced by ${process(edge.targetPid)}`;
   }
   return `${who} waits on a ${edge.waitKind}`;
 }
 
 /**
-'.
-		' * A waiting shared-storage access (ADR-019 I.4, §31: "a known dependency on the holders of the
+ * A waiting shared-storage access (ADR-019 I.4, §31: "a known dependency on the holders of the
  * ordinary grants that suspend it"). The edge does not say whether its target holds a suspending
  * grant or is the access queued ahead of it in the storage''s queue (only while it waits for its
  * turn); a transaction at its retry point always waits for a holder (I.3).
@@ -9022,14 +9237,14 @@ const ACTIVITY_LIMIT = 50;
  * An activity event in words (ADR-035 K.3; slice WS-MV2): { kind, session, role, name } — kind one
  * of sessionOpened, sessionClosed, workspaceOpened, workspaceClosed, evaluationStarted,
  * evaluationEnded, evaluationCancelled, gap — as "session 3 (this tab) opened", "an evaluation
- * started in MCP workspace session 5". Pure: mirrored by tools/browser_check.py.
+ * started in Claude''s workspace 5". Pure: mirrored by tools/browser_check.py.
  */
 export function activityText(event, ownSession = null) {
   const kind = String(event.kind ?? '''');
   if (kind === ''gap'') {
     return `${event.lost ?? ''some''} more went by unheard: the tables are sampled`;
   }
-  const who = `${event.role === ''mcp'' ? ''MCP workspace session'' : ''session''} ${event.session ?? ''?''}${event.session === ownSession && event.role !== ''mcp'' ? '' (this tab)'' : ''''}${event.name ? ` ${event.name}` : ''''}`;
+  const who = `${event.role === ''mcp'' ? ''Claude\''s workspace'' : ''session''} ${event.session ?? ''?''}${event.session === ownSession && event.role !== ''mcp'' ? '' (this tab)'' : ''''}${event.name && event.name !== String(event.session) ? ` (${event.name})` : ''''}`;
   switch (kind) {
     case ''sessionOpened'':
     case ''workspaceOpened'':
@@ -9230,13 +9445,13 @@ class MtProcesses extends HTMLElement {
     return this.#familyData.map((family) => ({ ...family, members: [...(family.members ?? [])] }));
   }
 
-  /** The activity heard (activity events, newest first): [{ kind, session, role, name, time, text }]. */
+'.
+		'  /** The activity heard (activity events, newest first): [{ kind, session, role, name, time, text }]. */
   get activity() {
     return this.#activityData.map((entry) => ({ ...entry }));
   }
 
-'.
-		'  /** The last diag.collections answer shown, as a plain object, or null. */
+  /** The last diag.collections answer shown, as a plain object, or null. */
   get collections() {
     return this.#collectionData === null ? null : { ...this.#collectionData };
   }
@@ -9420,10 +9635,10 @@ class MtProcesses extends HTMLElement {
       tr.dataset.transaction = String(row.inTransaction === true);
       tr.dataset.self = String(isSelf);
       const evaluation = this.#evaluationOf(row.pid);
-      tr.dataset.evaluation = evaluation === null ? '''' : evaluation.own ? ''own'' : ''other'';
-      const workspace = typeof row.name === ''string'' ? MCP_SESSION.exec(row.name) : null;
 '.
-		'      tr.dataset.role = workspace !== null ? ''mcp'' : '''';
+		'      tr.dataset.evaluation = evaluation === null ? '''' : evaluation.own ? ''own'' : ''other'';
+      const workspace = typeof row.name === ''string'' ? MCP_SESSION.exec(row.name) : null;
+      tr.dataset.role = workspace !== null ? ''mcp'' : '''';
       if (isSelf) {
         tr.title = ''This connection'';
       }
@@ -9452,14 +9667,14 @@ class MtProcesses extends HTMLElement {
           td.textContent = value === null || value === undefined ? (key === ''name'' ? ''(unnamed)'' : '''') : String(value);
         }
         if (key === ''name'' && workspace !== null) {
-          td.textContent = `session ${workspace[1]}  [mcp] ${workspace[2]}`;
-          td.title = `The MCP workspace ${workspace[2]}: an agent''s durable session (role mcp), the MCP endpoint''s`;
+          td.textContent = `${workspaceLabel(workspace[1])}${workspace[2] === workspace[1] ? '''' : ` (${workspace[2]})`}`;
+          td.title = `An agent''s durable session (role mcp), the MCP endpoint''s: the process ${row.name}`;
         }
         if (key === ''name'' && isSelf) {
           td.textContent += ''  ← this connection'';
         } else if (key === ''name'' && evaluation !== null) {
-          const role = workspaces.has(evaluation.session) ? ` [mcp] ${workspaces.get(evaluation.session)}` : '''';
-          td.textContent += evaluation.own ? ''  ← this tab\''s evaluation'' : `  ← session ${evaluation.session}${role}''s evaluation`;
+          const whose = workspaces.has(evaluation.session) ? workspaceLabel(evaluation.session) : `session ${evaluation.session}`;
+          td.textContent += evaluation.own ? ''  ← this tab\''s evaluation'' : `  ← ${whose}''s evaluation`;
         }
         tr.append(td);
       }
@@ -9574,13 +9789,13 @@ class MtProcesses extends HTMLElement {
       this.#setStatus(`Cancelled ${label}: its tab reconnects.`, ''idle'');
       if (client.isConnected) {
         await this.refresh();
-        this.#setStatus(`Cancelled ${label}: its tab reconnects.`, ''idle'');
+'.
+		'        this.#setStatus(`Cancelled ${label}: its tab reconnects.`, ''idle'');
       }
       return true;
     } catch (error) {
       const tag = error && error.tag ? ` [${error.tag}]` : '''';
-'.
-		'      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
+      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
       return false;
     }
   }
@@ -9740,10 +9955,10 @@ class MtProcesses extends HTMLElement {
     const families = Number.isInteger(attempts.families) ? attempts.families : 0;
     const members = Number.isInteger(attempts.members) ? attempts.members : 0;
     // The speculative attempts of restricted Level 0 (ADR-022 N.1), counted apart from the
-    // transactions; an image before slice WS-E9.2 answers no level0, and lists none.
-    const level0 = Number.isInteger(attempts.level0) ? attempts.level0 : records.filter(isLevelZeroAttempt).length;
 '.
-		'    const transactions = Math.max(total - level0, 0);
+		'    // transactions; an image before slice WS-E9.2 answers no level0, and lists none.
+    const level0 = Number.isInteger(attempts.level0) ? attempts.level0 : records.filter(isLevelZeroAttempt).length;
+    const transactions = Math.max(total - level0, 0);
     this.#attemptTotals = {
       total,
       byState: { ...(attempts.byState ?? {}) },
@@ -9909,7 +10124,8 @@ class MtProcesses extends HTMLElement {
   #cycleActors() {
     const names = new Set();
     for (const chain of this.#chainData) {
-      if (chain.cycle !== true) {
+'.
+		'      if (chain.cycle !== true) {
         continue;
       }
       for (const edge of chain.edges ?? []) {
@@ -9917,8 +10133,7 @@ class MtProcesses extends HTMLElement {
           names.add(edge.actor);
         }
         if (edge.target) {
-'.
-		'          names.add(edge.target);
+          names.add(edge.target);
         }
       }
     }
@@ -10138,7 +10353,8 @@ class MtProcesses extends HTMLElement {
     const wrapper = document.createElement(''label'');
     wrapper.className = ''mt-check'';
     wrapper.title = title;
-    const box = document.createElement(''input'');
+'.
+		'    const box = document.createElement(''input'');
     box.type = ''checkbox'';
     box.addEventListener(''change'', onChange);
     wrapper.append(box, document.createTextNode(` ${label}`));
@@ -10146,8 +10362,7 @@ class MtProcesses extends HTMLElement {
   }
 
   #build() {
-'.
-		'    this.classList.add(''mt-tool'', ''mt-processes'');
+    this.classList.add(''mt-tool'', ''mt-processes'');
     const bar = document.createElement(''div'');
     bar.className = ''mt-toolbar'';
     const refreshButton = document.createElement(''button'');
@@ -10264,11 +10479,11 @@ class MtProcesses extends HTMLElement {
     controlHead.scope = ''col'';
     controlHead.className = ''mt-table-head mt-table-control'';
     controlHead.textContent = ''Server control'';
-    controlHead.title = ''server.cancelEvaluation: cancel a session\''s evaluation alone; server.cancelConnection: cancel another session\''s task — controls of the server, not lifecycle or debug operations'';
+'.
+		'    controlHead.title = ''server.cancelEvaluation: cancel a session\''s evaluation alone; server.cancelConnection: cancel another session\''s task — controls of the server, not lifecycle or debug operations'';
     headRow.append(controlHead);
     thead.append(headRow);
-'.
-		'    this.#rows = document.createElement(''tbody'');
+    this.#rows = document.createElement(''tbody'');
     this.#rows.className = ''mt-table-rows'';
     this.#rows.dataset.count = ''0'';
     table.append(thead, this.#rows);
@@ -10369,13 +10584,13 @@ class MtProcesses extends HTMLElement {
     collectionsHeading.append('' '', this.#kindBadge(''diag.collections''));
     const collectionsNote = document.createElement(''p'');
     collectionsNote.className = ''mt-processes-note'';
-    collectionsNote.textContent = ''Diagnostics: the stop-the-world collector\''s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited, and what asked for them and their pauses in buckets (the System view groups them); counts only.'';
+'.
+		'    collectionsNote.textContent = ''Diagnostics: the stop-the-world collector\''s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited, and what asked for them and their pauses in buckets (the System view groups them); counts only.'';
     this.#collections = document.createElement(''dl'');
     this.#collections.className = ''mt-collections-counters'';
     collectionsSection.append(collectionsHeading, collectionsNote, this.#collections);
 
-'.
-		'    // The server''s activity (ADR-035 K.3; slice WS-MV2): what happens to the sessions, as it happens.
+    // The server''s activity (ADR-035 K.3; slice WS-MV2): what happens to the sessions, as it happens.
     const activitySection = document.createElement(''section'');
     activitySection.className = ''mt-processes-section mt-activity'';
     activitySection.dataset.kind = ''diagnostics'';
@@ -13427,7 +13642,7 @@ customElements.define(''mt-system'', MtSystem);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 45466 bytes, in 6 literals of at most 8192 bytes."
+	"web/style.css, 45786 bytes, in 6 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -13525,6 +13740,7 @@ body {
   border-color: var(--mt-warn);
 }
 
+.mt-status[data-state="restarted"],
 .mt-status[data-state="unauthorized"] {
   color: var(--mt-error);
   border-color: var(--mt-error);
@@ -13549,6 +13765,21 @@ body {
 }
 
 .mt-session-notice[hidden] {
+  display: none;
+}
+
+/* A page that outlived its server: another start answers at the address, and this page can''t know
+   its token. */
+.mt-restart-notice {
+  flex-basis: 100%;
+}
+
+.mt-restart-notice .mt-restart-form {
+  flex-basis: 100%;
+  margin-left: 0;
+}
+
+.mt-restart-note:empty {
   display: none;
 }
 
@@ -13805,7 +14036,8 @@ mt-inspector[data-waiting="true"] .mt-button {
   display: none;
 }
 
-/* The logical stack of a failed evaluation (ADR-021 D.5; slice WS-E8.4): one frame per line,
+'.
+		'/* The logical stack of a failed evaluation (ADR-021 D.5; slice WS-E8.4): one frame per line,
    innermost first, under the status line. */
 .mt-workspace-stack {
   margin: 0;
@@ -13817,8 +14049,7 @@ mt-inspector[data-waiting="true"] .mt-button {
   overflow: auto;
 }
 
-'.
-		'.mt-workspace-stack[hidden] {
+.mt-workspace-stack[hidden] {
   display: none;
 }
 
@@ -14222,7 +14453,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-left: auto;
+'.
+		'  margin-left: auto;
   font-size: 12px;
   color: var(--mt-muted);
 }
@@ -14238,8 +14470,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 .mt-browser-heading[data-changed="elsewhere"]::after {
-'.
-		'  content: "  ·  changed elsewhere";
+  content: "  ·  changed elsewhere";
   color: var(--mt-warn);
 }
 
@@ -14566,7 +14797,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 .mt-list-item[aria-disabled="true"]:hover {
-  background: transparent;
+'.
+		'  background: transparent;
 }
 
 .mt-list-item[data-empty="true"] .mt-list-label {
@@ -14579,8 +14811,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
   padding: 14px 16px 12px;
   border: 1px solid var(--mt-border);
   border-radius: 6px;
-'.
-		'  background: var(--mt-pane);
+  background: var(--mt-pane);
   color: var(--mt-fg);
   box-shadow: 0 8px 28px rgb(0 0 0 / 0.25);
 }
@@ -14972,7 +15203,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
   font-family: var(--mt-mono);
 }
 
-.mt-attempts-empty {
+'.
+		'.mt-attempts-empty {
   margin: 0;
 }
 
@@ -14997,8 +15229,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 .mt-chain,
-'.
-		'.mt-chain-empty {
+.mt-chain-empty {
   padding: 4px 10px;
   border-bottom: 1px solid var(--mt-border);
 }
@@ -15391,7 +15622,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
   color: inherit;
 }
 
-.mt-browser-follow {
+'.
+		'.mt-browser-follow {
   align-items: center;
   padding: 4px 12px;
   border-bottom: 1px solid var(--mt-border);
@@ -15404,8 +15636,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 /* The Changes view: the filter and Follow, the list of the stream newest first, the chosen
-'.
-		'   change''s difference to the version before. */
+   change''s difference to the version before. */
 .mt-changes {
   display: flex;
   flex-direction: column;

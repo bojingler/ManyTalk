@@ -46,7 +46,7 @@ seconds, the Workspace says that the evaluation is still running, and evaluates 
 
 | Column | What it says |
 |---|---|
-| Pid, Name | the process and what it is called. `session 3` serves a tab, `session 3 evaluations` evaluates for it, `web server` takes new connections. *[mcp]* is a workspace of Claude's |
+| Pid, Name | the process and what it is called. `session 3` serves a tab, `session 3 evaluations` evaluates for it, `web server` takes new connections. *Claude, workspace 5* is a workspace of Claude's |
 | Band, Pool | its priority, and the group of workers that runs it |
 | State | *runnable*: waits for a free worker. *running*. *waiting*. *terminal*: has ended, shown only with **Show ended processes** |
 | Wait | what it waits for: *future* an answer, *sleep* the time, *scope* its own parallel parts, *access* something that is lent, *service* the network or a file |

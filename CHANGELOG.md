@@ -419,6 +419,20 @@ one that has the same image format and runtime layout.
 
 ### Fixed
 
+- **A page that is still open when ManyTalk is started again says so.** It said "Disconnected, reconnecting" for ever, since each start
+  has a new token. Within seconds of the new start it now says what has happened and stops trying. A running evaluation is given up, so that
+  everything that was typed can be selected and copied, and a field takes the new address and opens a fresh page in a tab of its own, with the
+  Workspace's text. [What to do](docs/use/web-tools.md#when-manytalk-was-started-again).
+- **An agent's workspace has one name in the page**, *Claude, workspace 5*, where the Processes view, the Changes view and the approvals had
+  three. The protocol has `server.workspaces` for it, which gives the number to a handle.
+- **The question for an approval says how long ago** the other writer's change was, *4 minutes ago*, in the page and in Claude Code's dialog. It
+  gave the time in UTC.
+- **The bar of a read-only page speaks to whoever works with the page**: who is writing the project, what can be done here, and what makes
+  this page the writer. It named the MCP endpoint and a command for its token. A refused save points to it.
+- **The Changes view names the method that was changed on disk**, and not only its class, and a package as a package.
+- **The Browser's status line says "above"** of the reason of a refusal and of the two versions to compare, which stand above it.
+- **Print it in a line that holds only a comment** evaluates the lines above it too, up to an empty one, and so do **Do it** and **Inspect it**.
+  An example that was pasted with its answer, `"=> 70"`, printed nil.
 - **A unit goes to an actor only when nothing of it is lent** (§15.11.3; ADR-017's amendment). A region can be lent after its
   `TransferUnit` has been defined, and the send did not ask, in 0.11.0 and before. Now it signals `BorrowConflict`. See "What to
   change in a program of 0.11".

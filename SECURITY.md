@@ -41,7 +41,9 @@ The baseline protections, as implemented in milestones M1 to M9:
   (`403` before `400`); after that the connection is authenticated for its lifetime. The static
   scripts and style sheet under `/web/` are public; they are the files of the repository's
   `web/` directory and carry no secret. The comparison runs over every character so that timing
-  does not reveal where a wrong guess diverges. Restarting the server rotates the token.
+  does not reveal where a wrong guess diverges. Restarting the server rotates the token. A page that is
+  still open then is refused like any other; it says so, and asks the person for the new address, for
+  the server tells its token to nobody.
 - **The token is shown once.** `manytalk serve` prints it to standard output in the line `serving
   http://127.0.0.1:<port>/?token=…` and nowhere else: not on standard error, not in the transcript,
   not in error messages (`mt-net` messages carry no addresses, tokens or payload bytes). The page

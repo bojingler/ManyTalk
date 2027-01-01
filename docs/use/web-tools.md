@@ -91,7 +91,8 @@ With the keyboard, Tab reaches the chosen item, and the arrow keys, Home and End
 | You see | It means |
 |---|---|
 | *Connected, session 3* | all is well. The number tells your browser tab from others |
-| *Disconnected, reconnecting* | the server stopped, or can't be reached. The page tries again by itself; after a new start of the server [you need the new address](#when-something-goes-wrong) |
+| *Disconnected, reconnecting* | the server stopped, or can't be reached. The page tries again by itself |
+| *Not connected: ManyTalk was started again* | this page belongs to the start before. [What to do](#when-manytalk-was-started-again) |
 | *This session continues in another tab* | you duplicated the tab. **Take it back** works here again, **New session** makes the two tabs independent |
 | *Not connected: enter the session token…* | the page has no valid key. Type the part of the new address after `token=`, or open the new address |
 
@@ -101,7 +102,7 @@ With the keyboard, Tab reaches the chosen item, and the arrow keys, Home and End
 |---|---|
 | *Claude asks your approval* | a change waits for your answer. **Review** opens it |
 | *An evaluation waits at its error* | the Workspace waits for you to choose. **Go to it** leads there |
-| *Read-only: …* | another program is writing this project. You can read, evaluate and test, and can't save. When the other one ends, this server takes over by itself and the bar says so |
+| *Read-only: …* | Claude Code or another ManyTalk is writing this project. You can read, evaluate and test here, and can't save. The bar says who it is and what to do. Once the other one has ended, it says *You can save here now* |
 | *Low space: …* | after a garbage collection three quarters of the allowed memory or more are still in use |
 | *Critical: …* (red) | collecting garbage frees almost nothing any more. Let go of large objects, or start with a larger [`--heap-limit`](cli.md#the-heap) |
 
@@ -134,6 +135,21 @@ takes, so cancel it if you don't need it.
 **If you duplicate the tab**, the new tab takes over the session of the first one. Open the address in a new tab instead, if
 you want a second session.
 
+### When ManyTalk was started again
+
+Each start is a new ManyTalk with a new address. A page that is still open from the start before notices that within a few
+seconds and says so at the top:
+
+![A page after a new start of ManyTalk: the bar with the field for the new address, and the Workspace with its text](images/web-tools/restarted.png)
+
+Nothing can be evaluated or saved in it any more, and an evaluation that ran has ended. What you typed is still there, in the
+Workspace and in an open editor, to be selected and copied.
+
+To go on, copy the address that the terminal shows now into the field, and press **Open a fresh page**. It opens in a tab of
+its own, with the text of the Workspace, and the old page stays as it is. Close it once you have copied what you need. The
+page can't find the new address by itself: [it is a key](#the-address-is-a-key), and only the one who started ManyTalk has
+it.
+
 ## The Workspace and the Transcript
 
 ![The Workspace: Do it, Print it, Inspect it and Wait at errors above the text; the transcript beside it](images/web-tools/workspace.png)
@@ -146,8 +162,9 @@ Type an expression, select it, and press one of the buttons:
 | **Print it** | Ctrl-P | the answer is written behind your text |
 | **Inspect it** | Ctrl-I | the answer opens in the [Inspector](web-tools/looking-inside.md#inspector). A number, a character, `true`, `false` and `nil` have nothing inside, so the line at the bottom shows them |
 
-If nothing is selected, the line with the cursor is evaluated, and only that one. So select all of an example that has
-several lines.
+If nothing is selected, the line with the cursor is evaluated, and only that one. So select all of an example that has several
+lines. There is one exception: in a line that holds nothing but a comment, such as `"=> 70"` after an example, the lines above it
+are evaluated too, up to an empty line.
 
 **If the expression fails**, you see the error and below it the methods that led there, beginning where it happened.
 `SmallInteger>>/` is the method `/` of SmallInteger, `[] in` before a name means a block in that method, and `DoIt` is your
@@ -227,8 +244,9 @@ The tab **Browser** shows the packages, classes, protocols and methods of the li
 ![The Changes view: one line for each change, with its time, what was changed, how, by whom and in which package](images/web-tools/changes.png)
 
 One line for each change that the running image has seen, the newest first: the time, what was changed, how, and who did it.
-*This tab* is you, *browser session 4* another tab, *Claude, workspace …* Claude, *an evaluation in …* a program that changed
-code, *a file on disk* a file that was [changed outside ManyTalk](web-tools/browser.md#files-changed-outside-manytalk).
+*This tab* is you, *browser session 4* another tab, *Claude, workspace 5* Claude, under the number that it has in every tab,
+*an evaluation in …* a program that changed code, *a file on disk* a file that was [changed outside
+ManyTalk](web-tools/browser.md#files-changed-outside-manytalk).
 
 - **Choose a line**, and the difference to the version before appears below: `-` is a line that went, `+` one that came.
 - **Browse**, or a double click, or Return, opens it in the Browser.
@@ -277,13 +295,13 @@ These tabs show what the system is doing. They have [a page of their own](web-to
 |---|---|
 | The terminal says `cannot listen` | another program uses the port, perhaps ManyTalk itself in another window. Stop that one, or start with `--port 0`, which takes any free port. On Windows a range may be reserved for Hyper-V or WSL: `netsh interface ipv4 show excludedportrange protocol=tcp` lists it, and another `--port` avoids it |
 | The page shows only *a valid session token is required* | the address is from an earlier start, or incomplete. Copy the one that the terminal shows now |
-| *Disconnected, reconnecting* stays | see whether the server still runs. If you started it again, open its new address: this page can't know it |
+| *Disconnected, reconnecting* stays | see whether the server still runs, and start it again if not. Then [open its new address](#when-manytalk-was-started-again) |
 | The terminal says `suspended (tty input)` | the server runs in the background and waits for your typing. Start it [with an empty input](#in-the-background) |
 | The Workspace doesn't react | an evaluation runs. Cancel it in the tab [Processes](web-tools/looking-inside.md#cancel-an-evaluation) |
 | *The evaluation was asked to stop, but is still running…* | it cleans up, which can't be cut off. The Workspace works again when it is done. Until then, open the address in a new tab |
 | *Not run: an evaluation waits at its error* | choose in the Workspace how it goes on, or press **Give up** there |
 | *The evaluation ended with its session*, or your objects are gone from the Inspector | somebody cancelled your session, or the page was away for more than a minute. Evaluate again |
 | *Not saved: … changed on disk* | a file was changed outside ManyTalk. [Load it first](web-tools/browser.md#files-changed-outside-manytalk) |
-| *Read-only: …* | another program writes this project: another server, or Claude Code. Work in its page, or stop it |
+| *Read-only: …*, or *Not saved: this page is read-only* | another program writes this project, and the bar at the top says which. Work there, or stop it |
 | *… would change the kernel's package …* | with `--project`, ManyTalk's own code stays as it is. [Put your method into your own package](web-tools/browser.md#a-method-for-a-class-of-manytalks) |
 | An object is *not readable from this session* | it belongs to somebody else at the moment. [The Inspector](web-tools/looking-inside.md#inspector) says why |

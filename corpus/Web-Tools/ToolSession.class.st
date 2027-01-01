@@ -42,6 +42,8 @@ The page's views and several writers (ADR-035 K.2, K.3; the administrator's deci
 
 Files changed on disk, and a second process (ADR-035 K.7, K.8; the administrator's decision D140, K6 (b) and K7 (a); slice WS-MV5). With a sources writer, every code change (codeChangingOperations: code.save, code.removeMethod, code.removeProtocol, code.defineClass, code.removeClass, code.definePackage, code.removePackage) first asks it (refusesChange:args:id:, SourcesWriter >> refusalForTargets:): in a process that serves the project read-only — another process holds the project's lock — it is refused readOnly, naming the writing process; a change of a target whose file changed on disk since the image read or wrote it is refused conflict { files } until the file is taken in or is the image's again, before any effect. While a tab is connected its pump has the writer poll the files every two seconds (pollDiskIfDue; a one-way message), so that a change on disk reaches the views that registered it, as a change of the writer disk (changes.changed's kinds methodOnDisk, classOnDisk, packageOnDisk). code.diskChanges { paths? } answers what differs — { files: [{ path, hash, targets: [{ key, kind, class, side, selector, state, disk, category, image, base }] }], readOnly } —, and code.loadFromDisk { files: [{ path, hash, keep? }] } — the page's Load from disk…, the MCP endpoint's adopt_changes after the user's approval — takes the disk's versions in through PackageManager under my rules (B.5's refusals) and the writer disk, the files as the caller saw them (hash) or not at all (changedAgain), a target changed in both kept as the image's where keep names it (and then written over the file); since slice WS-K45 the packages' records first, then the classes, then the methods saved, then those removed, then the classes removed; a package's record — its package.st's requirements and comment — is taken in as a redefinition through the manager's checks (adoptPackage:path:application:: an unknown requirement or a cycle refused with the manager's text and left untaken, never half applied; a package added or removed on disk, a changed policy or #globals not taken in, each with its sentence), and a file past the poll's limit is not taken in (refused: restart from the files). session.attached carries readOnly. Since slice WS-MV10 (K.7's take-over) a connected tab's pump also reads the writer's floor after each poll and pushes session.floor { readOnly, before } when it changed (pushFloorIfChanged): readOnly null once this process took writing over from a writer that ended, else the process that writes now.
 
+The agents' workspaces by their numbers. server.workspaces answers { workspaces: [{ workspace, session }] }, which number a workspace has whose handle a change record names: the listener keeps them (HttpServer >> workspaceNumbers), and the page shows the number everywhere and the handle nowhere.
+
 The standing grants (the administrator's decision D145; slice WS-MV7). An overwrite's approval asked for a Claude Code session carries a third choice — replace, and don't ask again for this session —, which approvals.answer takes as #grant; approvals.list and approvals.subscribe answer the grants in force beside the approvals (standingGrants, describeGrant:), the approval events add granted and grantEnded, and approvals.revoke { grant } hands the listener the user's Revoke with my session's id (revokeGrant:id:, HttpServer >> revokeGrant:presenting:), taken from a live tab alone.
 
 Waiting for events (slice WS-K89; the administrator's decision D189, round GC0's M0; ADR-035's notes of the slice). A durable session made over a connection that signals its input — an MCP workspace's McpChannel (signalsInput) — waits for events rather than polling its connection every pollTimeoutMillis (waitsForEvents, decided at serveAs:token:queue:control:): a slice reads my process's event count first, and with no message waiting waits for an event or my next deadline (awaitEvent, nextDeadline) — the channel's requests, the listener's, the shared actors, my evaluator's answers (each forwarded request's future watched), every queue my pump takes (watched:); detached, the grace's end too. No wait lasts over backstopMillis; a backstop wake looks without allocating (probe) and counts work no signal announced (missedWakes). A browser tab's session polls its socket as before.
@@ -1537,6 +1539,17 @@ ToolSession >> evaluationsDescription [
 	^ Dictionary new at: 'evaluations' put: found asArray; yourself
 ]
 
+{ #category : #'operations - server' }
+ToolSession >> workspaces: id [
+	"server.workspaces {}: { workspaces: [{ workspace, session }] }, the agents' workspaces of this run of the server, open and closed, oldest first: the handle that a change record names and the number that the page shows for it, everywhere the same. unavailable without a listener."
+	| found |
+	found := listener isNil ifFalse: [ [ (listener request: #workspaceNumbers) value ] on: Error do: [ :error | error return: nil ] ].
+	found isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor: it knows no workspaces' ].
+	^ self reply: id result: (Dictionary new
+		at: 'workspaces' put: (found collect: [ :each | Dictionary new at: 'workspace' put: (each at: 1); at: 'session' put: (each at: 2); yourself ]) asArray;
+		yourself)
+]
+
 { #category : #dispatching }
 ToolSession >> handleText: aString [
 	| request id op args |
@@ -1638,6 +1651,7 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'server.cancelConnection' ifTrue: [ ^ self cancelConnection: args id: id ].
 	op = 'server.cancelEvaluation' ifTrue: [ ^ self cancelEvaluation: args id: id ].
 	op = 'server.evaluations' ifTrue: [ ^ self reply: id result: self evaluationsDescription ].
+	op = 'server.workspaces' ifTrue: [ ^ self workspaces: id ].
 	(self class unavailableOperations includes: op) ifTrue: [
 		^ self replyError: id tag: 'unavailable' text: op, ' is not available in this image' ].
 	^ self replyError: id tag: 'unknownOperation' text: 'unknown operation ', op

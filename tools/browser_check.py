@@ -448,11 +448,12 @@ which a browser left running after its leg is stopped with, and its throw-away p
 once every process of the tree has ended — a browser's child that outlives it keeps the profile
 locked on Windows.
 """
-import base64, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+import base64, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 from http.client import HTTPConnection
 
 import proctree
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 # ADR-024 C.2, item 3: the browsers looked for on Windows, in this order (Edge first: Windows' own).
 WINDOWS_BROWSERS = (r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
@@ -766,6 +767,8 @@ def run_steps(cdp, summary):
                      const st = ws.querySelector('.mt-workspace-status');
                      return JSON.stringify({ result: st.textContent, kind: st.dataset.kind }); })()
     """, await_promise=True))
+    # an example pasted with its answer in a comment: Print it where the cursor stands, after the comment
+    summary["comment_line"] = comment_line_steps(cdp)
     # 4. the Actors section of the processes tool
     run_actor_steps(cdp, summary)
     # 5. the system browser: menu, lists and the source pane
@@ -774,6 +777,24 @@ def run_steps(cdp, summary):
     run_approvals_steps(cdp, summary)
     # 7. what somebody typed before their first work in the page stays (the page is loaded again for it)
     summary["first_work"] = first_work_steps(cdp)
+
+def comment_line_steps(cdp):
+    """Print it without a selection, the cursor in a line that holds only a comment: the lines above it are evaluated,
+    up to an empty one. A comment with nothing above it, and a line with more than a comment, are evaluated alone."""
+    example = '3 + 4\n\n| sum |\nsum := 50.\nsum + 20\n"=> 70"'
+    out = {"wrong": []}
+    for name, text, at, answer in (("example", example, len(example), "70"), ("alone", '3 + 4\n\n"a ""note"" alone"', 9, "nil"),
+                                   ("more", '1 + 1\n"a" 3 + 4 "b"', 8, "7"), ("first", '3 + 4\n"=> 7"', 2, "7")):
+        set_workspace_text(cdp, text, at, at)
+        click_element(cdp, "[...document.querySelectorAll('mt-workspace button')].find(b => b.textContent === 'Print it')")
+        wait_until(cdp, f"document.querySelector('mt-workspace textarea').value !== {json.dumps(text)}", 5.0)
+        out[name] = cdp.evaluate("document.querySelector('mt-workspace textarea').value")
+        end = text.find("\n", at)
+        end = len(text) if end < 0 else end
+        if out[name] != f"{text[:end]} {answer}{text[end:]}":
+            out["wrong"].append(name)
+    out["ok"] = out["wrong"] == []
+    return out
 
 def first_work_steps(cdp):
     """The line on where to begin goes as somebody first works, and only the line: a form that is open by
@@ -3543,17 +3564,18 @@ def references_steps(first, package, klass, selector, suffix, shot_path):
 # below follow mt-changes.js's and mt-browser.js's pure helpers; tools/tests/test_browser_check.py
 # checks them against the page's text.
 
-def origin_label(origin, own_session=None):
-    """Who made a change, in words (mt-changes.js's originLabel)."""
+def origin_label(origin, own_session=None, numbers=None):
+    """Who made a change, in words (mt-changes.js's originLabel); `numbers` has a workspace's number by its handle."""
     word = origin if isinstance(origin, str) else ""
     if word == "":
         return "a writer that did not say who"
     if word.startswith("evaluation in "):
-        return "an evaluation in " + origin_label(word[len("evaluation in "):], own_session)
+        return "an evaluation in " + origin_label(word[len("evaluation in "):], own_session, numbers)
     if word == "evaluation":
         return "an evaluation"
     if word.startswith("workspace "):
-        return "Claude, " + word
+        number = (numbers or {}).get(word[len("workspace "):])
+        return "Claude" if number is None else f"Claude, workspace {number}"
     if word == "mcp":
         return "Claude"
     match = re.fullmatch(r"browser session (\d+)", word)
@@ -3564,6 +3586,13 @@ def origin_label(origin, own_session=None):
     if word == "disk":
         return "a file on disk"
     return word
+
+def change_subject(change):
+    """What a change concerns, in words (mt-changes.js's changeSubject)."""
+    kind, name = str(change.get("kind") or ""), str(change.get("class") or "")
+    if kind in ("methodAdded", "methodChanged", "methodRemoved", "methodOnDisk"):
+        return f"{name}{' class' if change.get('side') == 'class' else ''} >> {change.get('selector')}"
+    return f"package {name}" if kind in ("packageDefined", "packageChanged", "packageRemoved", "packageOnDisk") else name
 
 def line_diff(before, after):
     """The difference of two texts line by line (mt-changes.js's lineDiff): [(op, text)], op
@@ -3636,11 +3665,11 @@ def activity_text(event, own_session=None):
     kind = str(event.get("kind") or "")
     if kind == "gap":
         return f"{event.get('lost', 'some')} more went by unheard: the tables are sampled"
-    who = ("MCP workspace session" if event.get("role") == "mcp" else "session") + f" {event.get('session', '?')}"
+    who = ("Claude's workspace" if event.get("role") == "mcp" else "session") + f" {event.get('session', '?')}"
     if event.get("session") == own_session and event.get("role") != "mcp":
         who += " (this tab)"
-    if event.get("name"):
-        who += f" {event['name']}"
+    if event.get("name") and event["name"] != str(event.get("session")):
+        who += f" ({event['name']})"
     words = {"sessionOpened": f"{who} opened", "workspaceOpened": f"{who} opened", "sessionClosed": f"{who} closed",
              "workspaceClosed": f"{who} closed", "evaluationStarted": f"an evaluation started in {who}",
              "evaluationEnded": f"an evaluation ended in {who}", "evaluationCancelled": f"an evaluation was cancelled in {who}"}
@@ -3675,6 +3704,13 @@ def conflict_state(cdp):
                                        gaps: b.gapsHeard, dirty: b.isDirty,
                                        putBack: [...b.querySelectorAll('.mt-browser-editbar button')].some((x) => x.textContent === 'Put mine back' && !x.hidden) }); })()
     """))
+
+def above_the_status(cdp, selector):
+    """Whether the browser's part that `selector` names is shown, wholly above the status line that speaks of it."""
+    return cdp.evaluate("""
+      (() => { const b = document.querySelector('mt-browser'); const part = b.querySelector(%s).getBoundingClientRect();
+               return part.height > 0 && part.bottom <= b.querySelector('.mt-browser-status').getBoundingClientRect().top; })()
+    """ % json.dumps(selector))
 
 def compare_button(label):
     """A button of the browser's compare view, as a JavaScript expression."""
@@ -3804,6 +3840,9 @@ def writers_steps(first, second, package, klass, selector, suffix, shot_path, ou
                             and state["buttons"] == ["Keep mine", "Take theirs", "Merge", "Close"]
                             and state["heading"].startswith(f"{klass} >> {selector} changed by {other}")
                             and editor_state(first)["source"] == mine and image == theirs1}
+    out["compare"]["where"] = {"status": editor_state(first)["status"], "above": above_the_status(first, ".mt-browser-compare")}
+    out["compare"]["ok"] = (out["compare"]["ok"] and "compare the two above" in out["compare"]["where"]["status"]
+                            and out["compare"]["where"]["above"])
 
     # (b) Take theirs; Put mine back
     click_element(first, compare_button("Take theirs"))
@@ -3952,9 +3991,10 @@ def writers_steps(first, second, package, klass, selector, suffix, shot_path, ou
     # (j) the marks: a workspace's registration marks the method in the selectors list
     workspace = f"wcheck{suffix}"
     select_in_browser(first, "selectors", selector)
+    # a registration of no endpoint's: a handle whose number nobody knows is called Claude, and never shown
     registered = request_through_client(first, "eval.evaluate", {"source": marks_doit(klass, selector, workspace)})
     item = f"document.querySelector('mt-browser .mt-list[data-list=\"selectors\"] .mt-list-item[data-value=\"{selector}\"]')"
-    marked = wait_until(first, f"{item}?.dataset.watched === 'true' && {item}.title.includes('Claude, workspace {workspace}')", 12.0)
+    marked = wait_until(first, f"{item}?.dataset.watched === 'true' && {item}.title.includes('Claude depends on this')", 12.0)
     request_through_client(first, "eval.evaluate", {"source": marks_doit(klass, selector, workspace, register=False)})
     unmarked = wait_until(first, f"{item} && {item}.dataset.watched === undefined", 12.0)
     out["marks"] = {"registered": (registered.get("result") or {}).get("printString"), "marked": bool(marked), "unmarked": bool(unmarked),
@@ -4397,9 +4437,16 @@ def edit(page_url, shot_path):
         #    and lists version 1 retired
         state = class_state(first)
         edited = state["header"].replace("#fields : [ #x ]", "#fields : [ #x, #y ]")
+        # a refused one before it: the status line says where its reason stands, and there it stands
+        set_class_pane(first, state["header"].replace(f"#name : #{klass}", f"#name : #{klass}Renamed"))
+        click_element(first, pane_button("classpane", "Save"))
+        browser_idle(first, "document.querySelector('mt-browser .mt-browser-classification').dataset.kind === 'refused'", 15.0)
+        refused = class_state(first)
+        result["reason"] = {"status": refused["status"], "reason": refused["classification"],
+                            "ok": refused["status"] == "Not saved (name). The reason is above." and above_the_status(first, ".mt-browser-classification")}
         set_class_pane(first, edited)
         click_element(first, pane_button("classpane", "Save"))
-        browser_idle(first, "!document.querySelector('mt-browser .mt-browser-classification').hidden", 15.0)
+        browser_idle(first, "document.querySelector('mt-browser .mt-browser-classification').dataset.kind === 'descriptorChanging'", 15.0)
         state = class_state(first)
         screenshot(first, classify_shot)
         result["classify_screenshot"] = classify_shot
@@ -4496,7 +4543,7 @@ def edit(page_url, shot_path):
                                           and all(item["value"] != package for item in state["packages"]) and bool(gone)}
         result["ok"] = bool(all(result[key]["ok"] for key in (
             "package", "edit_package", "edit_package_more", "define_class", "panes", "template", "inspect_it", "compile_error", "save", "save_warnings", "other_tab",
-            "changed_elsewhere", "references", "writers", "remove_method", "derived", "classified", "classification_rendering",
+            "changed_elsewhere", "references", "writers", "remove_method", "derived", "reason", "classified", "classification_rendering",
             "new_version", "retired_view", "descriptors", "export_class", "export_package", "remove_class",
             "remove_package")))
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
@@ -7412,6 +7459,9 @@ def disk_leg(page_url, shot_path):
         state = disk_state(cdp)
         result["noticed"] = {"text": state["text"], "ok": bool(shown) and DISK_FILE in state["text"]
                              and "ToolSessionEditFixture >> original" in state["text"]}
+        wait_until(cdp, "document.querySelector('mt-changes').shown.some((each) => each.kind === 'methodOnDisk')", 10.0)
+        listed = json.loads(cdp.evaluate("JSON.stringify(document.querySelector('mt-changes').shown.find((each) => each.kind === 'methodOnDisk') ?? {})"))
+        result["listed"] = {"label": listed.get("label"), "ok": listed.get("label") == change_subject(listed) == "ToolSessionEditFixture >> original"}
         click_element(cdp, "[...document.querySelectorAll('mt-browser .mt-browser-disk button')].find(b => b.textContent === 'Load from disk…')")
         wait_until(cdp, "(() => { const d = document.querySelector('mt-browser').disk.dialog; return d.open && d.files.length > 0; })()", 15.0)
         state = disk_state(cdp)
@@ -7435,7 +7485,7 @@ def disk_leg(page_url, shot_path):
         result["package"] = disk_package_steps(cdp, root, str(int(time.time())))
         screenshot(cdp, shot_path)
         result["warnings"] = disk_warning_steps(cdp, path)
-        result["ok"] = all(result[key]["ok"] for key in ("before", "noticed", "dialog", "loaded", "browsed", "package", "warnings"))
+        result["ok"] = all(result[key]["ok"] for key in ("before", "noticed", "listed", "dialog", "loaded", "browsed", "package", "warnings"))
         result["complete"] = True
     except Exception as error:  # a step that never came true: the summary says which
         result["ok"] = False
@@ -7443,10 +7493,318 @@ def disk_leg(page_url, shot_path):
     summary["browser_problems"] = problems_of(cdp)
     return summary
 
+# The legs that start servers of their own ---------------------------------------------------------
+
+class Served:
+    """A `manytalk serve` of the leg's own, with MT_MANYTALK's binary: started with `options`, its address
+    read and never printed, its standard error kept in the file `log` with every token redacted."""
+
+    def __init__(self, options, log):
+        self.log = log
+        self.error = open(log, "wb")
+        self.process = subprocess.Popen([os.environ["MT_MANYTALK"], "serve", *options], cwd=ROOT,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.error)
+        line = proctree.LineReader(self.process.stdout).readline(time.monotonic() + 120.0).decode(errors="replace")
+        found = re.match(r"serving (http://127\.0\.0\.1:(\d+)/\?token=[0-9a-f]+)\s*$", line)
+        if found is None:
+            self.stop()
+            raise RuntimeError(f"a server of the leg's own did not start (see {log})")
+        self.url, self.port = found.group(1), int(found.group(2))
+
+    def stop(self):
+        """A stop line, and this process alone ended if that takes more than ten seconds."""
+        if self.process.poll() is None:
+            try:
+                self.process.stdin.write(b"stop\n")
+                self.process.stdin.close()
+                self.process.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                self.process.kill()
+                self.process.wait(timeout=10)
+        if not self.error.closed:
+            self.error.close()
+            with open(self.log, "rb+") as handle:
+                text = redact_token(handle.read().decode(errors="replace"))
+                handle.seek(0)
+                handle.write(text.encode())
+                handle.truncate()
+
+def not_run(name, *variables):
+    """The summary of a leg whose environment lacks what browser_legs.py gives it, or None."""
+    missing = [each for each in variables if not os.environ.get(each)]
+    return {name: {"ok": True, "complete": False, "note": f"{' and '.join(missing)} not set: browser_legs.py sets it"}} if missing else None
+
+def shown_text(cdp, selector):
+    """The text of an element that is shown, or null."""
+    return cdp.evaluate(f"(() => {{ const e = document.querySelector({json.dumps(selector)}); return e && e.offsetParent !== null ? e.textContent.trim() : null; }})()")
+
+def restart_address(cdp, text):
+    """Types `text` into the field for the new address and presses the button; answers what the page says to it.
+    The text may hold a token, so it is in no report."""
+    cdp.evaluate("document.getElementById('restart-address').value = ''; document.getElementById('restart-address').focus(); 'focused'")
+    cdp.call("Input.insertText", text=text)
+    click_element(cdp, "document.querySelector('#restart-form button')")
+    wait_until(cdp, "document.getElementById('restart-note').textContent !== ''", 5.0)
+    return cdp.evaluate("document.getElementById('restart-note').textContent")
+
+def restart_leg(page_url, shot_path):
+    """--restart: the server is stopped and another one started on its port, with its own token, while the page is
+    open. The page says so and stops trying; what was typed in the Workspace, while an evaluation ran there, and in
+    a class that was never saved is there to be selected and copied; an address that is none, the old one and one of
+    another port are answered with what to do; the new one opens a fresh page in a tab of its own, with the
+    Workspace's text, and the old page stays as it is."""
+    summary = not_run("restart", "MT_MANYTALK", "MT_IMAGE") or {"restart": {}}
+    result = summary["restart"]
+    if result:
+        return summary
+    stem, ext = os.path.splitext(shot_path)
+    parts = urllib.parse.urlsplit(page_url)
+    cdp = open_tab(page_url)
+    fresh = served = None
+    try:
+        attach_wait(cdp)
+        show_browser(cdp)
+        select_in_browser(cdp, "packages", "Kernel-Numbers")
+        choose_menu(cdp, "classes", "New class…")
+        browser_idle(cdp)
+        typed = "Class {\n\t#name : #NeverSaved,\n\t#superclass : #IdentityObject,\n\t#category : 'Kernel-Numbers'\n}"
+        set_class_pane(cdp, typed, "Typed, and never saved.")
+        show_workspace(cdp)
+        text = hold_doit(600_000, "never") + "\n\"what I had in mind\""
+        set_workspace_text(cdp, text, 0, text.index("\n"))
+        start_selected_doit(cdp)
+        # The same server, which opens no connection for a while: the page goes on trying, and takes it for no other.
+        cdp.evaluate("""(async () => { const { client } = await import('/web/app.js'); const Real = window.WebSocket; window.mtTried = 0;
+          window.WebSocket = class extends EventTarget { constructor() { super(); window.mtTried += 1; setTimeout(() => this.dispatchEvent(new CloseEvent('close')), 20); } close() {} };
+          window.mtRestore = () => { window.WebSocket = Real; }; client.reconnectHere(); return 'away'; })()""", await_promise=True)
+        tried = wait_until(cdp, "window.mtTried >= 4", 20.0)
+        state = cdp.evaluate("window.mtRestore(); document.getElementById('status').dataset.state")
+        back = wait_until(cdp, ATTACHED_STATUS, 15.0)
+        result["same"] = {"state": state, "ok": bool(tried) and state in ("disconnected", "connecting") and bool(back) and workspace_busy(cdp)["busy"] == "true"}
+        cdp.evaluate("(async () => { const { client } = await import('/web/app.js'); client.request('server.stop').catch(() => {}); return 'asked'; })()", await_promise=True)
+        away = wait_until(cdp, "document.getElementById('status').dataset.state === 'disconnected'", 15.0)
+        time.sleep(2.0)
+        # A server that is only down is waited for.
+        result["down"] = {"notice": shown_text(cdp, "#restart-notice"), "ok": bool(away) and shown_text(cdp, "#restart-notice") is None}
+        served = Served(["--image", os.environ["MT_IMAGE"], "--port", str(parts.port)], f"{stem}-second.err")
+        said = wait_until(cdp, "document.getElementById('status').dataset.state === 'restarted'", 30.0)
+        notice = shown_text(cdp, "#restart-notice .mt-session-notice-text")
+        sockets = len(frames_of(cdp, "Network.webSocketCreated"))
+        cdp.drain(3.0)
+        result["said"] = {"status": shown_text(cdp, "#status"), "notice": notice,
+                          "ok": bool(said) and "started again" in (notice or "") and "started again" in (shown_text(cdp, "#status") or "")
+                                and len(frames_of(cdp, "Network.webSocketCreated")) == sockets}
+        workspace = workspace_busy(cdp)
+        cdp.evaluate("document.querySelector('mt-workspace textarea').select(); 'selected'")
+        selected = cdp.evaluate("(() => { const t = document.querySelector('mt-workspace textarea'); return t.value.slice(t.selectionStart, t.selectionEnd); })()")
+        result["workspace"] = {"status": workspace["status"], "ok": assess_idle(workspace) and workspace["hit"] == "textarea" and selected == text
+                                                                 and "ended with its server" in workspace["status"]}
+        screenshot(cdp, shot_path)
+        show_browser(cdp)
+        pane = class_state(cdp)
+        click_element(cdp, pane_button("classpane", "Save"))
+        browser_idle(cdp)
+        after = class_state(cdp)
+        result["editor"] = {"status": after["status"], "ok": pane["header"] == typed and pane["comment"] == "Typed, and never saved."
+                            and after["header"] == typed and after["status"].startswith("Not") and "started again" in after["status"]}
+        before = page_targets()
+        answers = {"nothing": restart_address(cdp, "the address"), "old": restart_address(cdp, page_url),
+                   "elsewhere": restart_address(cdp, served.url.replace(f":{parts.port}/", f":{parts.port + 1}/"))}
+        result["refused"] = {"answers": answers, "ok": page_targets().keys() == before.keys() and "whole address" in answers["nothing"]
+                             and "from before" in answers["old"] and "another server" in answers["elsewhere"]}
+        said = restart_address(cdp, f"serving {served.url}")
+        new = None
+        deadline = time.time() + 10
+        while new is None and time.time() < deadline:
+            new = next((t for tid, t in page_targets().items() if tid not in before), None)
+            time.sleep(0.2)
+        fresh = Cdp(new["webSocketDebuggerUrl"])
+        fresh.call("Runtime.enable"); fresh.call("Log.enable"); fresh.call("Page.enable")
+        state = attach_wait(fresh)
+        carried = fresh.evaluate("document.querySelector('mt-workspace textarea').value")
+        answer = request_through_client(fresh, "eval.evaluate", {"source": "6 * 7"})
+        kept = cdp.evaluate("document.querySelector('mt-workspace textarea').value")
+        result["fresh"] = {"said": said, "session": (state["session"] or {}).get("resumed"), "answer": (answer.get("result") or {}).get("printString"),
+                           "ok": "tab of its own" in said and state["state"] == "connected" and (state["session"] or {}).get("resumed") is False
+                                 and carried == text and (answer.get("result") or {}).get("printString") == "42" and kept == text
+                                 and cdp.evaluate("document.getElementById('restart-address').value") == ""
+                                 and cdp.evaluate("document.getElementById('status').dataset.state") == "restarted"}
+        result["ok"] = all(result[key]["ok"] for key in ("same", "down", "said", "workspace", "editor", "refused", "fresh"))
+    except Exception as error:  # a step that never came true: the summary says which
+        result["ok"] = False
+        result["error"] = redact_token(str(error))
+    finally:
+        if served is not None:
+            served.stop()
+    # The browser logs each request that fails, at a server that is away and at one that refuses: everything else counts.
+    expected = ("status of 403", "net::ERR_CONNECTION_REFUSED", "net::ERR_CONNECTION_RESET", "net::ERR_EMPTY_RESPONSE", "Error during WebSocket handshake",
+                "Error in connection establishment")
+    summary["browser_problems"] = [each for tab in (cdp, fresh) if tab is not None for each in problems_of(tab)
+                                   if not any(word in each for word in expected)]
+    return summary
+
+class AgentCalls:
+    """An agent's calls of a server's MCP endpoint, over HTTP, with the token of its file."""
+
+    def __init__(self, port, token_file):
+        self.port, self.number = port, 0
+        with open(token_file, encoding="utf-8") as handle:
+            self.token = handle.read().strip()
+
+    def call(self, tool, **arguments):
+        """The result of a tool call: its structured part."""
+        self.number += 1
+        meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {"elicitation": {}},
+                "io.modelcontextprotocol/clientInfo": {"name": "browser-check", "version": "1"}}
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=60)
+        connection.request("POST", "/mcp", json.dumps({"jsonrpc": "2.0", "id": self.number, "method": "tools/call",
+                                                       "params": {"name": tool, "arguments": arguments, "_meta": meta}}),
+                           {"Authorization": "Bearer " + self.token, "Content-Type": "application/json",
+                            "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2026-07-28",
+                            "Mcp-Method": "tools/call", "Mcp-Name": tool})
+        body = connection.getresponse().read().decode()
+        connection.close()
+        events = re.findall(r"^data: (.*)$", body, re.MULTILINE)
+        result = json.loads(events[-1] if events else body).get("result") or {}
+        return result.get("structuredContent") or result
+
+AGENT_CLASS = "Class {\n\t#name : #Account,\n\t#superclass : #IdentityObject,\n\t#category : 'Agent'\n}"
+
+def view_text(cdp, name):
+    """What the view `name` shows as text, its lists' tooltips and its selects' entries included, after a click on its menu item."""
+    click_element(cdp, f"document.querySelector('.mt-menu [data-view=\"{name}\"]')")
+    wait_until(cdp, f"!document.getElementById('view-{name}').hidden")
+    return cdp.evaluate(f"""(() => {{ const v = document.getElementById('view-{name}');
+      return [v.innerText, ...[...v.querySelectorAll('[title]')].map((e) => e.title), ...[...v.querySelectorAll('option')].map((e) => e.textContent)].join('\\n'); }})()""")
+
+def agent_leg(page_url, shot_path):
+    """--agent: an agent works beside the page on a project, and a second server serves the same project read-only. The
+    agent's workspace has one name in every view, 'Claude, workspace <n>', and its handle is nowhere; the question for the
+    user's approval says how long ago the other change was, and no time of another zone; the read-only page says in the
+    words of somebody who works with it who is writing and what to do, also where a save is refused; and it says so when
+    that server has ended and this page can save."""
+    summary = not_run("agent", "MT_MANYTALK") or {"agent": {}}
+    result = summary["agent"]
+    if result:
+        return summary
+    stem, ext = os.path.splitext(shot_path)
+    folder = tempfile.mkdtemp(prefix="mt-agent-")
+    project, token_file = os.path.join(folder, "agent"), os.path.join(folder, "mcp.token")
+    writer = reader = cdp = second = None
+    try:
+        subprocess.run([os.environ["MT_MANYTALK"], "new", project], check=True, stdout=subprocess.DEVNULL, timeout=60)
+        options = ["--project", project, "--kernel", os.path.join(ROOT, "corpus"), "--port", "0"]
+        writer = Served([*options, "--mcp", "--mcp-token-file", token_file], f"{stem}-writer.err")
+        cdp = open_tab(writer.url)
+        attach_wait(cdp)
+        request_through_client(cdp, "code.defineClass", {"package": "Agent", "definition": AGENT_CLASS, "comment": "The leg's."})
+        save_through_client(cdp, "Account", "balance\n\t^ 1", "accessing")
+        agent = AgentCalls(writer.port, token_file)
+        opened = agent.call("open_workspace")
+        handle, number = opened["workspace"], opened["session"]
+        name = f"Claude, workspace {number}"
+        agent.call("method_source", workspace=handle, side="instance", **{"class": "Account", "selector": "balance"})
+        agent.call("save_method", workspace=handle, source="deposit: anAmount\n\t^ anAmount", base="absent", side="instance", **{"class": "Account"})
+        # the agent's evaluation runs while the Processes view is read, and its question waits after it
+        running = threading.Thread(target=lambda: agent.call("evaluate", workspace=handle, source=hold_doit(6000, "held")), daemon=True)
+        running.start()
+        click_element(cdp, "document.querySelector('.mt-menu [data-view=\"processes\"]')")
+        wait_until(cdp, f"(document.querySelector('mt-processes').refresh(), document.querySelector('mt-processes').innerText.includes({json.dumps(name + chr(39) + 's evaluation')}))", 10.0)
+        views = {"processes": view_text(cdp, "processes")}
+        heard = json.loads(cdp.evaluate("JSON.stringify(document.querySelector('mt-processes').activity.map((each) => each.text))"))
+        running.join(30)
+        wait_until(cdp, f"document.querySelector('mt-changes').shown.some((each) => each.who === {json.dumps(name)})", 10.0)
+        views["changes"] = view_text(cdp, "changes")
+        show_browser(cdp)
+        open_browser_on(cdp, "Agent", "Account", "accessing")
+        item = "document.querySelector('mt-browser .mt-list[data-list=\"selectors\"] .mt-list-item[data-value=\"balance\"]')"
+        wait_until(cdp, f"{item}?.title.includes({json.dumps(name)})", 12.0)
+        views["browser"] = view_text(cdp, "browser")
+        source = agent.call("method_source", workspace=handle, side="instance", **{"class": "Account", "selector": "balance"})
+        asking = threading.Thread(target=lambda: agent.call("save_method", workspace=handle, source="balance\n\t^ 2", base=source.get("base"),
+                                                            side="instance", **{"class": "Account"}), daemon=True)
+        asking.start()
+        wait_until(cdp, "document.querySelectorAll('mt-approvals .mt-approvals-item').length === 1", 15.0)
+        views["approvals"] = view_text(cdp, "approvals")
+        screenshot(cdp, shot_path)
+        question = shown_text(cdp, "mt-approvals .mt-approvals-text") or ""
+        result["names"] = {"name": name, "in": {view: name in text for view, text in views.items()},
+                           "heard": heard,
+                           "question": f"in workspace {number}, would replace" in question,
+                           "handle": [view for view, text in views.items() if handle in text]}
+        result["names"]["ok"] = (all(result["names"]["in"].values()) and f"Claude's workspace {number} opened" in heard and result["names"]["question"]
+                                 and result["names"]["handle"] == [])
+        first_lines = question.split("Their version of")[0]
+        result["time"] = {"question": first_lines, "ok": "less than a minute ago" in first_lines and "UTC" not in question}
+        # the same project a second time: read-only, and then the writer
+        reader = Served(options, f"{stem}-reader.err")
+        second = open_tab(reader.url)
+        attach_wait(second)
+        banner = shown_text(second, "#floor-notice") or ""
+        show_browser(second)
+        open_browser_on(second, "Agent", "Account", "accessing")
+        select_in_browser(second, "selectors", "balance")
+        browser_idle(second)
+        set_editor(second, "balance\n\t^ 3")
+        click_element(second, browser_button("Save"))
+        browser_idle(second)
+        refused = editor_state(second)["status"]
+        screenshot(second, f"{stem}-read-only{ext or '.png'}")
+        result["read_only"] = {"banner": banner, "refused": refused,
+                               "ok": banner == read_only_banner(f"process 1 — manytalk serve --mcp on port {writer.port}: …")
+                                     and refused == "Not saved: this page is read-only. The bar at the top says who is writing the project."
+                                     and not re.search(r"mcp|attach|process \d", banner + refused, re.IGNORECASE)}
+        writer.stop()
+        now = wait_until(second, "document.getElementById('floor-notice').dataset.state === 'writes'", 20.0)
+        banner = shown_text(second, "#floor-notice") or ""
+        result["may_save"] = {"banner": banner, "ok": bool(now) and banner.startswith(f"You can save here now: ManyTalk on port {writer.port} has ended.")}
+        words = json.loads(second.evaluate("(async () => { const { writerInWords } = await import('/web/app.js'); return JSON.stringify(%s.map(writerInWords)); })()"
+                                           % json.dumps(list(WRITERS)), await_promise=True))
+        result["words"] = {"ok": [(each["who"], each["then"]) for each in words] == [writer_in_words(each) for each in WRITERS]}
+        result["ok"] = all(result[key]["ok"] for key in ("names", "time", "read_only", "may_save", "words"))
+    except Exception as error:  # a step that never came true: the summary says which
+        result["ok"] = False
+        result["error"] = redact_token(str(error))
+    finally:
+        for server in (writer, reader):
+            if server is not None:
+                server.stop()
+        shutil.rmtree(folder, ignore_errors=True)
+    # The first page's server was stopped: that its connection is refused from then on is the browser's own log.
+    summary["browser_problems"] = [each for tab in (cdp, second) if tab is not None for each in problems_of(tab)
+                                   if "net::ERR_CONNECTION_REFUSED" not in each]
+    return summary
+
+# What a process that writes a project says of itself (crates/manytalk/src/serve.rs and mcp.rs), as the image hands it on.
+WRITERS = (
+    "process 4711 — manytalk serve --mcp on port 8796: attach to its server to write (http://127.0.0.1:8796/mcp; …)",
+    "process 4711 — manytalk serve on port 8796, the browser tools: write in its page, or stop it",
+    "process 4711 — manytalk mcp, over stdio (a Claude Code session): work in that session, or stop it, to write",
+    "process 4711 — manytalk serve --mcp, starting",
+    "process 4711 — manytalk serve, the browser tools, starting",
+    "another process — another manytalk serving this project",
+)
+
+def writer_in_words(writer):
+    """Who writes the project, and what makes this page the writer, in the words of somebody who works with the
+    page (app.js's writerInWords)."""
+    what = re.sub(r"^(?:process \d+|another process) — ", "", writer)
+    port = re.match(r"manytalk serve\b.* on port (\d+)\b", what)
+    if port:
+        return f"ManyTalk on port {port.group(1)}", "Work in that one's page, or stop it: then this page can save."
+    if what.startswith("manytalk mcp"):
+        return "Claude Code", "This page can save once that session of Claude Code has ended."
+    return "Another ManyTalk", "This page can save once that one has ended."
+
+def read_only_banner(writer):
+    """The banner of a page on a project that `writer` writes."""
+    who, then = writer_in_words(writer)
+    return f"Read-only: {who} is writing this project. You can read, evaluate and test here, but not save. {then}"
+
 def main():
     flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
              "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers", "--menus",
-             "--system", "--disk", "--wait"}
+             "--system", "--disk", "--wait", "--restart", "--agent"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
@@ -7480,6 +7838,10 @@ def main():
         mode = disk_leg
     elif "--wait" in sys.argv[1:]:
         mode = wait_leg
+    elif "--restart" in sys.argv[1:]:
+        mode = restart_leg
+    elif "--agent" in sys.argv[1:]:
+        mode = agent_leg
     else:
         mode = single_tab
     page_url, shot_path = args[0], args[1]

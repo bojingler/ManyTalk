@@ -4685,7 +4685,7 @@ McpEndpoint >> approvalOf: aCall others: someOthers yours: aTextOrNil [
 	someOthers do: [ :pair |
 		message nextPutAll: '
   '; nextPutAll: (self wordsOfTarget: (pair at: 1)); nextPutAll: ' — '; nextPutAll: (self wordsOfChange: ((pair at: 2) at: 'kind')); nextPutAll: ' by '; nextPutAll: ((pair at: 2) at: 'by').
-		((pair at: 2) at: 'at') ifNotNil: [ :when | message nextPutAll: ' at '; nextPutAll: (McpTask clockOf: when) ] ].
+		((pair at: 2) at: 'at') ifNotNil: [ :when | message nextPutAll: ', '; nextPutAll: (McpTask agoOf: when now: SystemClock wallMillis) ] ].
 	(someOthers copyFrom: 1 to: (someOthers size min: 8)) do: [ :pair |
 		message nextPutAll: '
 Their version of '; nextPutAll: (self wordsOfTarget: (pair at: 1)); nextPutAll: ' (-) against Claude''s (+):'.

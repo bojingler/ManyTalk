@@ -84,6 +84,11 @@ waiting](../../use/cli.md#token-files-a-kill-leaves), and closes the oldest when
 The page takes the token from its own address, which stays in the address bar so that a reload works. If a page has no valid
 token when it first connects, it shows a field for one.
 
+**After a new start** a page that is still open has the token of the start before, which is refused as any wrong one is. The
+server tells it nothing else, and above all not the new token, which whoever listened at the port could ask for. The page
+stops trying, keeps what was typed, and takes the new address from the person who started the server. It sends that nowhere
+itself: it opens the address in a tab of its own.
+
 ## The listener
 
 `manytalk serve` evaluates `WebTools spawnListenerOn:assetsDir:sourcesDir:` in a process of its own. This binds the port, so

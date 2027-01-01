@@ -8,6 +8,8 @@ Durable tool sessions (the administrator's decision D42, slice WS-E9.0; ADR-008 
 
 Under manytalk serve --mcp (ADR-035 C.5, D.3; slice WS-MC3) I carry the route of /mcp (mcpRoute:, an HttpMcpRoute: the MCP token's text, the endpoint inbox's reference, the exchange class) into the listener actor and every connection task, whose handler serves /mcp beside the page and /ws, and every handler knows the bound port, which its Host and Origin rules name. stop also puts the end of serving on the endpoint's inbox, without waiting, so that the endpoint closes every workspace with the server.
 
+An agent's workspace has a handle for its calls and a number for people: I keep which number the endpoint gave to which handle, closed workspaces' too, and answer it to a tab's session (workspaceNumbers; ToolSession's server.workspaces), so that the page calls a workspace everywhere by its number.
+
 The server's activity (ADR-035 K.3; slice WS-MV2). A session's Processes view subscribes a counting SharedQueue (subscribeActivity:, unsubscribeActivity:, one-way messages of ToolSession's activity.subscribe), and I put on it what happens to my sessions, as read-only records { kind. session number. role. name. wall-clock milliseconds }: a new session (#sessionOpened, attach:handle:queue:token:) and a retired one (#sessionClosed, retireSession:), an MCP workspace opened and closed (#workspaceOpened, #workspaceClosed: addMcpWorkspace:control:, removeMcpWorkspace:), and what the sessions note of their evaluations and test runs (noteActivity:: #evaluationStarted, #evaluationEnded, #evaluationCancelled); a queue with no room counts what it misses and is told by a gap mark (ServiceSubscribers' counting queues). Nothing of an evaluation is read: a kind, a number and a name.
 
 The approvals in the page (ADR-035 K.4 item 6 as amended; the administrator's decision D142; slice WS-MV3b). The MCP endpoint serving this image gives me, at its start, the queue its approvals' answers go on (adoptMcpApprovals:) and tells me of every approval it asks and settles (approvalAsked:, approvalSettled:how:, one-way messages), which my ApprovalBoard keeps; a tab's session reads them (pendingApprovals), subscribes a counting queue for their changes (subscribeApprovals:) and answers one (answerApproval:decision:presenting:), which I take only from a live tab: the session id it presents must be a live session's of my table (sessionPresenting:, constant time), so that no evaluation, MCP workspace or other process answers for the user — the endpoint's own session and its workspaces are no records of mine. The answer goes on the endpoint's queue with the tab's session number, and the endpoint settles the approval. Since slice WS-MV7 (the administrator's decision D145) the endpoint tells me of the grants it records and ends (grantGiven:, grantEnded:how:), a tab's session lists them (standingGrants) and revokes one (revokeGrant:presenting:), taken from a live tab alone as an answer is.
@@ -16,7 +18,7 @@ Since slice WS-MV6 (the audit's group 7) my actor takes its protocol alone (list
 Class {
 	#name : #HttpServer,
 	#superclass : #IdentityObject,
-	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter', 'lastSession', 'mcpWorkspaces', 'mcpCancels', 'mcpRoute', 'activity', 'approvalBoard' ],
+	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections', 'sourcesWriter', 'lastSession', 'mcpWorkspaces', 'mcpCancels', 'mcpRoute', 'activity', 'approvalBoard', 'workspaceNumbers' ],
 	#category : 'Web-Server'
 }
 
@@ -49,13 +51,19 @@ HttpServer class >> newActorBehaviour: anHttpListenerSpec [
 { #category : #constants }
 HttpServer class >> listenerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; slice WS-MV6): what the host (stop), my own slices (serveNext), the connection tasks, the tabs' sessions and the MCP endpoint send me, and the barrier yourself. Every other is refused before it runs, whoever holds my reference."
-	^ #(#serveNext #stop #cancelConnection: #attach:handle:queue:token: #attach:handle:key:queue:token: #retireSession: #cancelEvaluation: #adoptMcpCancels: #addMcpWorkspace:control: #removeMcpWorkspace: #subscribeActivity: #unsubscribeActivity: #noteActivity: #adoptMcpApprovals: #approvalAsked: #approvalSettled:how: #pendingApprovals #subscribeApprovals: #unsubscribeApprovals: #answerApproval:decision:presenting: #grantGiven: #grantEnded:how: #standingGrants #revokeGrant:presenting: #reserveSessionNumber #isRunning #yourself)
+	^ #(#serveNext #stop #cancelConnection: #attach:handle:queue:token: #attach:handle:key:queue:token: #retireSession: #cancelEvaluation: #adoptMcpCancels: #addMcpWorkspace:control: #removeMcpWorkspace: #workspaceNumbers #subscribeActivity: #unsubscribeActivity: #noteActivity: #adoptMcpApprovals: #approvalAsked: #approvalSettled:how: #pendingApprovals #subscribeApprovals: #unsubscribeApprovals: #answerApproval:decision:presenting: #grantGiven: #grantEnded:how: #standingGrants #revokeGrant:presenting: #reserveSessionNumber #isRunning #yourself)
 ]
 
 { #category : #constants }
 HttpServer class >> listenerName [
 	"The name of the listener actor: its turns' processes carry it, so the processes tool lists the turn serving the listener under it."
 	^ 'web server'
+]
+
+{ #category : #constants }
+HttpServer class >> workspaceNumbersLimit [
+	"How many workspaces' numbers I keep, those of closed ones among them (noteWorkspace:control:)."
+	^ 256
 ]
 
 { #category : #constants }
@@ -77,7 +85,8 @@ HttpServer >> setPort: aPort token: aSessionToken [
 	handler port: aPort.
 	running := false.
 	connections := OrderedCollection new.
-	mcpWorkspaces := OrderedCollection new
+	mcpWorkspaces := OrderedCollection new.
+	workspaceNumbers := OrderedCollection new
 ]
 
 { #category : #initialization }
@@ -353,8 +362,26 @@ HttpServer >> addMcpWorkspace: aNumber control: aControl [
 	"A request of the MCP endpoint: a workspace it opened, its session number and its control cell, from whose third cell I read the pid of the evaluation it runs (as a tab's, ServerConnection >> evaluationPid). No connection of mine: the workspace is the endpoint's. Answers true."
 	((self isPlainInteger: aNumber) and: [ (self isPlainQueue: aControl) or: [ (SystemChange isArray: aControl) and: [ SystemChange isPlainData: aControl ] ] ]) ifFalse: [ ^ false ].
 	mcpWorkspaces := (mcpWorkspaces reject: [ :each | (each at: 1) = aNumber ]) addLast: { aNumber. aControl }; yourself.
+	self noteWorkspace: aNumber control: aControl.
 	self publishActivity: { #workspaceOpened. aNumber. #mcp. nil }.
 	^ true
+]
+
+{ #category : #'mcp workspaces' }
+HttpServer >> noteWorkspace: aNumber control: aControl [
+	"Keep which number the workspace has whose handle the endpoint wrote into its control cell's fourth cell, the last workspaceNumbersLimit of them: a change record names its workspace by the handle, also after the workspace was closed, and a person knows it by its number."
+	| handle |
+	(aControl size >= 4 and: [ SystemChange isPlainText: (aControl at: 4) ]) ifFalse: [ ^ self ].
+	handle := SystemChange freshText: (aControl at: 4).
+	(workspaceNumbers anySatisfy: [ :each | (each at: 1) = handle ]) ifTrue: [ ^ self ].
+	workspaceNumbers addLast: { handle. aNumber } asReadOnlyCopy.
+	workspaceNumbers size > self class workspaceNumbersLimit ifTrue: [ workspaceNumbers removeFirst ]
+]
+
+{ #category : #'mcp workspaces' }
+HttpServer >> workspaceNumbers [
+	"A request of a tab's session (server.workspaces): the agents' workspaces of this run, open and closed, oldest first, as read-only { handle. session number }."
+	^ workspaceNumbers asArray asReadOnlyCopy
 ]
 
 { #category : #'mcp workspaces' }

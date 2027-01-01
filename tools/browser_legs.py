@@ -67,6 +67,9 @@ SERVER_OPTIONS = {"--workers": ("--parallel",), "--attempts": ("--level0",)}
 # --sources-dir and to the leg as MT_DISK_DIR, so that what the leg edits on disk is never the
 # repository's.
 SOURCES_FILES = {"--disk": ("Web-Tools/ToolSessionEditFixture.class.st",)}
+# The legs that start servers of their own besides, for which they are told the binary (MT_MANYTALK) and the
+# image (MT_IMAGE): another start on the port of the one they were given, and a project that two servers serve.
+OWN_SERVERS = ("--restart", "--agent")
 SERVING = re.compile(r"^serving (http://127\.0\.0\.1:(\d+)/\?token=([0-9a-fA-F]+))\s*$")
 TOKEN = re.compile(r"token=[^\s&\"'<>\\]+")
 
@@ -117,6 +120,7 @@ def verdict(flag: str, summary: dict) -> list[str]:
                 (summary.get("browser") or {}).get(key) for key in ("definition_ok", "heading_ok", "source_ok")),
             "the Approvals view, nothing waiting (approvals.ok)": bool((summary.get("approvals") or {}).get("ok")),
             "what was typed before the first work stays (first_work.ok)": bool((summary.get("first_work") or {}).get("ok")),
+            "Print it after an example's comment line (comment_line.ok)": bool((summary.get("comment_line") or {}).get("ok")),
         }
         problems += [f"not: {name}" for name, held in expect.items() if not held]
         return problems
@@ -193,7 +197,8 @@ def sources_dir(flag: str, out: Path) -> Path | None:
 
 
 def run_leg(flag: str, url: str, token: str, out: Path, limit: float, say,
-            browser_check: Path = BROWSER_CHECK, sources: Path | None = None) -> list[str]:
+            browser_check: Path = BROWSER_CHECK, sources: Path | None = None,
+            own: dict[str, str] | None = None) -> list[str]:
     """Runs one leg; answers its problems (empty: passed)."""
     name = section_key(flag) if flag else "default"
     shot = out / f"{name}.png"
@@ -203,6 +208,8 @@ def run_leg(flag: str, url: str, token: str, out: Path, limit: float, say,
     env = None
     if sources is not None:
         env = dict(os.environ, MT_DISK_DIR=str(sources))
+    elif own:
+        env = dict(os.environ, **own)
     tree = proctree.Tree.start(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     proc = tree.proc
     running.append(tree)
@@ -308,7 +315,9 @@ def leg_on_its_server(flag: str, args, out: Path, browser_check: Path, say) -> t
             options = " ".join(SERVER_OPTIONS.get(flag, ()))
             say(f"browser leg {leg_name(flag)}: a throw-away server{' (' + options + ')' if options else ''}, pid {server.pid}, "
                 f"on 127.0.0.1:{match.group(2)} (the URL and its token are not shown)")
-            problems = run_leg(flag, url, token, out, args.leg_limit, say, browser_check, sources)
+            own = {"MT_MANYTALK": str(Path(args.manytalk).resolve()), "MT_IMAGE": str(Path(args.image).resolve())}
+            problems = run_leg(flag, url, token, out, args.leg_limit, say, browser_check, sources,
+                               own if flag in OWN_SERVERS else None)
     finally:
         if server.poll() is None:
             try:

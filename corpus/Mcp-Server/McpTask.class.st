@@ -62,8 +62,24 @@ McpTask class >> isoOf: someWallMillis [
 ]
 
 { #category : #rendering }
+McpTask class >> agoOf: someWallMillis now: nowMillis [
+	"How long before nowMillis someWallMillis was, in words, for a text that a person reads: the image does not know the time zone of whoever reads it, and a clock in UTC beside the clocks of one's own screen misleads."
+	| minutes |
+	minutes := (nowMillis - someWallMillis max: 0) // 60000.
+	minutes < 1 ifTrue: [ ^ 'less than a minute ago' ].
+	minutes < 60 ifTrue: [ ^ self count: minutes of: 'minute' ].
+	minutes < 2880 ifTrue: [ ^ self count: minutes // 60 of: 'hour' ].
+	^ self count: minutes // 1440 of: 'day'
+]
+
+{ #category : #rendering }
+McpTask class >> count: anInteger of: aNoun [
+	^ anInteger printString, ' ', aNoun, (anInteger = 1 ifTrue: [ ' ago' ] ifFalse: [ 's ago' ])
+]
+
+{ #category : #rendering }
 McpTask class >> clockOf: someWallMillis [
-	"The UTC time of day of someWallMillis, HH:MM:SS UTC, for a notice's or a dialog's 'when'."
+	"The UTC time of day of someWallMillis, HH:MM:SS UTC, for a text that an agent reads; a person's has agoOf:now:."
 	| time |
 	time := someWallMillis // 1000 \\ 86400.
 	^ (self twoDigits: time // 3600), ':', (self twoDigits: time \\ 3600 // 60), ':', (self twoDigits: time \\ 60), ' UTC'

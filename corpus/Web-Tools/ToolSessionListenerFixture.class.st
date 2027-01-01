@@ -45,6 +45,11 @@ ToolSessionListenerFixture >> addMcpWorkspace: aNumber control: aControl [
 ]
 
 { #category : #'mcp workspaces' }
+ToolSessionListenerFixture >> workspaceNumbers [
+	^ { { 'w00000000000000ab'. 5 } asReadOnlyCopy } asReadOnlyCopy
+]
+
+{ #category : #'mcp workspaces' }
 ToolSessionListenerFixture >> removeMcpWorkspace: aNumber [
 	^ self
 ]

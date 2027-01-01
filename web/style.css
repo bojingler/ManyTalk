@@ -94,6 +94,7 @@ body {
   border-color: var(--mt-warn);
 }
 
+.mt-status[data-state="restarted"],
 .mt-status[data-state="unauthorized"] {
   color: var(--mt-error);
   border-color: var(--mt-error);
@@ -118,6 +119,21 @@ body {
 }
 
 .mt-session-notice[hidden] {
+  display: none;
+}
+
+/* A page that outlived its server: another start answers at the address, and this page can't know
+   its token. */
+.mt-restart-notice {
+  flex-basis: 100%;
+}
+
+.mt-restart-notice .mt-restart-form {
+  flex-basis: 100%;
+  margin-left: 0;
+}
+
+.mt-restart-note:empty {
   display: none;
 }
 

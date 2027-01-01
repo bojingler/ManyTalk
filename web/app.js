@@ -72,6 +72,8 @@ const WAITING_KEY = 'manytalk.waiting';
 // secondsLeft is rounded up and the end of the time travels a moment: a wait that ends without a
 // choice this close to its time has ended by it.
 const TIME_IS_UP_MS = 2_000;
+// How long the page waits for a word from a server that has not opened the connection.
+const ANSWER_WAIT_MS = 5_000;
 // The image notices a closed connection a moment later than the page.
 const AWAY_MARGIN_MS = 1_000;
 // The answers to eval.choose that refuse the choice: the evaluation waits on, or its end is on its way.
@@ -203,14 +205,16 @@ function rememberedWork() {
 /**
  * The connection to the image. States: 'disconnected' (will reconnect), 'connecting',
  * 'connected', 'unauthorized' (no token, or the token was refused: waits for a new one),
- * 'takenOver' (a newer tab took this tab's session over: waits for reconnectHere or newSession).
+ * 'takenOver' (a newer tab took this tab's session over: waits for reconnectHere or newSession),
+ * 'restarted' (another start of the server answers at this address, which does not know this page's
+ * token: the end, for nobody but a person can learn the new token).
  * Local events on `events`: 'client.state' with the new state, 'client.evaluating' with whether
  * an evaluation of the session runs, 'client.worked' as somebody first evaluates or saves
  * something, 'session.attached' with the session (its id left out); 'client.waiting' with the wait
  * of an evaluation that stands at its error (see waiting), or null as it ends, 'client.waitTick' as a
  * second of it has passed, and 'client.waitEnded' when no choice of this page ended it, with why:
  * 'time', 'cancelled', 'away' (this page was gone and nobody chose), or the tag of what ended the
- * session's connection to this page ('sessionEnded', 'takenOver', ...).
+ * session's connection to this page ('sessionEnded', 'takenOver', 'restarted', ...).
  * Server push events are emitted under their own names ('transcript.output', ...);
  * 'eval.completed' only when no request of this page waits for it (a reloaded page).
  */
@@ -237,6 +241,7 @@ export class MtClient {
   #tickTimer = 0;
   #awayTimer = 0;
   #graceMillis = 60_000;
+  #refusals = 0;
   #hasWorked = rememberedWork();
 
   constructor(url) {
@@ -346,11 +351,14 @@ export class MtClient {
     const session = this.#sessionId ? `&session=${encodeURIComponent(this.#sessionId)}` : '';
     const socket = new WebSocket(`${this.#url}?token=${encodeURIComponent(this.#token)}${session}`);
     this.#socket = socket;
+    let opened = false;
     this.#setState('connecting');
     socket.addEventListener('open', () => {
       if (socket !== this.#socket) {
         return;
       }
+      opened = true;
+      this.#refusals = 0;
       this.#authorized = true;
       this.#retryMs = RECONNECT_MIN_MS;
       clearTimeout(this.#attachTimer);
@@ -392,13 +400,52 @@ export class MtClient {
       }
       if (this.#authorized) {
         this.#setState('disconnected');
-        this.#retryTimer = setTimeout(() => this.connect(), this.#retryMs);
-        this.#retryMs = Math.min(this.#retryMs * 2, RECONNECT_MAX_MS);
+        this.#tryAgain(opened);
       } else {
         this.#giveUpEvaluation('unauthorized', 'the image refused the session token');
         this.#setState('unauthorized');
       }
     });
+  }
+
+  /**
+   * Connects again after a while. A browser does not say why a connection did not open. If the server
+   * answers all the same, twice, with a style sheet for which nobody needs the token, the page asks for
+   * itself: the server refuses that when it is another start, for each start makes a new token.
+   */
+  async #tryAgain(opened) {
+    const answers = !opened && (await this.#ask('/web/style.css')) === 200;
+    this.#refusals = answers ? this.#refusals + 1 : 0;
+    const refused = this.#refusals > 1 && (await this.#ask(`/?token=${encodeURIComponent(this.#token)}`)) === 403;
+    if (this.#state !== 'disconnected' || this.#socket !== null) {
+      return; // Somebody connected or disconnected meanwhile.
+    }
+    if (refused) {
+      this.#giveUpEvaluation('restarted', 'the server that it ran in has ended');
+      this.#setState('restarted');
+      return;
+    }
+    clearTimeout(this.#retryTimer);
+    this.#retryTimer = setTimeout(() => this.connect(), this.#refusals === 1 ? RECONNECT_MIN_MS : this.#retryMs);
+    this.#retryMs = Math.min(this.#retryMs * 2, RECONNECT_MAX_MS);
+  }
+
+  /** The status with which the server answers a request for `path`, or null if it does not answer. */
+  async #ask(path) {
+    try {
+      const answer = await fetch(path, { cache: 'no-store', signal: AbortSignal.timeout(ANSWER_WAIT_MS) });
+      await answer.text();
+      return answer.status;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Why nothing is sent now. */
+  #notConnected() {
+    return new MtError('disconnected', this.#state === 'restarted'
+      ? 'ManyTalk was started again, and this page belongs to the start before'
+      : 'not connected to the image');
   }
 
   /** Closes the connection and stops reconnecting. */
@@ -428,7 +475,7 @@ export class MtClient {
   request(op, args = {}) {
     return new Promise((resolve, reject) => {
       if (!this.isConnected || this.#socket === null) {
-        reject(new MtError('disconnected', 'not connected to the image'));
+        reject(this.#notConnected());
         return;
       }
       if (op === 'eval.evaluate' && this.#waiting !== null) {
@@ -795,21 +842,40 @@ const STATE_LABELS = {
   connected: 'Connected',
   unauthorized: 'Not connected: enter the session token printed at startup',
   takenOver: 'This session continues in another tab',
+  restarted: 'Not connected: ManyTalk was started again',
 };
 
 const form = document.getElementById('token-form');
 const input = document.getElementById('token');
 const status = document.getElementById('status');
 const notice = document.getElementById('session-notice');
+const restart = document.getElementById('restart-notice');
 
 /** How long the notice of a take-over stays (slice WS-MV10). */
 const FLOOR_NOTICE_MS = 60000;
 let floorTimer = null;
 
 /**
- * The banner of the project's floor (ADR-035 K6 (b), K.7): read-only, naming the process that
- * writes the project; gone once this server writes — after a take-over (slice WS-MV10) it says so
- * for a while, naming the writer that ended and where the files that writer changed are taken in.
+ * Who writes the project, for somebody who works with this page: { who, then }, `then` what makes this
+ * page the writer. The image's words (`writer`, ADR-035 K6 (b)) are for an agent as well, and name its
+ * endpoint: "process 4711 — manytalk serve --mcp on port 8796: attach to its server to write (…)".
+ * Pure: mirrored by tools/browser_check.py, whose tests hold it against the words in the command's source.
+ */
+export function writerInWords(writer) {
+  const what = writer.replace(/^(?:process \d+|another process) — /, '');
+  const port = /^manytalk serve\b.* on port (\d+)\b/.exec(what);
+  if (port !== null) {
+    return { who: `ManyTalk on port ${port[1]}`, then: 'Work in that one\'s page, or stop it: then this page can save.' };
+  }
+  return what.startsWith('manytalk mcp')
+    ? { who: 'Claude Code', then: 'This page can save once that session of Claude Code has ended.' }
+    : { who: 'Another ManyTalk', then: 'This page can save once that one has ended.' };
+}
+
+/**
+ * The banner of the project's floor (ADR-035 K6 (b), K.7): read-only, naming who writes the project;
+ * gone once this server writes — after a take-over (slice WS-MV10) it says so for a while, naming the
+ * writer that ended and where the files that writer changed are taken in.
  */
 function showFloor(writer, before, setAside = null) {
   const floor = document.getElementById('floor-notice');
@@ -819,29 +885,23 @@ function showFloor(writer, before, setAside = null) {
   const text = floor.querySelector('.mt-floor-notice-text');
   clearTimeout(floorTimer);
   floor.dataset.state = writer === null ? 'writes' : 'readOnly';
+  floor.hidden = writer === null && before === null;
+  if (!text) {
+    return;
+  }
   if (writer !== null) {
-    floor.hidden = false;
-    if (text) {
-      text.textContent = before === null
-        ? `Read-only: ${writer}. This server browses, evaluates and tests; every save is refused.`
-        : `Read-only: the writer changed, ${writer} writes the project now. Every save here is still refused.`;
-    }
+    const { who, then } = writerInWords(writer);
+    text.textContent = `Read-only: ${who} is writing this project${before === null ? '' : ' now'}. You can read, evaluate and test here, but not save. ${then}`;
     return;
   }
   if (before === null) {
-    floor.hidden = true;
-    if (text) {
-      text.textContent = '';
-    }
+    text.textContent = '';
     return;
   }
-  floor.hidden = false;
-  if (text) {
-    // The review of slice WS-MV10: a session the writer left without its stop was set aside.
-    const aside = setAside === null ? ''
-      : ` It ended without its stop: its change journal was not recovered — what it installed by evaluation and did not write is gone — and is kept under ${setAside}.`;
-    text.textContent = `This server writes the project now: ${before} ended.${aside} Saves are written; a file the writer before changed is listed above the browser — Load from disk… takes it in.`;
-  }
+  // The review of slice WS-MV10: a session the writer left without its stop was set aside.
+  const aside = setAside === null ? ''
+    : ` It was cut off: code that it had changed and that is in no file is lost. What it did is kept under ${setAside}.`;
+  text.textContent = `You can save here now: ${writerInWords(before).who} has ended.${aside} If it changed files, the Browser lists them: Load from disk… takes them in.`;
   floorTimer = setTimeout(() => { floor.hidden = true; }, FLOOR_NOTICE_MS);
 }
 
@@ -905,6 +965,14 @@ if (form && input && status) {
     if (notice) {
       notice.hidden = state !== 'takenOver';
     }
+    if (restart) {
+      restart.hidden = state !== 'restarted';
+      if (state === 'restarted') {
+        // What these said was of the server that has ended.
+        showFloor(null, null);
+        showLowSpace(null);
+      }
+    }
     if (state === 'unauthorized') {
       input.focus();
     }
@@ -933,6 +1001,56 @@ if (notice) {
   if (fresh) {
     fresh.addEventListener('click', () => client.newSession());
   }
+}
+
+/**
+ * The token of an address as the server prints it, or of the line that holds it, or of a token alone:
+ * { token }, or { problem } with what to do instead. `port` is this page's: another port is another
+ * server's, to which this page doesn't lead, because what is kept of its text is kept for this one.
+ */
+export function tokenOfAddress(text, port = location.port) {
+  const word = /http:\/\/\S+/.exec(text)?.[0] ?? text.trim();
+  if (/^[0-9a-f]{32}$/i.test(word)) {
+    return { token: word };
+  }
+  let address = null;
+  try {
+    address = new URL(word);
+  } catch {
+    // Said below.
+  }
+  const token = address?.searchParams.get('token') ?? '';
+  if (!/^[0-9a-f]{32}$/i.test(token)) {
+    return { problem: 'Copy the whole address, from http:// to its end.' };
+  }
+  if (!['127.0.0.1', 'localhost'].includes(address.hostname) || address.port !== port) {
+    return { problem: 'This address is another server\'s. Open it in a new tab of your browser.' };
+  }
+  return { token };
+}
+
+if (restart) {
+  const address = document.getElementById('restart-address');
+  const note = document.getElementById('restart-note');
+  document.getElementById('restart-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const found = tokenOfAddress(address.value);
+    if (found.token !== undefined && found.token === rememberedToken()) {
+      note.textContent = 'This is the address from before. Copy the one that ManyTalk shows now.';
+      return;
+    }
+    if (found.problem) {
+      note.textContent = found.problem;
+      return;
+    }
+    address.value = '';
+    // A tab of its own, so that this page and every text in it stay. The browser gives the new tab a copy
+    // of what this one keeps (sessionStorage), and so the Workspace's text comes along.
+    const opened = window.open(`/?token=${encodeURIComponent(found.token)}`, '_blank');
+    note.textContent = opened === null
+      ? 'Your browser did not let this page open a tab. Open the address in a new tab yourself.'
+      : 'The fresh page is open in a tab of its own. This page stays as it is: close it once you have copied what you need.';
+  });
 }
 
 const initialToken = tokenFromQuery() || rememberedToken();
@@ -1032,6 +1150,7 @@ const WAIT_ENDS = {
   away: 'The waiting evaluation gave up.',
   cancelled: 'The waiting evaluation was cancelled.',
   sessionEnded: 'The waiting evaluation ended with its session.',
+  restarted: 'The waiting evaluation ended with its server.',
 };
 let waitEnd = null;
 

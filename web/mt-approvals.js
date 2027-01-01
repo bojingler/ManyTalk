@@ -101,6 +101,12 @@ class ApprovalLog {
   constructor() {
     client.events.on('session.attached', () => this.#subscribe());
     client.events.on('approval', (data) => this.#take(data ?? {}));
+    client.events.on('client.state', (state) => {
+      if (state === 'restarted') {
+        // Nobody can answer them any more.
+        this.#replace([], []);
+      }
+    });
     if (client.isConnected && client.session) {
       this.#subscribe();
     }
@@ -354,7 +360,7 @@ class MtApprovals extends HTMLElement {
     li.dataset.state = each.state;
     const heading = document.createElement('h3');
     heading.className = 'mt-approvals-heading';
-    const who = Number.isInteger(each.session) ? `Claude, workspace session ${each.session}` : 'Claude';
+    const who = Number.isInteger(each.session) ? `Claude, workspace ${each.session}` : 'Claude';
     heading.textContent = `Approval ${each.approval} · ${each.tool} · ${who}`;
     const text = document.createElement('pre');
     text.className = 'mt-diff mt-approvals-text';
@@ -373,6 +379,10 @@ class MtApprovals extends HTMLElement {
       if (Number.isFinite(each.expiresAt)) {
         status.dataset.expires = String(each.expiresAt);
         status.textContent = `answerable for ${timeLeftLabel(each.expiresAt - Date.now())}`;
+        if (Number.isFinite(each.askedAt)) {
+          // The text says how long before the question something was changed.
+          status.title = `Asked at ${new Date(each.askedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+        }
       }
       const offered = [[each.choices?.yes, each.choices?.yesMeans]];
       if (typeof each.choices?.grant === 'string') {
