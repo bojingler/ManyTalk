@@ -267,7 +267,7 @@ impl Interpreter {
     /// step 5) with a runtime-protected Array of the `count` arguments the caller keeps at
     /// `self.scratch[arguments_slot..]` (read afresh after the allocation, which is a GC point);
     /// `selector` stays rooted the same way at `self.scratch[selector_slot]`. Behind the arguments the
-    /// caller keeps `told` words, what the message tells of its sender ([`Self::push_sender`]).
+    /// caller keeps `told` words, what the message tells of its sender (`push_sender`).
     #[allow(clippy::too_many_arguments)]
     pub fn new_actor_message(
         &mut self,
@@ -2594,7 +2594,7 @@ pub fn prim_message_selector(
 }
 
 /// `ChangeJournalBinding >> valueOfSender`: what the process that sent the running turn's message had the
-/// receiver bound to when it sent it ([`Interpreter::push_sender`]). Fails outside a turn, in a child that
+/// receiver bound to when it sent it (`push_sender`). Fails outside a turn, in a child that
 /// a turn creates, and where the sender had it unbound.
 pub fn prim_sender_binding(
     interp: &mut Interpreter,
