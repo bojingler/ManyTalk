@@ -824,20 +824,21 @@ impl Interpreter {
     ) -> Result<Result<Reshaped, ReshapeRefusal>, VmError> {
         let mark = self.scratch.len();
         let mut collected = false;
-        // All the code that the last stop found, where some of it nobody had prepared: good until the next GC
-        // point, which is in `prepare_code`. All of it, or what was prepared for that stop would be missing in the
-        // next one, and so by turns for ever.
-        let mut elsewhere: Vec<Oop> = Vec::new();
+        // How much code lies in the scratch from `mark` on: all that the last stop found, where some of it nobody
+        // had prepared. All of it, or what was prepared for that stop would be missing in the next one, and so by
+        // turns for ever. In the scratch, which is traced: a turn may come between whose plan moves no number and
+        // which uses none of it, and there are collections in every turn.
+        let mut elsewhere = 0;
         // From the second time on the others wait at the gate while this is prepared, or they could put it
         // out of date again and again. So it has an end: whatever makes a stop vain but the one collection
         // was done by another worker since the stop before, and with the gate held each of them ends the
         // operation that it is in and begins no other, unless the gate is opened for a step. What a stop
         // finds is kept for the next ones, so nothing makes two of them vain. The collection takes a second
-        // turn: it moves the code, so what was found before is found again after it.
+        // turn: what it finds is no more than what was found before, but other code may have come meanwhile.
         let mut gate: Option<mt_heap::HeldGate> = None;
         let mut turn = 0;
         loop {
-            self.scratch.truncate(mark);
+            self.scratch.truncate(mark + elsewhere);
             turn += 1;
             if turn > 1 {
                 let gate = gate.get_or_insert_with(|| heap.hold_the_gate());
@@ -862,7 +863,7 @@ impl Interpreter {
             }
             let code = if plan.moves_numbers() {
                 let mut code = self.code_of(heap, &plan);
-                code.append(&mut elsewhere);
+                code.extend_from_slice(&self.scratch[mark..mark + elsewhere]);
                 match self.prepare_code(heap, process, &plan, code)? {
                     Ok(code) => Some(code),
                     // The walk finds code too that nothing reaches any more, as it does instances.
@@ -987,7 +988,9 @@ impl Interpreter {
                 // The methods that come with the change, or with another one, are not among it: they have no
                 // class yet.
                 if code.misses_any_of(self, &found) {
-                    elsewhere = found;
+                    self.scratch.truncate(mark);
+                    self.scratch.extend_from_slice(&found);
+                    elsewhere = found.len();
                     continue;
                 }
                 counts = code.counts(self, &stop, &plan);
@@ -1425,6 +1428,19 @@ pub mod by_hand {
         own: Vec<(ClassIndex, Vec<String>)>,
         renamed: Vec<(ClassIndex, String, String)>,
     ) -> Result<Result<Changed, String>, VmError> {
+        change_with_pauses(interp, heap, process, own, renamed, &|| false)
+    }
+
+    /// [`change`] whose plan is of no class whenever `pauses` says so, as it is asked for each plan: as an event
+    /// of the layout stress is while an operation needs the declared order.
+    pub fn change_with_pauses(
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        own: Vec<(ClassIndex, Vec<String>)>,
+        renamed: Vec<(ClassIndex, String, String)>,
+        pauses: &dyn Fn() -> bool,
+    ) -> Result<Result<Changed, String>, VmError> {
         let request = LayoutRequest {
             classes: own,
             renamed: Some(renamed),
@@ -1433,8 +1449,14 @@ pub mod by_hand {
             agreed: None,
             keeps_uses: true,
         };
+        let nothing = LayoutRequest {
+            epoch: request.epoch,
+            ..LayoutRequest::default()
+        };
         let mark = interp.scratch.len();
-        let plan = |interp: &Interpreter, heap: &Heap| interp.plan_of(heap, &request);
+        let plan = |interp: &Interpreter, heap: &Heap| {
+            interp.plan_of(heap, if pauses() { &nothing } else { &request })
+        };
         let done = interp.reshape_prepared(heap, process, &plan, &request, &mut [], &[], false);
         interp.scratch.truncate(mark);
         Ok(match done? {

@@ -1414,3 +1414,43 @@ fn code_that_does_not_fit_its_class_refuses_the_change() {
     });
     assert_eq!((&*answer, stops), ("#(#done 2 7)", 3));
 }
+
+/// §28.3: what a stop has found is there for the turn after the next one too, whatever a collection moves in
+/// between. Here the second turn has a plan that moves no number, and the third one finds a method by the
+/// reference that the first stop gave it.
+#[test]
+fn code_found_by_one_stop_is_still_there_two_turns_later() {
+    use mt_interp::primitives::before_code_stops;
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let program = "[ :object :kept |
+        change value: #(#a #b) value: #().
+        EventChanged addSelector: #a withMethod: kept value.
+        { EventChanged instSize. object value a } ]
+            valueWithArguments: ([ | object kept |
+                change value: #(#a) value: #().
+                object := EventChanged new instVarAt: 1 put: 7; yourself.
+                kept := MethodCompiler compile: 'a ^ a' in: EventChanged.
+                { [ object ]. [ kept ] } ] value)";
+    let (answer, _) = beside(2, program, |interp, heap, process, _| {
+        let (plans, stops) = (Cell::new(0), Rc::new(Cell::new(0)));
+        // Another worker saves a method while the second turn waits for its stop.
+        let counted = Rc::clone(&stops);
+        before_code_stops(Some(Box::new(move |interp, _, _| {
+            counted.set(counted.get() + 1);
+            if counted.get() == 2 {
+                interp.bump_code_epoch();
+            }
+        })));
+        let class = by_hand::layout(heap, "EventChanged").0;
+        let own = vec![(class, vec!["z".to_string(), "a".to_string()])];
+        let second = || plans.replace(plans.get() + 1) == 1;
+        heap.set_gc_stress_every(1);
+        let done = by_hand::change_with_pauses(interp, heap, process, own, Vec::new(), &second);
+        heap.set_gc_stress_every(0);
+        let done = done.expect("no error").expect("a change");
+        assert_eq!((stops.get(), done.elsewhere, done.renumbered), (3, 1, 1));
+    });
+    // The change of the program is out of date by then.
+    assert_eq!(answer, "#(2 7)");
+}
