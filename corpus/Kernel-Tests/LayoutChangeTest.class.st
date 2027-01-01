@@ -595,6 +595,49 @@ LayoutChangeTest >> testAProjectionKeepsItsVariables [
 ]
 
 { #category : #tests }
+LayoutChangeTest >> testARenamingSaysWhatItMeans [
+	"Nothing that a change says of a name is passed over, and no variable takes the name of another one,
+	whose contents would be lost: in the event as by the tools."
+	| name class other try keep update says |
+	name := self freshName: 'LayoutRenamed'.
+	class := self define: name instVars: #(#owner #limit) classVars: #().
+	other := self define: (self freshName: 'LayoutOther') instVars: #(#owner) classVars: #().
+	keep := class new instVarNamed: #owner put: 1; instVarNamed: #limit put: 2; yourself.
+	try := [ :names :pairs |
+		[ Behavior primReshape: {
+			#layoutEpoch -> RuntimeDiagnostics layoutEpoch.
+			#classes -> { { class. names } }.
+			#renamed -> pairs }. #changed ] on: InvalidDeclaration do: [ :e | e return: e messageText ] ].
+	says := [ :text :part | self assert: (text includesSubstring: part) description: text ].
+	#( (#(#limit) #owner #limit 'already, whose contents would be lost')
+	   (#(#owner #limit) #owner #limit 'already, whose contents would be lost')
+	   (#(#owner #limit) #owner #owner 'is no other name')
+	   (#(#owner #limit) #who #limit 'has no variable who')
+	   (#(#owner #limit) #owner #who 'gets no variable who') ) do: [ :row |
+		says value: (try value: (row at: 1) value: { { class. row at: 2. row at: 3 } }) value: (row at: 4) ].
+	says value: (try value: #(#owner #limit) value: { { other. #owner. #who } }) value: 'doesn''t change'.
+	self assert: #(1 2) asArray equals: { keep instVarAt: 1. keep instVarAt: 2 }.
+	"Two that exchange their names are both spoken of."
+	self assert: #changed equals: (try value: #(#limit #owner) value: { { class. #owner. #limit }. { class. #limit. #owner } }).
+	self assert: #(1 2) asArray equals: { keep instVarNamed: #limit. keep instVarNamed: #owner }.
+	class privateSealDefined.
+	class primBind.
+	update := [ :variables :pairs |
+		PackageManager
+			apply: (ClassUpdate
+				className: name
+				definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ' , variables , ' ], #category : ''Layout-Changes'', #package : #''Layout-Changes'' }'
+				comment: nil
+				methods: #()
+				renamed: pairs)
+			ifRefused: [ :refusal | refusal ] ].
+	[ says value: (update value: '''owner''' value: { #limit -> #owner }) text value: 'already, whose contents would be lost'.
+	says value: (update value: '''limit'', ''owner''' value: { #limit -> #who }) text value: 'write the new name in the place of the old one'.
+	self assert: #noChange equals: (update value: '''limit'', ''owner''' value: #()) kind ]
+		ensure: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | refusal ] ]
+]
+
+{ #category : #tests }
 LayoutChangeTest >> testAClassOfTheKernelStaysInItsPackage [
 	"What a package of the kernel protects, the layout of its classes for one, would be open to
 	any change once a class has left it: no update takes one out, by whatever way."

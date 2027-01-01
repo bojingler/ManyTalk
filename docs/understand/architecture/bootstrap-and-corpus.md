@@ -445,7 +445,7 @@ If another change came in between, it is refused with `CodeChangeConflict`, and 
 and those below them; remote objects, whose homes and replicas would hold different layouts; every class of the kernel's packages,
 which is stricter than §28.3 and can't be left by another package's name; a class with an escape schema; a name twice in one layout. A removal is refused as long as a
 bound method uses the variable and the change doesn't bring that method anew. And a change that takes one variable away
-and brings another has to say (`#renamed`) whether they are the same.
+and brings another has to say (`#renamed`) whether they are the same. It can't give a variable the name of another one that stays.
 
 **Who knows a variable by its number** finds the same one afterwards, or is asked to begin again:
 

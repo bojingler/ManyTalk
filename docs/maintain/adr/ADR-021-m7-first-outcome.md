@@ -9874,6 +9874,9 @@ removals, other names, and classes below with variables of their own.
   classifier's sentence says so. Without a word, what the objects hold would be lost, or stay under a name that it was not meant for.
   For the runtime a renamed variable needs no new method. For the tools it does: the source of a method that names it would
   no longer compile, so it has to come along. A method without a source here stays as it is.
+  What a change says of a name is never passed over either. A variable doesn't take the name of another one that the class still has, unless the
+  change says what that one is called then: else its contents would be lost without a word. A pair of the same name twice, and pairs
+  beside a header with the variables that the class has already, are refused by the tools as by the runtime.
 - **Names reach a slot in one step.** `instVarNamed:` looked up a number and then read by it, and a change could come in
   between. `instVarNamed` and `instVarNamedPut` do both in one primitive.
 - **A walk with sends in between keeps neither names nor numbers.** A deep copy sends `deepCopyIn:` to each part, and a class may change

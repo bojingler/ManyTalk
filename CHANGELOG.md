@@ -289,7 +289,7 @@ one that has the same image format and runtime layout.
   - **Variables go, change places and get other names too.** Each object keeps what it has in every variable that stays. If one
     goes and another comes, say whether they are the same: `define_class` takes `renamed`, `{ "amount": "balance" }` or `{}`, and a program
     `ClassUpdate className:definition:comment:methods:renamed:`. Nobody guesses: without it the header is refused, and the
-    sentence says so. The browser can't ask for it yet. Methods that use a variable which goes, or is called something else, come
+    sentence says so. Nor does a variable take over the name of another one that the class still has, whose contents would be lost. The browser can't ask for it yet. Methods that use a variable which goes, or is called something else, come
     along changed; otherwise the change is refused with their names.
   - Code that runs while its variable is removed gets a `FieldRemoved` error at the access, and nothing else happens to it.
   - An exception class that has an escape schema still needs a new version. The classes of the packages `Kernel-…`, `System` and `SUnit` get no variable, nor does a

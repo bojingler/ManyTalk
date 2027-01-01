@@ -884,6 +884,9 @@ PackageManager class >> mistakeIn: pairs from: old to: new of: aClass [
 	pairs do: [ :pair |
 		(old includes: (pair at: 1)) ifFalse: [ ^ (Behavior nameOf: aClass) asString, ' itself has no variable ', (pair at: 1) asString, ' that could get another name' ].
 		(new includes: (pair at: 2)) ifFalse: [ ^ 'the header doesn''t have ', (pair at: 2) asString, ', the new name of ', (pair at: 1) asString ].
+		(pair at: 1) == (pair at: 2) ifTrue: [ ^ (pair at: 1) asString, ' -> ', (pair at: 2) asString, ' is no other name' ].
+		((old includes: (pair at: 2)) and: [ (pairs anySatisfy: [ :each | (each at: 1) == (pair at: 2) ]) not ])
+			ifTrue: [ ^ (Behavior nameOf: aClass) asString, ' has a variable ', (pair at: 2) asString, ' already, whose contents would be lost if ', (pair at: 1) asString, ' got its name: take ', (pair at: 2) asString, ' away in a change before, or say with a pair of its own what it is called then' ].
 		(pairs count: [ :each | (each at: 1) == (pair at: 1) or: [ (each at: 2) == (pair at: 2) ] ]) = 1
 			ifFalse: [ ^ 'a variable gets one other name, and no two get the same: ', (pair at: 1) asString, ' -> ', (pair at: 2) asString ] ].
 	^ nil
@@ -2348,7 +2351,12 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 			ifFalse: [
 				refused add: #type.
 				reasons add: 'no class of #type ', aDefinition type printString, ' and kind ', aDefinition kind printString, ' is defined at run time' ] ].
-	(self class instanceVariablesOf: aClass) = aDefinition instanceVariables asArray ifFalse: [ changing add: #instanceVariables ].
+	(self class instanceVariablesOf: aClass) = aDefinition instanceVariables asArray
+		ifFalse: [ changing add: #instanceVariables ]
+		ifTrue: [
+			(pairsOrNil isNil or: [ pairsOrNil isEmpty ]) ifFalse: [
+				refused add: #instanceVariables.
+				reasons add: 'renamed says ', ((pairsOrNil at: 1) at: 1) asString, ' -> ', ((pairsOrNil at: 1) at: 2) asString, ', and the header has the variables that ', (Behavior nameOf: aClass) asString, ' has already: write the new name in the place of the old one' ] ].
 	(self class fieldsOf: aClass) = aDefinition fields asArray ifFalse: [ changing add: #fields ].
 	superclass := (self class superclassNameOf: aClass) == aDefinition superclassName
 		ifTrue: [ Behavior superclassOf: aClass ]

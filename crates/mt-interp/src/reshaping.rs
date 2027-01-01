@@ -376,6 +376,48 @@ impl Interpreter {
         size
     }
 
+    /// Why `class`'s own variable `was` can't be called `is` in `request`, whose changed classes have the
+    /// variables `after`. Nothing that a change says of a name is passed over, and no variable takes
+    /// over the name of another one that the change doesn't speak of, for that one's contents would be lost.
+    fn mistake_in_renaming(
+        &self,
+        heap: &Heap,
+        after: &HashMap<ClassIndex, &[String]>,
+        request: &LayoutRequest,
+        class: ClassIndex,
+        was: &str,
+        is: &str,
+    ) -> Result<Option<String>, VmError> {
+        let name = self.name_of(heap, class);
+        let Some(own) = after.get(&class) else {
+            return Ok(Some(format!(
+                "#renamed names {was} of {name}, and #classes doesn't change {name}"
+            )));
+        };
+        let before = self.declared_variables(heap, class)?;
+        let had = |name: &str| before.iter().any(|var| *var.name == *name);
+        if !had(was) {
+            return Ok(Some(format!(
+                "{name} itself has no variable {was} that could get another name"
+            )));
+        }
+        if !own.iter().any(|name| name == is) {
+            return Ok(Some(format!(
+                "{name} gets no variable {is}, the new name of {was}"
+            )));
+        }
+        if was == is {
+            return Ok(Some(format!("{name}: {was} -> {is} is no other name")));
+        }
+        let mut renamed = request.renamed.iter().flatten();
+        if had(is) && !renamed.any(|(of, old, _)| *of == class && old == is) {
+            return Ok(Some(format!(
+                "{name} has a variable {is} already, whose contents would be lost if {was} got its name"
+            )));
+        }
+        Ok(None)
+    }
+
     /// The names of the variables of the instances of `class`, as the class objects hold them, in the
     /// order of their numbers.
     pub(crate) fn names_of_variables(&self, heap: &Heap, class: ClassIndex) -> Vec<Oop> {
@@ -581,6 +623,13 @@ impl Interpreter {
             .collect();
         if after.len() < request.classes.len() {
             refuse!("a class is changed twice in one change");
+        }
+        for (class, was, is) in request.renamed.iter().flatten() {
+            if let Some(mistake) =
+                self.mistake_in_renaming(heap, &after, request, *class, was, is)?
+            {
+                refuse!("{mistake}");
+            }
         }
         let before = HashMap::new();
         let [mut old, mut new] = [&before, &after].map(Layouts::new);
