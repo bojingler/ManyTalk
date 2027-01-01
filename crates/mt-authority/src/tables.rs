@@ -1420,6 +1420,7 @@ impl AuthorityTables {
         let mut stack = vec![sub];
         while let Some(s) = stack.pop() {
             if let Some(record) = self.subdivisions.remove(&s.0) {
+                self.forget_ended_default(s, record.kind);
                 stack.extend(record.children);
                 self.actor_tags.set(s.0, actor);
                 push_run(&mut self.awaiting, s.0, s.0 + 1);
@@ -2083,6 +2084,7 @@ impl AuthorityTables {
                     continue;
                 }
                 if let Some(s) = self.subdivisions.remove(&sub.0) {
+                    self.forget_ended_default(sub, s.kind);
                     stack.extend(s.children);
                     self.actor_tags.set(sub.0, kind == RetiredKind::Actor);
                     self.discarded_tags
@@ -2395,8 +2397,8 @@ impl AuthorityTables {
 
     /// The tags the tables' structures name besides the records' own (debug builds: the reissue's
     /// assertion that none of them is freed, ADR-022 J row 5): every live grant's subdivisions,
-    /// every allocation and default lease's fresh subdivision, every record's parent, a batch's
-    /// records' included.
+    /// every allocation and default lease's fresh subdivision, every valid footprint's, every
+    /// record's parent, a batch's records' included.
     #[cfg(debug_assertions)]
     fn assert_unnamed(&self, freed: &[(u32, u32)]) {
         use crate::grants::Coverage;
@@ -2416,6 +2418,7 @@ impl AuthorityTables {
             }
         }
         named.extend(self.fresh_subdivisions().map(|s| s.0));
+        named.extend((self.footprints.values()).filter_map(Self::subdivision_named_by));
         named.extend(
             self.subdivisions
                 .values()
@@ -2439,8 +2442,19 @@ impl AuthorityTables {
         }
     }
 
+    /// The tag of the subdivision that the valid footprint `record` names, for that assertion.
+    #[cfg(debug_assertions)]
+    fn subdivision_named_by(record: &FootprintRecord) -> Option<u32> {
+        match record.kind {
+            FootprintKind::Subregion(sub) | FootprintKind::WholeRegion(sub) if record.valid => {
+                Some(sub.0)
+            }
+            _ => None,
+        }
+    }
+
     /// Who names `tag`, for the text of the assertion above: its own record, grants, allocation and
-    /// default leases, and the records whose parent it is, in the map or in a worker's batch.
+    /// default leases, footprints, and the records whose parent it is, in the map or in a worker's batch.
     #[cfg(debug_assertions)]
     fn who_names(&self, tag: u32) -> Vec<String> {
         use crate::grants::Coverage;
@@ -2477,6 +2491,11 @@ impl AuthorityTables {
             }
         }
         who.extend(self.leases_naming(SubdivisionId(tag), &region));
+        for (id, record) in &self.footprints {
+            if Self::subdivision_named_by(record) == Some(tag) {
+                who.push(format!("footprint {id} in {}", region(record.region)));
+            }
+        }
         let is_parent = |record: &Subdivision| record.parent.is_some_and(|p| p.0 == tag);
         for (child, record) in &self.subdivisions {
             if is_parent(record) {
@@ -4915,6 +4934,85 @@ mod reissue_tests {
             ]
         );
         assert_eq!(t.who_names(t.next_tag()), [""; 0]);
+    }
+
+    #[test]
+    fn a_child_forgotten_after_its_regions_owner_names_no_tag_that_is_issued_again() {
+        // A child's worker publishes its outcome before it forgets the child (ADR-018 G.3). Its
+        // invoker may have ended by then, and the batch that takes the invoker's region has not heard
+        // of the child. The same for an actor's region and for a discarded one, which any batch takes.
+        for domain in [
+            Domain::Process(1),
+            Domain::Actor(ActorId::new(3, 0)),
+            Domain::Discarded,
+        ] {
+            let mut t = AuthorityTables::new();
+            let dest = t.create_region(domain);
+            let root = SubdivisionId(t.root_tag(dest).0);
+            t.reserve_tag_credits(1).unwrap();
+            t.create_default_from_credit(Pid(10), dest, root);
+            assert!(t.end_default(Pid(10)));
+            assert_eq!(t.retire(&[dest], &mut Vec::new()), 1);
+            assert!(!t.has_default_leases(), "its lease record went with it");
+            assert_eq!(t.live_default_lease_count(), 0);
+            assert_eq!(t.reissue_absent(&census(t.next_tag(), &[])), 2);
+            let others = [2, 3].map(|pid| t.create_region(Domain::Process(pid)));
+            assert_eq!(
+                t.retire_defaults(&[10]),
+                0,
+                "nothing of the child's is left"
+            );
+            for other in others {
+                assert_eq!(
+                    t.region_of_tag(t.root_tag(other)),
+                    Some(other),
+                    "another's record lives"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(
+        expected = "the default lease of process 10, live, in region 1, which has retired"
+    )]
+    fn a_live_lease_record_whose_region_retires_is_a_programming_error() {
+        let mut t = AuthorityTables::new();
+        let dest = t.create_region(Domain::Process(1));
+        let root = SubdivisionId(t.root_tag(dest).0);
+        t.reserve_tag_credits(1).unwrap();
+        t.create_default_from_credit(Pid(10), dest, root);
+        assert_eq!(t.retire(&[dest], &mut Vec::new()), 1);
+        t.reissue_absent(&census(t.next_tag(), &[]));
+    }
+
+    #[test]
+    fn a_child_forgotten_after_its_invoker_names_no_tag_that_is_issued_again() {
+        // As above, where the invoker is a child itself: its storage retires with what its children
+        // had beneath it. The records in the workers' batches have a test of their own (ADR-021 E.4 f).
+        let mut t = AuthorityTables::new();
+        let dest = t.create_region(Domain::Process(1));
+        let root = SubdivisionId(t.root_tag(dest).0);
+        t.reserve_tag_credits(2).unwrap();
+        let p = t.create_default_from_credit(Pid(10), dest, root);
+        t.create_default_from_credit(Pid(11), dest, p);
+        assert!(t.end_default(Pid(11)) && t.end_default(Pid(10)));
+        assert_eq!(t.retire_defaults(&[10]), 2);
+        assert_eq!(t.reissue_absent(&census(t.next_tag(), &[])), 2);
+        let others = [2, 3].map(|pid| t.create_region(Domain::Process(pid)));
+        assert_eq!(
+            t.retire_defaults(&[11]),
+            0,
+            "nothing of the child's is left"
+        );
+        for other in others {
+            assert_eq!(
+                t.region_of_tag(t.root_tag(other)),
+                Some(other),
+                "another's record lives"
+            );
+        }
     }
 
     #[test]

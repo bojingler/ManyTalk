@@ -697,6 +697,11 @@ with the version that has built it, or with a later one that has the same image 
 - **A fault of the runtime in a worker thread ends the program,** with the message of the panic and the status 101, as one in the main
   thread does. Until now it ended the thread alone: the process that ran there was lost, whoever waited for it waited for ever, and `manytalk
   test` could report success all the same. This holds for `serve` too, which says then what is saved and that you can start it again.
+- **What the runtime notes about the storage of a child goes with that storage** (§4.3; ADR-022). If a child of a parallel operation that had
+  children itself settled, and the process that had started it ended at the same moment on another worker, the note could stay a little
+  longer than the storage. Its number was then free for the storage of another process, and the late note took away what the runtime knew of
+  that. By reading, a program would have got `OwnershipError` for storage of its own; no run has shown it. A build that checks itself stopped.
+  Since 0.2.0.
 - **A cancelled consumer leaves the element in the queue.** With several consumers at a `SharedQueue`, one that was cancelled could take an
   element with it that `next` had not answered yet. Now it has the element or hasn't taken it. Whoever is cancelled with an element in its hand
   still loses that: [what to do](docs/use/library/shared-collections.md#sharedqueue-one-after-the-other).
