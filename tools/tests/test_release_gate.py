@@ -53,7 +53,8 @@ STATEMENT_ROWS = tuple(f"R-21.1-{n:02d}" for n in range(1, 9))
 # names in tools/browser_check.py.
 FLAGS = ["", "--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
          "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers",
-         "--menus", "--system", "--disk", "--wait", "--restart", "--agent"]
+         "--menus", "--system", "--disk", "--wait", "--restart", "--agent",
+         "--localhost"]
 # The steps in their order: J.1's ten with K.4's 1b, N.4's 1c and ADR-032 G.4's 1d.
 STEPS = ["0", "1", "1b", "1c", "1d", "2", "3", "4", "5", "6", "7", "8", "9"]
 # The order the phases first run a step of each number in (slice WS-K22): A the short steps (0, 8,

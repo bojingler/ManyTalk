@@ -38,8 +38,9 @@ What becomes of your changes depends on how you start:
 
 ### The address is a key
 
-Whoever has the address can run any code in the image and change your project, so treat it like a password. It works on this
-computer alone. Each start makes a new one, and the old one then opens nothing. [Security](../../SECURITY.md) says more.
+Whoever has the address can run any code in the image and change your project, so treat it like a password. Your other files
+and other computers are out of its reach. It works on this computer alone. Each start makes a new one, and the old one then
+opens nothing. [Security](../../SECURITY.md) says more.
 
 ## Stop them
 
@@ -146,8 +147,7 @@ Nothing can be evaluated or saved in it any more, and an evaluation that ran has
 Workspace and in an open editor, to be selected and copied.
 
 To go on, copy the address that the terminal shows now into the field, and press **Open a fresh page**. It opens in a tab of
-its own, with the text of the Workspace, and the old page stays as it is. Close it once you have copied what you need. If you
-had opened the page as `localhost`, it asks you to open the address in a new tab yourself: copy the text before. The
+its own, with the text of the Workspace, and the old page stays as it is. Close it once you have copied what you need. The
 page can't find the new address by itself: [it is a key](#the-address-is-a-key), and only the one who started ManyTalk has
 it.
 

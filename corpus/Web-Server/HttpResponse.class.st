@@ -53,6 +53,12 @@ HttpResponse class >> forbidden: aString [
 ]
 
 { #category : #'instance creation' }
+HttpResponse class >> redirectTo: aUrl [
+	"A 307 to aUrl, which no browser keeps (Cache-Control: no-store), with the security headers; its text doesn't name the address, which may hold a token."
+	^ (self status: 307 reason: 'Temporary Redirect' text: 'the page is at 127.0.0.1') headerAt: 'Location' put: aUrl; yourself
+]
+
+{ #category : #'instance creation' }
 HttpResponse class >> unauthorized [
 	"The 401 of /mcp (ADR-035 D.3): the MCP token, presented as Authorization: Bearer, is missing or wrong — the page's token there is a wrong token —, with WWW-Authenticate: Bearer, MCP's status, after which a client's headers helper reads the token's file again."
 	^ (self status: 401 reason: 'Unauthorized' text: 'the MCP token is required, as Authorization: Bearer') headerAt: 'WWW-Authenticate' put: 'Bearer'; yourself

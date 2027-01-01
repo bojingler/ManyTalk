@@ -6793,6 +6793,11 @@ def frames_of(cdp, name="Network.webSocketFrameSent"):
                 pass
     return out
 
+def sockets_of(cdp):
+    """The WebSockets that this page has opened since Network.enable, each as its server's address."""
+    cdp.drain(0.1)
+    return [event["params"]["url"].split("/ws")[0] for event in cdp.events if event["method"] == "Network.webSocketCreated"]
+
 def seconds_left(text):
     """The seconds of a time shown as 9:58 or 1:02:05."""
     total = 0
@@ -7746,8 +7751,8 @@ def shown_text(cdp, selector):
     return cdp.evaluate(f"(() => {{ const e = document.querySelector({json.dumps(selector)}); return e && e.offsetParent !== null ? e.textContent.trim() : null; }})()")
 
 class AtIPv6Loopback:
-    """Another program at [::1] and a server's port, while the server listens at 127.0.0.1 alone: a page that was
-    opened as localhost talks to it. It answers as a ManyTalk that was started again, and keeps what it was asked."""
+    """Another program at [::1] and a server's port, while the server listens at 127.0.0.1 alone: a browser asks it
+    first for what is at localhost. It answers as a ManyTalk that was started again, and keeps what it was asked."""
 
     def __init__(self, port):
         asked = self.asked = []
@@ -7790,8 +7795,7 @@ def restart_leg(page_url, shot_path):
     open. The page says so and stops trying; what was typed in the Workspace, while an evaluation ran there, and in
     a class that was never saved is there to be selected and copied; what ManyTalk did not print, the old address and
     one of another port are answered with what to do; the new one opens a fresh page in a tab of its own, with the
-    Workspace's text, and the old page stays as it is. A page that was opened as localhost, where another program has
-    taken [::1] meanwhile, opens nothing, and that program never sees the new token."""
+    Workspace's text, and the old page stays as it is."""
     summary = not_run("restart", "MT_MANYTALK", "MT_IMAGE") or {"restart": {}}
     result = summary["restart"]
     if result:
@@ -7799,16 +7803,10 @@ def restart_leg(page_url, shot_path):
     stem, ext = os.path.splitext(shot_path)
     parts = urllib.parse.urlsplit(page_url)
     cdp = open_tab(page_url)
-    fresh = served = local = other = None
+    fresh = served = None
     try:
+        cdp.call("Network.enable")
         attach_wait(cdp)
-        local = open_tab(page_url.replace("//127.0.0.1:", "//localhost:"))
-        attach_wait(local)
-        try:
-            other = AtIPv6Loopback(parts.port)
-        except OSError as error:
-            print(f"browser_check: --restart's step 'other' is skipped: nothing can listen at [::1] here ({error})", file=sys.stderr)
-        cdp.call("Page.bringToFront")
         show_browser(cdp)
         select_in_browser(cdp, "packages", "Kernel-Numbers")
         choose_menu(cdp, "classes", "New class…")
@@ -7835,11 +7833,11 @@ def restart_leg(page_url, shot_path):
         served = Served(["--image", os.environ["MT_IMAGE"], "--port", str(parts.port)], f"{stem}-second.err")
         said = wait_until(cdp, "document.getElementById('status').dataset.state === 'restarted'", 30.0)
         notice = shown_text(cdp, "#restart-notice .mt-session-notice-text")
-        sockets = len(frames_of(cdp, "Network.webSocketCreated"))
+        sockets = len(sockets_of(cdp))
         cdp.drain(3.0)
         result["said"] = {"status": shown_text(cdp, "#status"), "notice": notice,
-                          "ok": bool(said) and "started again" in (notice or "") and "started again" in (shown_text(cdp, "#status") or "")
-                                and len(frames_of(cdp, "Network.webSocketCreated")) == sockets}
+                          "sockets": sockets, "ok": bool(said) and sockets > 0 and "started again" in (notice or "") and "started again" in (shown_text(cdp, "#status") or "")
+                                and len(sockets_of(cdp)) == sockets}
         workspace = workspace_busy(cdp)
         cdp.evaluate("document.querySelector('mt-workspace textarea').select(); 'selected'")
         selected = cdp.evaluate("(() => { const t = document.querySelector('mt-workspace textarea'); return t.value.slice(t.selectionStart, t.selectionEnd); })()")
@@ -7856,6 +7854,7 @@ def restart_leg(page_url, shot_path):
         before = page_targets()
         unprinted = {"nothing": "the address", "cut": served.url[:-1], "script": "javascript:alert(1)", "data": "data:text/html,a",
                      "secure": served.url.replace("http:", "https:"), "foreign": served.url.replace("127.0.0.1", "example.invalid"),
+                     "localhost": served.url.replace("127.0.0.1", "localhost"),
                      "user": served.url.replace("127.0.0.1", "127.0.0.1@example.invalid")}
         answers, left = {}, []
         for name, text_of_it in {**unprinted, "old": page_url, "elsewhere": served.url.replace(f":{parts.port}/", f":{parts.port + 1}/")}.items():
@@ -7882,32 +7881,76 @@ def restart_leg(page_url, shot_path):
                                  and carried == text and (answer.get("result") or {}).get("printString") == "42" and kept == text
                                  and cdp.evaluate("document.getElementById('restart-address').value") == ""
                                  and cdp.evaluate("document.getElementById('status').dataset.state") == "restarted"}
-        if other is None:
-            result["other"] = {"ok": True, "note": "skipped: nothing can listen at [::1] here"}
-        else:
-            local.call("Page.bringToFront")
-            noticed = wait_until(local, "document.getElementById('status').dataset.state === 'restarted'", 40.0)
-            before = page_targets()
-            answers = [restart_address(local, served.url), restart_address(local, served.url.replace("//127.0.0.1:", "//localhost:"))]
-            time.sleep(2.0)  # a tab that was opened would have asked by now
-            token = urllib.parse.parse_qs(urllib.parse.urlsplit(served.url).query)["token"][0]
-            result["other"] = {"answers": answers, "asked": len(other.asked), "told": any(token in path for path in other.asked),
-                               "ok": bool(noticed) and len(other.asked) > 0 and not any(token in path for path in other.asked)
-                                     and page_targets().keys() == before.keys() and all("opened as localhost" in each and "yourself" in each for each in answers)}
-        result["ok"] = all(result[key]["ok"] for key in ("same", "down", "said", "workspace", "editor", "refused", "fresh", "other"))
+        result["ok"] = all(result[key]["ok"] for key in ("same", "down", "said", "workspace", "editor", "refused", "fresh"))
     except Exception as error:  # a step that never came true: the summary says which
         result["ok"] = False
         result["error"] = redact_token(str(error))
     finally:
         if served is not None:
             served.stop()
-        if other is not None:
-            other.stop()
     # The browser logs each request that fails, at a server that is away and at one that refuses: everything else counts.
     expected = ("status of 403", "net::ERR_CONNECTION_REFUSED", "net::ERR_CONNECTION_RESET", "net::ERR_EMPTY_RESPONSE", "Error during WebSocket handshake",
                 "Error in connection establishment")
-    summary["browser_problems"] = [each for tab in (cdp, fresh, local) if tab is not None for each in problems_of(tab)
+    summary["browser_problems"] = [each for tab in (cdp, fresh) if tab is not None for each in problems_of(tab)
                                    if not any(word in each for word in expected)]
+    return summary
+
+def localhost_leg(page_url, shot_path):
+    """--localhost: a page that is opened at localhost is at 127.0.0.1 before it connects, with its token in the address,
+    and a wrong token is led nowhere. Another program that takes [::1] at the server's port afterwards, which a browser
+    asks first for localhost, is asked nothing by this page: not at a lost connection, nor at a reload."""
+    result = {}
+    summary = {"localhost": result}
+    parts = urllib.parse.urlsplit(page_url)
+    other = None
+
+    def location(tab):
+        here = json.loads(tab.evaluate("JSON.stringify({ host: location.host, path: location.pathname, token: new URLSearchParams(location.search).get('token') })"))
+        return here["host"], here["path"], here["token"] == urllib.parse.parse_qs(parts.query)["token"][0]
+
+    def status_of(query):
+        connection = HTTPConnection("127.0.0.1", parts.port, timeout=10)
+        connection.request("GET", "/" + query, headers={"Host": f"localhost:{parts.port}"})
+        reply = connection.getresponse()
+        reply.read()
+        connection.close()
+        return reply.status, reply.getheader("Location") is not None
+
+    at_home = (f"127.0.0.1:{parts.port}", "/", True)
+    cdp = open_tab("about:blank")
+    cdp.call("Network.enable")
+    cdp.call("Page.navigate", url=page_url.replace("//127.0.0.1:", "//localhost:"))
+    try:
+        state = attach_wait(cdp)
+        sockets = sockets_of(cdp)
+        result["opened"] = {"sockets": sockets, "ok": location(cdp) == at_home and state["state"] == "connected" and len(sockets) > 0
+                            and set(sockets) == {f"ws://127.0.0.1:{parts.port}"}}
+        result["refused"] = {"wrong": status_of("?token=" + "0" * 32), "none": status_of(""), "right": status_of("?" + parts.query)[0]}
+        result["refused"]["ok"] = result["refused"]["wrong"] == result["refused"]["none"] == (403, False) and result["refused"]["right"] == 307
+        try:
+            other = AtIPv6Loopback(parts.port)
+        except OSError as error:
+            result["other"] = {"ok": True, "note": "skipped: nothing can listen at [::1] here"}
+            print(f"browser_check: --localhost's step 'other' is skipped: nothing can listen at [::1] here ({error})", file=sys.stderr)
+        if other is not None:
+            cdp.evaluate("(async () => { const { client } = await import('/web/app.js'); client.reconnectHere(); return 'again'; })()", await_promise=True)
+            again = wait_until(cdp, ATTACHED_STATUS, 15.0)
+            reload_page(cdp)
+            reloaded = attach_wait(cdp)
+            heard = len(other.asked)
+            probe = open_tab(f"http://localhost:{parts.port}/")  # the other program is there, and a browser does ask it first
+            probed = wait_until(probe, "document.readyState === 'complete'", 10.0) and len(other.asked) > heard
+            result["other"] = {"heard": heard, "probed": bool(probed), "ok": bool(again) and reloaded["state"] == "connected"
+                               and location(cdp) == at_home and heard == 0 and bool(probed)}
+        screenshot(cdp, shot_path)
+        result["ok"] = all(result[key]["ok"] for key in ("opened", "refused", "other"))
+    except Exception as error:  # a step that never came true: the summary says which
+        result["ok"] = False
+        result["error"] = redact_token(str(error))
+    finally:
+        if other is not None:
+            other.stop()
+    summary["browser_problems"] = problems_of(cdp)
     return summary
 
 class AgentCalls:
@@ -8071,7 +8114,7 @@ def read_only_banner(writer):
 def main():
     flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
              "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers", "--menus",
-             "--system", "--disk", "--wait", "--restart", "--agent"}
+             "--system", "--disk", "--wait", "--restart", "--agent", "--localhost"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
@@ -8109,6 +8152,8 @@ def main():
         mode = restart_leg
     elif "--agent" in sys.argv[1:]:
         mode = agent_leg
+    elif "--localhost" in sys.argv[1:]:
+        mode = localhost_leg
     else:
         mode = single_tab
     page_url, shot_path = args[0], args[1]

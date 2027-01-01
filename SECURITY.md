@@ -6,7 +6,11 @@ ManyTalk images are headless and expose their development tools through an HTTP/
 server the image itself runs (`corpus/Web-Server`, `corpus/Web-Tools`; ADR-008,
 `docs/use/web-tools.md`). Those tools evaluate arbitrary Smalltalk code in the image **by design**
 (`eval.evaluate`): anyone who can reach the server and present a valid session token has full
-control of the image and of everything the VM process can do on the host.
+control of the image, and through it of what the command line granted to the process: the
+project's or the working copy's sources, and for a program of its own one data directory, key
+directories and ports. The image's code reaches no other file, program or computer (below). It
+can use up the process's time and memory, and what it writes into the project runs again with
+whatever the next command grants.
 
 The baseline protections, as implemented in milestones M1 to M9:
 
@@ -75,7 +79,10 @@ The baseline protections, as implemented in milestones M1 to M9:
   `127.0.0.1:<port>` or `localhost:<port>`, else `403` before its token is read: a page that DNS
   rebinding pointed at the loopback names its own host. A `/ws` upgrade, and a request to `/mcp`,
   carrying an `Origin` other than the server's own (`http://127.0.0.1:<port>` or
-  `http://localhost:<port>`) is refused `403`; browsers send one on every upgrade, MCP clients none.
+  `http://localhost:<port>`) is refused `403`; browsers send one on every upgrade, MCP clients none. The page
+  opened at `localhost` with its token is sent on to `127.0.0.1` (`307`), where the server listens: a
+  browser may ask `[::1]` first for `localhost`, and would present the token to whoever listens there
+  by then.
   The token still decides; these make a rebinding page fail first.
 - **A session id per tab** (M8, slice WS-E9.0; the administrator's decision D42). Every tab's
   session of the tools has an id of its own — 16 bytes of operating-system entropy as 32 hex digits,

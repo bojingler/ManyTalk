@@ -541,6 +541,8 @@ one that has the same image format and runtime layout.
 - **Every character can be made text** (§1.11). A surrogate, `Character value: 16rD800` for instance, is a code point and so a character, and UTF-8 has
   no form for it. The text has `�` in its place; an error spoke of the buffer of a `StringBuilder`.
 - **A `WriteStream` on a `ByteArray` is refused at once,** with what to take in its place.
+- **A page that is opened at `localhost` goes to `127.0.0.1` before it connects.** The server listens there alone, and a browser asks `[::1]` first for
+  `localhost`. So the page would have shown its token, at each new connection, to a program that listened there by then.
 - **`adopt_changes` no longer says that the files differ** when it has just taken them in.
 - **`cancel_evaluation` of a process that runs no evaluation** answers `notFound` and where the right number stands, over standard input and output as
   over HTTP. It spoke of a listener that the session lacked.

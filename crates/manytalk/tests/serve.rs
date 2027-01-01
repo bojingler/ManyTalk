@@ -3889,7 +3889,8 @@ fn the_mcp_endpoint_serves_both_eras_and_each_token_opens_its_own_routes() {
             ""
         )
         .status,
-        200
+        307,
+        "the page is at home at 127.0.0.1"
     );
     // A number that runs no evaluation: the words of `manytalk mcp` (McpEndpointTest).
     let unknown = modern_call(port, &token, 90, "cancel_evaluation", r#"{"pid":999999}"#);

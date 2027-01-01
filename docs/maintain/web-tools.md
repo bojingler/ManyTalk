@@ -321,6 +321,7 @@ kill %1
 # these two start servers of their own besides, one on the port of the server they are given:
 MT_MANYTALK=target/release/manytalk MT_IMAGE=build/kernel.mtimage python3 tools/browser_check.py --restart 'http://127.0.0.1:8788/?token=…' build/restart.png
 MT_MANYTALK=$PWD/target/release/manytalk python3 tools/browser_check.py --agent 'http://127.0.0.1:8788/?token=…' build/agent.png
+python3 tools/browser_check.py --localhost 'http://127.0.0.1:8788/?token=…' build/localhost.png
 ```
 
 Every mode waits, once the page reports connected, until every tool element is defined: the modules
@@ -786,10 +787,15 @@ saved. It stops the server, sees that the page only waits, and starts another se
 - what ManyTalk did not print, such as a script, a foreign host or half an address, the old address and one of another port
   are each answered with what to do, leave the field empty and open nothing;
 - the line that the new server printed opens a fresh page in a tab of its own, with a new session that evaluates and the
-  Workspace's text, while the old page stays as it is;
-- a page that was opened as `localhost`, where another program listens at `[::1]` by then, opens nothing and says how to go
-  on, and that program has not seen the new token. Where nothing can listen at `[::1]` the step is skipped, and the check
-  says so on standard error and in its summary.
+  Workspace's text, while the old page stays as it is.
+
+### The localhost check
+
+The localhost check (`--localhost`) opens the page at `http://localhost:<port>/`. It is at `127.0.0.1` before it connects:
+the address bar holds that address with the token, and the page's only WebSocket goes there. A wrong token, or none, is
+refused and led nowhere. Then another program takes `[::1]` at the same port. The page connects again and is loaded again,
+and that program is asked nothing, though a browser does ask it first for `localhost`, which a second tab shows. Where
+nothing can listen at `[::1]` this step is skipped, and the check says so on standard error and in its summary.
 
 ### The agent check
 

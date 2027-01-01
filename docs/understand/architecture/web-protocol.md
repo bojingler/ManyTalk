@@ -898,8 +898,8 @@ that waits itself is preferred, so that a cycle shows. A transaction at its retr
 
 `diag.collections {}` answers the collector's counts: `count`, `totalMillis`, `maxMillis`, `lastLiveWords`,
 `lastRootsVisited`; by what asked for them `byThreshold`, `byRequest`, `byIdle`, `bySave`, `byBackstop`, `byLocalSpaceFull`,
-`byLayoutChange`; and by their pause `pausesBelow1Ms`, `pauses1To10Ms`, `pauses10To50Ms`, `pauses50To100Ms`, `pausesFrom100Ms`. Each of the two
-sets sums to `count`.
+`byLayoutChange`; and by their pause `pausesBelow1Ms`, `pauses1To10Ms`, `pauses10To50Ms`, `pauses50To100Ms`,
+`pausesFrom100Ms`. Each of the two sets sums to `count`.
 
 ## The system
 
@@ -1005,11 +1005,11 @@ hands events to whoever listens. Some habits of the page that another client may
 reads it; it applies more than 16 waiting notices as one reading afresh; it reads the marks of what agents depend on every 5
 seconds while the Browser is shown; it asks `code.findClass` once typing has paused for 120 ms. An image that starts again
 counts its epochs from 0, so after a reconnection the page compares the text that it started from, and then takes that text's
-epoch anew. After a new start of the server the old token opens nothing, and a browser does not tell its page why a
-connection was not opened: the page asks for `/web/style.css`, which needs no token, and if that is answered twice and no
-connection opened, it asks for itself with its token. At `403` it stops trying and says so ([the
-tokens](web-server-and-sessions.md#tokens-and-origins)). There is one `<mt-transcript>`, which the menu moves into the view
-that shows it. Each tool is a custom element in a file of its own:
+epoch anew. The page lives at `127.0.0.1` and opens a new address there alone. After a new start of the server the old token
+opens nothing, and a browser does not tell its page why a connection was not opened: the page asks for `/web/style.css`,
+which needs no token, and if that is answered twice and no connection opened, it asks for itself with its token. At `403` it
+stops trying and says so ([the tokens](web-server-and-sessions.md#tokens-and-origins)). There is one `<mt-transcript>`, which
+the menu moves into the view that shows it. Each tool is a custom element in a file of its own:
 
 | Tool | Element, file | Operations |
 |---|---|---|

@@ -243,7 +243,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 45847 bytes, in 6 literals of at most 8192 bytes."
+	"web/app.js, 45448 bytes, in 6 literals of at most 8192 bytes."
 	^ (self join: {
 		'// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
@@ -1258,12 +1258,11 @@ const NOT_PRINTED = ''This is no address that ManyTalk printed. Copy the whole o
 
 /**
  * The address for a fresh page in what somebody pasted, an address or the line that holds it: { address,
- * token }, or { problem } with what to do instead. `here` is this page''s location. The address is opened as
- * it was pasted and never put together from this page''s own: a page that was opened as localhost may
- * talk to another program by now, one that listens at [::1] beside the server''s 127.0.0.1, and that one
- * must not be given the new token. So only the name that the server listens at and prints is opened.
+ * token }, or { problem } with what to do instead. `port` is this page''s. The address is opened as it was
+ * pasted, and only at 127.0.0.1, where the server listens: at localhost another program may answer by
+ * now, one that listens at [::1], and that one must not be given the new token.
  */
-export function freshAddress(text, here = location) {
+export function freshAddress(text, port = location.port) {
   let address = null;
   try {
     address = new URL(/http:\/\/\S+/.exec(text)?.[0] ?? text.trim());
@@ -1271,15 +1270,12 @@ export function freshAddress(text, here = location) {
     return { problem: NOT_PRINTED };
   }
   const token = address.searchParams.get(''token'') ?? '''';
-  if (address.protocol !== ''http:'' || ![''127.0.0.1'', ''localhost''].includes(address.hostname) || address.pathname !== ''/''
+  if (address.protocol !== ''http:'' || address.hostname !== ''127.0.0.1'' || address.pathname !== ''/''
       || !/^[0-9a-f]{32}$/i.test(token)) {
     return { problem: NOT_PRINTED };
   }
-  if (address.port !== here.port) {
+  if (address.port !== port) {
     return { problem: ''This address is another server\''s. Open it in a new tab of your browser.'' };
-  }
-  if (address.hostname !== ''127.0.0.1'' || address.hostname !== here.hostname) {
-    return { problem: `This page was opened as ${here.hostname}, and ManyTalk answers at 127.0.0.1. Open the address in a new tab yourself, as ManyTalk shows it.` };
   }
   return { address: address.href, token };
 }
@@ -1302,8 +1298,7 @@ if (restart) {
     // A tab of its own, so that this page and every text in it stay. The browser gives the new tab a copy
     // of what this one keeps (sessionStorage), and so the Workspace''s text comes along.
     const opened = window.open(found.address, ''_blank'');
-'.
-		'    note.textContent = opened === null
+    note.textContent = opened === null
       ? ''Your browser did not let this page open a tab. Open the address in a new tab yourself.''
       : ''The fresh page is open in a tab of its own. This page stays as it is: close it once you have copied what you need.'';
   });
@@ -1315,7 +1310,8 @@ if (initialToken) {
 }
 client.connect(initialToken);
 
-// ---------------------------------------------------------------------------------------------
+'.
+		'// ---------------------------------------------------------------------------------------------
 // Main menu: one view at a time.
 
 const VIEW_KEY = ''manytalk.view'';

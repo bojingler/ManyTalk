@@ -147,12 +147,31 @@ HttpServerTest >> testEveryRouteNeedsTheServersHost [
 	| server |
 	server := self mcpServer.
 	#('Host: 127.0.0.1:8799' 'Host: localhost:8799' 'Host: LocalHost:8799') do: [ :host |
-		self assert: (server routeRequest: (self request: 'GET /web/app.js HTTP/1.1', self crlf, host)) status equals: 200.
-		self assert: (server routeRequest: (self request: 'GET /?token=secret HTTP/1.1', self crlf, host)) status equals: 200 ].
+		self assert: (server routeRequest: (self request: 'GET /web/app.js HTTP/1.1', self crlf, host)) status equals: 200 ].
+	self assert: (server routeRequest: (self request: 'GET /?token=secret HTTP/1.1', self crlf, 'Host: 127.0.0.1:8799')) status equals: 200.
 	#('Host: evil.example:8799' 'Host: 127.0.0.1' 'Host: 127.0.0.1:8798' 'Host: localhost' 'Host: 127.0.0.1:8799.evil.example') do: [ :host |
 		#('GET /?token=secret HTTP/1.1' 'GET /web/app.js HTTP/1.1' 'GET /ws?token=secret HTTP/1.1' 'POST /mcp HTTP/1.1' 'GET /favicon.ico HTTP/1.1') do: [ :line |
 			self assert: (server routeRequest: (self request: line, self crlf, host)) status equals: 403 ] ].
 	self assert: ((HttpRequestHandler token: (SessionToken withText: 'secret')) routeRequest: (self request: 'GET /web/app.js HTTP/1.1')) status equals: 403
+]
+
+{ #category : #tests }
+HttpServerTest >> testThePageOpenedAtLocalhostIsSentTo127001 [
+	"With its token, and only with it: a wrong one is refused as ever, and the refusal leads nowhere. The body doesn't hold the token, and no browser keeps the answer."
+	| server |
+	server := self server.
+	#('/' '/index.html') do: [ :path |
+		#('localhost:8799' 'LocalHost:8799') do: [ :host | | response |
+			response := server routeRequest: (self request: 'GET ', path, '?token=secret HTTP/1.1', self crlf, 'Host: ', host).
+			self assert: 307 equals: response status.
+			self assert: 'http://127.0.0.1:8799/?token=secret' equals: (response headerAt: 'Location').
+			self assert: 'no-store' equals: (response headerAt: 'Cache-Control').
+			self assert: 'no-referrer' equals: (response headerAt: 'Referrer-Policy').
+			self deny: (response body utf8Decoded includesSubstring: 'secret') ].
+		#('' '?token=wrong') do: [ :query | | response |
+			response := server routeRequest: (self request: 'GET ', path, query, ' HTTP/1.1', self crlf, 'Host: localhost:8799').
+			self assert: 403 equals: response status.
+			self assert: (response headerAt: 'Location') isNil ] ]
 ]
 
 { #category : #tests }

@@ -46,6 +46,7 @@ And what is refused, in the order in which it is checked:
 | a `GET` that announces a body | `400`, and no byte of the body is read |
 | `/ws` with an `Origin` that is not the server's own | `403` |
 | `/`, `/index.html` or `/ws` without the right token | `403` |
+| `/` or `/index.html` with the right token and the `Host` `localhost:<port>` | `307` to the same page at `127.0.0.1`, [its home](#tokens-and-origins) |
 | `/ws` without the WebSocket's headers | `400` |
 | any other path, `/mcp` without `--mcp` among them | `404` |
 
@@ -83,6 +84,11 @@ waiting](../../use/cli.md#token-files-a-kill-leaves), and closes the oldest when
 
 The page takes the token from its own address, which stays in the address bar so that a reload works. If a page has no valid
 token when it first connects, it shows a field for one.
+
+**The page is at home at 127.0.0.1.** The server listens there alone, while `localhost` may mean `[::1]` as well, which a
+browser asks first and where another program can listen. A page at `localhost` would show its token to that program at its
+next connection. So the server sends it to `127.0.0.1` before any of its scripts has run, and its address, its storage and
+its connections are there.
 
 **After a new start** a page that is still open has the token of the start before, which is refused as any wrong one is. The
 server tells it nothing else, and above all not the new token, which whoever listened at the port could ask for. The page
