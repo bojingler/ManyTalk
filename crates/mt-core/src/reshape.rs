@@ -41,6 +41,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use crate::ClassIndex;
 
@@ -435,15 +436,15 @@ fn left_over(layout: &[Var], left: impl Fn(usize) -> bool) -> HashMap<&str, Opti
 }
 
 /// What one change does to every class that it affects, and what it rests on: the code epoch and
-/// the length of the class table when it was made.
+/// the length of the class table when it was made. A clone shares the maps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReshapePlan {
     /// By class.
-    maps: Box<[SlotMap]>,
+    maps: Arc<[SlotMap]>,
     /// A bit a class of the table: whether the plan has a map of it.
-    bits: Box<[u64]>,
+    bits: Arc<[u64]>,
     /// For each word of `bits`, how many maps the words before it stand for.
-    ranks: Box<[u32]>,
+    ranks: Arc<[u32]>,
     classes: usize,
     code_epoch: u64,
 }

@@ -188,6 +188,7 @@ mod low_space;
 pub mod method_dictionary;
 #[cfg(any(feature = "gc-log", feature = "gc-census"))]
 pub mod nursery;
+pub mod open_plan;
 pub mod roots;
 pub mod rule;
 // ADR-034 E.4 (slice WS-RC0): the layout oracle against the copy and its seeded defects.
