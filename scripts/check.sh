@@ -63,6 +63,15 @@ cd "$(dirname "$0")/.."
 unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_CODE_LIMIT MANYTALK_JIT_STATS \
     MANYTALK_JIT_CENSUS MANYTALK_METHOD_CACHE_SETS MT_TEST_KERNEL_IMAGE
 
+# No core dumps on Linux: the tests of seeded defects abort on purpose, dozens of times, and where the
+# system pipes a dump to a crash reporter (Ubuntu's apport) each abort first sends it the process's
+# whole memory: 8 to 15 s of a test that takes 2, and past its limit of a minute on a machine with four
+# processors. A pipe takes a dump at a limit of 0 too; 1 byte is the kernel's own word for none. The
+# soft limit alone, so that a run may ask for dumps again.
+if [[ $(uname -s) == Linux ]] && command -v prlimit > /dev/null; then
+    prlimit --core=1: --pid $$ || true
+fi
+
 step_name=
 step_started=$SECONDS
 step() {
