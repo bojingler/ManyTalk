@@ -158,11 +158,13 @@ TesseraSimulationTest >> testAStoreKeepsACopyPerHome [
 	other attach: 1.
 	1 to: 2 do: [ :i | other append: (self entry: i term: 1 payload: #[1]) by: 1 ].
 	other putCheckpoint: #[9] home: 3 cut: 1 by: 1.
+	self should: [ other installSnapshot: store snapshotCopies cut: 3 term: 1 by: 1 ] raise: TesseraStoreRefused.
+	other putCheckpoint: #[9] home: 3 cut: 3 by: 1.
 	manifests := other installSnapshot: store snapshotCopies cut: 3 term: 1 by: 1.
 	self assert: (manifests collect: [ :each | each first ]) asArray equals: #(1 2) asArray.
 	self assert: other base equals: 3.
 	self assert: other lastIndex equals: 3.
-	self assert: other checkpointHomes asArray equals: #(1 2) asArray.
+	self assert: other checkpointHomes asArray equals: #(1 2 3) asArray.
 	self assert: (other checkpointBytesOf: 2) equals: #[2 2 2].
 	store damageCheckpointOf: 2.
 	self should: [ store coveredCut ] raise: TesseraLogFault.

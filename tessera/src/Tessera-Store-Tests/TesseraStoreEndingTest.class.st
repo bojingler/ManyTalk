@@ -326,3 +326,19 @@ TesseraStoreEndingTest >> testAnEmptiedSegmentWithinTheLogStops [
 		store := self storeOn: disk.
 		self assert: store isStopped ]
 ]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testACheckpointThatLacksAHomeIsRefused [
+	"A leader that lost its checkpoint of home 3 sends home 2's alone. Taken, it would cost this voter its own checkpoint of home 3 and the entries after it, and the loss would go round the group: it is refused before anything changes, by the file store and by the simulated one. One of a home that covers the cut stays, and the leader's is taken."
+	{ self storeOn: TesseraMemoryDisk empty. TesseraMemoryStore node: 1 quota: 1000000 } do: [ :store |
+		store homes: #(2 3).
+		store attach: #w.
+		1 to: 4 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+		#(2 3) do: [ :home | store putCheckpoint: #[1 2 3] home: home cut: 2 by: #w ].
+		self should: [ store installSnapshot: { { 2. 9. self sumOf: #[7]. #[7] } } cut: 9 term: 1 by: #w ] raise: TesseraStoreRefused.
+		self assert: { store base. store lastIndex. store checkpointHomes } equals: { 0. 4. { 2. 3 } }.
+		self assert: (store checkpointBytesOf: 2) equals: #[1 2 3].
+		store putCheckpoint: #[1 2 4] home: 3 cut: 4 by: #w.
+		store installSnapshot: { { 2. 4. self sumOf: #[7]. #[7] } } cut: 4 term: 1 by: #w.
+		self assert: { store base. store checkpointHomes } equals: { 4. { 2. 3 } } ]
+]

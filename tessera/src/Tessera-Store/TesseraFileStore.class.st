@@ -965,8 +965,8 @@ TesseraFileStore >> homes: aCollection [
 
 { #category : #checkpoints }
 TesseraFileStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anIncarnation [
-	"Take a leader's checkpoints in place of the entries I lack (Raft's InstallSnapshot; TM4's slice 4b2, a copy per home since TM5's slice 5a1), as TesseraMemoryStore does: someCopies, each { home. cut. C. content } with its cut at aCut or later, every content checked against its C before anything changes; then each copy written, read back and verified, then the base, then my copies that cover less than aCut deleted (a home the leader sent none of keeps a copy that covers aCut), then — when my log holds the cut's entry in aTerm — the entries through the cut dropped with the segments wholly at or below it, and otherwise the record of eligibility set to the cut where it named an entry of the old log there or after it, then every segment. A crash before the copies that cover less are deleted leaves one before the base, and I stop on open: safe, and rebuilt from the peers. Refused before effect while checkpoint storage is withheld (§7.3), for content that fails its C, for a copy before aCut, for a cut at or below my base, and past the quota (§2.4). Answers the manifests { home. cut. C } of the copies taken, in their order."
-	| keep kept sent size stale |
+	"Take a leader's checkpoints in place of the entries I lack (Raft's InstallSnapshot; TM4's slice 4b2, a copy per home since TM5's slice 5a1), as TesseraMemoryStore does: someCopies, each { home. cut. C. content } with its cut at aCut or later, every content checked against its C before anything changes; then each copy written, read back and verified, then the base, then — when my log holds the cut's entry in aTerm — the entries through the cut dropped with the segments wholly at or below it, and otherwise the record of eligibility set to the cut where it named an entry of the old log there or after it, then every segment. Refused before effect where the leader sent none of a home of which I hold a copy that ends before aCut: the leader lost its own, and mine with what follows it in my log may be the last; while checkpoint storage is withheld (§7.3), for content that fails its C, for a copy before aCut, for a cut at or below my base, and past the quota (§2.4). Answers the manifests { home. cut. C } of the copies taken, in their order."
+	| keep kept sent size |
 	self checkWriter: anIncarnation.
 	withheld ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' has no checkpoint storage' ].
 	someCopies do: [ :copy |
@@ -978,14 +978,13 @@ TesseraFileStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anInca
 		ifTrue: [ ((aCut + 1 - base) to: locations size) inject: 0 into: [ :sum :i | sum + (locations at: i) last ] ]
 		ifFalse: [ 0 ].
 	sent := (someCopies collect: [ :copy | copy first ]) asArray.
-	stale := ((checkpoints values select: [ :copy | (copy at: 2) < aCut and: [ (sent includes: copy first) not ] ]) collect: [ :copy | copy first ]) asArray.
-	size := (self checkpointSizeBesides: sent , stale) + (someCopies inject: 0 into: [ :sum :copy | sum + copy last size ]).
+	checkpoints values do: [ :copy |
+		((copy at: 2) < aCut and: [ (sent includes: copy first) not ]) ifTrue: [
+			^ TesseraStoreRefused new signal: 'a snapshot for node ' , node printString , ' lacks home ' , copy first printString , ', of which it holds a checkpoint' ] ].
+	size := (self checkpointSizeBesides: sent) + (someCopies inject: 0 into: [ :sum :copy | sum + copy last size ]).
 	kept + size > quota ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' would pass its quota' ].
 	someCopies do: [ :copy | self writeCheckpoint: copy last home: copy first cut: (copy at: 2) sum: (copy at: 3) ].
 	self writeBase: aCut term: aTerm replacing: keep not.
-	stale do: [ :home |
-		self drop: (self checkpointPathOf: home).
-		checkpoints removeKey: home ].
 	keep
 		ifTrue: [
 			[ base < aCut ] whileTrue: [

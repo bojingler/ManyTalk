@@ -540,7 +540,7 @@ TesseraFileStoreTest >> testTheRecordOfEligibilityIsKeptLoweredByATruncationAndD
 
 { #category : #tests }
 TesseraFileStoreTest >> testEachHomeOfTheGroupHasACopyOfItsOwn [
-	"TM5's slice 5a1: a group of several homes keeps a copy per home, each in a file of its own under raft/checkpoints; the log is compacted only through a cut that the copy of every home covers (homes:, coveredCut), so that it keeps what one home still needs, and a reopen finds every copy. A snapshot carries the copy of every home, through the least of their cuts; installed, it replaces the copies of the homes it carries, a copy of mine that covers less than its cut goes, and one that covers it stays. A damaged copy stops a reopen once the log begins after a base."
+	"TM5's slice 5a1: a group of several homes keeps a copy per home, each in a file of its own under raft/checkpoints; the log is compacted only through a cut that the copy of every home covers (homes:, coveredCut), so that it keeps what one home still needs, and a reopen finds every copy. A snapshot carries the copy of every home, through the least of their cuts; installed, it replaces the copies of the homes it carries, and one of mine that covers its cut stays; where it carries none of a home of which my copy covers less, it is refused. A damaged copy stops a reopen once the log begins after a base."
 	| store again other manifests |
 	store := self fill: (self storeWith: 200) count: 7.
 	store homes: #(2 1).
@@ -565,13 +565,15 @@ TesseraFileStoreTest >> testEachHomeOfTheGroupHasACopyOfItsOwn [
 	other putCheckpoint: #[8] home: 2 cut: 2 by: #w.
 	other putCheckpoint: #[8 8] home: 3 cut: 2 by: #w.
 	other putCheckpoint: #[8 8 8] home: 4 cut: 6 by: #w.
+	self should: [ other installSnapshot: again snapshotCopies cut: 4 term: 1 by: #w ] raise: TesseraStoreRefused.
+	other putCheckpoint: #[8 8] home: 3 cut: 4 by: #w.
 	manifests := other installSnapshot: again snapshotCopies cut: 4 term: 1 by: #w.
 	self assert: (manifests collect: [ :each | each at: 2 ]) asArray equals: #(5 4) asArray.
 	self assert: other base equals: 4.
 	self assert: other lastIndex equals: 7.
-	self assert: other checkpointHomes asArray equals: #(1 2 4) asArray.
+	self assert: other checkpointHomes asArray equals: #(1 2 3 4) asArray.
 	self assert: (other checkpointBytesOf: 2) equals: #[4 5].
-	self assert: (disk sizeOf: (other checkpointPathOf: 3)) isNil.
+	self assert: (other checkpointBytesOf: 3) equals: #[8 8].
 	self deny: (TesseraFileStore node: 2 disk: disk prefix: 'other' segmentBytes: 200 quota: 1000000) isStopped.
 	disk damage: (again checkpointPathOf: 2) at: 5.
 	self assert: (self storeWith: 200) isStopped

@@ -450,7 +450,11 @@ TesseraMemoryStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anIn
 		ifTrue: [ (self entriesFrom: aCut + 1) inject: 0 into: [ :sum :each | sum + each payload size ] ]
 		ifFalse: [ 0 ].
 	copies := Dictionary new.
-	checkpoints keysAndValuesDo: [ :home :copy | (copy at: 2) >= aCut ifTrue: [ copies at: home put: copy ] ].
+	checkpoints keysAndValuesDo: [ :home :copy |
+		(copy at: 2) >= aCut
+			ifTrue: [ copies at: home put: copy ]
+			ifFalse: [ (someCopies anySatisfy: [ :sent | sent first = home ]) ifFalse: [
+				^ TesseraStoreRefused new signal: 'a snapshot for node ' , node printString , ' lacks home ' , home printString , ', of which it holds a checkpoint' ] ] ].
 	someCopies do: [ :copy | copies at: copy first put: { copy first. copy at: 2. copy at: 3. copy last } asReadOnlyCopy ].
 	size := copies values inject: 0 into: [ :sum :copy | sum + copy last size ].
 	kept + size > quota ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' would pass its quota' ].
