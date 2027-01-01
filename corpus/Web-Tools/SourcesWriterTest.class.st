@@ -1054,3 +1054,49 @@ SourcesWriterTest >> testTheLastTurnWritesWhatIsOwedOrNamesIt [
 				(ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ].
 				files at: self classFile put: self fixtureFile ] ]
 ]
+
+{ #category : #tests }
+SourcesWriterTest >> testAClassThatAnEvaluationDefinedIsWrittenBeforeWhatNeedsIt [
+	"An evaluation's class definition writes no file. Its subclass's file and an extension file of it need that one, or no build takes the project: it is written first, and where it can't be, they are not written either and are owed."
+	| shop more upper lower extension define |
+	shop := #'Shop-probe'.
+	more := #'More-probe'.
+	upper := 'Shop-probe/UpperProbe.class.st'.
+	lower := 'Shop-probe/LowerProbe.class.st'.
+	extension := 'More-probe/UpperProbe.extension.st'.
+	define := [ :name :superclass |
+		PackageManager
+			apply: (ClassSave package: shop definition: 'Class { #name : #', name, ', #superclass : #', superclass, ', #category : ''Shop-probe'' }' comment: nil)
+			ifRefused: [ :refusal | self fail: refusal text ] ].
+	[ | var answer said |
+	PackageManager apply: (PackageDefinition name: shop requires: #(#'Kernel-Objects') comment: 'A probe.') ifRefused: [ :refusal | self fail: refusal text ].
+	PackageManager apply: (PackageDefinition name: more requires: { shop } comment: 'A probe.') ifRefused: [ :refusal | self fail: refusal text ].
+	define value: 'UpperProbe' value: 'IdentityObject'.
+	define value: 'LowerProbe' value: 'UpperProbe'.
+	files refuse: '/sources/', upper.
+	answer := writer syncClass: 'LowerProbe' categories: #().
+	self assert: #('Shop-probe/package.st') asArray equals: (answer at: 1).
+	said := lower, ' was not written: UpperProbe, its superclass, is in no file, and no build would take the project'.
+	self assert: ((answer at: 2) includes: said).
+	self assert: #('the class LowerProbe' 'the class UpperProbe') asArray equals: writer owedTargets.
+	self install: 'late
+	^ 1' in: (Smalltalk at: #UpperProbe) classified: #'*More-probe'.
+	answer := writer syncMethod: #late side: #instance className: 'UpperProbe' categories: #().
+	self deny: ((answer at: 1) includes: extension).
+	files accept: '/sources/', upper.
+	answer := writer writeOwed.
+	self assert: #() asArray equals: (answer at: 2).
+	self assert: (Set withAll: { upper. lower. 'More-probe/package.st'. extension }) equals: (answer at: 1) asSet.
+	self assert: ((files writes indexOf: '/sources/', upper) < (files writes indexOf: '/sources/', lower)).
+	self assert: #() asArray equals: writer owedTargets.
+	"Written once: the next save of the subclass leaves it alone, and one that somebody deleted is not written again."
+	self assert: #() asArray equals: ((writer syncClass: 'LowerProbe' categories: #()) at: 1).
+	files takeBases.
+	files remove: '/sources/', upper.
+	writer syncClass: 'LowerProbe' categories: #().
+	self assert: #gone equals: ([ files read: '/sources/', upper ] on: Error do: [ :error | error return: #gone ]) ]
+		ensure: [
+			PackageManager apply: (PackageRemoval name: more) ifRefused: [ :each | nil ].
+			#(#LowerProbe #UpperProbe) do: [ :each | PackageManager apply: (ClassRemoval className: each) ifRefused: [ :refusal | nil ] ].
+			PackageManager apply: (PackageRemoval name: shop) ifRefused: [ :each | nil ] ]
+]

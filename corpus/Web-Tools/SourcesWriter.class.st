@@ -395,7 +395,8 @@ SourcesWriter >> owedTargets [
 SourcesWriter >> writeOwedOf: aClassName [
 	"Write what aClassName's files still lack. Nothing for a class that is gone: its file is deleted by hand."
 	| entry |
-	entry := owed at: aClassName.
+	"A class that was written for a subclass's sake in the same turn owes nothing any more."
+	entry := owed at: aClassName ifAbsent: [ ^ self answerWritten: #() warnings: #() ].
 	(Smalltalk classNamed: aClassName) == nil ifTrue: [
 		owed removeKey: aClassName.
 		^ self answerWritten: #() warnings: #() ].
@@ -447,6 +448,11 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 	(self text: text readsBackAs: methods onlyKeys: someKeysOrNil) ifFalse: [
 		warnings add: path, ' was not written: its new text would not read back as the image''s methods, a file the next build could not read; the image keeps the change — report it with the method''s source'.
 		^ anUpdate missed: missed value ].
+	"Where the file is new, or its class may have another superclass."
+	(bytes isNil or: [ aBoolean ]) ifTrue: [
+		(self writeClassBefore: anUpdate written: written warnings: warnings) ifNotNil: [ :name |
+			warnings add: path, ' was not written: ', name, ', ', (anUpdate isClassFile ifTrue: [ 'its superclass' ] ifFalse: [ 'the class that it extends' ]), ', is in no file, and no build would take the project'.
+			^ anUpdate missed: missed value ] ].
 	self writePackageFileOf: anUpdate package written: written warnings: warnings.
 	(self write: text to: path) ifTrue: [
 		(written includes: path) ifFalse: [ written add: path ].
@@ -492,6 +498,31 @@ SourcesWriter >> writePackageFileOf: aPackageName written: written warnings: war
 	(self lacksPackageFile: aPackageName) ifFalse: [ ^ self ].
 	answer := self writePackage: aPackageName.
 	self add: answer to: written and: warnings
+]
+
+{ #category : #syncing }
+SourcesWriter >> writeClassBefore: anUpdate written: written warnings: warnings [
+	"Before a file of a class: the class's own file where anUpdate is an extension of it, and its superclass's where it is its own, if an evaluation has defined that one and there is none. Without it no build would take the project. Answers the name of the class that is in no file even so, or nil."
+	| class |
+	class := anUpdate isClassFile ifTrue: [ Behavior superclassOf: anUpdate subject ] ifFalse: [ anUpdate subject ].
+	(class == nil or: [ (self lacksClassFile: class) not ]) ifTrue: [ ^ nil ].
+	anUpdate isClassFile
+		ifTrue: [ self add: (self sync: (Behavior nameOf: class) packages: #() only: nil header: true) to: written and: warnings ]
+		ifFalse: [ self write: (ClassFileUpdate of: class kind: #class package: (Behavior packageOf: class) asString) only: nil header: true moving: nil written: written warnings: warnings ].
+	^ (self lacksClassFile: class) ifTrue: [ (Behavior nameOf: class) asString ] ifFalse: [ nil ]
+]
+
+{ #category : #syncing }
+SourcesWriter >> lacksClassFile: aClass [
+	"Whether aClass is a class of a package whose files I write, and was defined in the running image without a file. One whose file somebody has deleted is not: it stays deleted. Nor is one of a package that the image was built with from another folder than mine."
+	| package path answer |
+	package := Behavior packageOf: aClass.
+	(package isNil or: [ (self mayWrite: package) not ]) ifTrue: [ ^ false ].
+	path := (ClassFileUpdate of: aClass kind: #class package: package asString) path.
+	(self read: path) isNil ifFalse: [ ^ false ].
+	((self isBootPackage: package asSymbol) and: [ (self read: package asString, '/package.st') isNil ]) ifTrue: [ ^ false ].
+	answer := self answerTo: { path } texts: false.
+	^ answer isNil or: [ (answer at: 'files' ifAbsent: [ #() ]) isEmpty ]
 ]
 
 { #category : #syncing }
