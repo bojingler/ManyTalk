@@ -745,6 +745,9 @@ with the version that has built it, or with a later one that has the same image 
   `rewind_image` says that the image's objects are gone, with what was stored in them.
 - **A class variable by the name of a class is no reference to that class** (ADR-021 C.6). If it held the class, the browser's
   Class references listed the methods that read it as using a removed class.
+- **A `TransferReceiver` lets go of what has been claimed** (§4.12.4). In 0.11.0 and before it kept the root of the unit after
+  `claim`, which answers it only once. So a program that kept the receiver kept everything behind the root alive too. In those versions, let go of
+  the receiver once you have claimed.
 - **No owned object gets into a shared region through `parallelCollect:`** (§4.21.2, §11.6; ADR-018 F.4). While a shared region is
   selected, the result collection lies in it. The runtime stored the results there without the check that every other store
   into the region makes, in 0.11.0 and before, outside a transaction and inside one. See "What to change in a program of 0.11".

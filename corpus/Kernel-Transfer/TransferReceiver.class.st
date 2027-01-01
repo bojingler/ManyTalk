@@ -6,8 +6,9 @@ Task class >> execute:transferTo: and execute:transferTo:under: (the transfer re
 of the operation, not of its plan, ADR-013; a second binding fails with TransferStateError, and
 only the recipient binds). My runtime-protected slots (mt_core::layout::transfer_receiver) hold the
 endpoint record index while the record lives, the recipient pid, the state (#pending #ready
-#claimed #abandoned #failed #cancelled) and, once terminal, the result: the claimed root, the
-producer's FailureDescription or its CancellationDescription.
+#claimed #abandoned #failed #cancelled) and, once the producer has failed or was cancelled, its
+FailureDescription or its CancellationDescription. I hold the root of a unit until its claim and no
+longer (§4.12.4).
 
 state is an ordinary lifecycle observation open to any holder (§4.18.4); every transition
 writes it. claim is one-shot (§4.19): pending → it parks (a managed wait and cancellation

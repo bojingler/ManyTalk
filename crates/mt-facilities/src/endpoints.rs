@@ -422,7 +422,7 @@ fn claim_ready(
         root = r.root;
         r.root = Oop::NULL;
     });
-    rt_set_slot(heap, receiver, tr::RESULT, root)?;
+    // The endpoint holds the root until its claim, and no longer (§4.12.4).
     let claimed = or_nil(interp, symbols.claimed);
     publish_receiver_slot(heap, receiver, tr::STATE, claimed);
     free_if_producer_settled(interp, heap, receiver, idx);

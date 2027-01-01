@@ -1781,8 +1781,8 @@ pub mod transfer_receiver {
     pub const RECIPIENT: usize = 1;
     /// Symbol: `#pending`, `#ready`, `#claimed`, `#abandoned`, `#failed` or `#cancelled`.
     pub const STATE: usize = 2;
-    /// The root oop after a claim, a `FailureDescription`, a `CancellationDescription`, a
-    /// SmallInteger-encoded minimal record, or `nil`.
+    /// A `FailureDescription`, a `CancellationDescription`, a SmallInteger-encoded minimal record, or
+    /// `nil`, also after a claim: the root is the claimer's then (§4.12.4).
     pub const RESULT: usize = 3;
     /// SmallInteger: the origin pid of a packed minimal record in [`RESULT`], or `nil` (layout
     /// version 5, ADR-018 A.1; see [`super::future_object::ORIGIN`]).

@@ -1208,3 +1208,22 @@ ConformanceTransferTest >> testAReadyResultIsClaimableHoweverLate [
 	self assert: #written equals: (report at: 4).
 	self assert: #claimed equals: (report at: 5)
 ]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testAReceiverLetsGoOfWhatWasClaimed [
+	"§4.12.4: an endpoint holds the values of its outcome until its claim. So the receiver keeps nothing alive that the
+	claimer has let go of."
+	| receiver weak |
+	receiver := TransferReceiver new.
+	[ TransferResult build: [ Array with: #produced ] ] futureTransferTo: receiver.
+	weak := self class weaklyClaimedFrom: receiver.
+	RuntimeDiagnostics collectGarbage.
+	self assert: (weak at: 1) isNil.
+	self assert: receiver isClaimed.
+	self should: [ receiver claim ] raise: AlreadyClaimed
+]
+
+{ #category : #support }
+ConformanceTransferTest class >> weaklyClaimedFrom: aReceiver [
+	^ RuntimeDiagnostics withoutLevelZeroDo: [ WeakArray with: aReceiver claim ]
+]
