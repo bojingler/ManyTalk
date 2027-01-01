@@ -65,7 +65,7 @@ What runs here: the version, the project, who writes it, and what is open. Claud
 - `executor` and `workers`: `reference` and 1 for the plugin's image, `parallel` and a number for others
 - `writeGrant`, the folder of the sources; `readOnly`, who else writes the project, or `null`; `tookOverFrom`, who did before
 - `changesNotWritten`, what the image holds and no file has; `diverged` and `filesChanged`, which files differ from the image
-- `workspaces` and `workspaceLimit`; `journal`, with the last units, their names and times; `recovery`, what is offered after
+- `workspaces` and `workspaceLimit`; `journal`, with the last units, their names and times, and `linesSetAside` and `setAsideIn` where a start could not read all of it; `recovery`, what is offered after
   a crash; `restarted`, why the image started anew
 - `writer`, the common name of the sessions, or `null`; `watch`, `approveIn`, `profile`, `transport`: how the server was started
 - `lowSpace`: whether memory runs out
@@ -304,13 +304,15 @@ What would happen if the class got this header? It changes nothing.
 - `definition` (string, required): The Tonel class header.
 - `class` (string): The class the header edits.
 - `package` (string): The package the class would be in.
+- `renamed` (object): The instance variables that only get another name, as define_class takes them.
 - `workspace` (string)
 
 <!-- /tool -->
 
 **It answers** `kind`, such as `noChange`, `ordinary`, `layoutChanging` or `descriptorChanging`; the `properties` that
-decide, and `text`, which says it in a sentence; `newVersionPossible`, `subclasses`, `reason`, and with new variables
-`objects`, about how many objects would get them.
+decide, and `text`, which says it in a sentence; `newVersionPossible`, `subclasses`, `reason`, and with other instance variables
+`objects`, about how many objects would change, and `changes`. There `removed` says how many objects have a value in a variable that
+goes. Claude asks you before it saves such a header: *412 objects have a value in `limit`. Remove it, and the values are gone.*
 
 ### `save_method`
 
@@ -366,7 +368,9 @@ Removes all methods of a protocol. `bases` names each, so that none is removed u
 
 ### `define_class`
 
-Makes a class, or changes its header. New variables reach the objects that exist, together with the methods in `methods`.
+Makes a class, or changes its header. Other instance variables reach the objects that exist, together with the methods in `methods`:
+a new one holds `nil`, one that is left out is gone with its values, and every other value stays, in whatever order. If one goes and another
+comes, `renamed` says whether the new one is the old one under another name. Then its values stay, and the new name comes into the methods by itself.
 With `newVersion` a second version is made, and old objects keep the old one.
 
 <!-- tool: define_class -->
@@ -377,13 +381,15 @@ With `newVersion` a second version is made, and old objects keep the old one.
 - `definition` (string, required): The Tonel class header.
 - `base` (string, required): The base describe_class answered, or the string "absent" for a new class.
 - `comment` (string): The class comment.
-- `methods` (array of object): The methods of a new class, a new version or new instance variables (any other header change takes none: save_method), each { side, source, category, base }, base for a method that exists.
+- `methods` (array of object): The methods of a new class, a new version or other instance variables (any other header change takes none: save_method), each { class, side, source, category, base }: class for a method of a class below the changed one, base for a method that exists.
 - `newVersion` (boolean): True for a new version of an existing class, whose objects keep the old one.
+- `renamed` (object): The instance variables that only get another name, { "old": "new" }, whose contents stay; {} says that none does. Needed where one goes and another comes.
 
 <!-- /tool -->
 
 **It answers** `name`, `package`, `kind`, `version`, `base`, `epoch`, `written` and `warnings`; `change`, such as
-`classDefined` or `classChanged`; for new variables `variables` and `objects`, how many objects got them.
+`classDefined` or `classChanged`; for other instance variables `variables`, the new ones, `objects`, how many objects have changed, and `report`, which says what
+has happened, such as *`ceiling` is called `limit` now in 412 objects, and its values stay*.
 
 To make a class again that was removed, read it once more with `describe_class` and give the `base` from there. `absent` is
 refused as `stale`.

@@ -88,6 +88,7 @@ Most of these are meant to be. Claude knows what to do and tells you.
 |---|---|
 | `restarted`, and then `closed` | the image started anew. Claude opens a new workspace, and its next answer says what is [offered](changes-and-recovery.md#when-the-image-crashes) |
 | `journalClosed` | the record of the session has reached 256 MiB. The work goes on without it. A new session begins a new one |
+| `… line(s) of the change journal could not be read` | the record of your changes, `build/journal/journal.jsonl`, has a line that this version doesn't know: another version of ManyTalk wrote it, or somebody has edited the file. It and all that follow were put aside, in the files that Claude can name (`setAsideIn`). They can no longer be replayed or rewound to. Your sources stay as they are. If you need such a change, look it up there |
 | `removed …writing-…, a temporary file an interrupted write left` | a change was cut off while it was written. Look at `git status` and `git diff` |
 | two processes named `manytalk` | that is right: one serves, and the other watches it. To stop both, end the first |
 
