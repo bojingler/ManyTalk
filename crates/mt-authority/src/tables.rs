@@ -820,6 +820,20 @@ struct RegionEntry {
     /// everybody was asked about it, and how often that was in vain ([`AuthorityTables::gone_through`]).
     gone_through: AtomicU64,
     asked_in_vain: AtomicU32,
+    /// The regions before and after it in its list ([`AuthorityTables::held_outside`]).
+    beside: [Option<u64>; 2],
+}
+
+/// How many lists [`AuthorityTables::held_outside`] has.
+const LISTS: usize = 256;
+
+/// The list for the regions of `owner`. A region that nobody owns is in none.
+fn list_of(owner: Domain) -> Option<usize> {
+    match owner {
+        Domain::Process(pid) => Some(pid as usize % LISTS),
+        Domain::Actor(actor) => Some(actor.slot as usize % LISTS),
+        _ => None,
+    }
 }
 
 /// The authority tables: regions, subdivisions and footprints, held by id in maps (ADR-018
@@ -867,8 +881,10 @@ pub struct AuthorityTables {
     /// records go when it has ended ([`retire_storage_footprints`](Self::retire_storage_footprints)):
     /// no region's retirement frees them.
     storage_footprints: HashMap<Domain, BTreeSet<u64>>,
-    /// The live regions of each owner of which somebody else may hold an object ([`Region::held_outside`]).
-    held_outside: HashMap<Domain, BTreeSet<u64>>,
+    /// The live regions of which somebody other than their owner may hold an object ([`Region::held_outside`]): the first one
+    /// of each list. The owner says in which list a region is, and the records themselves link it. So a region gets another
+    /// owner without allocating, also where a process settles and must not fail (§27.6.8).
+    held_outside: Box<[Option<u64>; LISTS]>,
     /// The footprint that stands for a whole storage, by its manager and its identity hash
     /// ([`keep_whole_storage`](Self::keep_whole_storage)).
     whole_storages: HashMap<(Domain, u32), FootprintId>,
@@ -1007,7 +1023,7 @@ impl AuthorityTables {
             sealed_regions: PagedBits::default(),
             footprints: IdMap::default(),
             storage_footprints: HashMap::new(),
-            held_outside: HashMap::new(),
+            held_outside: Box::new([None; LISTS]),
             whole_storages: HashMap::new(),
             ranges: IdMap::default(),
             next_footprint: 0,
@@ -1093,6 +1109,7 @@ impl AuthorityTables {
                 stretches: None,
                 gone_through: AtomicU64::new(0),
                 asked_in_vain: AtomicU32::new(0),
+                beside: [None; 2],
             },
         );
         region
@@ -2067,13 +2084,11 @@ impl AuthorityTables {
             // keep for it: nobody lends in it any more, since only its owner did, who has gone.
             self.ranges.remove(&region);
             self.grants.forget_region(RegionId(region));
+            self.unlist(region);
             let entry = self
                 .regions
                 .remove(&region)
                 .expect("a retirable region is live");
-            if entry.region.held_outside {
-                self.forget_held_outside(RegionId(region), entry.region.domain);
-            }
             self.sealed_regions.set(region, sealed);
             if !entry.control.is_null() {
                 controls.push(entry.control);
@@ -3376,17 +3391,59 @@ impl AuthorityTables {
     /// The regions of `owner`, but `except`, of which somebody else may hold an object ([`Region::held_outside`]).
     pub fn regions_held_outside(&self, owner: Domain, except: RegionId) -> Vec<RegionId> {
         let theirs = |region: &Region| region.held_outside && region.domain == owner;
-        let noted = self.held_outside.get(&owner);
+        let mut next = list_of(owner).and_then(|list| self.held_outside[list]);
+        let listed = std::iter::from_fn(|| {
+            let id = next?;
+            let entry = &self.regions[&id];
+            next = entry.beside[1];
+            Some((id, &entry.region))
+        });
+        let mut found: Vec<RegionId> = (listed.filter(|(_, region)| theirs(region)))
+            .map(|(id, _)| RegionId(id))
+            .collect();
         debug_assert_eq!(
-            noted.map_or(0, BTreeSet::len),
+            found.len(),
             (self.regions.values())
                 .filter(|entry| theirs(&entry.region))
                 .count()
         );
-        (noted.into_iter().flatten())
-            .filter(|&&id| id != except.0)
-            .map(|&id| RegionId(id))
-            .collect()
+        found.retain(|&id| id != except);
+        found
+    }
+
+    /// Puts `region` into the list of its owner, if it belongs there and is in none.
+    fn list(&mut self, region: u64) {
+        let Some(entry) = self.regions.get_mut(&region) else {
+            return;
+        };
+        let owner = entry.region.domain;
+        let Some(list) = list_of(owner).filter(|_| entry.region.held_outside) else {
+            return;
+        };
+        let after = self.held_outside[list].replace(region);
+        entry.beside = [None, after];
+        if let Some(entry) = after.and_then(|id| self.regions.get_mut(&id)) {
+            entry.beside[0] = Some(region);
+        }
+    }
+
+    /// Takes `region` out of the list of its owner, if it is in it.
+    fn unlist(&mut self, region: u64) {
+        let Some(entry) = self.regions.get_mut(&region) else {
+            return;
+        };
+        let owner = entry.region.domain;
+        let Some(list) = list_of(owner).filter(|_| entry.region.held_outside) else {
+            return;
+        };
+        let [before, after] = std::mem::take(&mut entry.beside);
+        match before.and_then(|id| self.regions.get_mut(&id)) {
+            Some(entry) => entry.beside[1] = after,
+            None => self.held_outside[list] = after,
+        }
+        if let Some(entry) = after.and_then(|id| self.regions.get_mut(&id)) {
+            entry.beside[0] = before;
+        }
     }
 
     /// A transfer of the owner has gone through `objects` of `region`, as somebody else may hold one of them.
@@ -3421,42 +3478,25 @@ impl AuthorityTables {
         }
     }
 
-    /// The one place where a region gets another owner.
+    /// The one place where a region gets another owner. It allocates nothing.
     fn change_owner(&mut self, region: RegionId, owner: Domain) {
-        let Some(entry) = self.regions.get_mut(&region.0) else {
-            return;
-        };
-        let before = std::mem::replace(&mut entry.region.domain, owner);
-        *entry.gone_through.get_mut() = 0;
-        *entry.asked_in_vain.get_mut() = 0;
-        if entry.region.held_outside {
-            self.forget_held_outside(region, before);
-            self.held_outside.entry(owner).or_default().insert(region.0);
+        self.unlist(region.0);
+        if let Some(entry) = self.regions.get_mut(&region.0) {
+            entry.region.domain = owner;
+            *entry.gone_through.get_mut() = 0;
+            *entry.asked_in_vain.get_mut() = 0;
         }
-    }
-
-    fn forget_held_outside(&mut self, region: RegionId, owner: Domain) {
-        if let Some(noted) = self.held_outside.get_mut(&owner) {
-            noted.remove(&region.0);
-            if noted.is_empty() {
-                self.held_outside.remove(&owner);
-            }
-        }
+        self.list(region.0);
     }
 
     /// Whether somebody other than the owner of `region` may hold a reference to an object of it, from the transfer
-    /// that is being accepted on ([`Region::held_outside`]).
+    /// that is being accepted on ([`Region::held_outside`]). It allocates nothing.
     pub fn note_held_outside(&mut self, region: RegionId, held: bool) {
-        let Some(entry) = self.regions.get_mut(&region.0) else {
-            return;
-        };
-        entry.region.held_outside = held;
-        let owner = entry.region.domain;
-        if held {
-            self.held_outside.entry(owner).or_default().insert(region.0);
-        } else {
-            self.forget_held_outside(region, owner);
+        self.unlist(region.0);
+        if let Some(entry) = self.regions.get_mut(&region.0) {
+            entry.region.held_outside = held;
         }
+        self.list(region.0);
     }
 
     /// Managed discard (§4.20.1): application authority over `region` is revoked forever; the
@@ -3710,6 +3750,41 @@ mod tests {
         t.note_held_outside(given, true);
         assert!(t.retire_region(given));
         assert_eq!(t.regions_held_outside(second, none), []);
+    }
+
+    #[test]
+    fn a_region_that_had_another_owner_changes_its_owner_without_allocating() {
+        // §27.6.8: a process that ends gives back what it has not claimed, and nothing may fail there. Three regions, so
+        // that each is the first, the last or in between in a list.
+        for order in [[0, 1, 2], [1, 0, 2], [2, 1, 0]] {
+            let mut t = AuthorityTables::new();
+            let none = RegionId(u64::MAX);
+            let recipient = Domain::Process(4);
+            let given = [(); 3].map(|()| {
+                let region = t.create_region(Domain::Process(3));
+                (region, t.seal(3, region).unwrap())
+            });
+            {
+                let _zone = mt_core::NoAllocZone::enter();
+                for (region, unit) in given {
+                    t.note_held_outside(region, true);
+                    t.publish_escrow(region, unit, 3, EndpointId(1)).unwrap();
+                    t.claim_escrow(region, unit, recipient).unwrap();
+                }
+            }
+            let mut left = given.map(|(region, _)| region).to_vec();
+            for at in order {
+                let (region, unit) = given[at];
+                {
+                    let _zone = mt_core::NoAllocZone::enter();
+                    t.discard(region, unit).unwrap();
+                }
+                left.retain(|&other| other != region);
+                let mut found = t.regions_held_outside(recipient, none);
+                found.sort_unstable_by_key(|region| region.0);
+                assert_eq!(found, left);
+            }
+        }
     }
 
     #[test]

@@ -51,6 +51,9 @@ use crate::tables::{
     TagSpaceExhausted, UnitId,
 };
 
+/// How often [`SharedTables::give_way`] looks at most whether a writer still waits.
+const GIVE_WAY: usize = 1000;
+
 /// The authority tables behind a reader-writer lock; see the module documentation.
 ///
 /// Beside them, outside the lock, the session's striped orecs (ADR-019 D.1; slice M5.0): one
@@ -79,6 +82,8 @@ use crate::tables::{
 #[derive(Debug)]
 pub struct SharedTables {
     inner: RwLock<AuthorityTables>,
+    /// How many wait to write ([`SharedTables::give_way`]).
+    writers: AtomicU32,
     stripes: OnceLock<StripeTable>,
     /// The same table as the authority tables hold it, for the events of the grants
     /// ([`crate::grant_versions`]); `stripes` keeps its own handle, so that a shared access follows
@@ -176,6 +181,7 @@ impl SharedTables {
         let precedence = Arc::clone(&tables.precedence);
         let shared = SharedTables {
             inner: RwLock::new(tables),
+            writers: AtomicU32::new(0),
             stripes: OnceLock::new(),
             stripes_of_tables,
             shared_regions: AtomicU32::new(live),
@@ -233,7 +239,21 @@ impl SharedTables {
     /// The tables for writing (one writer; the same discipline as [`SharedTables::read`]).
     pub fn write(&self) -> RwLockWriteGuard<'_, AuthorityTables> {
         crate::shared::holders::no_commit_here();
-        self.inner.write().unwrap_or_else(|e| e.into_inner())
+        self.writers.fetch_add(1, Ordering::Relaxed);
+        let tables = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        self.writers.fetch_sub(1, Ordering::Relaxed);
+        tables
+    }
+
+    /// For a walk that reads the tables in steps, between two of them: lets those write who wait for it. Without this the walk would have
+    /// the lock back before any of them has woken up. It doesn't wait for long, since others may come all the time.
+    pub fn give_way(&self) {
+        for _ in 0..GIVE_WAY {
+            if self.writers.load(Ordering::Relaxed) == 0 {
+                return;
+            }
+            std::thread::yield_now();
+        }
     }
 
     /// [`AuthorityTables::set_boundary_kinds`].
@@ -935,6 +955,33 @@ impl<'a> mt_heap::WeakPolicy for SessionWeakPolicy<'a> {
 mod tests {
     use super::*;
     use mt_core::layout::FIRST_DYNAMIC_TAG;
+
+    #[test]
+    fn who_goes_by_steps_lets_writers_in_between() {
+        // Each step holds the lock for a millisecond and leaves it for an instant only.
+        let t = Arc::new(SharedTables::default());
+        let (writes, over) = (20, Arc::new(AtomicU32::new(0)));
+        let writer = {
+            let (t, over) = (Arc::clone(&t), Arc::clone(&over));
+            std::thread::spawn(move || {
+                for _ in 0..writes {
+                    drop(t.write());
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                }
+                over.store(1, Ordering::SeqCst);
+            })
+        };
+        let mut steps = 0;
+        while over.load(Ordering::SeqCst) == 0 {
+            t.give_way();
+            let tables = t.read();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            drop(tables);
+            steps += 1;
+        }
+        writer.join().unwrap();
+        assert!(steps <= 10 * writes, "{steps} steps for {writes} writes");
+    }
 
     #[test]
     fn a_session_has_one_stripe_table_of_its_size() {

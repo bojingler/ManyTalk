@@ -158,6 +158,7 @@ impl Interpreter {
             return Look::SomethingMayNot;
         };
         loop {
+            self.authority.give_way();
             match look.step(heap, &self.authority.read()) {
                 Ok(true) => break,
                 Ok(false) => {}

@@ -1221,6 +1221,9 @@ pub struct Interpreter {
     unit_looks: u64,
     /// How many walks through the heap have found the objects of regions again (`unit_members::everybody`).
     unit_finds: u64,
+    /// Whether the last unit was judged by what everybody holds.
+    #[cfg(feature = "heap-verify")]
+    everybody_decided: bool,
     /// Processes a host holds outside the scheduler (tests stepping a process themselves);
     /// traced as roots so their stacks survive collections triggered by the running process.
     parked: Vec<Process>,
@@ -1449,6 +1452,8 @@ impl Interpreter {
             stretches_of: std::cell::Cell::new(u64::MAX),
             unit_looks: 0,
             unit_finds: 0,
+            #[cfg(feature = "heap-verify")]
+            everybody_decided: false,
             parked: Vec::new(),
             known: None,
             cache,

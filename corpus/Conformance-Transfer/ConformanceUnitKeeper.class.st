@@ -309,3 +309,18 @@ ConformanceUnitKeeper class >> referTheFirstOf: anArray toAStrayIn: aRegion [
 	(anArray at: 1) at: 1 put: (aRegion allocateDuring: [ Array with: own ]).
 	anArray at: 1 put: nil
 ]
+
+{ #category : #answering }
+ConformanceUnitKeeper >> giveBack [
+	"The unit that I have received."
+	^ TransferResult root: root unit: unit
+]
+
+{ #category : #sending }
+ConformanceUnitKeeper >> send: aCount unitsFilledByChildrenTo: anActorReference [
+	aCount timesRepeat: [
+		| region filled |
+		region := OwnedRegion create.
+		filled := region allocateDuring: [ #(1 2 3) parallelCollect: [ :i | Array with: i ] ].
+		(anActorReference request: #hold: with: (TransferResult root: filled unit: (TransferUnit define: region))) value ]
+]

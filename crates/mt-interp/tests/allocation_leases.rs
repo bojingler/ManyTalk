@@ -1481,6 +1481,42 @@ fn a_received_region_that_nobody_else_has_anything_of_becomes_its_owners_own() {
 }
 
 #[test]
+fn a_unit_that_comes_back_and_is_not_claimed_ends_with_its_process() {
+    // §27.6.8: the unit has had another owner before, and the process gives it up as it settles, where nothing may be
+    // allocated. A debug build checks that.
+    let mut s = Session::open(None);
+    let source = "| actor region | \
+         actor := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'keeper')) reference. \
+         region := OwnedRegion create. \
+         (actor request: #receive: with: (TransferResult \
+           root: (region allocateDuring: [ Array with: 7 ]) unit: (TransferUnit define: region))) value. \
+         (actor request: #giveBack withArguments: #() transferTo: TransferReceiver new) value. \
+         7";
+    assert_eq!(s.int(source), 7);
+    assert_eq!(s.int("RuntimeDiagnostics collectGarbage. 1"), 1);
+}
+
+#[test]
+fn units_that_children_fill_stop_nobody() {
+    // It isn't known where what children have allocated lies. The actor has received a region as well, of which the sender may
+    // hold something, but nobody else can hold anything of the actor's own units.
+    let mut s = Session::open(None);
+    if s.heap.gc_stress_every() > 0 {
+        return;
+    }
+    let source = "| actor next region before | \
+         actor := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'keeper')) reference. \
+         next := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'next')) reference. \
+         region := OwnedRegion create. \
+         (actor request: #receive: with: (TransferResult \
+           root: (region allocateDuring: [ Array with: 7 ]) unit: (TransferUnit define: region))) value. \
+         before := RuntimeDiagnostics transferStops at: 1. \
+         (actor request: #send:unitsFilledByChildrenTo: with: 20 with: next) value. \
+         (RuntimeDiagnostics transferStops at: 1) - before";
+    assert_eq!(s.int(source), 0, "stops for 20 units");
+}
+
+#[test]
 fn a_received_region_is_gone_through_only_for_something_left_behind() {
     // The actor keeps the region of 2,000 objects that it has received, and answers with small units of its own.
     let mut s = Session::open(None);

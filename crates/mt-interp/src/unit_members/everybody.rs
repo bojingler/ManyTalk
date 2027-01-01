@@ -131,6 +131,10 @@ impl Interpreter {
         recipient: Domain,
         after: Afterwards,
     ) -> Result<(), String> {
+        #[cfg(feature = "heap-verify")]
+        {
+            self.everybody_decided = true;
+        }
         let stop = self.stop_world(heap, process);
         let begun = Instant::now();
         let (walk, refused) = self.ask_everybody(&stop, process, root, region, recipient, after);
@@ -234,9 +238,18 @@ impl Interpreter {
             let count = self.world.transfer_stops.turns.fetch_add(1, Relaxed);
             !regions.is_empty() && (pays || count.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 62 == 0)
         };
-        if !pays {
-            return;
+        if pays {
+            self.ask_about(heap, process, regions);
         }
+    }
+
+    /// The question itself. A GC point, with every other process standing still.
+    pub(super) fn ask_about(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        regions: &mut Vec<RegionId>,
+    ) {
         let authority = Arc::clone(&self.authority);
         let stop = self.stop_world(heap, process);
         let begun = Instant::now();
@@ -444,6 +457,10 @@ impl Interpreter {
         after: Afterwards,
         outcome: &Result<(), String>,
     ) {
+        // Everybody has decided already, and may have let go or come to hold something since.
+        if std::mem::take(&mut self.everybody_decided) {
+            return;
+        }
         let stop = self.stop_world(heap, process);
         let (_, refused) = self.ask_everybody(&stop, process, root, region, recipient, after);
         assert!(

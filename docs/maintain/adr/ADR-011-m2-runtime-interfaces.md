@@ -5691,9 +5691,12 @@ reference, where it lies.
 which leads to something of the unit, or is designated by a weak reference in it. So the owner's own walk goes on, last, from all objects
 of such regions, as if somebody held them (`UnitWalk::maybe_held`). An acceptance stands then. Only a refusal that hangs on one of
 them asks everybody. The first version asked everybody as soon as there was such a region, and an actor in the middle of a pipeline has
-one always. Where the objects lie is known from the stretches, and after a collection from the same walk through the heap. These
-regions are gone through only if the look at the unit's own region has found something that may not go along, in steps as
-everything else.
+one always. These regions are gone through only if the look at the unit's own region has found something that may not go along, or can't
+tell, in steps as everything else. Between two steps whoever waits to write the authority tables goes first
+(`SharedTables::give_way`), for otherwise the walk has their lock back before anybody has woken up. Where the objects lie is known
+from the stretches. If not, after a collection for example, everybody is asked about these regions first, as below, and the walk
+through the heap looks only for what is left. The unit's own region is no reason for that walk as long as nobody else can hold anything of
+it: children of the owner may have filled it, and then its stretches are given up for every unit.
 
 **Received regions become their owner's own.** An actor that receives one unit after the other would go through all of them for each unit
 of its own with something left behind, until a collection comes. Tried with units of 1,000 objects on a machine in use: 1.5 ms for the first
@@ -5702,6 +5705,9 @@ messages, 13 ms after 250. So everybody is asked now and then, once for all thes
 like one that has had no other owner. All others stand still for that, so it is done only once the owner has gone
 through ten times as many objects as the question took last time. Then each message took 1.2 to 1.4 ms, with one stop
 in 40 messages. A region that somebody does have something of counts half as much after each such answer.
+
+The tables find these regions by their owner, through lists that the records themselves link (`AuthorityTables::held_outside`). A
+region gets another owner where a process settles, too, and nothing may be allocated there (§27.6.8). The first version had a set for each owner.
 
 **What somebody holds** he says himself: `Roots` has a second question beside the collector's, `held`, with the answers of
 `mt_heap::Held`. So a kind of holder can't be added for the collector and forgotten here: who doesn't answer counts as

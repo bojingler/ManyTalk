@@ -1054,8 +1054,9 @@ impl Interpreter {
         // A process that ends holds nothing, and if nobody else does, what the root reaches decides.
         if others || after == Afterwards::GoesOn || !besides.is_empty() {
             let mut look = self.whole_region_may_go(heap, process, root, region, recipient);
-            // With a young space of each process's own, children allocate there, where no walk finds their objects.
-            if (others || !besides.is_empty()) && look == Look::Unknown && !heap.low_latency() {
+            // With a young space of each process's own, children allocate there, where no walk finds their objects. If
+            // nobody else can hold anything of this unit, what follows decides without stopping the others.
+            if others && look == Look::Unknown && !heap.low_latency() {
                 self.find_regions_again(heap, process, &besides);
                 look = self.whole_region_may_go(heap, process, root, region, recipient);
             }
@@ -1109,18 +1110,28 @@ impl Interpreter {
         walk.maybe_held = besides;
         let mut found_again = false;
         loop {
+            self.authority.give_way();
             match walk.step(self, heap) {
                 Ok(true) => break,
                 Ok(false) if walk.lost => {
-                    // Everybody is asked if the objects have moved once more, or can't be found.
-                    if found_again || heap.low_latency() {
+                    // Everybody is asked about the unit if the objects have moved once more, or can't be found.
+                    if found_again {
                         return Err((String::new(), true));
                     }
                     (found_again, walk.lost) = (true, false);
-                    let regions = walk.maybe_held.clone();
+                    let mut regions = std::mem::take(&mut walk.maybe_held);
                     self.unit_walks.push(walk);
-                    self.find_regions_again(heap, process, &regions);
+                    // The others have to stand still anyway. What nobody but the owner can get at needs no search.
+                    self.ask_about(heap, process, &mut regions);
+                    let found = regions.is_empty() || !heap.low_latency();
+                    if found && !regions.is_empty() {
+                        self.find_regions_again(heap, process, &regions);
+                    }
                     walk = self.unit_walks.pop().expect("pushed above");
+                    if !found {
+                        return Err((String::new(), true));
+                    }
+                    walk.maybe_held = regions;
                     continue;
                 }
                 Ok(false) => {}
