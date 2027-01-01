@@ -3,8 +3,9 @@
 *Library reference. Learn it first: [5. Lending an object](../../learn/05-lending-an-object.md).
 Exact rules: [specification §4](../../../spec/foundation_specification.md).*
 
-*This page is a beginning: what isn't here may exist all the same. Not covered yet: answer plans and supervision, parts of
-a `SharedStorage`, subregions, lending on what was lent.*
+*This page is a beginning: what isn't here may exist all the same. Not covered yet: parts of
+a `SharedStorage`, subregions, lending on what was lent. Answer plans are another thing: they
+[choose at an error](exceptions.md#choices-for-another-process).*
 
 Every operation that starts a child has a plain form and one with `under:`. The argument is one plan. It says what the child
 gets beyond the values that it may take along anyway.

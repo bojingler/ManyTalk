@@ -331,9 +331,11 @@ one that has the same image format and runtime layout.
   [docs/README.md](docs/README.md) says what is where. A short page at each well-known old address names the new one, until 1.0.
 - **ManyTalk is learned in eleven short steps** (`docs/learn/`, D264, D268), in place of the one long *Getting started*: from the first
   expression to an application with tests, and to Claude Code. Three of them are new, on everyday words, on errors and on actors. What the old page held for
-  looking up is in new references, [the language](docs/use/language.md) and [the library](docs/README.md#use), and in the pages on installing,
+  looking up is in new references, [the language](docs/use/language.md) and [the library](docs/use/library.md), and in the pages on installing,
   the command line and the browser tools. The language has pages on source text, classes, value classes, class-side state and packages, each
-  rule with an example and with what ManyTalk says when it is broken. The library's pages are a beginning and say what they don't cover yet. `scripts/check.sh` runs every
+  rule with an example and with what ManyTalk says when it is broken. The library has new pages on
+  collections, numbers, text, streams and JSON, exceptions, reflection, time and randomness, files and the network. They name what somebody
+  from Pharo meets otherwise. `scripts/check.sh` runs every
   example of the steps and the references (`tools/page_examples.py`), and `tools/docs_check.py` keeps dates, decision numbers and the
   like out of them.
 - **The page on the web tools is divided by reader.** [Web tools](docs/use/web-tools.md), with [the browser](docs/use/web-tools/browser.md) and

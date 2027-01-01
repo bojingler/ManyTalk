@@ -3,8 +3,8 @@
 *Library reference. Learn it first: [4. Several things at once](../../learn/04-several-things-at-once.md).
 Exact rules: [specification §11](../../../spec/foundation_specification.md).*
 
-*This page is a beginning: what isn't here may exist all the same. Not covered yet: `parallelReduceFixed:initial:`, answer
-plans and supervised children.*
+*This page is a beginning: what isn't here may exist all the same. Not covered yet: `parallelReduceFixed:initial:`.
+Choosing for a child at its error: [Exceptions](exceptions.md#choices-for-another-process).*
 
 One child process for each element, and the results in the order of the elements.
 

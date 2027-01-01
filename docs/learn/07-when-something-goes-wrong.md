@@ -96,4 +96,4 @@ Compute `12 / 0 + 1`, and choose `#resume` with 5 in a handler.
 - `on:do:` handles an error, and a restart lets the work go on.
 - For other processes you decide in advance.
 
-*Look it up: [Errors and restarts](../use/language.md#errors-and-restarts).*
+*Look it up: [Exceptions](../use/library/exceptions.md).*

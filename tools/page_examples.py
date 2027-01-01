@@ -3,7 +3,7 @@
 
 The pages are the steps of ``docs/learn/``, in the order of their names — a reader goes through them
 so, and has the classes of the earlier steps —, and the references ``docs/use/language.md``,
-``docs/use/language/`` and ``docs/use/library/``, each page for itself. The examples run as those of the skills do, through
+``docs/use/language/``, ``docs/use/library.md`` and ``docs/use/library/``, each page for itself. The examples run as those of the skills do, through
 ``tools/plugin_check.py``'s ``run_example`` (``manytalk run --eval``); this tool reads the pages'
 form, which is written for people, and makes the project that a page asks its reader to make.
 
@@ -64,7 +64,7 @@ from plugin_check import EXPECT_RE, Binary, Example, fenced_blocks, resolve_bina
 
 ROOT = Path(__file__).resolve().parent.parent
 STEPS = "docs/learn/*.md"
-REFERENCES = ("docs/use/language.md", "docs/use/language/*.md", "docs/use/library/*.md")
+REFERENCES = ("docs/use/language.md", "docs/use/language/*.md", "docs/use/library.md", "docs/use/library/*.md")
 # The languages of blocks that a reader types and this tool does not run.
 NOT_RUN = ("sh", "powershell")
 CLASS_NAME_RE = re.compile(r"#name\s*:\s*#?'?([A-Za-z0-9_-]+)")

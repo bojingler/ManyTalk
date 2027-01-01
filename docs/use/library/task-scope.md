@@ -3,8 +3,8 @@
 *Library reference. Learn it first: [6. A group of tasks](../../learn/06-a-group-of-tasks.md).
 Exact rules: [specification §10](../../../spec/foundation_specification.md).*
 
-*This page is a beginning: what isn't here may exist all the same. Not covered yet: answer plans for the children, what a
-child finds in its `ChildAuthority`.*
+*This page is a beginning: what isn't here may exist all the same. Not covered yet: what a
+child finds in its `ChildAuthority`. Choosing for a child at its error: [Exceptions](exceptions.md#choices-for-another-process).*
 
 A group of child processes that cannot outlive the block they were started in.
 

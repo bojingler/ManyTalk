@@ -1,0 +1,156 @@
+# Reflection
+
+*Library reference. The class header, sending by name, and changing a class: [Classes](../language/classes.md).
+Exact rules: [specification §28](../../../spec/foundation_specification.md).*
+
+What a program can ask about objects, classes, methods and the code that is running, and what it can't change.
+
+```smalltalk
+{ 3 class. 3 isKindOf: Number. 3 respondsTo: #factorial. Integer canUnderstand: #factorial }
+"=> #(SmallInteger true true true)"
+```
+
+## Asking an object
+
+| Message | Answers |
+|---|---|
+| `class` | its class |
+| `isKindOf: Number`, `isMemberOf: SmallInteger` | whether its class is this one or below it; whether it is exactly this one |
+| `isNumber`, `isString`, `isSymbol`, `isArray`, `isBlock`, `isNil`, `isCollection`, `isClass` | the usual questions, which every object answers |
+| `respondsTo: #size` | whether it understands the message |
+| `isValue` | whether it is a [value](../language/values.md) |
+| `isReadOnly` | whether nothing can be stored into it: a value, or what `asReadOnlyCopy` answers |
+| `instVarNamed: 'name'`, `instVarAt: 1` | what is in an instance variable |
+| `instVarNamed: 'name' put: 3`, `instVarAt: 1 put: 3` | stores there |
+
+`instVarNamed:put:` goes around the methods of the class, and may leave an object in a state that they don't expect. It is for tools. It doesn't go around
+the rest: a value stays as it is (`ImmutableError`), and an object of another process stays closed (`OwnershipError`).
+
+```smalltalk
+| pair |
+pair := 1 -> 2.
+pair instVarNamed: 'value' put: 3
+"=> ImmutableError: write to a completed value or read-only object"
+```
+
+## Asking a class
+
+| Message | Answers |
+|---|---|
+| `name`, `category`, `comment`, `package` | |
+| `superclass`, `allSuperclasses`, `subclasses`, `allSubclasses`, `inheritsFrom: Collection` | |
+| `instVarNames`, `allInstVarNames`, `classVarNames` | names, its own or with those of its superclasses |
+| `selectors`, `allSelectors`, `includesSelector: #add:` | the messages that it has methods for itself; those of its superclasses too |
+| `canUnderstand: #add:`, `whichClassIncludesSelector: #add:` | whether its objects understand a message, and where the method stands |
+| `protocols`, `selectorsInProtocol: 'adding'` | |
+| `isAbstract`, `isValueClass` | |
+
+```smalltalk
+{ OrderedCollection superclass. OrderedCollection includesSelector: #isEmpty. OrderedCollection whichClassIncludesSelector: #isEmpty }
+"=> #(SequenceableCollection false Collection)"
+```
+
+`=`, `==`, `hash` and their kin belong to the runtime for many classes. Then `canUnderstand:` says yes, and no class includes them:
+[comparing](../language/classes.md#comparing).
+
+The image itself answers what there is:
+
+| Message | Answers |
+|---|---|
+| `Smalltalk allClasses`, `Smalltalk classNamed: #Account` | |
+| `Smalltalk at: #Account`, `… ifAbsent: [ … ]`, `Smalltalk includesKey: #Account` | a [global](../language/class-side.md#globals) |
+| `Smalltalk packages`, `Smalltalk packageNamed: #Shop` | |
+| `PackageManager implementorsOf: #add:`, `PackageManager sendersOf: #add:` | `{ class name. #instance or #class }` for each, and for the senders the selector too |
+
+The image that you install holds the kernel's own tests too, so `allSubclasses` names a few classes that are made for them.
+
+## Methods
+
+`Integer >> #factorial`, or `Integer compiledMethodAt: #factorial`, answers a method:
+
+| Message | Answers |
+|---|---|
+| `selector`, `methodClass`, `category`, `numArgs` | |
+| `sourceCode` | the text. `Integer sourceCodeAt: #factorial` is shorter |
+| `pragmas`, `hasPragma: #runsAlone`, `pragmaAt: #runsAlone` | [pragmas](../language/source-text.md#pragmas) |
+| `literals` | the literals in it, and the messages that it sends |
+| `disassembly` | the instructions that it was compiled to |
+
+```smalltalk
+{ (Collection >> #isEmpty) methodClass. (Collection >> #add:) numArgs. (Integer sourceCodeAt: #isInteger) lines first trimmed }
+"=> #(Collection 1 'isInteger')"
+```
+
+If the class has no such method itself, the error is `KeyNotFound`, even if it inherits one. `lookupSelector:` searches the superclasses too, and answers
+`nil` if there is none.
+
+## Code that is running
+
+`thisContext` is the method or the block that is running, and `signalerContext` of an [exception](exceptions.md) the one that has signalled it:
+
+| Message | Answers |
+|---|---|
+| `sender` | the one that has called it, `nil` at the end |
+| `receiver`, `selector`, `method` | |
+| `isBlockContext`, `home` | whether it is a block; the method in which the block stands, or `nil` in a child process |
+
+A block that is written where it runs, as in `ifTrue: [ … ]` or `[ … ] value`, is a part of its method and has no context of its own.
+
+So a handler can write a log of where an error was:
+
+```smalltalk
+[ #(1 2) at: 5 ] on: Error do: [ :error |
+    | names var context |
+    names := OrderedCollection new.
+    context := error signalerContext.
+    [ context isNil or: [ names size = 3 ] ] whileFalse: [
+        names add: context printString.
+        context := context sender ].
+    names last ]
+"=> 'LiteralArray>>at:'"
+```
+
+A context is a view, and no way to move the program: nothing in it changes what `sender` is, or goes back to a method that has ended. Use `^`,
+exceptions and [restarts](exceptions.md#restarts).
+
+`Processor activeProcess` is the process that is running. It has a `name`, which it can set itself with `name: 'import'`, and a `priority`.
+
+## Running a text
+
+`Compiler evaluate: '3 + 4'` compiles a text as the workspace does, and runs it in the process that asks. `evaluate: aText for: anObject` makes
+`self` mean this object.
+
+```smalltalk
+{ Compiler evaluate: '3 + 4'. Compiler evaluate: 'self size' for: 'pen' }
+"=> #(7 3)"
+```
+
+```smalltalk
+Compiler evaluate: '3 +'
+"=> CompilationError: 1:4: expression expected, found end of input"
+```
+
+It may do whatever your program may do. Never give it a text that comes from outside.
+
+Classes and methods are changed by `PackageManager`, in the browser and in the tools. A program rarely has a reason to.
+
+## What is protected, and why
+
+Several processes use the same classes, and the runtime relies on them. So not everything that an object is made of can be reached:
+
+| You can't | Because |
+|---|---|
+| change a method, a class or its method dictionary by a message to the class | the others would run half of a change. `PackageManager` makes each change whole, and in order |
+| give an object another class, or exchange two objects with `become:` | a loan, a value's equality and compiled code count on it |
+| make a `Process` or a `Future` with `basicNew`, or read one's variables | they stand for something that the runtime does, and a copy would stand for nothing |
+| copy a `Future` | the same. Hand on the future itself: everybody may ask for its `value` |
+| read an object that belongs to another process | [ownership](plans.md) holds for tools too |
+
+```smalltalk
+Process new
+"=> Error: This message is not appropriate for this object"
+```
+
+Not there at all: `allInstances`, for the objects of other processes are none of your business, `halt` and `inspect` in code (the browser's **Inspect it** opens
+an object), finalizers (`whenUnreachableDo:` signals `CapabilityUnavailable`), and a way to go back to an earlier context. Somebody who holds objects without keeping them alive takes
+[weak references](../language.md#weak-references).

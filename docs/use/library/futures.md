@@ -4,7 +4,7 @@
 Exact rules: [specification §9](../../../spec/foundation_specification.md).*
 
 *This page is a beginning: what isn't here may exist all the same. Not covered yet: priorities and pools, handing on
-the right to cancel, answer plans and supervised children, generators.*
+the right to cancel. Choosing for a child at its error: [Exceptions](exceptions.md#choices-for-another-process).*
 
 A block that runs in a process of its own, independent of the one that started it.
 

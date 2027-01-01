@@ -17,7 +17,8 @@ what it takes for granted: how a message is written and which one goes first, cl
 | [Class-side state](language/class-side.md) | class variables and their forms, when `initialize` runs, globals |
 | [Packages and files](language/packages.md) | the files of a project, a package's settings, adding methods to classes of others |
 
-What the messages do is in the library: [futures](library/futures.md), [task scopes](library/task-scope.md),
+What the messages do is in [the library](library.md): [collections](library/collections.md), [numbers](library/numbers.md),
+[text](library/text-and-streams.md), [futures](library/futures.md), [task scopes](library/task-scope.md),
 [parallel collections](library/parallel-collections.md), [plans](library/plans.md), [transactions](library/transactions.md) and
 [actors](library/actors.md). The class comments in the browser say the rest.
 
@@ -186,8 +187,8 @@ miss some of those that stay, and meet some twice. Walk a copy, or collect first
 
 ## Errors and restarts
 
-`on:do:`, `ensure:`, `ifCurtailed:`, `return:`, `retry` and `resume:` are as in standard Smalltalk. `Error` can't be resumed; `Warning`
-and `Notification` can. In addition, code can offer named ways to go on, *restarts*, and a handler further out chooses one:
+`on:do:`, `ensure:`, `ifCurtailed:`, `return:`, `retry` and `resume:` are as in standard Smalltalk, and the library has
+[the whole protocol](library/exceptions.md). `Error` can't be resumed; `Warning` and `Notification` can. In addition, code can offer named ways to go on, *restarts*, and a handler further out chooses one:
 
 ```smalltalk
 [ #(1 0 4) collect: [ :each |

@@ -36,9 +36,12 @@ Eleven steps of 15 to 35 minutes, each building on the one before. You should kn
 - [The language](use/language.md), beside standard Smalltalk — the differences in a table, temporaries, errors and restarts; and its pages on
   [source text](use/language/source-text.md), [classes](use/language/classes.md), [value classes](use/language/values.md),
   [class-side state](use/language/class-side.md) and [packages and files](use/language/packages.md)
-- The library: [Futures and tasks](use/library/futures.md), [TaskScope](use/library/task-scope.md),
-  [Parallel collections](use/library/parallel-collections.md), [Plans](use/library/plans.md), what a child may use,
-  [Transactions](use/library/transactions.md) and [Actors](use/library/actors.md)
+- [The library](use/library.md), by what you want to do: [collections](use/library/collections.md), [numbers](use/library/numbers.md),
+  [text and streams](use/library/text-and-streams.md), [exceptions](use/library/exceptions.md), [reflection](use/library/reflection.md),
+  [time and randomness](use/library/time-and-randomness.md), [files and network](use/library/files-and-network.md); and for several things
+  at once [futures and tasks](use/library/futures.md), [TaskScope](use/library/task-scope.md),
+  [parallel collections](use/library/parallel-collections.md), [plans](use/library/plans.md), what a child may use,
+  [transactions](use/library/transactions.md) and [actors](use/library/actors.md)
 - [The command line](use/cli.md) — every `manytalk` command, option and environment variable, with its default
 - [Web tools](use/web-tools.md) — starting them, the workspace, the changes and the approvals, and what to do when something goes
   wrong; [the browser](use/web-tools/browser.md); [looking inside](use/web-tools/looking-inside.md): processes, regions, objects, memory
@@ -49,7 +52,7 @@ Eleven steps of 15 to 35 minutes, each building on the one before. You should kn
 - [Releases](use/releases.md) — a line for each
 - [Security](../SECURITY.md) — what is protected, what is not, and where to report a weakness
 
-The pages of the library are a beginning, and each says what it doesn't cover yet. Until they are complete, the class comments say the
+The library's pages on several things at once are a beginning, and each says what it doesn't cover yet. The class comments say the
 rest: select a class in the browser. The guides in `claude-code/` are no part of these layers:
 they are made for a coding agent, dense and complete, and not for reading.
 
