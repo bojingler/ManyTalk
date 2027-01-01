@@ -1094,7 +1094,9 @@ ConformanceUnitHoldersTest >> testTheReferenceOfAnActorAtWork [
 	region := OwnedRegion create.
 	root := self class rootIn: region withEphemeronKeyOfABusyActorUntil: #goOnWithTheTarget.
 	self assert: #BoundaryViolation equals: (self send: root of: region).
-	Checkpoint reach: #goOnWithTheTarget
+	Checkpoint reach: #goOnWithTheTarget.
+	"Its turn may not have begun yet, and what has been reached is forgotten when the test ends: the actor would wait for ever."
+	Checkpoint await: #theTargetWentOn
 ]
 
 { #category : #support }
@@ -1102,7 +1104,7 @@ ConformanceUnitHoldersTest class >> rootIn: aRegion withEphemeronKeyOfABusyActor
 	^ RuntimeDiagnostics withoutLevelZeroDo: [
 		| busy |
 		busy := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'unitKeeper')) reference.
-		busy send: #waitFor: with: aSymbol.
+		busy send: #waitFor:thenReach: with: aSymbol with: #theTargetWentOn.
 		busy send: #letGo.
 		self rootIn: aRegion withEphemeronKey: busy ]
 ]

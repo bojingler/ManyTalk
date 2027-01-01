@@ -153,6 +153,13 @@ ConformanceUnitKeeper >> waitFor: aSymbol [
 	Checkpoint await: aSymbol
 ]
 
+{ #category : #receiving }
+ConformanceUnitKeeper >> waitFor: aSymbol thenReach: anotherSymbol [
+	"As waitFor:, and then tell a test that has no reference to me that I have gone on."
+	Checkpoint await: aSymbol.
+	Checkpoint reach: anotherSymbol
+]
+
 { #category : #changing }
 ConformanceUnitKeeper >> designate: anEnvelope thenSendItTo: anActorReference [
 	"The weak array that my root holds designates the root of another unit, which I pass on."
