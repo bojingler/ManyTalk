@@ -438,9 +438,9 @@ fn a_live_set_above_half_the_ceiling_runs_under_auto_and_is_out_of_memory_under_
 }
 
 /// ADR-034 E.4, C.1 (`heap_limit.rs`' second check; slice WS-RC2): out of memory falls at C′ — a
-/// heap filled under a 64 MiB ceiling reports its capacity at C′ — since slice WS-RC6 the ceiling
+/// heap filled under a ceiling reports its capacity at C′ — since slice WS-RC6 the ceiling
 /// less the shadow pool, a buffer for each copy thread the machine allows, at most a 128th of the
-/// ceiling (16 buffers), and less the side tables' 352 bytes per region: 8 152 026 words on the
+/// ceiling, and less the side tables' 352 bytes per region: of 64 MiB 8 152 026 words on the
 /// release machine (15 buffers), 8 148 016 where the machine allows 16 copy threads or more
 /// (8 208 250 before) —, where `--gc-compact never` reports it at half the ceiling, 4 194 304 words —, the
 /// request that does not fit the fill's; and the heap's switch is said by `compactions`, read
@@ -452,17 +452,20 @@ fn a_live_set_above_half_the_ceiling_runs_under_auto_and_is_out_of_memory_under_
 #[test]
 fn out_of_memory_falls_at_c_prime() {
     let Some(image) = kernel() else { return };
-    let ceiling = 64 << 17;
-    let pool = mt_heap::HeapConfig::with_ceiling(ceiling).shadow_pool_words();
-    let c_prime = mt_heap::compact::compacting_bound_words(ceiling, pool);
+    let pool = mt_heap::HeapConfig::with_ceiling(64 << 17).shadow_pool_words();
+    let c_prime = mt_heap::compact::compacting_bound_words(64 << 17, pool);
     match pool / mt_heap::compact::SHADOW_BUFFER_WORDS {
         15 => assert_eq!(c_prime, 8_152_026, "the release machine's"),
         16 => assert_eq!(c_prime, 8_148_016, "16 copy threads or more"),
         _ => {}
     }
+    // The runs take 96 MiB: half of 64, what `never` has, is no longer more than the kernel needs
+    // without the frozen region. That grows by half a MiB at a time: 32 MiB and 16 bytes on 2027-01-01.
+    let ceiling = 96 << 17;
+    let pool = mt_heap::HeapConfig::with_ceiling(ceiling).shadow_pool_words();
     let words = limited(
         image,
-        ["--heap-limit", "64M"],
+        ["--heap-limit", "96M"],
         "RuntimeDiagnostics frozenCode at: 2",
         &["--gc-frozen-code", "on"],
     );
@@ -478,12 +481,12 @@ fn out_of_memory_falls_at_c_prime() {
         for executor in EXECUTORS {
             let what = format!("{setting}, {executor:?}");
             let at = [executor, &["--gc-frozen-code", setting]].concat();
-            let output = limited(image, ["--heap-limit", "64M"], fill, &at);
+            let output = limited(image, ["--heap-limit", "96M"], fill, &at);
             assert_fatal_out_of_memory(&output, "auto");
             assert_eq!(requested_words(&output), 1002, "{what}");
             assert_eq!(capacity_words(&output), c_prime, "{what}: at C'");
             let never = [&at[..], &["--gc-compact", "never"]].concat();
-            let output = limited(image, ["--heap-limit", "64M"], fill, &never);
+            let output = limited(image, ["--heap-limit", "96M"], fill, &never);
             assert_fatal_out_of_memory(&output, "never");
             assert_eq!(capacity_words(&output), held / 2, "{what}: at C/2");
         }
