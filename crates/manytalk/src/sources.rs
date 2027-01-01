@@ -281,6 +281,24 @@ fn ignores_case(root: &Path) -> bool {
     }
 }
 
+/// A test knob (`serve`'s and `mcp`'s own tests): with `MANYTALK_TEST_STOP_AT_WRITE=n` the process ends at once at
+/// the n-th point that a write of a source file passes, three for each: before the temporary file, before its rename
+/// and after it. What is on disk then is what a crash leaves there. It says so, so that a value inherited from
+/// the environment is never silent.
+fn stop_at_write(point: &str, file: &str) {
+    static PASSED: AtomicU64 = AtomicU64::new(0);
+    let Some(at) = std::env::var("MANYTALK_TEST_STOP_AT_WRITE")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+    else {
+        return;
+    };
+    if PASSED.fetch_add(1, Ordering::Relaxed) + 1 == at {
+        errln!("MANYTALK_TEST_STOP_AT_WRITE={at}: the process ends {point} {file} (a test knob)");
+        std::process::exit(86);
+    }
+}
+
 /// Why nothing may be written where the directory `dir` holds the package `name`, and what to do.
 fn misnamed(dir: &Path, name: &str) -> String {
     let folder = dir.file_name().unwrap_or_default().to_string_lossy();
@@ -472,7 +490,9 @@ impl Sources {
         }
         let hash = hex(&sha256(bytes));
         lock(&self.state).writing.insert(key.clone(), hash.clone());
+        stop_at_write("before it writes", &key);
         let written = self.write_and_rename(&key, &target, parent, name, bytes);
+        stop_at_write("once it has written", &key);
         let mut state = lock(&self.state);
         state.writing.remove(&key);
         let (stamp, checked) = written?;
@@ -532,6 +552,7 @@ impl Sources {
         };
         self.conflict(key, before.as_ref().map(|seen| hex(&sha256(seen))).as_ref())
             .map_err(removed)?;
+        stop_at_write("with the new text beside", key);
         fs::rename(&temporary, target).map_err(|error| removed(error.to_string()))?;
         let checked = SystemTime::now();
         let stamp = file

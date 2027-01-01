@@ -1447,6 +1447,48 @@ impl<'a> Planner<'a> {
         methods
     }
 
+    /// For a method `def` that the file `first` defines too: `:` and the line of that one, and where both are
+    /// the same text, what may have happened and what to do. The tools write a method that changes its file
+    /// into the new one before they take it out of the old one, and a process that ends between the two
+    /// leaves it in both.
+    fn first_definition(
+        &self,
+        class_name: &str,
+        def: &MethodDef,
+        first: &Path,
+    ) -> (String, String) {
+        let other = self
+            .packages
+            .iter()
+            .flat_map(|package| {
+                let classes = package.classes.iter().map(|c| (&c.path, &c.methods));
+                let extensions = package.extensions.iter();
+                classes.chain(extensions.map(|e| (&e.path, &e.methods)))
+            })
+            .filter(|(path, _)| *path == first)
+            .flat_map(|(_, methods)| methods)
+            .find(|m| m.class_side == def.class_side && m.selector == def.selector);
+        let Some(other) = other else {
+            return (String::new(), String::new());
+        };
+        let line = format!(":{}", other.line);
+        if other.source.trim_end() != def.source.trim_end() {
+            return (line, String::new());
+        }
+        let category = |def: &MethodDef| match &def.category {
+            Some(category) => format!("in `{category}`"),
+            None => "in no category".to_string(),
+        };
+        let side = if def.class_side { " class" } else { "" };
+        let interrupted = format!(
+            ", with the same text: there {}, here {}. If saving {class_name}{side} >> {} in another category was interrupted between the two files, delete it in the one whose category you don't want",
+            category(other),
+            category(def),
+            def.selector
+        );
+        (line, interrupted)
+    }
+
     /// Why the category of `def`, a method in the directory of `package` on `class_name`, does not say
     /// that the method is of that package ([`BootErrorKind::Category`]), with the one to write.
     fn category_problem(&self, class_name: &str, def: &MethodDef, package: &str) -> Option<String> {
@@ -1528,8 +1570,9 @@ impl<'a> Planner<'a> {
         let key = (class_name.to_string(), def.class_side, def.selector.clone());
         if let Some(first) = seen.get(&key) {
             let side = if def.class_side { " class" } else { "" };
+            let (line, interrupted) = self.first_definition(class_name, def, first);
             let message = format!(
-                "{class_name}{side} >> {} is already defined in {}",
+                "{class_name}{side} >> {} is already defined in {}{line}{interrupted}",
                 def.selector,
                 first.display()
             );

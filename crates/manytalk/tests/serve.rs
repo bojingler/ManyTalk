@@ -2970,6 +2970,103 @@ fn reply_to(stream: &mut TcpStream, id: u32) -> String {
         .unwrap_or_else(|| panic!("no reply to request {id}"))
 }
 
+/// A method that is saved in another category is written into its new file before it is taken out of the old one,
+/// and the process ends at each point of the two writes (`MANYTALK_TEST_STOP_AT_WRITE`). Without a journal, nobody
+/// puts the files right: the method is in a file at every point, and where it is in two, the next build names both
+/// places with what to do. Both ways, out of the class's file and back into it.
+#[test]
+fn a_server_that_ends_at_any_write_leaves_a_moved_method_in_a_file() {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let corpus = corpus.canonicalize().unwrap();
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-stops-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    const AREA: &str = "Square >> area [\n\t^ side * side\n]\n";
+    let mut in_two = 0;
+    for back in [false, true] {
+        for stop in 1..=7 {
+            let project = dir.join(format!("{back}-{stop}"));
+            copy_tree(&repo_root().join("examples/shapes"), &project);
+            let _ = std::fs::remove_dir_all(project.join("build"));
+            let own = project.join("src/Shapes/Square.class.st");
+            let other = project.join("src/Shapes-Tests/Square.extension.st");
+            let (old, new, category) = if back {
+                let text = std::fs::read_to_string(&own).unwrap();
+                let chunk = format!("{{ #category : #measuring }}\n{AREA}\n");
+                assert!(text.contains(&chunk), "{text}");
+                std::fs::write(&own, text.replace(&chunk, "")).unwrap();
+                std::fs::write(
+                    &other,
+                    format!(
+                        "Extension {{ #name : #Square }}\n\n{{ #category : #'*Shapes-Tests' }}\n{AREA}"
+                    ),
+                )
+                .unwrap();
+                (&other, &own, "measuring")
+            } else {
+                (&own, &other, "*Shapes-Tests")
+            };
+            let args = [
+                "--project",
+                project.to_str().unwrap(),
+                "--kernel",
+                corpus.to_str().unwrap(),
+            ];
+            let mut command = manytalk();
+            command.env("MANYTALK_TEST_STOP_AT_WRITE", stop.to_string());
+            let server = Server::start_from(command, &args, false);
+            let mut socket = upgrade(server.port, &server.token);
+            send_text(
+                &mut socket,
+                &format!(
+                    r#"{{"id": 1, "op": "code.save", "args": {{"class": "Square", "side": "instance", "source": "area\n\t^ side * side", "category": "{category}"}}}}"#
+                ),
+            );
+            if stop == 7 {
+                // Two writes of three points each.
+                let reply = reply_to(&mut socket, 1);
+                assert!(reply.contains("\"result\""), "{reply}");
+                drop(server);
+            } else {
+                let (status, _, err) = server.wait_for_exit();
+                assert_eq!(status.code(), Some(86), "{err}");
+            }
+            let holds = |path: &Path| {
+                std::fs::read_to_string(path).is_ok_and(|text| text.contains("Square >> area ["))
+            };
+            let (before, after) = (holds(old), holds(new));
+            // The new file from its rename on, the old one until its own.
+            assert_eq!((before, after), (stop < 6, stop > 2), "{back} {stop}");
+            let built = manytalk()
+                .arg("build")
+                .args(args)
+                .output()
+                .expect("the manytalk binary runs");
+            let err = String::from_utf8_lossy(&built.stderr).into_owned();
+            assert_eq!(built.status.success(), !(before && after), "{err}");
+            if before && after {
+                in_two += 1;
+                for expected in [
+                    "Square.extension.st:4:1: Square >> area is already defined in ",
+                    if back {
+                        "Square.class.st:32, with"
+                    } else {
+                        "Square.class.st:27, with"
+                    },
+                    ", with the same text: there in `measuring`, here in `*Shapes-Tests`. If saving Square >> area in another category was interrupted between the two files, delete it in the one whose category you don't want",
+                ] {
+                    assert!(err.contains(expected), "{expected}: {err}");
+                }
+            }
+        }
+    }
+    assert_eq!(in_two, 6);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `manytalk serve --project` (ADR-035 B.4, B.5; the administrator's decision D119; slice
 /// WS-AP1) over a scratch copy of the example project `examples/shapes`: the command builds the
 /// project's image afresh and grants the project's sources root alone. Through the browser's

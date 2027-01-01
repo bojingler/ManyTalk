@@ -100,7 +100,12 @@ impl Mcp {
 
     /// `manytalk mcp` over `project` with the further arguments `extra` (`--writer`, slice WS-MV8).
     fn start_with(project: &Path, extra: &[&str]) -> Mcp {
-        let mut child = common::manytalk_command()
+        Mcp::start_from(common::manytalk_command(), project, extra)
+    }
+
+    /// The same from `command`, the binary with its environment.
+    fn start_from(mut command: std::process::Command, project: &Path, extra: &[&str]) -> Mcp {
+        let mut child = command
             .args(["mcp", "--project"])
             .arg(project)
             .arg("--kernel")
@@ -2060,4 +2065,60 @@ fn save_on(mcp: &mut Mcp, workspace: &str, source: &str) -> String {
             quoted(source)
         ),
     )
+}
+
+/// A method that is saved in another category goes from one file to another, two writes. The process that
+/// serves the image ends at each point of them (`MANYTALK_TEST_STOP_AT_WRITE`), the next one recovers the files
+/// from the journal: the method is in one file, in none never, and the project builds.
+#[test]
+fn a_process_that_ends_at_any_write_leaves_a_moved_method_in_one_file() {
+    for stop in 1..=7 {
+        let Some(project) = shapes(&format!("stop-{stop}")) else {
+            return;
+        };
+        let mut command = common::manytalk_command();
+        command.env("MANYTALK_TEST_STOP_AT_WRITE", stop.to_string());
+        let mut mcp = Mcp::start_from(command, &project, &[]);
+        let saved = mcp.save_in("Square", "area\n\t^ side * side", "*Shapes-Tests");
+        // Two writes of three points each: the seventh is never passed.
+        assert_eq!(
+            saved.contains(r#""isError":false"#),
+            stop == 7,
+            "{stop}: {saved}"
+        );
+        let source = mcp.call(
+            "method_source",
+            r#"{"class":"Square","side":"instance","selector":"area"}"#,
+        );
+        assert!(source.contains("side * side"), "{stop}: {source}");
+        assert_eq!(
+            mcp.stderr().contains("the process ends"),
+            stop < 7,
+            "{stop}: {}",
+            mcp.stderr()
+        );
+        let holds = |file: &str| {
+            std::fs::read_to_string(project.join("src").join(file))
+                .is_ok_and(|text| text.contains("Square >> area ["))
+        };
+        let files = [
+            holds("Shapes/Square.class.st"),
+            holds("Shapes-Tests/Square.extension.st"),
+        ];
+        assert!(files[0] != files[1], "{stop}: {files:?}");
+        mcp.stop();
+        let built = common::manytalk_command()
+            .args(["build", "--project"])
+            .arg(&project)
+            .arg("--kernel")
+            .arg(repo_root().join("corpus"))
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{stop}: {}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let _ = std::fs::remove_dir_all(&project);
+    }
 }

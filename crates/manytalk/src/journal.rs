@@ -10,6 +10,7 @@
 //! | `journal.jsonl` | the session's journal: JSON Lines, appended through `fileAppend`, never rewritten |
 //! | `units/<n>.json` | unit *n*'s manifest: every Tonel file of the sources root with its SHA-256 |
 //! | `store/<sha256>` | a file's contents, kept once however many units share it |
+//! | `writes` | the hash and the path of every source file that the image began to write after the last unit, noted before the write |
 //! | `previous/1/` to `previous/4/` | the four sessions before this one, each a `journal.jsonl` and its `units/` |
 //!
 //! Every directory is created owner-only (0700 on POSIX) and every file 0600; a symbolic link on
@@ -192,6 +193,11 @@ impl Layout {
     /// The stored contents of `hash`.
     pub fn stored(&self, hash: &str) -> PathBuf {
         self.store().join(hash)
+    }
+
+    /// `writes`: the writes begun after the last unit ([`Journal::note_write`]).
+    pub fn writes(&self) -> PathBuf {
+        self.dir.join("writes")
     }
 
     /// `previous/`.
@@ -1090,10 +1096,12 @@ impl Journal {
                 Err(reason) => fail(&mut failed, &file.rel, reason),
             }
         }
+        let noted = self.noted_writes();
         let written_after = |path: &str, hash: &str| {
             walk.written_after
                 .get(path)
                 .is_some_and(|hashes| hashes.contains(hash))
+                || noted.contains(&(hash.to_string(), path.to_string()))
         };
         for (path, hash) in &manifest.files {
             let entry = |path: &str, hash: &str| {
@@ -1155,6 +1163,10 @@ impl Journal {
             } else {
                 found.push(entry);
             }
+        }
+        // What was begun after the unit is undone, unless a file could not be put back.
+        if failed.is_empty() {
+            self.forget_writes();
         }
         Value::object([
             ("restored", Value::Array(restored)),
@@ -1296,6 +1308,8 @@ impl Journal {
         }
         let text = manifest.render(unit, &sizes);
         write_private(&target, text.as_bytes())?;
+        // The unit holds them.
+        self.forget_writes();
         lock(&self.state).expected = expected;
         Ok(json::render(&Value::object([
             ("unit", Value::count(unit)),
@@ -1547,14 +1561,55 @@ impl Journal {
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join("/");
+        let hash = hex(&sha256(bytes));
+        self.note_write(&hash, &rel);
         lock(&self.state).pending.insert(
             token,
             PendingWrite {
                 rel,
-                hash: hex(&sha256(bytes)),
+                hash,
                 started: SystemTime::now(),
             },
         );
+    }
+
+    /// Notes on disk that the image is about to write the contents `hash` to the source file `rel`. The
+    /// journal names a file only once the whole change is made, and a process that ends before that leaves
+    /// files that a recovery would take for somebody's hand edit, and keep. Not synced to the device, which
+    /// holds for a process that ends, not for a machine that does. Without the note the recovery knows less,
+    /// so a failure to write it stops nothing.
+    fn note_write(&self, hash: &str, rel: &str) {
+        let path = self.layout.writes();
+        let is_file = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta.file_type().is_file(),
+            Err(_) => create_private(&path).is_ok(),
+        };
+        if is_file && let Ok(mut file) = File::options().append(true).open(&path) {
+            let _ = file.write_all(format!("{hash} {rel}\n").as_bytes());
+        }
+    }
+
+    /// The hash and the path of each noted write; a line that is none, a torn last one, is passed over.
+    fn noted_writes(&self) -> BTreeSet<(String, String)> {
+        let path = self.layout.writes();
+        if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_file()) {
+            return BTreeSet::new();
+        }
+        let text = fs::read(&path).unwrap_or_default();
+        String::from_utf8_lossy(&text)
+            .split_inclusive('\n')
+            .filter_map(|line| line.strip_suffix('\n')?.split_once(' '))
+            .filter(|(hash, rel)| {
+                hash.len() == 64
+                    && hash.bytes().all(|b| b.is_ascii_hexdigit())
+                    && is_listed_path(rel)
+            })
+            .map(|(hash, rel)| (hash.to_string(), rel.to_string()))
+            .collect()
+    }
+
+    fn forget_writes(&self) {
+        let _ = fs::remove_file(self.layout.writes());
     }
 
     /// The write of `token` was submitted as the pool's operation `operation`.
@@ -1896,6 +1951,8 @@ fn rotate(layout: &Layout) -> Result<(), String> {
             let _ = fs::rename(entry.path(), first.join(name));
         }
     }
+    // Of the session before; its files are as it left them.
+    let _ = fs::remove_file(layout.writes());
     private_dir(&layout.units())?;
     collect_store(layout);
     Ok(())
