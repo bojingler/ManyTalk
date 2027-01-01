@@ -548,9 +548,12 @@ SystemChangeNotifier >> changed: aSystemChange [
 			put: change epoch ].
 	(self class nameChangeKinds includes: change kind) ifTrue: [
 		self remember: change writer at: { change className. nil. nil } kind: change kind ].
-	"The methods that came with the class, after its name, which says whose it is."
-	change newMethods do: [ :each |
-		self remember: change writer at: { change className. each at: 1. each at: 2 } kind: #methodAdded ].
+	"The methods that came with the class, after its name, which says whose it is. One that nobody typed stays the one's who wrote it."
+	change methodsAlong do: [ :each |
+		| key |
+		key := { each at: 1. each at: 2. each at: 3 }.
+		change kind == #classChanged ifTrue: [ methodChanges at: key put: change epoch ].
+		(each at: 4) ifFalse: [ self remember: change writer at: key kind: #methodAdded ] ].
 	registry notePackagesOf: change.
 	subscribers publish: change.
 	registry deliver: change light: light

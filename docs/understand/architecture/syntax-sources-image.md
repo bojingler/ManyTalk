@@ -435,9 +435,8 @@ the saved image.
   many values somebody has agreed to lose; the event refuses more, and the refusal says how many there are. A program that
   says nothing isn't asked, but for an evaluation or a test run of a workspace, whose change takes no values, whatever it says
   (`applyForEvaluation:`, in the manager's turn, which knows the sender; ADR-035, K.4 item 6). The record of a class's
-  definition or new version names the methods that came with it (`SystemChange newMethods`), and its maker is their last writer; it stays one
-  record, however many they are. The change record of a method that got a variable's new name by itself
-  says so (`SystemChange >> isRewritten`), and its last writer stays who it was.
+  definition, new version or change names the methods that came with it (`SystemChange newMethods`), and its maker is their last writer; it stays one
+  record, however many they are. A method that got a variable's new name by itself is marked there (`#rewritten`), and its last writer stays who it was.
 - **One writer.** The manager's turn is ADR-011's structured-op lock: one writer, non-reentrant
   turns in acceptance order, so two tools' changes never interleave.
 - **Inside a transaction** the request is refused before effect (ADR-019 H.4).

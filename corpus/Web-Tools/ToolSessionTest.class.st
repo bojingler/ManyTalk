@@ -6035,7 +6035,9 @@ ToolSessionTest >> testAVariableMovesToTheClassAboveOnDisk [
 	self assert: #('adopted' 'adopted') asArray equals: ((result at: 'files') collect: [ :each | each at: 'state' ]) asArray.
 	self assert: { nil. 5. 3 } equals: { kept instVarNamed: #note. kept note. kept class instSize }.
 	self assert: { above. below } equals: ((result at: 'reports') collect: [ :each | each at: 'class' ]) asArray sorted.
-	self assert: 1 equals: (((SystemChangeNotifier changesSince: seq) at: 2) count: [ :each | each isMethodChange and: [ each className = below asSymbol ] ])
+	"One record of the class below, which has the method; none of the method by itself."
+	self assert: { { #classChanged. { #note } } } equals: ((((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each className = below asSymbol ])
+		collect: [ :each | { each kind. (each methodsAlong collect: [ :method | method at: 3 ]) asArray } ]) asArray
 ]
 
 { #category : #tests }

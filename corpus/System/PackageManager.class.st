@@ -3056,20 +3056,27 @@ PackageManager >> publishClass: aKind of: aClass replacing: anOldClassOrNil sinc
 PackageManager >> publishChangeOf: aClass properties: someSymbols lists: someAspects since: anEpoch warnings: someStrings changes: aVariableChangesOrNil methods: installed [
 	"Publish a change of aClass in place, one advance of the epoch from anEpoch, and answer its result.
 	The methods that came along, each { behavior. selector. the method it replaced or nil. whether I wrote
-	it anew for a variable's new name }, have a record of their own, which advances nothing, so that whoever
-	shows, lists or wrote such a method hears of it as of any other save."
-	| change |
-	change := SystemChangeNotifier notify: (SystemChange changeOfClass: aClass properties: someSymbols lists: someAspects since: anEpoch advances: 1).
-	installed do: [ :each |
-		| record |
+	it anew for a variable's new name }, are in the class's one record (SystemChange newMethods), with every
+	list that one of them entered or left, so that whoever shows, lists or wrote such a method hears of it as
+	of any other save."
+	| change aspects pairs |
+	aspects := someAspects asSet.
+	pairs := installed collect: [ :each |
+		| record class var pair |
 		record := SystemChange
 			installed: (Behavior methodOf: (each at: 1) at: (each at: 2))
 			in: (each at: 1)
 			selector: (each at: 2)
 			replacing: (each at: 3)
-			since: anEpoch + 1
+			since: anEpoch
 			advances: 0.
-		SystemChangeNotifier notify: ((each at: 4) ifTrue: [ record asRewritten ] ifFalse: [ record ]) ].
+		(CodeAspect aspectsTouchedBy: record packageOf: [ :category | self packageOfCategory: category ]) do: [ :aspect |
+			aspect kind == #method ifFalse: [ aspects add: aspect ] ].
+		class := Behavior instanceSideOf: (each at: 1).
+		pair := { record side. record selector }.
+		((each at: 4) or: [ class ~~ aClass ]) ifTrue: [ pair := pair, { (Behavior nameOf: class) asSymbol } ].
+		(each at: 4) ifTrue: [ pair, { #rewritten } ] ifFalse: [ pair ] ].
+	change := SystemChangeNotifier notify: ((SystemChange changeOfClass: aClass properties: someSymbols lists: aspects since: anEpoch advances: 1) withNewMethods: pairs asArray).
 	^ CodeChangeResult
 		kind: #classChanged
 		className: (Behavior nameOf: aClass) asSymbol
@@ -3079,6 +3086,19 @@ PackageManager >> publishChangeOf: aClass properties: someSymbols lists: someAsp
 		epoch: change epoch
 		warnings: someStrings
 		changes: aVariableChangesOrNil
+]
+
+{ #category : #private }
+PackageManager >> packageOfCategory: aCategoryOrNil [
+	"The package that an extension category names, *Package or *Package-protocol, the longest of my registry that fits, or nil (CodeRegistry >> packageOfCategory:)."
+	| text |
+	aCategoryOrNil isNil ifTrue: [ ^ nil ].
+	text := aCategoryOrNil asString.
+	(text notEmpty and: [ text first = $* ]) ifFalse: [ ^ nil ].
+	text size to: 2 by: -1 do: [ :end |
+		((end = text size or: [ (text at: end + 1) = $- ]) and: [ packages includesKey: (text copyFrom: 2 to: end) asSymbol ]) ifTrue: [
+			^ (text copyFrom: 2 to: end) asSymbol ] ].
+	^ nil
 ]
 
 { #category : #'selector index' }

@@ -157,6 +157,9 @@ CodeAspect class >> aspectsTouchedBy: aSystemChange packageOf: aBlock [
 		aSystemChange lists do: add.
 		add value: (self wholeClass: class).
 		aSystemChange package isNil ifFalse: [ add value: (self wholePackage: aSystemChange package) ].
+		"The methods that came along with a change in place, each by itself (CodeRegistry >> deliver:light:)."
+		kind == #classChanged ifTrue: [
+			aSystemChange methodsAlong do: [ :each | add value: (self method: (each at: 3) class: (each at: 1) side: (each at: 2)) ] ].
 		^ aspects asArray ].
 	aSystemChange isPackageChange ifTrue: [
 		add value: (self packageRecordOf: class).

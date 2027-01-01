@@ -21,7 +21,7 @@ Since the review of slice WS-MV1 (m2, m3):
 - lists: for a class's definition, declaration, new version or removal the implementors, senders and references lists (CodeAspects) of the methods it added, replaced or removed — the new class's, a new version's replaced one's, a removal's removed one's —, read as the record is built (CodeAspect class >> listsOfMethodsOf:do:), never the classes themselves; nil otherwise, which lists answers as an empty Array (the review of slice WS-MV1, m2);
 - properties: for #classChanged the header properties that changed, in PackageManager classifiedProperties' words (#instanceVariables where the variables of the objects that exist changed with the class, §28.3; #comment; ...: of each class of a layout change its own, Behavior primReshape:), a read-only Array, nil where the maker did not say;
 - mark: #rewritten for a method that nobody typed: a variable of its class got another name, which came into its source in the same change (§28.3, D274; isRewritten). The writer is who made that change; whoever wrote the method last stays its last writer. A record of a file on disk has marks of its own, below;
-- newMethods: for #classDefined and #classVersioned the methods that came with the definition, { side. selector } each, a read-only Array: whoever made the change wrote them, and is their last writer from then on, as if each had been saved by itself. A method that a new version only takes over from the old one isn't among them. nil otherwise;
+- newMethods: for #classDefined, #classVersioned and #classChanged the methods that came along with the class, { side. selector } each, with the name of its class as a third where that is one below it, a read-only Array, nil otherwise: whoever made the change wrote them, and is their last writer from then on, as if each had been saved by itself. A method that a new version only takes over from the old one isn't among them. One that nobody typed, for a variable's new name came into it, has #rewritten as a fourth, and stays whose it was. A class stays one change, however many methods come with it; whoever listens to one of them by itself is told of that method (asChangeOf:);
 - time: when the change was made, the wall clock's milliseconds read as the record is built (SystemChange clockMillis, the clockWallMillis primitive SystemClock wraps in Web-Server), nil where the host serves no clock — K.4's when. It is no part of my equality (#equalityKey), nor of any output the reference executor's runs compare.
 
 Since slice WS-MV5 (ADR-035 K.8; the administrator's decision D140, K7 (a)) a record may tell of a file on disk instead: #methodOnDisk, #classOnDisk and #packageOnDisk (SystemChange diskKinds; onDisk:className:side:selector:package:source:category:imageSource:) — a method's chunk, a class's header or a package's record in the sources root differs from the image and from what the image last read or wrote there (a hand edit, a checkout, Claude Code's own Edit of a Tonel file, another process). The image did not change: the writer is 'disk', the epoch now's, no advance, source and category the disk's version (nil for a target removed on disk) and previousSource the image's. SourcesWriter's poll publishes one per version, so that the dependency registry notifies every workspace and view that registered the target (isOnDisk; no method change: the notifier keeps no method epoch or writer for it, and the change journal records nothing). Since slice WS-K45b such a record may carry a mark (mark, diskMarks; onDisk:…mark:): #returned — the file is back at its base, what the image last read or wrote there, and the change on disk announced before is gone (isReturned) —, or #unread — the poll could not read the file, whose change nothing takes in (isUnread).
@@ -632,6 +632,39 @@ SystemChange >> setNewMethods: anArrayOrNil [
 SystemChange >> newMethods [
 	"The methods that came with a class's definition or new version, { side. selector } each (the class comment), a read-only Array, empty where none did."
 	^ newMethods ifNil: [ (Array new: 0) asReadOnlyCopy ]
+]
+
+{ #category : #accessing }
+SystemChange >> methodsAlong [
+	"newMethods in one form, { className. side. selector. whether nobody typed it } each."
+	^ self newMethods collect: [ :each | { each size > 2 ifTrue: [ each at: 3 ] ifFalse: [ className ]. each at: 1. each at: 2. each size > 3 } ]
+]
+
+{ #category : #accessing }
+SystemChange >> asChangeOf: aCodeAspect [
+	"What I am for whoever listens to aCodeAspect: where it is a method that came along with a class's change in place, the change of this method, with the source that it has now; else I myself."
+	| along class method |
+	(kind == #classChanged and: [ aCodeAspect kind == #method ]) ifFalse: [ ^ self ].
+	along := self methodsAlong
+		detect: [ :each | (each at: 1) == aCodeAspect className and: [ (each at: 2) == aCodeAspect side and: [ (each at: 3) == aCodeAspect selector ] ] ]
+		ifNone: [ ^ self ].
+	class := Smalltalk at: (along at: 1) ifAbsent: [ nil ].
+	method := (class ~~ nil and: [ Behavior isClass: class ])
+		ifTrue: [ Behavior methodOf: ((along at: 2) == #class ifTrue: [ Behavior classOf: class ] ifFalse: [ class ]) at: (along at: 3) ]
+		ifFalse: [ nil ].
+	^ SystemChange basicNew
+		setKind: #methodChanged className: (along at: 1) side: (along at: 2) selector: (along at: 3) epoch: epoch;
+		setMethod: nil origin: origin tools: tools;
+		setSeq: seq package: package writer: writer since: since advances: 0;
+		setLists: nil time: time;
+		setSource: (method == nil ifTrue: [ nil ] ifFalse: [ SystemChange freshText: method sourceCode ])
+			category: (method == nil ifTrue: [ nil ] ifFalse: [ CodeAspect categoryOf: method ])
+			previousSource: nil
+			previousCategory: nil
+			previousNames: nil
+			touched: { aCodeAspect } asReadOnlyCopy;
+		setMark: ((along at: 4) ifTrue: [ #rewritten ] ifFalse: [ nil ]);
+		complete
 ]
 
 { #category : #copying }

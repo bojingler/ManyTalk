@@ -373,6 +373,56 @@ SystemChangeNotifierTest >> testAnEvaluationClaimsNoImageCodeByARecord [
 ]
 
 { #category : #tests }
+SystemChangeNotifierTest >> testAClassesChangeWithItsMethodsIsOneRecord [
+	"ADR-035 K.2, K.3: a change of a class in place that brings methods is one record. Whoever listens to one of the methods is
+	told of it, as of a save of its own, and whoever listens to the class is told of the class, each once; also where the change came between the reading and the
+	registration. The sender is the last writer of what it typed, and not of a method that only got a variable's new name."
+	| package name below header var queues var listen var heard var seq |
+	package := ('NotifyAlong', SystemChangeNotifier latestSeq printString, 'x', self identityHash printString) asSymbol.
+	name := (package, 'Class') asSymbol.
+	below := (package, 'Below') asSymbol.
+	header := [ :class :above :variables | 'Class { #name : #', class, ', #superclass : #', above, ', #instVars : [ ', variables, ' ], #category : ''', package, ''' }' ].
+	[ PackageManager apply: (PackageDefinition name: package requires: #(#'Kernel-Objects') comment: 'A test''s.').
+	PackageManager apply: (ClassSave package: package definition: (header value: name value: #IdentityObject value: '''old''') comment: nil newVersion: false methods: {
+		{ #instance. 'typed ^ 1'. nil }. { #instance. 'renamed ^ old'. nil } }).
+	PackageManager apply: (ClassSave package: package definition: (header value: below value: name value: '') comment: nil newVersion: false methods: { { #instance. 'under ^ old'. nil }. { #instance. 'other ^ 1'. nil } }).
+	SystemChangeNotifier flush.
+	seq := SystemChangeNotifier latestSeq.
+	queues := OrderedCollection new.
+	listen := [ :aspects :aBase | | queue |
+		queue := SharedQueue new: 32.
+		queues add: queue.
+		aspects do: [ :each | SystemChangeNotifier register: each for: (CodeDependent tab: 700 + queues size notifying: queue reference) base: aBase implicit: false ].
+		queue ].
+	heard := [ :queue | | found |
+		found := OrderedCollection new.
+		[ queue isEmpty ] whileFalse: [ | item | item := queue next. found add: { (item at: 2) kind. (item at: 2) selector. (item at: 2) seq - seq } ].
+		found asArray ].
+	listen value: { CodeAspect definitionOf: name. CodeAspect method: #typed class: name side: #instance } value: nil.
+	listen value: { CodeAspect method: #under class: below side: #instance } value: nil.
+	listen value: { CodeAspect wholePackage: package } value: nil.
+	listen value: { CodeAspect method: #other class: below side: #instance } value: nil.
+	PackageManager
+		apply: (ClassUpdate className: name definition: (header value: name value: #IdentityObject value: '''new''') comment: nil methods: { { #instance. 'typed ^ 2'. nil } } renamed: { #old -> #new })
+		origin: nil writer: 'workspace w1' filesFollow: false expecting: nil ifRefused: [ :refusal | self fail: refusal text ].
+	self assert: seq + 1 equals: SystemChangeNotifier flush.
+	self assert: { { #classChanged. nil. 1 }. { #methodChanged. #typed. 1 } } equals: (heard value: (queues at: 1)).
+	self assert: { { #methodChanged. #under. 1 } } equals: (heard value: (queues at: 2)).
+	self assert: { { #classChanged. nil. 1 } } equals: (heard value: (queues at: 3)).
+	self assert: #() asArray equals: (heard value: (queues at: 4)).
+	listen value: { CodeAspect method: #renamed class: name side: #instance } value: seq.
+	SystemChangeNotifier flush.
+	self assert: { { #methodChanged. #renamed. 1 } } equals: (heard value: (queues at: 5)).
+	self assert: #('workspace w1' 'evaluation' 'evaluation') asArray equals: {
+		SystemChangeNotifier lastWriterOf: name side: #instance selector: #typed.
+		SystemChangeNotifier lastWriterOf: name side: #instance selector: #renamed.
+		SystemChangeNotifier lastWriterOf: below side: #instance selector: #under } ]
+		ensure: [
+			{ below. name } do: [ :each | PackageManager apply: (ClassRemoval className: each) ifRefused: [ :refusal | nil ] ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #tests }
 SystemChangeNotifierTest >> testChangesWithTheSameContentAreEqual [
 	"ADR-014 §5: a change is a value. One that brought no methods says nothing of any, whether its maker named none or wasn't asked, so two of the same content are equal."
 	| one other |

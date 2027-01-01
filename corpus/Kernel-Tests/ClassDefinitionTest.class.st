@@ -1563,11 +1563,13 @@ ClassDefinitionTest >> testNewInstanceVariablesReachTheObjectsThatExist [
 	self assert: { { name. #instance } } equals: ((PackageManager implementorsOf: #currency:) select: [ :each | (each at: 1) == name ]) asArray.
 	self assert: builds equals: PackageManager selectorIndexBuilds.
 	records := records select: [ :each | each className == name ].
-	self assert: #(#classChanged #methodAdded #methodAdded #methodChanged #methodAdded) asArray equals: (records collect: [ :each | each kind ]) asArray.
+	"One record, which names the methods that came along and the lists that they entered and left."
+	self assert: #(#classChanged) asArray equals: (records collect: [ :each | each kind ]) asArray.
 	self assert: #(#instanceVariables #classVariables #comment) asArray equals: records first properties asArray.
-	self assert: #(1 0 0 0 0) asArray equals: (records collect: [ :each | each advances ]) asArray.
-	methods := records select: [ :each | each isMethodChange ].
-	self assert: 'text ^ owner printString' equals: (methods detect: [ :each | each selector == #text ]) previousSourceText.
+	self assert: 1 equals: records first advances.
+	methods := records first methodsAlong collect: [ :each | each ].
+	self assert: { { name. #instance. #currency. false }. { name. #instance. #currency:. false }. { name. #instance. #text. false }. { name. #class. #rate. false } } equals: (methods collect: [ :each | each asArray ]) asArray.
+	self assert: ({ CodeAspect implementorsOf: #currency:. CodeAspect sendersOf: #printString. CodeAspect protocolsOf: name side: #class } allSatisfy: [ :each | records first lists includes: each ]).
 	self assert: (self classify: ((ToolSession on: nil) definitionOf: class) against: class) is: #noChange deciding: #()
 ]
 
@@ -1578,7 +1580,7 @@ ClassDefinitionTest >> testVariablesGoAndMoveAndGetOtherNames [
 	whether a variable that goes is one that comes: the refusal says what to send. The methods that use
 	what goes come along, those of the class below too, or nothing happens and the refusal names them. The
 	ones whose variable is only called something else get the new name into their sources by themselves."
-	| package name below class lower object under update epoch var refusal var result records |
+	| package name below class lower object under update epoch var refusal var result var records |
 	package := self scratchPackage.
 	name := self freshName: 'LyMoves'.
 	below := self freshName: 'LyMovesBelow'.
@@ -1629,7 +1631,11 @@ ClassDefinitionTest >> testVariablesGoAndMoveAndGetOtherNames [
 	self assert: #rates equals: (lower >> #rate) category.
 	self assert: { { below. #instance } } equals: ((PackageManager implementorsOf: #interest) select: [ :each | (each at: 1) == below ]) asArray.
 	self assert: { { below. #class } } equals: ((PackageManager implementorsOf: #label) select: [ :each | (each at: 1) == below ]) asArray.
-	self assert: #(#amount #interest #label #limited #rate) asArray equals: ((records select: [ :each | each isMethodChange and: [ { name. below } includes: each className ] ]) collect: [ :each | each selector ]) asArray sorted.
+	records := records select: [ :each | { name. below } includes: each className ].
+	self assert: #(#classChanged) asArray equals: (records collect: [ :each | each kind ]) asArray.
+	self assert: {
+		{ name. #amount. true }. { below. #interest. true }. { below. #label. false }. { name. #limited. false }. { below. #rate. false } }
+		equals: ((records first methodsAlong collect: [ :each | { each at: 1. each at: 3. each at: 4 } ]) asArray sorted: [ :a :b | (a at: 2) <= (b at: 2) ]) asArray.
 	self assert: result objects >= 2.
 	self assert: { nil. 5. 'Ada' } equals: ((1 to: 3) collect: [ :index | object instVarAt: index ]) asArray.
 	self assert: { nil. 6. 'Bob'. 7 } equals: ((1 to: 4) collect: [ :index | under instVarAt: index ]) asArray.

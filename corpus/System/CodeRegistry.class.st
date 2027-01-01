@@ -145,24 +145,38 @@ CodeRegistry >> deliver: aSystemChange [
 
 { #category : #delivering }
 CodeRegistry >> deliver: aSystemChange light: aLightChange [
-	"A published change: delivered — its light copy, aLightChange, which holds no code object (SystemChange >> lightened:) — once to every dependent of an aspect it touches, but its maker, whose registrations it re-bases; then the registrations of a removed target end (the class comment)."
+	"A published change: delivered — its light copy, aLightChange, which holds no code object (SystemChange >> lightened:) — once to every dependent of an aspect it touches, but its maker, whose registrations it re-bases; then the registrations of a removed target end (the class comment). Of a class's change in place, whoever listens to one of the methods that came along is told of each of these by itself, beside the class: they show it or have read it."
 	| touched found order |
 	entries isEmpty ifTrue: [ ^ self ].
 	touched := self aspectsTouchedBy: aSystemChange.
 	found := Dictionary new.
 	order := OrderedCollection new.
 	touched do: [ :aspect |
-		(index at: aspect ifAbsent: [ #() ]) do: [ :key |
-			(found includesKey: key) ifFalse: [
-				found at: key put: aspect.
-				order add: key ] ] ].
+		(self isAlong: aspect with: aSystemChange) ifFalse: [
+			(index at: aspect ifAbsent: [ #() ]) do: [ :key |
+				(found includesKey: key) ifFalse: [
+					found at: key put: aspect.
+					order add: key ] ] ] ].
 	order do: [ :key | | entry |
 		entry := entries at: key ifAbsent: [ nil ].
 		entry isNil ifFalse: [
 			(aSystemChange isMadeBy: entry owner)
 				ifTrue: [ entry rebase: touched to: aSystemChange seq ]
 				ifFalse: [ (entry deliver: aLightChange aspect: (found at: key)) ifFalse: [ self releaseKey: key ] ] ] ].
+	touched do: [ :aspect |
+		(self isAlong: aspect with: aSystemChange) ifTrue: [
+			(index at: aspect ifAbsent: [ #() ]) copy do: [ :key |
+				(entries at: key ifAbsent: [ nil ]) ifNotNil: [ :entry |
+					(aSystemChange isMadeBy: entry owner)
+						ifTrue: [ entry rebase: { aspect } to: aSystemChange seq ]
+						ifFalse: [ (entry deliver: (aLightChange asChangeOf: aspect) aspect: aspect) ifFalse: [ self releaseKey: key ] ] ] ] ] ].
 	self endRegistrationsRemovedBy: aSystemChange
+]
+
+{ #category : #delivering }
+CodeRegistry >> isAlong: anAspect with: aSystemChange [
+	"Whether anAspect is a method that came along with aSystemChange, a class's change in place."
+	^ aSystemChange kind == #classChanged and: [ anAspect kind == #method ]
 ]
 
 { #category : #delivering }
@@ -196,7 +210,7 @@ CodeRegistry >> deliverAtOnce: anEntry aspect: anAspect base: aBase ring: someCh
 	someChanges reverseDo: [ :each |
 		each seq <= aBase ifTrue: [ ^ self ].
 		((each isMadeBy: anEntry owner) not and: [ self change: each touches: anAspect ]) ifTrue: [
-			(anEntry deliver: each aspect: anAspect) ifFalse: [ self releaseKey: anEntry key ].
+			(anEntry deliver: (each asChangeOf: anAspect) aspect: anAspect) ifFalse: [ self releaseKey: anEntry key ].
 			^ self ] ]
 ]
 

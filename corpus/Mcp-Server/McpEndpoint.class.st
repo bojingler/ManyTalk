@@ -2728,9 +2728,10 @@ McpEndpoint >> reportLater: aDescription key: aKey [
 { #category : #draining }
 McpEndpoint >> writtenThrough: aSystemChange [
 	"A change the tools made through PackageManager: the same method's entry, if any, leaves the list not written — a save through the tools writes one deliberately (F.3)."
-	| key |
-	key := self keyOfChange: aSystemChange.
-	unwritten := unwritten reject: [ :each | (each at: 1) = key ]
+	| keys |
+	"With a class's change in place the methods that came along were written too."
+	keys := { self keyOfChange: aSystemChange }, (aSystemChange methodsAlong collect: [ :each | { each at: 1. each at: 2. each at: 3 } ]) asArray.
+	unwritten := unwritten reject: [ :each | keys includes: (each at: 1) ]
 ]
 
 
@@ -3831,7 +3832,11 @@ McpEndpoint >> addClassVersionOf: aChange to: aNotice [
 	target := self classTarget: aChange className asString.
 	state := self stateOf: target.
 	((state at: 'text') notNil and: [ (state at: 'text') size <= self class noticeSourceLimit ]) ifTrue: [ aNotice at: 'definition' put: (state at: 'text') ].
-	aNotice at: 'base' put: (self tokenOf: target)
+	aNotice at: 'base' put: (self tokenOf: target).
+	"Which methods changed with it, for a workspace that read the class and none of them by itself."
+	(aChange kind == #classChanged and: [ aChange newMethods notEmpty ]) ifTrue: [
+		aNotice at: 'methods' put: (aChange methodsAlong collect: [ :each |
+			self wordsOfTarget: (self methodTarget: (each at: 1) asString side: (each at: 2) asString selector: (each at: 3) asString) ]) asArray ]
 ]
 
 { #category : #notices }
@@ -4006,6 +4011,10 @@ McpEndpoint >> textOfNotice: aNotice [
 		^ text contents ].
 	(aNotice at: 'source' ifAbsent: [ nil ]) ifNotNil: [ :source | text nextPutAll: '; its source now:'; nextPutAll: (self indented: source) ].
 	(aNotice at: 'definition' ifAbsent: [ nil ]) ifNotNil: [ :definition | text nextPutAll: '; its definition now:'; nextPutAll: (self indented: definition) ].
+	(aNotice at: 'methods' ifAbsent: [ nil ]) ifNotNil: [ :methods |
+		text nextPutAll: '; changed with it: '.
+		(methods copyFrom: 1 to: (methods size min: self class basesInText)) do: [ :each | text nextPutAll: each ] separatedBy: [ text nextPutAll: ', ' ].
+		methods size > self class basesInText ifTrue: [ text nextPutAll: ' and '; nextPutAll: (methods size - self class basesInText) printString; nextPutAll: ' more' ] ].
 	(aNotice at: 'record' ifAbsent: [ nil ]) ifNotNil: [ :record | text nextPutAll: '; its record now:'; nextPutAll: (self indented: record) ].
 	(aNotice at: 'cut' ifAbsent: [ false ]) == true ifTrue: [ text nextPutAll: '; too long for this reply: read it again' ].
 	^ text contents
@@ -4412,12 +4421,13 @@ McpEndpoint >> noteWriterOf: aSystemChange [
 	key := self keyOfRecord: aSystemChange.
 	key isNil ifTrue: [ ^ self ].
 	self noteWriterOf: aSystemChange at: key kind: aSystemChange kind.
-	"The methods that came with a class's definition or new version are its sender's too, though no record tells of them alone."
-	aSystemChange newMethods do: [ :each |
-		self
-			noteWriterOf: aSystemChange
-			at: 'method ', aSystemChange className asString, ' ', (each at: 1) asString, ' ', (each at: 2) asString
-			kind: (aSystemChange kind == #classDefined ifTrue: [ #methodAdded ] ifFalse: [ #methodChanged ]) ]
+	"The methods that came along with a class are its sender's too, though no record tells of them alone; not one that nobody typed."
+	aSystemChange methodsAlong do: [ :each |
+		(each at: 4) ifFalse: [
+			self
+				noteWriterOf: aSystemChange
+				at: 'method ', (each at: 1) asString, ' ', (each at: 2) asString, ' ', (each at: 3) asString
+				kind: (aSystemChange kind == #classDefined ifTrue: [ #methodAdded ] ifFalse: [ #methodChanged ]) ] ]
 ]
 
 { #category : #bases }

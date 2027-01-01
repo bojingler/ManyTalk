@@ -9829,9 +9829,10 @@ it (§28.3; D274): by the header change that they make anyway.
   method used, changes the method silently: the answer's warnings name these methods.
 - **The layout epoch is read first**, before the variables of the class. Where another change of a layout came between, the manager's
   turn begins again; no tool sees that.
-- **The record.** One `#classChanged` for the one advance of the epoch, with `properties`, the header properties that changed. Each
-  method has a record of its own that advances nothing, so that its writer, its notices and its lists are kept as for any save.
-  What a workspace wrote in a method is its own only so: the writers are remembered by method.
+- **The record.** One `#classChanged` for the one advance of the epoch, with `properties`, the header properties that changed, and
+  `newMethods`, the methods that came along. They had a record each until 2027-01-01. A class with 300 methods filled Changes with 300 rows and drove its own
+  out, and a workspace that listened to the package got its 99 notices and 202 waiting instead of one. The writers are remembered by method all
+  the same, and the lists that a method enters or leaves are the record's. Who listens to a method by itself is told of this method.
 - **The journal.** The line of the header change has the methods. Its `prior` has the variables before, its `definition` those
   after. A rewind goes back to the files of a unit and so undoes the change; a replay makes it again with its methods, if the class
   is as the line found it. Of two changes of a class the first has to be replayed first, and the refusal of the other says so. The
@@ -9937,7 +9938,7 @@ answer; slice WS-LY6).
   a second look. `code.defineClass` always says a number, 0 where nobody was asked.
 - **A method goes with the source that was seen.** In `methods`, `base` is the source that whoever wrote the new one had before them, compared in the
   manager's turn like a class's. A newer one is `stale`, with its source, and the browser keeps both.
-- **Nobody becomes the writer of what nobody typed.** A method into which a variable's new name came has a change record with the mark `#rewritten`:
+- **Nobody becomes the writer of what nobody typed.** A method into which a variable's new name came stands in the class's record with the mark `#rewritten`:
   its views and its base are told of the change, and its last writer stays. ADR-035, K.4 item 6 rests on that.
 - **Silence is `#refused`, no longer `#descriptorChanging`.** A new version is no answer to the question, and was offered as one. Who asks for a
   new version in so many words still gets it, without having to say anything of names: the objects keep the old class.

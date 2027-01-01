@@ -139,8 +139,10 @@ definition, refused with C.8's text.
   class's variables are, so a layout that changed meanwhile makes the turn begin again.
   `layoutChangeOf:to:renamed:` says what stands in the way otherwise, as a sentence with what to write
   instead (`Classification >> reason`); the dry run asks the primitive besides (`#check`), which also
-  counts the objects, and those that have a value in a variable that goes. One `#classChanged` record names the `properties`; each method has a record
-  of its own, which advances nothing.
+  counts the objects, and those that have a value in a variable that goes. One `#classChanged` record names the `properties`, and in
+  `newMethods` the methods that came along, those of classes below too, and those that only got a variable's new name (`#rewritten`).
+  `CodeRegistry >> deliver:light:` tells whoever listens to one of them by itself of that method (`SystemChange >> asChangeOf:`), beside
+  the class for whoever listens to both.
 - **The objects of a remote class** keep their variables, and the browser offers no new version of it.
   The sentence comes from the class side of the nearest class up the line, whose `layoutAdvice`
   declares it in a pragma. The manager reads it and runs nothing: a program's class side never
@@ -598,7 +600,7 @@ it (`CodeChangeConflict`, from the notifier's record of each method's last write
 changed is the image's own, and refused as well). Nor can it rebind the change journal's writer or origin to pose as another
 (`ChangeJournalBinding`). The class-level and global changes of a workspace's evaluation are checked as its method installs
 are (the notifier keeps each name's last writer). A method's last writer is whoever wrote its source: not who changed the
-header of its class, gave a variable another name that came into it (a record with the mark `#rewritten`), rewound the
+header of its class, gave a variable another name that came into it (`#rewritten` in the class's record), rewound the
 image, or had an entry of the journal made again. The methods that come with a class's definition, new version or change
 belong to whoever sent them; the class's one record names them (`SystemChange newMethods`). The notifier and the endpoint
 (`noteWriterOf:`) hold to the same rule, and after a restart so does the journal's reader (`last_writers`).
