@@ -194,6 +194,8 @@ pub static ARGUMENTS: &[(&str, u8)] = &[
     ("instVarAtPut", 2),
     ("instVarNamed", 2),
     ("instVarNamedPut", 3),
+    ("namedSlots", 2),
+    ("namedSlotsReplace", 3),
     ("integerArithmetic", 1),
     ("integerAsFloat", 0),
     ("integerCompare", 1),

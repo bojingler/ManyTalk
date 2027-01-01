@@ -376,9 +376,14 @@ Behavior class >> withAllSuperclassesOf: aBehavior [
 Behavior class >> allInstanceVariableNamesOf: aBehavior [
 	"The names of every named slot of aBehavior's instances, the root's first — what Behavior >>
 	allInstanceVariableNames answers — read along withAllSuperclassesOf: (slice WS-K44)."
-	| names |
-	names := OrderedCollection new.
-	(self withAllSuperclassesOf: aBehavior) reverseDo: [ :each | names addAll: (self instanceVariableNamesOf: each) ].
+	| var names |
+	[
+		| epoch |
+		"Several steps, and a change of two classes of the line (§28.3) may come in between: then once more."
+		epoch := RuntimeDiagnostics layoutEpoch.
+		names := OrderedCollection new.
+		(self withAllSuperclassesOf: aBehavior) reverseDo: [ :each | names addAll: (self instanceVariableNamesOf: each) ].
+		RuntimeDiagnostics layoutEpoch = epoch ] whileFalse.
 	^ names asArray
 ]
 
@@ -464,10 +469,15 @@ Behavior >> instanceShape [
 
 { #category : #accessing }
 Behavior >> allInstanceVariableNames [
-	| names |
-	names := OrderedCollection new.
-	self superclass ifNotNil: [ :sup | names addAll: sup allInstanceVariableNames ].
-	names addAll: self instanceVariableNames.
+	"Once more where a change of two classes of my line (§28.3) has come in between."
+	| var names |
+	[
+		| epoch |
+		epoch := RuntimeDiagnostics layoutEpoch.
+		names := OrderedCollection new.
+		self superclass ifNotNil: [ :sup | names addAll: sup allInstanceVariableNames ].
+		names addAll: self instanceVariableNames.
+		RuntimeDiagnostics layoutEpoch = epoch ] whileFalse.
 	^ names asArray
 ]
 

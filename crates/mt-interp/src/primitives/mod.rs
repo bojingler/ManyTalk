@@ -1957,6 +1957,21 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     .in_attempt(objects::inst_var_named_put::<InAttempt>)
     .speculative(objects::inst_var_named_put::<Speculative>)
     .safe(),
+    // All of them in one step, for what goes over an object's variables with sends in between.
+    entry(
+        "namedSlots",
+        E::ManagedReadWrite,
+        objects::named_slots::<Plain>,
+    )
+    .in_attempt(objects::named_slots::<InAttempt>)
+    .safe(),
+    entry(
+        "namedSlotsReplace",
+        E::ManagedReadWrite,
+        objects::replace_named_slots::<Plain>,
+    )
+    .in_attempt(objects::replace_named_slots::<InAttempt>)
+    .safe(),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1999,6 +2014,10 @@ pub static LOW_LATENCY_FUNS: &[(&str, PrimFn)] = &[
     (
         "instVarNamedPut",
         objects::inst_var_named_put::<PlainLowLatency>,
+    ),
+    (
+        "namedSlotsReplace",
+        objects::replace_named_slots::<PlainLowLatency>,
     ),
     ("basicAtPut", objects::basic_at_put::<PlainLowLatency>),
     (
@@ -2933,8 +2952,9 @@ mod tests {
             + 1
             // The event of a changed class layout and its epoch (§28.3; WS-LY3).
             + 2
-            // A variable read and written by its name, and who uses one (§28.1, §28.3; WS-LY5).
-            + 3;
+            // A variable read and written by its name, all in one step, and who uses one (§28.1,
+            // §28.3; WS-LY5).
+            + 5;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const RESIDENT_ROWS: usize = 1;
@@ -3090,7 +3110,9 @@ mod tests {
                 "globalAt",
                 "globalBoundClasses",
                 "instVarNamed",
-                "instVarNamedPut"
+                "instVarNamedPut",
+                "namedSlots",
+                "namedSlotsReplace"
             ]
         );
         assert_eq!(TxClass::of(E::Diagnostics), TxClass::Diagnostic);

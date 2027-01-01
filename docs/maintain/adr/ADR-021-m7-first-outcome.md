@@ -9872,8 +9872,14 @@ removals, other names, and classes below with variables of their own.
   For the runtime a renamed variable needs no new method. For the tools it does: the source of a method that names it would
   no longer compile, so it has to come along. A method without a source here stays as it is.
 - **Names reach a slot in one step.** `instVarNamed:` looked up a number and then read by it, and a change could come in
-  between. `instVarNamed` and `instVarNamedPut` do both in one primitive. So do the deep copies and the inspector, which
-  kept numbers over a whole walk.
+  between. `instVarNamed` and `instVarNamedPut` do both in one primitive.
+- **A walk with sends in between keeps neither names nor numbers.** A deep copy sends `deepCopyIn:` to each part, and a class may change
+  meanwhile. Its first form here went by the names: after a renaming it found no variable, stored nothing, and the copy shared the original's part;
+  after an exchange of names it took one part for the other, without an error. Now it reads all variables in one step, makes the copies, and stores them in one step, each where the object lies that it
+  is the copy of. That needs no identity of a variable, and holds for every change: a place is known by what is in it. What lies
+  nowhere any more belonged to a removed variable. The records of parts that `DeepCopies` puts off do the same (`#slot` with nil). The
+  inspector reads names and contents in one step. Rejected: the layout epoch compared at each part, with the names translated, since it needs
+  a history of renamings; and the walk begun again, since it would copy parts twice.
 - **Loops by number** stay as they are. `instVarAt:` in a loop sees each variable at the place that it has at that moment; after a change in the middle of
   the loop it may see one twice or not at all. Kernel classes, value classes and the subclasses of `RemoteObject` don't change, and
   the loops over those rest on that (ADR-004, TESSERA's transfer).
@@ -9885,6 +9891,7 @@ removals, other names, and classes below with variables of their own.
   after it would leave a changed class of which nobody is told. The records of the new methods can't be made before these are. What they
   take is bounded by the change: 256 KiB, 4 KiB for each class and method, and six times the sources, those of the replaced methods among them
   (`Interpreter::words_of_the_announcement`, with the measurement). Without that room the change is refused.
+- **An export projection refuses** the loss of a variable that it names, for `primReshape:` as for the tools: the description of a failure would leave it out without a word.
 - **Still a new version:** a superclass, a kind or a type that changes; a value class; a class with an escape schema, at or below the changed
   one; and an export projection that names a variable which goes or is renamed.
 

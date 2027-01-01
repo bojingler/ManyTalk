@@ -138,7 +138,7 @@ IdentityObject >> deepCopyInto: copies [
 { #category : #copying }
 IdentityObject >> deepCopySlotsIn: copies [
 	"Replace each of my named slots, and my indexed slots when they hold objects, by what copies
-	answers for the object it holds (DeepCopies >> copyOf:inVariable:of:, copyOf:inElement:of:): its
+	answers for the object it holds (DeepCopies >> copyOf:inVariableOf:, copyOf:inElement:of:): its
 	deep copy."
 	self deepCopyNamedSlotsAfter: nil in: copies.
 	(self class instanceShape == #pointers) ifTrue: [
@@ -150,21 +150,20 @@ IdentityObject >> deepCopySlotsIn: copies [
 
 { #category : #copying }
 IdentityObject >> deepCopyNamedSlotsAfter: aClass in: copies [
-	"Replace each of my named slots past aClass's, all for nil, by what copies answers for the object
-	it holds (DeepCopies >> copyOf:inVariable:of:): the slots a subclass of aClass adds, when aClass
+	"Replace what each of my named slots past aClass's, all for nil, holds by what copies answers for it
+	(DeepCopies >> copyOf:inVariableOf:): the slots a subclass of aClass adds, when aClass
 	rebuilds its own state in its deepCopyInto: (the hashed collections, the weak ones, Bag) rather
-	than copying it slot by slot. Sent to a copy. I go by the names, for while the copies are made a
-	change of my class's variables (§28.3) may give them other numbers; one that is removed meanwhile
-	is left out, and one that is added holds nil."
-	| names |
-	names := self class allInstanceVariableNames.
-	(aClass isNil ifTrue: [ 1 ] ifFalse: [ aClass instSize + 1 ]) to: names size do: [ :index |
-		| name |
-		name := names at: index.
-		self
-			basicInstVarNamed: name
-			at: index
-			put: (copies copyOf: (self basicInstVarNamed: name at: index) inVariable: name of: self) ]
+	than copying it slot by slot. Sent to a copy. While the copies are made a change of my class
+	(§28.3) may give my variables other places and other names, or take one away. So I read all of them
+	first, in one step, and store all the copies at the end, in one step too, each where the object lies
+	that it is the copy of. Until then I hold the originals."
+	| parts |
+	parts := self basicNamedSlotsAfter: aClass names: false.
+	parts isEmpty ifTrue: [ ^ self ].
+	self
+		basicReplaceNamedSlots: parts
+		by: (parts collect: [ :each | copies copyOf: each inVariableOf: self ])
+		after: aClass
 ]
 
 { #category : #accessing }

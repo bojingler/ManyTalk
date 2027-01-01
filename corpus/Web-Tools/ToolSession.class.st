@@ -5717,18 +5717,18 @@ ToolSession >> inspectObject: args id: id [
 
 { #category : #'operations - inspector' }
 ToolSession >> inspectFields: args id: id [
-	"inspect.fields { ref } (ADR-021 D.3; section 28.1): the named instance variables of the object kept under ref, in slot order (Behavior >> allInstanceVariableNames), each read by its name, for the class may change while the answer is made, as describeField:value: answers it — a field with state gains a handle of its own, so the page navigates through them; [] for an object without named instance variables (a runtime-protected object keeps its state in slots its protocol reads; the indexed elements are inspect.elements', a page at a time since slice WS-E9.2). notReadable when this session's task may not read the object, notFound and badRequest for the ref."
-	| object failure fields |
+	"inspect.fields { ref } (ADR-021 D.3; section 28.1): the named instance variables of the object kept under ref, in slot order (Behavior >> allInstanceVariableNames), all read in one step with their names, for the class may change while the answer is made, each as describeField:value: answers it — a field with state gains a handle of its own, so the page navigates through them; [] for an object without named instance variables (a runtime-protected object keeps its state in slots its protocol reads; the indexed elements are inspect.elements', a page at a time since slice WS-E9.2). notReadable when this session's task may not read the object, notFound and badRequest for the ref."
+	| object failure slots |
 	object := self inspectedFor: args id: id.
 	object isNil ifTrue: [ ^ self ].
 	failure := self readFailureOf: object.
 	failure isNil ifFalse: [ ^ self replyNotReadable: id object: object failure: failure ].
 	(self isStandIn: object) ifTrue: [
 		^ self reply: id result: { self describeField: 'oid' value: object oid. self describeField: 'timeline' value: object timeline } ].
-	fields := OrderedCollection new.
-	(Behavior allInstanceVariableNamesOf: (Behavior classOf: object)) doWithIndex: [ :name :index |
-		fields add: (self describeField: name value: (object basicInstVarNamed: name at: index)) ].
-	self reply: id result: fields asArray
+	slots := object basicNamedSlotsAfter: nil names: true.
+	self
+		reply: id
+		result: ((1 to: slots size by: 2) collect: [ :index | self describeField: (slots at: index) value: (slots at: index + 1) ]) asArray
 ]
 
 { #category : #'operations - inspector' }

@@ -339,18 +339,24 @@ Object >> instVarNamed: aString at: index put: anObject [
 ]
 
 { #category : #reflection }
-Object >> basicInstVarNamed: aSymbol at: index [
-	"instVarNamed:at: with nil for a variable that my class has no more: for a loop over names read
-	before, in which a change of the class (§28.3) may come between two steps."
-	<primitive: #instVarNamed>
-	^ nil
+Object >> basicNamedSlotsAfter: aClassOrNil names: aBoolean [
+	"What my instance variables hold, those alone that the classes below aClassOrNil declare, all for
+	nil: a fresh Array in their order, and with true each after its name, a Symbol. Read in one step
+	through the access barrier. A loop over the names that reads one after the other may have a change
+	of my class (§28.3) between two of them: then a name means nothing, or another variable."
+	<primitive: #namedSlots>
+	^ InvalidArgument signal: 'basicNamedSlotsAfter:names: takes a class or nil'
 ]
 
 { #category : #reflection }
-Object >> basicInstVarNamed: aSymbol at: index put: anObject [
-	"instVarNamed:at:put:, which stores nothing where my class has the variable no more."
-	<primitive: #instVarNamedPut>
-	^ anObject
+Object >> basicReplaceNamedSlots: someObjects by: others after: aClassOrNil [
+	"Where one of my instance variables, those alone that the classes below aClassOrNil declare, all
+	for nil, holds an element of the Array someObjects, store the element of others at the same place: all
+	in one step, through the access barrier. So I find the place of each by what lies there, whatever
+	its variable is called by now and wherever it stands. An element that none of them holds any more is passed
+	over: its variable was removed meanwhile, or somebody has stored something else."
+	<primitive: #namedSlotsReplace>
+	^ InvalidArgument signal: 'basicReplaceNamedSlots:by:after: takes two Arrays of one size and a class or nil'
 ]
 
 { #category : #reflection }

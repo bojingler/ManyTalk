@@ -32,9 +32,9 @@ for a referent keeps it as itself in that place during the walk — a deferred k
 hashed by the rebuilt collection as itself — and finds the place in deferred, so that its afterWalk
 can copy the referent after the transaction and put the copy there. Each record of deferred is an
 Array { copy. role. referent. extra }, copy the walk's copy that holds the referent:
-- #slot: extra the name of the instance variable, a Symbol, or the number of the indexed slot,
-  counted from 1: what holds after a change of the class's layout too (§28.3), which may come before
-  afterWalk (store:inSlot:of: puts an object there);
+- #slot: extra the number of the indexed slot, counted from 1, or nil for an instance variable. Its
+  place is where copy holds referent: before afterWalk a change of the class (§28.3) may give the
+  variable another number and another name (store:for:inSlot:of: puts an object there);
 - #member: extra the number of occurrences, a Bag's count, else 1;
 - #key: extra the value stored under the key, as stored (itself when that value is deferred too);
 - #value: extra the key it is stored under, as stored (itself when that key is deferred too).
@@ -101,24 +101,22 @@ DeepCopies >> ensureTransaction [
 DeepCopies >> copyOf: anObject inSlot: index of: aCopy [
 	"The object to store in slot index of aCopy, a copy the walk made, for anObject, the object the
 	original held there: anObject's deep copy (deepCopyIn:), or anObject itself when defersCopyOf:
-	answers true, recorded in deferred as { aCopy. #slot. anObject. the variable's name }. The named
+	answers true, recorded in deferred as { aCopy. #slot. anObject. nil }. The named
 	slots are numbered from 1 (instVarAt:); a number beyond them names an indexed slot, as
-	copyOf:inElement:of: does by its own number."
-	| names |
-	(self defersCopyOf: anObject) ifFalse: [ ^ anObject deepCopyIn: self ].
-	names := Behavior allInstanceVariableNamesOf: (Behavior classOf: aCopy).
-	self
-		defer: anObject
-		as: #slot
-		extra: (index <= names size ifTrue: [ (names at: index) asSymbol ] ifFalse: [ index - names size ])
-		in: aCopy.
-	^ anObject
+	copyOf:inElement:of: does by its own number. For a class whose variables stay what they are, as a
+	remote object's do; another one goes over them in one step (IdentityObject >>
+	deepCopyNamedSlotsAfter:in:)."
+	| named |
+	named := (Behavior allInstanceVariableNamesOf: (Behavior classOf: aCopy)) size.
+	^ index <= named
+		ifTrue: [ self copyOf: anObject inVariableOf: aCopy ]
+		ifFalse: [ self copyOf: anObject inElement: index - named of: aCopy ]
 ]
 
 { #category : #walking }
-DeepCopies >> copyOf: anObject inVariable: aSymbol of: aCopy [
-	"As copyOf:inSlot:of:, for the instance variable aSymbol of aCopy."
-	^ self copyOf: anObject as: #slot extra: aSymbol in: aCopy
+DeepCopies >> copyOf: anObject inVariableOf: aCopy [
+	"As copyOf:inSlot:of:, for an instance variable of aCopy that holds anObject."
+	^ self copyOf: anObject as: #slot extra: nil in: aCopy
 ]
 
 { #category : #walking }
@@ -129,12 +127,12 @@ DeepCopies >> copyOf: anObject inElement: index of: aCopy [
 ]
 
 { #category : #walking }
-DeepCopies >> store: anObject inSlot: aPlace of: aCopy [
-	"Store anObject in the place of aCopy that a #slot record's extra names: the instance variable of
-	that name or the indexed slot of that number."
-	aPlace isInteger
-		ifTrue: [ aCopy basicAt: aPlace put: anObject ]
-		ifFalse: [ aCopy instVarNamed: aPlace put: anObject ]
+DeepCopies >> store: anObject for: aReferent inSlot: aNumberOrNil of: aCopy [
+	"Store anObject in the place of aCopy that a #slot record of aReferent with the extra aNumberOrNil
+	names: the indexed slot of that number, or the instance variable that holds aReferent."
+	aNumberOrNil isNil
+		ifTrue: [ aCopy basicReplaceNamedSlots: { aReferent } by: { anObject } after: nil ]
+		ifFalse: [ aCopy basicAt: aNumberOrNil put: anObject ]
 ]
 
 { #category : #walking }

@@ -250,7 +250,7 @@ to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so o
   runs, no freeze. The audit read the rows in the census's ranking (WS-GC3: the administrator's
   recorded MCP sequence and the image suite) and gave 77 rows `Safe` (78 with WS-Y3's
   `collectLocalGarbage`, 125 with WS-Y3b's reads of the suite's hottest freezes, 126 with WS-RG's
-  `allocationDomainAdmits`, 140 with fourteen of TESSERA's (ADR-T01, table F and B.4), 142 with the two accesses by name of WS-LY5; `Handover` for
+  `allocationDomainAdmits`, 140 with fourteen of TESSERA's (ADR-T01, table F and B.4), 144 with the four accesses by name of WS-LY5; `Handover` for
   `childCreate`, `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate` and
   `regionCreate`)
   and 2 `EscapeArgs` (`actorSend`, `sharedAtPut`), each with the reason its code gives in
@@ -454,7 +454,10 @@ and brings another has to say (`#renamed`) whether they are the same.
 | methods, blocks, frames that run | renumbered in the event; an access to a removed variable signals `FieldRemoved` |
 | undo logs, grants, temporary footprints | translated in the event; a grant over a removed variable covers nothing |
 | machine code, inline caches | dropped |
-| `instVarNamed:`, deep copies, the inspector | look the name up at each access, in one step with it |
+| `instVarNamed:` | looks the name up at each access, in one step with it; a name that is no variable's is an error |
+| deep copies | read all variables in one step, and store the copies in one step where the objects lie that they are copies of (`basicNamedSlotsAfter:names:`, `basicReplaceNamedSlots:by:after:`): neither names nor numbers last over the sends in between |
+| the inspector | reads all variables in one step, with their names |
+| an export projection | refuses a change that takes away or renames a variable that it names |
 | a compiler at work | the layout epoch under which it read the class is compared when its method is made |
 | `instVarAt:` in a loop | nobody: it sees what is there at that moment |
 

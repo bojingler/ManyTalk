@@ -219,7 +219,7 @@ pub fn inst_var_at<M: Mode>(
     read_variable::<M>(interp, heap, process, call, slot)
 }
 
-/// `Object >> instVarNamed:at:` and `basicInstVarNamed:at:` (§28.1; slice WS-LY5) through the barrier, in mode `M`: the variable is
+/// `Object >> instVarNamed:at:` (§28.1; slice WS-LY5) through the barrier, in mode `M`: the variable is
 /// found by its name and read at once, so that no change of the class's layout (§28.3) lies between
 /// the two, as one may between a number that a program has computed and `instVarAt:`. The second
 /// argument is the number that the caller knows it by, which decides between two variables of one
@@ -309,10 +309,11 @@ pub fn inst_var_at_put<M: Mode>(
     let slot = heap.class_index_of(receiver).map_or(0, |class| {
         interp.slot_of_number(heap, class, (index - 1).max(0) as usize)
     });
-    write_variable::<M>(interp, heap, process, call, slot, 1)
+    let value = call.arg(process, 1);
+    write_variable::<M>(interp, heap, process, call, slot, value)
 }
 
-/// `Object >> instVarNamed:at:put:` and its basic form (§28.1; slice WS-LY5) through the barrier, in mode `M`: see
+/// `Object >> instVarNamed:at:put:` (§28.1; slice WS-LY5) through the barrier, in mode `M`: see
 /// [`inst_var_named`].
 pub fn inst_var_named_put<M: Mode>(
     interp: &mut Interpreter,
@@ -321,23 +322,25 @@ pub fn inst_var_named_put<M: Mode>(
     call: &PrimCall,
 ) -> Out {
     match variable_named(interp, heap, process, call) {
-        Ok(Some(slot)) => write_variable::<M>(interp, heap, process, call, slot, 2),
+        Ok(Some(slot)) => {
+            let value = call.arg(process, 2);
+            write_variable::<M>(interp, heap, process, call, slot, value)
+        }
         Ok(None) => Ok(PrimResult::Fail),
         Err(f) => Ok(fault(interp, heap, process, call, f)),
     }
 }
 
-/// Stores the argument `value` into the receiver's named slot `slot`.
+/// Stores `value` into the receiver's named slot `slot`, and answers it.
 fn write_variable<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
     slot: usize,
-    value: usize,
+    value: Oop,
 ) -> Out {
     let receiver = call.receiver(process);
-    let value = call.arg(process, value);
     // Slice WS-K40 (§6.8.1, §28.2): a closure's slots are the runtime's alone
     // (`Interpreter::is_closure`); `BlockClosure` names no instance variable, so this is the
     // refusal of every index, before the bound.
@@ -374,6 +377,150 @@ fn write_variable<M: Mode>(
         Err(AccessFault::NoSuchSlot) => Ok(PrimResult::Fail),
         Err(f) => Ok(fault(interp, heap, process, call, f)),
     }
+}
+
+/// The numbers of the receiver's variables behind those of the class that argument `after` names, all
+/// for `nil`, as [`Interpreter::slot_of_number`] takes them; none for what has no named variable. `None`
+/// where the argument is neither.
+fn variables_behind(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &Process,
+    call: &PrimCall,
+    after: usize,
+) -> Option<std::ops::Range<usize>> {
+    let (receiver, after) = (call.receiver(process), call.arg(process, after));
+    let size = |class| interp.declared_size(heap, class);
+    let first = if after == interp.nil {
+        0
+    } else {
+        size(interp.recorded_behavior_index(heap, after)?)
+    };
+    // A closure has slots of the runtime's own, which no name tells of.
+    if !receiver.is_reference() || interp.is_closure(heap, receiver) {
+        return Some(0..0);
+    }
+    let all = size(heap.class_index(receiver));
+    Some(first.min(all)..all)
+}
+
+/// `Object >> basicNamedSlotsAfter:names:` (§28.1, §28.3; slice WS-LY5): what the receiver's variables
+/// hold behind those of a class of its line, all for `nil`, in one step: a fresh Array, in the order of the
+/// variables, and with a true second argument each after its name. A loop that reads them one by one
+/// may have a change of the layout, or of the names, between two of them.
+pub fn named_slots<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(numbers) = variables_behind(interp, heap, process, call, 0) else {
+        return Ok(PrimResult::Fail);
+    };
+    let receiver = call.receiver(process);
+    let named = call.arg(process, 1) == interp.boolean(true);
+    let mark = interp.scratch.len();
+    let names = if named && !numbers.is_empty() {
+        interp.names_of_variables(heap, heap.class_index(receiver))
+    } else {
+        Vec::new()
+    };
+    for number in numbers {
+        let slot = interp.slot_of_number(heap, heap.class_index(receiver), number);
+        let read = read_slot_resolving(
+            &mut M::access(&mut process.attempt),
+            &interp.authority,
+            &mut process.authority,
+            heap,
+            receiver,
+            slot,
+        );
+        match read {
+            Ok(value) => {
+                interp.scratch.extend(names.get(number));
+                interp.scratch.push(value);
+            }
+            Err(f) => {
+                interp.scratch.truncate(mark);
+                return Ok(fault(interp, heap, process, call, f));
+            }
+        }
+    }
+    let count = interp.scratch.len() - mark;
+    let array = interp.new_array(heap, process, count);
+    if let Ok(array) = array {
+        for k in 0..count {
+            rt_set_slot(heap, array, k, interp.scratch[mark + k])?;
+        }
+    }
+    interp.scratch.truncate(mark);
+    ret(array?)
+}
+
+/// `Object >> basicReplaceNamedSlots:by:after:` (§28.3; slice WS-LY5): where one of the receiver's
+/// variables behind those of a class of its line, all for `nil`, holds an element of the first Array, the
+/// element of the second at its place is stored, in one step for all of them. What goes over an object's
+/// variables with sends in between finds its place again by what lies there: a name or a number may mean
+/// another variable by then. An element that no variable holds any more is passed over, for its variable
+/// was removed, or has been stored into meanwhile.
+pub fn replace_named_slots<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let [olds, news] = [call.arg(process, 0), call.arg(process, 1)];
+    if !interp.is_array(heap, olds)
+        || !interp.is_array(heap, news)
+        || interp.logical_len(heap, olds) != interp.logical_len(heap, news)
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let Some(numbers) = variables_behind(interp, heap, process, call, 2) else {
+        return Ok(PrimResult::Fail);
+    };
+    let count = interp.logical_len(heap, olds);
+    let mut arrays = Vec::with_capacity(2);
+    for array in [olds, news] {
+        match super::read_arguments(interp, heap, process, array, count) {
+            Ok(elements) => arrays.push(elements),
+            Err(f) => return Ok(fault(interp, heap, process, call, f)),
+        }
+    }
+    let receiver = call.receiver(process);
+    // All of them are looked up before the first store, for a new one may be another's old one.
+    let mut stores = Vec::new();
+    for (k, number) in numbers.enumerate() {
+        let slot = interp.slot_of_number(heap, heap.class_index(receiver), number);
+        let read = read_slot_resolving(
+            &mut M::access(&mut process.attempt),
+            &interp.authority,
+            &mut process.authority,
+            heap,
+            receiver,
+            slot,
+        );
+        let held = match read {
+            Ok(held) => held,
+            Err(f) => return Ok(fault(interp, heap, process, call, f)),
+        };
+        // At its place, as long as nothing has changed.
+        let at = if arrays[0].get(k) == Some(&held) {
+            Some(k)
+        } else {
+            arrays[0].iter().position(|&old| old == held)
+        };
+        if let Some(new) = at.map(|at| arrays[1][at]).filter(|&new| new != held) {
+            stores.push((slot, new));
+        }
+    }
+    for (slot, new) in stores {
+        match write_variable::<M>(interp, heap, process, call, slot, new)? {
+            PrimResult::Return(_) => {}
+            other => return Ok(other),
+        }
+    }
+    ret(receiver)
 }
 
 /// The refusal of a store of `value` into a slot of the weak object `receiver` (the owner's

@@ -491,7 +491,7 @@ mod tests {
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 395);
+        assert_eq!(entries.len(), 397);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -501,7 +501,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 52),
                 ("forbidden", 135),
-                ("transactional", 208),
+                ("transactional", 210),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -633,6 +633,8 @@ mod tests {
                 "globalBoundClasses",
                 "instVarNamed",
                 "instVarNamedPut",
+                "namedSlots",
+                "namedSlotsReplace",
                 "sharedAt",
                 "sharedAtPut",
                 "sharedAwaitAt",

@@ -44,7 +44,7 @@ DeepCopyDeferringFixture >> replace: aRecord [
 	referent := aRecord at: 3.
 	extra := aRecord at: 4.
 	replacement := referent deepCopyIn: self.
-	role == #slot ifTrue: [ ^ self store: replacement inSlot: extra of: copy ].
+	role == #slot ifTrue: [ ^ self store: replacement for: referent inSlot: extra of: copy ].
 	role == #member ifTrue: [
 		extra timesRepeat: [ copy remove: referent ].
 		extra timesRepeat: [ copy add: replacement ].

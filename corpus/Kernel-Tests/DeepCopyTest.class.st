@@ -299,7 +299,7 @@ DeepCopyTest >> testADeferringExtensionPutsEachDeferredReferentInItsPlace [
 	"The walk's hook for a class extension (DeepCopies' class comment): DeepCopyDeferringFixture
 	defers every WeakElementFixture. Before its afterWalk no marker was sent deepCopyIn: — none is
 	a key of the map —, and the walk recorded each place exactly, { copy. role. referent. extra }:
-	a variable by its name, an indexed slot by its number, a member by its count, a key with the value stored under it and a value
+	a variable by what it holds, an indexed slot by its number, a member by its count, a key with the value stored under it and a value
 	with the key it is stored under, the entry whose key and value are both deferred with each
 	other as stored. Its afterWalk then puts each copy in its place, and its deep copy equals the
 	one DeepCopies makes, which defers nothing."
@@ -318,7 +318,7 @@ DeepCopyTest >> testADeferringExtensionPutsEachDeferredReferentInItsPlace [
 	copy := walk result.
 	expected := OrderedCollection new.
 	expected
-		add: { copy at: 1. #slot. markers at: 1. #label };
+		add: { copy at: 1. #slot. markers at: 1. nil };
 		add: { copy at: 1. #slot. markers at: 2. 1 };
 		add: { copy at: 2. #member. markers at: 3. 1 };
 		add: { copy at: 3. #member. markers at: 4. 3 };

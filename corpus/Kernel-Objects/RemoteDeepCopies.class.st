@@ -264,14 +264,14 @@ RemoteDeepCopies >> placeholderOf: aStandIn [
 { #category : #private }
 RemoteDeepCopies >> replace: aRecord [
 	"Put the copy of aRecord's referent where aRecord says the walk kept the stand-in or a
-	placeholder: a variable by its name, an indexed slot by its number, a value under the key it was stored under, which is in its place
+	placeholder: a variable by what lies in it, an indexed slot by its number, a value under the key it was stored under, which is in its place
 	still, a member by its count, a key with the value stored under it now."
 	| copy role extra replacement placeholder |
 	copy := aRecord at: 1.
 	role := aRecord at: 2.
 	extra := aRecord at: 4.
 	replacement := self replacementIn: aRecord.
-	role == #slot ifTrue: [ ^ self store: replacement inSlot: extra of: copy ].
+	role == #slot ifTrue: [ ^ self store: replacement for: (aRecord at: 3) inSlot: extra of: copy ].
 	role == #value ifTrue: [ ^ copy at: extra put: replacement ].
 	placeholder := (self isPlaceholder: (aRecord at: 3))
 		ifTrue: [ aRecord at: 3 ]

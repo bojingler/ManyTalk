@@ -52,7 +52,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use mt_bytecode::layout::method;
-use mt_core::layout::{class_object, well_known_classes};
+use mt_core::layout::{class_object, export_projection, well_known_classes};
 use mt_core::reshape::{LayoutChange, PlanError, ReshapePlan, SlotMap, To, Var};
 use mt_core::{Branch, ClassIndex, Format, Oop, Tag};
 use mt_heap::{AllocRequest, Heap, Roots, SharedHeap};
@@ -376,6 +376,53 @@ impl Interpreter {
         size
     }
 
+    /// The names of the variables of the instances of `class`, as the class objects hold them, in the
+    /// order of their numbers.
+    pub(crate) fn names_of_variables(&self, heap: &Heap, class: ClassIndex) -> Vec<Oop> {
+        let record = |class| heap.classes().get(class);
+        let line = std::iter::successors(record(class), |below| below.superclass.and_then(record));
+        let mut lists: Vec<Oop> = line
+            .filter_map(|record| {
+                rt_slot(
+                    heap,
+                    record.class_object,
+                    class_object::INSTANCE_VARIABLE_NAMES,
+                )
+                .ok()
+            })
+            .filter(|names| names.is_reference() && *names != self.nil)
+            .collect();
+        lists.reverse();
+        let names = |list: Oop| (0..heap.len(list)).map(move |k| heap.slot(list, k));
+        lists.into_iter().flat_map(names).collect()
+    }
+
+    /// The name of a variable that the change `map` takes away or calls something else and that the export
+    /// projection of its class names.
+    fn lost_to_the_projection(
+        &self,
+        heap: &Heap,
+        map: &SlotMap,
+    ) -> Result<Option<String>, VmError> {
+        let class = heap.classes().get(map.class());
+        let class = class.expect("a class of the table").class_object;
+        let projection = rt_slot(heap, class, class_object::EXPORT_PROJECTION)?;
+        let wanted = self.well_known_class(well_known_classes::EXPORT_PROJECTION);
+        if wanted.is_none() || heap.class_index_of(projection) != wanted {
+            return Ok(None);
+        }
+        let fields = rt_slot(heap, projection, export_projection::FIELDS)?;
+        for k in 0..heap.len(fields) {
+            let name = rt_slot(heap, rt_slot(heap, fields, k)?, 0)?;
+            let name = String::from_utf8_lossy(rt_bytes(heap, name)?);
+            let has = |vars: &[Var]| vars.iter().any(|var| *var.name == *name);
+            if has(map.old_vars()) && !has(map.new_vars()) {
+                return Ok(Some(name.into_owned()));
+            }
+        }
+        Ok(None)
+    }
+
     /// What `class` is called, for a text.
     pub(crate) fn name_of(&self, heap: &Heap, class: ClassIndex) -> String {
         heap.classes()
@@ -588,6 +635,12 @@ impl Interpreter {
             {
                 refuse!(
                     "{} has an escape schema, which accounts for the variables that it has and does not change (§19.11.12): define a new version of it",
+                    self.name_of(heap, class)
+                );
+            }
+            if asks && let Some(name) = self.lost_to_the_projection(heap, &map)? {
+                refuse!(
+                    "the export projection of {} names {name}: define a new version whose projection doesn't",
                     self.name_of(heap, class)
                 );
             }
