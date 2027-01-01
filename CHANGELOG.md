@@ -167,7 +167,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     part in the region, `[ :each | shared allocateDuring: [ Part from: each ] ]`, or collect outside `allocateDuring:`.
     Values, and objects of a shared region, pass as before.
 
-18. **A unit of which a part is lent can't be sent to an actor.** *With an error.* This concerns a program only where a child
+18. **A unit of which a part is lent can't be sent to an actor** (since 0.11.1). *With an error.* This concerns a program only where a child
     of a task scope borrows a part of a region whose `TransferUnit` is defined already, and the owner sends the unit while the
     child runs. The send was accepted; now it signals `BorrowConflict`, as `TransferUnit define:` does while something is
     lent, and the unit stays with its sender. Send it once the child has settled, after `scope join` for example.
@@ -575,9 +575,6 @@ one that has the same image format and runtime layout.
 - **Print it in a line that holds only a comment** evaluates the lines above it too, up to an empty one, if the comment is an example's answer
   or ends its paragraph, and so do **Do it** and **Inspect it**. An example that was pasted with its answer, `"=> 70"`, printed nil. In a comment
   that stands over code nothing is evaluated, and the workspace asks for a selection.
-- **A unit goes to an actor only when nothing of it is lent** (§15.11.3; ADR-017's amendment). A region can be lent after its
-  `TransferUnit` has been defined, and the send did not ask, in 0.11.0 and before. Now it signals `BorrowConflict`. See "What to
-  change in a program of 0.11".
 - **`MANYTALK_LOCAL_VERIFY=1` no longer slows down with the time that a program runs** (ADR-037's note of 2027-01-01). At every
   end of a process these checks read all that is global. Where a program allocates locally for a long time, no global collection
   comes, and what was garbage long ago was read again and again. The checks ask for a collection now once they read
@@ -618,9 +615,6 @@ one that has the same image format and runtime layout.
   cancelled. Now a handler around the `on:do:` gets the `MessageNotUnderstood`, or the process fails with it. The same
   holds for what a `handles:` method of a program signals. Handlers between the `on:do:` and the signal are not asked,
   as for an error in a handler's block. A block that signals nothing still answers its value.
-- **`Transcript cr` ends the line in the browser too.** The transcript in the page ran the lines together, in 0.11.0 and before;
-  the terminal showed them right. And what is selected in the page has colours that can be read, also on a dark page and while
-  the keyboard is elsewhere.
 - **So does an error of an exception selector that `isNested` asks** (§5.5.5; R-5.5.5-01; ADR-040 C). `isNested` asks the
   handlers further out whether they would take the exception. When the `handles:` of one of them signalled an error, a handler
   around the `isNested` was asked for it, and then the handler of that very `on:do:`, in 0.11.0 and before. Now `isNested`
@@ -635,52 +629,20 @@ one that has the same image format and runtime layout.
   once more, in 0.10.0 to 0.11.0. Their read signals `RecursiveInitialization` now, like one of the handler itself. A child
   that the handler forks into a task scope opened before the read still evaluates the rule itself: it need not settle
   before the rule completes.
-- **`tearDown` hides no error of the test.** When the test had ended by an error and its `tearDown` then failed an assertion or
-  skipped, `manytalk test` and `run_tests` counted a failure or a skip, in 0.11.0 and before. It is an error now, and the
-  message names both: `ZeroDivide: division by zero; in tearDown: failed assertion: …`.
 - **All runners know a failed assertion by its class.** `run_tests` and `TestRunner isolated` went by the name of the tag in
   the escape schema, in 0.11.0 and before: a subclass of `TestFailure` was an error there, and an `Error` whose schema had the
   tag `#TestFailure` was a failure.
-- **`TestResult >> runCase:` counts a test once.** A test whose assertion failed in the body of a scope while a child of the
-  scope failed too, or whose `tearDown` failed after it, was counted as two, in 0.11.0 and before.
-- **A `Fraction` divided by zero can be resumed with any value** (§5.5.5). `[ (1/2) / 0 ] on: ZeroDivide do: [ :e | e
-  resume: 5 ]` signalled `MessageNotUnderstood: reduced`, in 0.11.0 and before, and `e dividend` was 1. The
-  expression answers 5 now, and the dividend is `(1/2)`. The same goes for a division by a `Fraction` that is zero and
-  for its `reciprocal`, and `0s2 raisedTo: -1` can be resumed with a value that is no number.
-- **The description of a failure says what failed in a parallel operation that is one of its causes** (§19.11.9; ADR-011's
-  amendment). When a parallel collection fails in the body of a scope, the scope's failure is caused by the
-  collection's. In the outcome of a process, and after a transaction, the description of that cause had empty `causes`,
-  in 0.11.0 and before, and `isTruncated` was false. Now `[ TaskScope run: [ :scope | #(1 2) parallelCollect: [ :i |
-  Error signal: 'no ink' ] ] ] future awaitOutcome failureDescription causes first causes` has the failures of the
-  collection's children. Together with those of the outermost failure they are at most sixteen, and a description that
-  lacks some says so. `isTruncated` is also true now where a failure of the operation itself is left out, and in what
-  `FailureDescription of:` answers for a failure with children, which it leaves out.
-- **`manytalk run` loses no output beside processes that go on** (ADR-011's amendment). A program whose evaluation ended while
-  other processes never did could lose the last lines of its Transcript, with exit status 0, when their reader was slow, and
-  print a large result as `an Array`. In 0.11.0 and before this needed `--parallel`, for the result `--reference` sufficed.
 - **The result of `manytalk run` is the last line, on a line of its own.** With `--parallel`, in 0.11.0 and before, other processes
   could still write after it. A line that `Transcript show:` left open is ended before it, and before what is said of a deadlock
   or a spent limit ("What to change in a program of 0.11", 12).
 - **A plain `run` says nothing about compiled code** where the system allows none, a virtual machine for instance. The notice
   that the JIT is off is for those who asked with `--jit on`, and says that the program runs interpreted.
-- **`serve --parallel` and `mcp --parallel --web-port` hold their port to its rule** (ADR-011's amendment; ADR-035 C.5). A
-  connection reaches the image only once it has sent a request, and a fixed number of others may wait. With `--parallel` or
-  `--workers`, in 0.11.0 and before, the port was often open before that rule was set. Then a local program that connected
-  many times and sent nothing took the server's file descriptors, and the browser got no answer any more. A port that another
-  program had was reported with a stack in place of one line, for the same reason.
 - **A deadlock report says "waiting on an offer" and "waiting on an access"** (§19.12.8, §4.14.2; ADR-011 A.1). It said
   "a offer" and "a access", in 0.11.0 and before.
 - **`scripts/check.sh` runs through on Linux.** Three of its lanes failed there, in 0.11.0 and before, because of the tools
   and not of the program: `clippy` for Windows needed two targets that a Linux system seldom has, the packaging script gave
   `tar` an option that only macOS's knows, and one of the TESSERA tools' tests took the machine for a Mac. A fourth step, the
   comparison of `THIRD-PARTY-NOTICES.txt`, compared nothing. At its end the check now lists what the system can't run.
-
-- **The browser keeps the warnings of a saved or removed method.** They were gone as soon as they came, in 0.11.0 and before, since
-  the page shows the method again after the save. Among them is that a file was not written, with `--project` or `--sources-dir`:
-  the page said `Saved`, and the change was in the image alone.
-- **A reloaded page shows the end of its evaluation however fast it comes.** When the evaluation ended just as the page
-  loaded, its result or its error could arrive before the workspace was there, which then said "Evaluating" or nothing at all.
-  And an outcome that is lost with the connection is told as lost; the reloaded page stayed at "Evaluating".
 
 - **A change journal that could not be read to its end says so** (ADR-035 J.3). A start that finds a line that it doesn't know sets it aside
   with all that follow, and no rewind and no replay offers them. Only standard error said that. Now the first reply does, and
@@ -710,6 +672,70 @@ One more was there before. It concerns tests:
   'not tidy' ]` the failure of the cleanup block alone is left. In a child of a test, and under `manytalk test` in the
   test itself, the test fails with `not tidy`, and nothing says that there was an error. Assert after the `ensure:`, not in its
   block.
+
+## [0.11.1] - 2027-01-01
+
+ManyTalk 0.11.1, the 0.11 series' patch release (decision D275): 0.11.0 with repairs alone, cut from its tag. No option and
+no default is another, and programs stay as they are, but for one case that was never safe:
+
+**A unit of which a part is lent can't be sent to an actor.** This concerns a program only where a child of a task scope borrows a
+part of a region whose `TransferUnit` is defined already, and the owner sends the unit while the child runs. The send was
+accepted, and the child wrote on into what was the actor's. Now it signals `BorrowConflict`, as `TransferUnit define:` does
+while something is lent, and the unit stays with its sender. Send it once the child has settled, after `scope join` for example.
+
+**Build your image again** with `manytalk build`, from the `corpus/` that comes with 0.11.1. An image of 0.11.0 runs on as it is,
+but half of the repairs are in the kernel's classes and in the browser's page, which an image carries. The image format
+stays 4 and the runtime layout 16. It keeps 0.11.0's baseline (D275).
+
+**Whoever runs a TESSERA group should update.** Stop one machine, start it again with the new version and the same files, and
+go on to the next when it says that it is ready: the group answers all the while. It can go back to 0.11.0 in the same way.
+
+### Fixed
+
+- **A TESSERA group no longer falls silent for a home after its leading machine has changed**, which could happen on a slow
+  machine or network and did not end by itself. Three rarer faults are repaired too: a power failure at a certain moment no
+  longer looks like damage, the loss of a checkpoint file no longer passes to another machine, and a machine that keeps several
+  homes shortens its log in time. TESSERA's own CHANGELOG, `tessera/CHANGELOG.md` in the repository, has each.
+- **A unit goes to an actor only when nothing of it is lent** (§15.11.3; ADR-017's amendment). A region can be lent after its
+  `TransferUnit` has been defined, and the send did not ask. See above.
+- **A `Fraction` divided by zero can be resumed with any value** (§5.5.5). `[ (1/2) / 0 ] on: ZeroDivide do: [ :e | e
+  resume: 5 ]` signalled `MessageNotUnderstood: reduced`, and `e dividend` was 1. The expression answers 5 now, and the
+  dividend is `(1/2)`. The same goes for a division by a `Fraction` that is zero and for its `reciprocal`, and
+  `0s2 raisedTo: -1` can be resumed with a value that is no number.
+- **`serve --parallel` and `mcp --parallel --web-port` hold their port to its rule** (ADR-011's amendment; ADR-035 C.5). A
+  connection reaches the image only once it has sent a request, and a fixed number of others may wait. With `--parallel` or
+  `--workers` the port was often open before that rule was set. Then a local program that connected many times and sent
+  nothing took the server's file descriptors, and the browser got no answer any more.
+- **`Transcript cr` ends the line in the browser too.** The transcript in the page ran the lines together; the terminal
+  showed them right. And what is selected in the page has colours that can be read, also on a dark page and while the
+  keyboard is elsewhere.
+- **A reloaded page shows the end of its evaluation however fast it comes.** When the evaluation ended just as the page
+  loaded, its result or its error could arrive before the workspace was there, which then went on saying "Evaluating".
+  And where the outcome was lost with the connection, the page waited for it for ever and evaluated nothing more. It says
+  so now.
+- **The browser keeps the warnings of a saved or removed method.** They were gone as soon as they came, since the page shows
+  the method again after the save. Among them is that a file was not written, with `--project` or `--sources-dir`: the
+  page said `Saved`, and the change was in the image alone.
+- **The description of a failure says what failed in a parallel operation that is one of its causes** (§19.11.9; ADR-011's
+  amendment). When a parallel collection fails in the body of a scope, the scope's failure is caused by the collection's. In
+  the outcome of a process, and after a transaction, the description of that cause had empty `causes`, and `isTruncated`
+  was false. Now `[ TaskScope run: [ :scope | #(1 2) parallelCollect: [ :i | Error signal: 'no ink' ] ] ] future awaitOutcome
+  failureDescription causes first causes` has the failures of the collection's children. Together with those of the
+  outermost failure they are at most sixteen, and a description that lacks some says so. `isTruncated` is also true now where
+  a failure of the operation itself is left out, and in what `FailureDescription of:` answers for a failure with children,
+  which it leaves out.
+- **`manytalk run` loses no output beside processes that go on** (ADR-011's amendment). With `--parallel`, a program whose
+  evaluation ended while other processes never did could lose the last lines of its Transcript, with exit status 0, when
+  their reader was slow. A large result could be printed as `an Array`, without `--parallel` too. And with `--parallel`
+  other processes could still write after the result; they stop before it now, as they always did without it. A
+  large result takes longer to print beside many processes that never end, since it is printed whole now.
+- **`tearDown` hides no error and no failed assertion of its test.** When a test had ended by an error and its `tearDown` then
+  failed an assertion, `manytalk test`, `run_tests` and `TestRunner` counted a failure, and where `tearDown` skipped, a skip,
+  also after a failed assertion. Now the error counts, or the failure, and the message names both: `Error: no ink; in
+  tearDown: failed assertion: …`. So a run whose
+  `tearDown` skipped after an error can end with exit status 1 where it ended with 0: it had hidden the error.
+- **`TestResult >> runCase:` counts a test once.** A test whose `tearDown` failed after it, or whose assertion failed in the body
+  of a scope while a child of the scope failed too, was counted as two.
 
 ## [0.11.0] - 2026-12-31
 

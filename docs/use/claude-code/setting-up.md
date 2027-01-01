@@ -14,7 +14,7 @@ Claude Code remembers where the plugin and the command are. So unpack ManyTalk i
 **macOS.** Put the version of your archive into the first line:
 
 ```sh
-version=0.11.0
+version=0.11.1
 cd ~/Downloads
 shasum -a 256 -c manytalk-$version-macos-arm64.tar.gz.sha256     # says OK
 mkdir -p ~/manytalk ~/.local/bin
@@ -31,7 +31,7 @@ If your browser downloaded the archive, macOS may refuse the program: [what to d
 **Windows**, in PowerShell:
 
 ```powershell
-$version = '0.11.0'
+$version = '0.11.1'
 cd $HOME\Downloads
 (Get-FileHash .\manytalk-$version-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-$version-windows-x86_64.zip.sha256).Split(' ')[0]   # True
 Unblock-File .\manytalk-$version-windows-x86_64.zip
