@@ -1425,6 +1425,35 @@ fn what_was_left_behind_is_looked_at_once() {
 }
 
 #[test]
+fn who_has_received_a_unit_asks_nobody_about_its_own() {
+    // The actor keeps the unit that it has received, and the sender could hold something of it. Then the actor answers
+    // with units of its own, each with something left behind that may not go along. After a collection one
+    // walk through the heap finds what lies in the received one again.
+    let mut s = Session::open(None);
+    if s.heap.gc_stress_every() > 0 {
+        return;
+    }
+    let source = "| actor region stops three | \
+         actor := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'keeper')) reference. \
+         region := OwnedRegion create. \
+         (actor request: #receive: with: (TransferResult \
+           root: (region allocateDuring: [ (1 to: 40) asArray collect: [ :i | Array with: i ] ]) \
+           unit: (TransferUnit define: region))) value. \
+         three := [ 3 timesRepeat: [ | receiver | \
+           receiver := TransferReceiver new. \
+           actor request: #resultKeepingItsMember: withArguments: { false } transferTo: receiver. \
+           receiver claim ]. (RuntimeDiagnostics transferStops) at: 1 ]. \
+         stops := three value. \
+         RuntimeDiagnostics collectGarbage. \
+         stops * 10 + three value";
+    assert_eq!(
+        s.int(source),
+        1,
+        "none before the collection, and one after it"
+    );
+}
+
+#[test]
 fn after_a_collection_one_walk_through_the_heap_finds_the_regions_again() {
     // The units have had another owner, so that the walk through one owner's storage would not do.
     let mut s = Session::open(None);

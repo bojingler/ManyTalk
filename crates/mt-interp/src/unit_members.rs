@@ -223,6 +223,9 @@ pub(crate) struct UnitWalk {
     clear_doubted: Vec<Weak>,
     clear_doubted_whole: Vec<Oop>,
     end_doubted: Vec<Oop>,
+    /// The objects of the owner's other regions that had another owner before. That one can hold any of them, which
+    /// the owner's storage doesn't tell. So the walk goes on from them last, as if somebody did.
+    maybe_held: Vec<Oop>,
     /// Whether the owner has a reference to an object of the unit, a weak one included.
     held: bool,
     /// Weak slots, and ephemerons by their first slot, of which the walks can't tell whether somebody holds what
@@ -285,6 +288,7 @@ impl Roots for UnitWalk {
             &mut self.ranges,
             &mut self.ephemerons,
             &mut self.released,
+            &mut self.maybe_held,
             &mut self.clear_whole,
             &mut self.clear_doubted_whole,
             &mut self.end_doubted,
@@ -328,6 +332,7 @@ impl UnitWalk {
             clear_doubted: Vec::new(),
             clear_doubted_whole: Vec::new(),
             end_doubted: Vec::new(),
+            maybe_held: Vec::new(),
             held: false,
             untold: Vec::new(),
             uncertain: false,
@@ -529,6 +534,12 @@ impl UnitWalk {
                 } else if let Some((holder, i)) = self.untold.pop() {
                     budget -= 1;
                     self.follow_untold(at, holder, i)?;
+                } else if let Some(oop) = self.maybe_held.pop() {
+                    budget -= 1;
+                    if !self.reached(oop) {
+                        self.uncertain = true;
+                        self.hold(at, oop)?;
+                    }
                 } else {
                     self.phase = Phase::Weak;
                 }
@@ -802,6 +813,10 @@ impl UnitWalk {
                 continue;
             }
             match self.holding(at, referent) {
+                // It can be the key of a cleared ephemeron.
+                Holding::Foreign if self.shared_too && !at.heap.is_reference_free(referent) => {
+                    self.weak.push((oop, i));
+                }
                 Holding::Foreign => {}
                 Holding::Context => self.hold(at, referent)?,
                 // Nobody but this variable loses a value or a read-only object by it.
@@ -987,13 +1002,13 @@ impl Interpreter {
         recipient: Domain,
         after: Afterwards,
     ) -> Result<(), String> {
-        let mut others = self.others_can_hold(process, region, after);
+        let others = self.others_can_hold(process, region, after);
         // A process that ends holds nothing, and if nobody else does, what the root reaches decides.
         if others || after == Afterwards::GoesOn {
             let mut look = self.whole_region_may_go(heap, process, root, region, recipient);
             // With a young space of each process's own, children allocate there, where no walk finds their objects.
             if others && look == Look::Unknown && !heap.low_latency() {
-                self.find_regions_again(heap, process);
+                self.find_regions_again(heap, process, &[]);
                 look = self.whole_region_may_go(heap, process, root, region, recipient);
             }
             if look == Look::MayGo {
@@ -1002,9 +1017,6 @@ impl Interpreter {
                 return Ok(());
             }
         }
-        // Nor does the owner alone tell of its other regions, if one of them had another owner before.
-        let owner = Principal::of(&process.authority).domain();
-        others = others || self.authority.read().has_region_held_outside(owner);
         if !others {
             match self.walk_unit(heap, process, root, region, recipient, after) {
                 // It hangs on something that others may hold, or nobody.
@@ -1013,6 +1025,45 @@ impl Interpreter {
             }
         }
         self.walk_everywhere(heap, process, root, region, recipient, after)
+    }
+
+    /// The objects of the other regions of `process`, or of its actor, that had another owner before; `None` if it can't be
+    /// told where they lie. A GC point.
+    fn maybe_held_outside(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        unit: RegionId,
+    ) -> Option<Vec<Oop>> {
+        let owner = Principal::of(&process.authority).domain();
+        let regions = self.authority.read().regions_held_outside(owner, unit);
+        if regions.is_empty() {
+            return Some(Vec::new());
+        }
+        if let Some(objects) = self.lying_in(heap, &regions) {
+            return Some(objects);
+        }
+        if heap.low_latency() {
+            return None;
+        }
+        self.find_regions_again(heap, process, &regions);
+        self.lying_in(heap, &regions)
+    }
+
+    /// The objects that lie in `regions`, if that is known.
+    fn lying_in(&self, heap: &Heap, regions: &[RegionId]) -> Option<Vec<Oop>> {
+        let tables = self.authority.read();
+        let mut objects = Vec::new();
+        for &region in regions {
+            let (_, stretches) = tables.region_to_allocate_in(region)?;
+            let mut lying = stretches?.walk(heap)?;
+            while let Some(oop) = lying.next(heap) {
+                if tables.region_of_tag(heap.tag(oop)) == Some(region) {
+                    objects.push(oop);
+                }
+            }
+        }
+        Some(objects)
     }
 
     /// Decides by the storage of the owner alone. With the reason of a refusal it answers whether that may hang on
@@ -1030,6 +1081,7 @@ impl Interpreter {
             domain: Principal::of(&process.authority).domain(),
             default: process.authority.default.and_then(|lease| lease.sub),
         };
+        let maybe_held = self.maybe_held_outside(heap, process, region);
         let mut walk = UnitWalk::new(region, recipient, owner);
         {
             let at = &At {
@@ -1043,6 +1095,10 @@ impl Interpreter {
         }
         // Found before the first stop, and looked into after what the root reaches.
         self.held_by_owner(heap, process, after, &mut walk);
+        match maybe_held {
+            Some(objects) => walk.maybe_held = objects,
+            None => return Err((String::new(), true)),
+        }
         loop {
             match walk.step(self, heap) {
                 Ok(true) => break,

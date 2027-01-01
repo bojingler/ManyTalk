@@ -1077,7 +1077,7 @@ ConformanceUnitHoldersTest class >> rootIn: aRegion withEphemeronKeyOfABusyActor
 { #category : #support }
 ConformanceUnitHoldersTest class >> designate: aSymbol in: aRegion [
 	"{ The root of aRegion, whose weak slot or ephemeron yields something of the current process that may not go along. A weak
-	array of the process for the same. One for an object that leads to it. }"
+	array of the process for the same. One for an object that leads to it. An ended activation with a variable for it. }"
 	^ RuntimeDiagnostics withoutLevelZeroDo: [
 		| thing before root |
 		thing := aSymbol == #ownObject
@@ -1091,19 +1091,20 @@ ConformanceUnitHoldersTest class >> designate: aSymbol in: aRegion [
 		root := (aSymbol == #readOnlyKey or: [ aSymbol == #sharedKey ])
 			ifTrue: [ self rootIn: aRegion withEphemeronKey: thing ]
 			ifFalse: [ aRegion allocateDuring: [ Array with: #root with: (WeakArray with: thing) ] ].
-		{ root. WeakArray with: thing. WeakArray with: before } ]
+		{ root. WeakArray with: thing. WeakArray with: before. self endedActivationWith: thing } ]
 ]
 
 { #category : #tests }
 ConformanceUnitHoldersTest >> testNothingYieldsWhatWasCleared [
 	"§28.4, 'Clearing is final': the unit goes, since nobody holds what its weak reference designates, and that is cleared.
-	So the weak references of this process to the same object, and to one from which it can be reached, are cleared too."
+	So the weak references of this process to the same object, and to one from which it can be reached, are cleared too, and
+	the variable of an activation that has ended."
 	#(#ownObject #copy #readOnlyKey #sharedKey) do: [ :way |
 		| region made |
 		region := OwnedRegion create.
 		made := self class designate: way in: region.
 		self assert: { way. #accepted } equals: { way. self send: (made at: 1) of: region }.
-		self assert: { way. nil. nil } equals: { way. (made at: 2) at: 1. (made at: 3) at: 1 } ]
+		self assert: { way. nil. nil. nil } equals: { way. (made at: 2) at: 1. (made at: 3) at: 1. (made at: 4) tempAt: 1 } ]
 ]
 
 { #category : #tests }
@@ -1127,4 +1128,25 @@ ConformanceUnitHoldersTest >> testAnObjectOfAnotherRegionThatHadAnotherOwner [
 { #category : #support }
 ConformanceUnitHoldersTest class >> rootIn: aRegion designating: anObject [
 	^ aRegion allocateDuring: [ Array with: #root with: (WeakArray with: anObject) ]
+]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testAnObjectOfAnotherRegionThatLeadsIntoTheUnit [
+	"An actor has kept an object of another region of this process, and that object alone has the reference to a stray of the
+	unit. So the actor holds the stray."
+	| keeper receiver first root |
+	keeper := self actor.
+	receiver := TransferReceiver new.
+	keeper request: #resultThatIKeep withArguments: #() transferTo: receiver.
+	first := OwnedRegion create.
+	root := self rootIn: first.
+	self class refer: receiver claim toAStrayIn: first.
+	self assert: #BoundaryViolation equals: (self send: root of: first).
+	(keeper request: #letGo) value.
+	self assert: #accepted equals: (self send: root of: first)
+]
+
+{ #category : #support }
+ConformanceUnitHoldersTest class >> refer: anArray toAStrayIn: aRegion [
+	anArray at: 1 put: (self strayIn: aRegion)
 ]

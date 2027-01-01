@@ -106,6 +106,43 @@ ConformanceUnitHeldOutsideTest >> testAnAttemptThatReadTheStrayFromAWeakReferenc
 	self assert: (pair key at: 1) isNil
 ]
 
+{ #category : #'tests - transactions' }
+ConformanceUnitHeldOutsideTest >> testAnAttemptThatReadWhatWasCleared [
+	"§28.4: the transfer clears an ephemeron of the unit, since nobody holds its key, and with it the weak references of this
+	process, one to the key and one to an object that has nothing to do with it. A transaction that has read one of them
+	runs again, and reads that it is cleared if it is."
+	#(1 2) do: [ :which |
+		| made keeper read tried passed answer |
+		made := self class weakArraysAndEnvelope.
+		keeper := self actor.
+		(keeper request: #receive: with: made value) value.
+		(keeper request: #spoilTheEphemeron) value.
+		read := #(#read1 #read2) at: which.
+		tried := #(#passed1 #passed2) at: which.
+		passed := keeper request: #after:passOnTo:thenReach: withArguments: { read. self actor. tried }.
+		answer := Transaction atomic: [
+			| seen |
+			seen := (made key at: which) at: 1.
+			Checkpoint reach: read.
+			Checkpoint await: tried.
+			seen isNil ].
+		self assert: #accepted equals: passed value.
+		self assert: ((made key at: 1) at: 1) isNil.
+		self assert: { which. ((made key at: which) at: 1) isNil } equals: { which. answer } ]
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest class >> weakArraysAndEnvelope [
+	"Two weak arrays of the current process, the first one for the key of the ephemeron in the unit, and the unit."
+	^ RuntimeDiagnostics withoutLevelZeroDo: [
+		| region key root |
+		region := OwnedRegion create.
+		key := { #a. #key } asReadOnlyCopy.
+		root := region allocateDuring: [ Array with: #root with: (Ephemeron key: key value: 5) ].
+		{ WeakArray with: key. WeakArray with: (Array with: #unrelated) }
+			-> (TransferResult root: root unit: (TransferUnit define: region)) ]
+]
+
 { #category : #'tests - actors' }
 ConformanceUnitHeldOutsideTest >> testAStrayThatAnIdleActorHolds [
 	<conforms: 'F-34.3-862'>

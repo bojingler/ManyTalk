@@ -189,3 +189,9 @@ ConformanceUnitKeeper >> resultThatIKeep [
 	member := region allocateDuring: [ Array with: #produced ].
 	^ TransferResult root: member unit: (TransferUnit define: region)
 ]
+
+{ #category : #changing }
+ConformanceUnitKeeper >> spoilTheEphemeron [
+	"Its value is storage of mine from now on."
+	(root at: 2) value: OrderedCollection new
+]

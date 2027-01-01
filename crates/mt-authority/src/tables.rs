@@ -3281,10 +3281,13 @@ impl AuthorityTables {
             .map(|f| f.region)
     }
 
-    /// Whether `owner` has a region of which somebody else may hold an object ([`Region::held_outside`]).
-    pub fn has_region_held_outside(&self, owner: Domain) -> bool {
-        (self.regions.values())
-            .any(|entry| entry.region.held_outside && entry.region.domain == owner)
+    /// The regions of `owner`, but `except`, of which somebody else may hold an object ([`Region::held_outside`]).
+    pub fn regions_held_outside(&self, owner: Domain, except: RegionId) -> Vec<RegionId> {
+        let theirs = |region: &Region| region.held_outside && region.domain == owner;
+        (self.regions.iter())
+            .filter(|&(&id, entry)| id != except.0 && theirs(&entry.region))
+            .map(|(&id, _)| RegionId(id))
+            .collect()
     }
 
     /// Whether somebody other than the owner of `region` may hold a reference to an object of it, from the transfer

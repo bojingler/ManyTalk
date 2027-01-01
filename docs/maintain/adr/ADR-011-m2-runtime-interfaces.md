@@ -5654,8 +5654,13 @@ reference, where it lies.
    spaces that only their processes can go through, and the third way follows at once.
 3. *Everybody is asked* (`mt_interp::unit_members::everybody`), where something in the region may not go along. The world
    stops, and the walk of `unit_members` goes through what every process and every actor holds. It follows their storage
-   alone: no store puts a reference to owned storage into shared storage. The same where another region of the owner had
-   another owner before: the unit, or a weak reference in it, can hang on an object there that only the earlier owner holds.
+   alone: no store puts a reference to owned storage into shared storage.
+
+**Another region of the owner that had another owner before.** That one can hold an object there, which the owner's storage doesn't tell, and
+which leads to something of the unit, or is designated by a weak reference in it. So the owner's own walk goes on, last, from all objects
+of such regions, as if somebody held them (`UnitWalk::maybe_held`). An acceptance stands then. Only a refusal that hangs on one of
+them asks everybody. The first version asked everybody as soon as there was such a region, and an actor in the middle of a pipeline has
+one always. Where the objects lie is known from the stretches, and after a collection from the same walk through the heap.
 
 **What somebody holds** he says himself: `Roots` has a second question beside the collector's, `held`, with the answers of
 `mt_heap::Held`. So a kind of holder can't be added for the collector and forgotten here: who doesn't answer counts as
@@ -5678,7 +5683,8 @@ after all, for another unit of the same message, say. To a program that is what 
 
 **Clearing is final** (§28.4). If the unit's weak reference to an object outside it is cleared, nothing yields that object any more,
 and nothing from which it can be reached. So the weak references of the owner, or of everybody who was asked, are cleared with
-it (`UnitWalk::gone`), as one collection would clear them together.
+it (`UnitWalk::gone`), as one collection would clear them together. So are the variables of ended activations. An open attempt that has
+read one of these objects runs again.
 
 **Only once.** What is left behind lies in the region until a collection comes. But nobody gets to it, so the region's stretches
 are noted anew from the members alone (`Heap::note_all`), and the next transfer needs no more than a look. Counted for a unit of 1,100
@@ -5736,4 +5742,4 @@ fro, have the same outcomes with a collection before each message as without one
 actor to another, with nodes that this process, the actor or nobody holds, and with a rule written down a second time. The rows
 F-34.3-279 to -281, -330 and -862 have a test each (`ConformanceUnitHeldOutsideTest`). A second review found the released segments,
 the actor's reference, the weak references of others that still yielded what was cleared, and that one object left behind made every
-later transfer ask everybody; each has its test.
+later transfer ask everybody; a third one the attempts that had read what was cleared. Each has its test.

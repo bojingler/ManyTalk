@@ -77,9 +77,13 @@ impl LeftOut<'_> {
                 continue;
             }
             seen.push(oop);
-            match self.walk.holding(&self.at, oop) {
-                Holding::Foreign => {}
-                Holding::Member => {
+            let walk = self.walk;
+            // What was cleared outside the unit is as good as left out (§28.4), and so is what the weak references have
+            // designated that were cleared with it.
+            let cleared = walk.gone.contains(oop) || (walk.doubted && walk.doubts.contains(oop));
+            match walk.holding(&self.at, oop) {
+                Holding::Foreign if !cleared && !walk.shared_too => {}
+                holding if cleared || holding == Holding::Member => {
                     seen.iter().for_each(|oop| {
                         self.clean.remove(*oop);
                     });
@@ -253,15 +257,28 @@ impl Interpreter {
         self.sched.each_parked(&mut |p| p.recall(nil, &mut reaches));
     }
 
-    /// Goes through the heap and finds the objects of every sealed region, so that they can be looked at again
+    /// Goes through the heap and finds the objects of every sealed region and of `besides`, regions of `process` itself,
+    /// which is in no attempt and has no children there. So they can be looked at again
     /// ([`Interpreter::whole_region_may_go`]). A GC point.
-    pub(super) fn find_regions_again(&mut self, heap: &mut Heap, process: &mut Process) {
+    pub(super) fn find_regions_again(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        besides: &[RegionId],
+    ) {
         self.unit_finds += 1;
         let authority = Arc::clone(&self.authority);
         let stop = self.stop_world(heap, process);
         let begun = Instant::now();
         let tables = authority.read();
-        let sealed = tables.sealed_stretches();
+        let mut sealed = tables.sealed_stretches();
+        for &region in besides {
+            if let Some((_, Some(stretches))) = tables.region_to_allocate_in(region)
+                && !tables.region_has_grants(region)
+            {
+                sealed.insert(region, stretches.as_ref());
+            }
+        }
         let all: Vec<&Stretches> = sealed.values().copied().collect();
         // Objects of one region lie side by side as a rule, and most objects are in none of these.
         let mut last = (Tag::RUNTIME, None);
