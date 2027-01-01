@@ -42,7 +42,7 @@ saves a screenshot and prints a JSON summary.
 Exit status 0 does not mean success: read the summary (connection_state, initial_view, doIt,
 click, error_case, actors.ok, browser, browser_problems). The transcript output travels through
 the Transcript service actor and the session's SharedQueue (ADR-017 J). This is the check that found the transcript
-component not rendering in a browser while every protocol-level test passed (docs/use/web-tools.md).
+component not rendering in a browser while every protocol-level test passed (docs/maintain/web-tools.md).
 
 Two tabs (--two-tabs; the exit criterion of ADR-011 I for WS-E): opens two tabs on the same
 server, starts a long evaluation in the first through the workspace (a busy loop of several

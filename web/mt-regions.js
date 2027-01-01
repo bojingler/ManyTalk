@@ -1,5 +1,5 @@
 // <mt-regions>: the region and lease inspector (ADR-018 K, ADR-019 J.9, ADR-008;
-// docs/use/web-tools.md). Two kinds of facts, labelled apart in the page:
+// docs/understand/architecture/web-protocol.md). Two kinds of facts, labelled apart in the page:
 //   lifecycle.self     {}  → { name, priority }          this connection's task (marks its rows)
 //   lifecycle.regions  {}  → { kept, limit, regions: [
 //                                { id, kind: 'owned', sealed, owner, registrations, grants },

@@ -2240,7 +2240,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 236216 bytes, in 29 literals of at most 8192 bytes."
+	"web/mt-browser.js, 236239 bytes, in 29 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -2323,7 +2323,7 @@ WebAssets class >> mtBrowserJs [
 //
 // The lists refresh on code.changed events — another tab''s change; this tab''s own class and package
 // changes refresh what they changed themselves —, refreshPlan deciding what; an editor with unsaved
-// text is never overwritten, only marked "changed elsewhere". Operations (docs/use/web-tools.md):
+// text is never overwritten, only marked "changed elsewhere". Operations (docs/understand/architecture/web-protocol.md):
 //   code.packages     {}                                      → [{ name, classes }]
 //   code.classes      { package }                             → [{ name, superclass, superclassPackage, kind, category, retired, version, identityHash? }]
 //   code.class        { name, identityHash? }                 → { definition, comment, retired, version, ... }
@@ -7490,7 +7490,7 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtChangesJs [
-	"web/mt-changes.js, 24787 bytes, in 4 literals of at most 8192 bytes."
+	"web/mt-changes.js, 24810 bytes, in 4 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-changes>: the Changes view (ADR-035 K.3; the administrator''s decision D140; slice WS-MV2) and
 // the page''s log of the image''s one ordered stream of code changes, which the browser reads too.
@@ -7513,7 +7513,7 @@ WebAssets class >> mtChangesJs [
 // change replaced and the one it made (changes.versions: the two sources, lineDiff), and Browse opens
 // it in the Browser. Follow a workspace hands the Browser that writer: each method the workspace
 // saves is opened there as it saves it (MtBrowser >> follow), while the browser holds no unsaved
-// text. Operations (docs/use/web-tools.md):
+// text. Operations (docs/understand/architecture/web-protocol.md):
 //   changes.subscribe   { since? }  → { seq, life? }; events changes.changed { kind, class, side,
 //                                     selector, epoch, seq, package, origin, workspace, time? },
 //                                     changes.gap { lost }
@@ -8132,7 +8132,7 @@ customElements.define(''mt-changes'', MtChanges);
 
 { #category : #assets }
 WebAssets class >> mtApprovalsJs [
-	"web/mt-approvals.js, 16924 bytes, in 3 literals of at most 8192 bytes."
+	"web/mt-approvals.js, 16947 bytes, in 3 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-approvals>: the Approvals view and the banner over the tools (ADR-035 K.4 item 6 as
 // amended; the administrator''s decision D142; slice WS-MV3b).
@@ -8159,7 +8159,7 @@ WebAssets class >> mtApprovalsJs [
 // each with Revoke, which ends it; a grant also ends with the session''s last workspace and with a
 // restart of the image. Since slice WS-MV8 (D146), where the image was given one writer name for
 // all of one''s Claude Code sessions, the grant is that writer''s, every session under the name, and
-// its words and the grant''s line name it ("Claude Code ClaudeMCP"). Operations (docs/use/web-tools.md):
+// its words and the grant''s line name it ("Claude Code ClaudeMCP"). Operations (docs/understand/architecture/web-protocol.md):
 //   approvals.subscribe {}                       → { approvals, grants }; events approval { kind:
 //                                                  asked, approval } | { kind: answered, approval,
 //                                                  decision, session } | { kind: settled, approval,
@@ -8552,10 +8552,10 @@ customElements.define(''mt-approvals'', MtApprovals);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 91918 bytes, in 12 literals of at most 8192 bytes."
+	"web/mt-processes.js, 91941 bytes, in 12 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
-// docs/use/web-tools.md). Two kinds of facts, labelled as such in the page:
+// docs/understand/architecture/web-protocol.md). Two kinds of facts, labelled as such in the page:
 //   lifecycle.self   {}  → { name, priority }            the session''s own task: logical lifecycle
 //                                                        state it holds authority for (§8.11.7)
 //   diag.processes   {}  → { processes: [{ pid, name, band, pool, state, waitKind, steps,
@@ -8643,9 +8643,9 @@ WebAssets class >> mtProcessesJs [
 // read; a settled child, a connection''s task included, is forgotten, ADR-011 A.2) are hidden
 // unless "Show ended processes" is on; they stay in the table''s DOM, so `processes` reports them.
 // The pool column names the pool a process is eligible for (§6.6: "default", or "secondary" when
-// the image runs with `--secondary-pool N`; a logical association, never a worker).
 '.
-		'// The 0.1.x cuts and the Workers column (ADR-022 J row 9 and L.5 as amended by the owner''s
+		'// the image runs with `--secondary-pool N`; a logical association, never a worker).
+// The 0.1.x cuts and the Workers column (ADR-022 J row 9 and L.5 as amended by the owner''s
 // decision D43; slice WS-E9.2):
 //   diag.workers     {}  → { executor, total, busy, attempts, spinning, sleeping, pools: [{ pool,
 //                             workers, busy, attempts, spinning, sleeping }] }   counts only
@@ -8816,13 +8816,13 @@ function counted(count, noun, plural = `${noun}s`) {
 }
 
 /** Whether a diag.attempts record is a speculative attempt of restricted Level 0 (ADR-022 N.1). */
-export function isLevelZeroAttempt(row) {
+'.
+		'export function isLevelZeroAttempt(row) {
   return Boolean(row) && row.kind === ''level0'';
 }
 
 /**
-'.
-		' * A diag.attempts record''s Kind column (ADR-022 N.1; slice WS-E9.2): "transaction" for a
+ * A diag.attempts record''s Kind column (ADR-022 N.1; slice WS-E9.2): "transaction" for a
  * transaction''s record (it has no kind), and for a speculative attempt of restricted Level 0 its
  * method — `Class>>selector`, the class side as "Foo class" — and the slot of its owner''s table.
  */
@@ -8994,9 +8994,9 @@ export function describeEdge(edge, context = {}) {
 }
 
 /**
- * A waiting shared-storage access (ADR-019 I.4, §31: "a known dependency on the holders of the
 '.
-		' * ordinary grants that suspend it"). The edge does not say whether its target holds a suspending
+		' * A waiting shared-storage access (ADR-019 I.4, §31: "a known dependency on the holders of the
+ * ordinary grants that suspend it"). The edge does not say whether its target holds a suspending
  * grant or is the access queued ahead of it in the storage''s queue (only while it waits for its
  * turn); a transaction at its retry point always waits for a holder (I.3).
  */
@@ -9230,9 +9230,9 @@ class MtProcesses extends HTMLElement {
     return this.#activityData.map((entry) => ({ ...entry }));
   }
 
-  /** The last diag.collections answer shown, as a plain object, or null. */
 '.
-		'  get collections() {
+		'  /** The last diag.collections answer shown, as a plain object, or null. */
+  get collections() {
     return this.#collectionData === null ? null : { ...this.#collectionData };
   }
 
@@ -9417,12 +9417,12 @@ class MtProcesses extends HTMLElement {
       const evaluation = this.#evaluationOf(row.pid);
       tr.dataset.evaluation = evaluation === null ? '''' : evaluation.own ? ''own'' : ''other'';
       const workspace = typeof row.name === ''string'' ? MCP_SESSION.exec(row.name) : null;
-      tr.dataset.role = workspace !== null ? ''mcp'' : '''';
+'.
+		'      tr.dataset.role = workspace !== null ? ''mcp'' : '''';
       if (isSelf) {
         tr.title = ''This connection'';
       }
-'.
-		'      for (const [key] of COLUMNS) {
+      for (const [key] of COLUMNS) {
         const td = document.createElement(''td'');
         td.className = `mt-table-cell mt-table-${key}`;
         const value = row[key];
@@ -9574,14 +9574,14 @@ class MtProcesses extends HTMLElement {
       return true;
     } catch (error) {
       const tag = error && error.tag ? ` [${error.tag}]` : '''';
-      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
+'.
+		'      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
       return false;
     }
   }
 
   /**
-'.
-		'   * Closes the actor this session keeps under ref (lifecycle.closeActor, slice WS-E9.2; §15.7),
+   * Closes the actor this session keeps under ref (lifecycle.closeActor, slice WS-E9.2; §15.7),
    * after a confirmation unless confirmed is true; answers whether the image closed it.
    */
   async closeActor(ref, name = null, confirmed = false) {
@@ -9737,11 +9737,11 @@ class MtProcesses extends HTMLElement {
     // The speculative attempts of restricted Level 0 (ADR-022 N.1), counted apart from the
     // transactions; an image before slice WS-E9.2 answers no level0, and lists none.
     const level0 = Number.isInteger(attempts.level0) ? attempts.level0 : records.filter(isLevelZeroAttempt).length;
-    const transactions = Math.max(total - level0, 0);
+'.
+		'    const transactions = Math.max(total - level0, 0);
     this.#attemptTotals = {
       total,
-'.
-		'      byState: { ...(attempts.byState ?? {}) },
+      byState: { ...(attempts.byState ?? {}) },
       retries,
       families,
       members,
@@ -9912,15 +9912,15 @@ class MtProcesses extends HTMLElement {
           names.add(edge.actor);
         }
         if (edge.target) {
-          names.add(edge.target);
+'.
+		'          names.add(edge.target);
         }
       }
     }
     return names;
   }
 
-'.
-		'  /** The pids of the processes on a chain that is a cycle: the waiting ones and their targets. */
+  /** The pids of the processes on a chain that is a cycle: the waiting ones and their targets. */
   #cyclePids() {
     const pids = new Set();
     for (const chain of this.#chainData) {
@@ -10141,10 +10141,10 @@ class MtProcesses extends HTMLElement {
   }
 
   #build() {
-    this.classList.add(''mt-tool'', ''mt-processes'');
-    const bar = document.createElement(''div'');
 '.
-		'    bar.className = ''mt-toolbar'';
+		'    this.classList.add(''mt-tool'', ''mt-processes'');
+    const bar = document.createElement(''div'');
+    bar.className = ''mt-toolbar'';
     const refreshButton = document.createElement(''button'');
     refreshButton.type = ''button'';
     refreshButton.className = ''mt-button'';
@@ -10262,10 +10262,10 @@ class MtProcesses extends HTMLElement {
     controlHead.title = ''server.cancelEvaluation: cancel a session\''s evaluation alone; server.cancelConnection: cancel another session\''s task — controls of the server, not lifecycle or debug operations'';
     headRow.append(controlHead);
     thead.append(headRow);
-    this.#rows = document.createElement(''tbody'');
-    this.#rows.className = ''mt-table-rows'';
 '.
-		'    this.#rows.dataset.count = ''0'';
+		'    this.#rows = document.createElement(''tbody'');
+    this.#rows.className = ''mt-table-rows'';
+    this.#rows.dataset.count = ''0'';
     table.append(thead, this.#rows);
     // The busy workers of the total (diag.workers; the owner''s decision D43, slice WS-E9.2).
     this.#workersLine = document.createElement(''p'');
@@ -10369,9 +10369,9 @@ class MtProcesses extends HTMLElement {
     this.#collections.className = ''mt-collections-counters'';
     collectionsSection.append(collectionsHeading, collectionsNote, this.#collections);
 
-    // The server''s activity (ADR-035 K.3; slice WS-MV2): what happens to the sessions, as it happens.
 '.
-		'    const activitySection = document.createElement(''section'');
+		'    // The server''s activity (ADR-035 K.3; slice WS-MV2): what happens to the sessions, as it happens.
+    const activitySection = document.createElement(''section'');
     activitySection.className = ''mt-processes-section mt-activity'';
     activitySection.dataset.kind = ''diagnostics'';
     const activityHeading = document.createElement(''h3'');
@@ -10415,10 +10415,10 @@ customElements.define(''mt-processes'', MtProcesses);
 
 { #category : #assets }
 WebAssets class >> mtRegionsJs [
-	"web/mt-regions.js, 36069 bytes, in 5 literals of at most 8192 bytes."
+	"web/mt-regions.js, 36092 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-regions>: the region and lease inspector (ADR-018 K, ADR-019 J.9, ADR-008;
-// docs/use/web-tools.md). Two kinds of facts, labelled apart in the page:
+// docs/understand/architecture/web-protocol.md). Two kinds of facts, labelled apart in the page:
 //   lifecycle.self     {}  → { name, priority }          this connection''s task (marks its rows)
 //   lifecycle.regions  {}  → { kept, limit, regions: [
 //                                { id, kind: ''owned'', sealed, owner, registrations, grants },
@@ -11230,9 +11230,9 @@ customElements.define(''mt-regions'', MtRegions);
 
 { #category : #assets }
 WebAssets class >> mtInspectorJs [
-	"web/mt-inspector.js, 40641 bytes, in 5 literals of at most 8192 bytes."
+	"web/mt-inspector.js, 40664 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
-		'// <mt-inspector>: the object inspector (ADR-021 D.3, ADR-008; docs/use/web-tools.md). It shows one
+		'// <mt-inspector>: the object inspector (ADR-021 D.3, ADR-008; docs/understand/architecture/web-protocol.md). It shows one
 // object at a time, reached through the handles the image''s session hands out:
 //   eval.evaluate    { source }  → { printString, className, object? }   object: the handle of the
 //                                                                          value, when it has state
@@ -11376,9 +11376,9 @@ class MtInspector extends HTMLElement {
   #elementsNote = null;
   #elementsHost = null;
   #previousPage = null;
-  #nextPage = null;
 '.
-		'  #ownerText = null;
+		'  #nextPage = null;
+  #ownerText = null;
   #ownerList = null;
   #backButton = null;
   #refreshButton = null;
@@ -11645,10 +11645,10 @@ class MtInspector extends HTMLElement {
   /** Release: gives the shown handle back; the session keeps the object no longer. */
   async releaseObject() {
     const ref = this.#ref;
-    if (ref === null) {
-      return;
 '.
-		'    }
+		'    if (ref === null) {
+      return;
+    }
     try {
       await client.request(''inspect.release'', { ref });
       this.#trail = this.#trail.filter((each) => each !== ref);
@@ -12188,10 +12188,10 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> mtSystemJs [
-	"web/mt-system.js, 60866 bytes, in 8 literals of at most 8192 bytes."
+	"web/mt-system.js, 60880 bytes, in 8 literals of at most 8192 bytes."
 	^ (self join: {
-		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/use/web-tools.md "The System
-// reporter"). What the session runs with and what its heap does now, every number an
+		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/understand/architecture/web-protocol.md
+// "The system"). What the session runs with and what its heap does now, every number an
 // implementation observation (§31), labelled as such in the page — never a fact to decide on:
 //   diag.system {} → { wordBytes,
 //                      options: { executor, workers, pools, secondaryPool, seed, levelZero,
@@ -12291,9 +12291,9 @@ export const SECTIONS = [
   [''localSpace'', ''The process-local young space''],
   [''copyThreads'', ''The copy threads\'' count-up''],
   [''transactions'', ''Transactions over the session''],
-  [''jit'', ''The JIT''],
 '.
-		'  [''counts'', ''Counts''],
+		'  [''jit'', ''The JIT''],
+  [''counts'', ''Counts''],
   [''tunables'', ''Tunables''],
 ];
 

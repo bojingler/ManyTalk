@@ -1,4 +1,4 @@
-// <mt-inspector>: the object inspector (ADR-021 D.3, ADR-008; docs/use/web-tools.md). It shows one
+// <mt-inspector>: the object inspector (ADR-021 D.3, ADR-008; docs/understand/architecture/web-protocol.md). It shows one
 // object at a time, reached through the handles the image's session hands out:
 //   eval.evaluate    { source }  → { printString, className, object? }   object: the handle of the
 //                                                                          value, when it has state

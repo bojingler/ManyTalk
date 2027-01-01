@@ -19,7 +19,7 @@
 // change replaced and the one it made (changes.versions: the two sources, lineDiff), and Browse opens
 // it in the Browser. Follow a workspace hands the Browser that writer: each method the workspace
 // saves is opened there as it saves it (MtBrowser >> follow), while the browser holds no unsaved
-// text. Operations (docs/use/web-tools.md):
+// text. Operations (docs/understand/architecture/web-protocol.md):
 //   changes.subscribe   { since? }  → { seq, life? }; events changes.changed { kind, class, side,
 //                                     selector, epoch, seq, package, origin, workspace, time? },
 //                                     changes.gap { lost }

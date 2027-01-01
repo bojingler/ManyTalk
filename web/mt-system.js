@@ -1,5 +1,5 @@
-// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/use/web-tools.md "The System
-// reporter"). What the session runs with and what its heap does now, every number an
+// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/understand/architecture/web-protocol.md
+// "The system"). What the session runs with and what its heap does now, every number an
 // implementation observation (§31), labelled as such in the page — never a fact to decide on:
 //   diag.system {} → { wordBytes,
 //                      options: { executor, workers, pools, secondaryPool, seed, levelZero,
