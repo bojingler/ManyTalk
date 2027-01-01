@@ -836,6 +836,35 @@ Behavior >> printOn: aStream [
 ]
 
 { #category : #'class definition' }
+Behavior class >> privateReshape: aLayoutChange [
+	"Change the named instance variables of ordinary identity classes while instances of them exist
+	(spec §28.3, Layout modification of identity classes): in one event every instance of a changed
+	class and of the classes below it has the new layout, wherever it lies and whoever owns it. What
+	a variable held stays, an added one holds nil, and no method of an instance runs. The argument
+	is an Array of key -> value Associations (or { key. value } pairs):
+	#classes — { aClass. names } for each changed class, its own variables after the change, in
+	order; the classes below are found and not listed;
+	#layoutEpoch — what RuntimeDiagnostics layoutEpoch answered before the caller read the layouts;
+	#renamed — { aClass. oldName. newName } for each variable that gets another name;
+	#methods — { aBehavior. aMethodModel. aSourceOrNil. aCategoryOrNil }, compiled for the layout
+	after the change, installed in the same event;
+	#update — { aClass. aClassUpdate } for each class whose comment, category, package or class
+	variables change in the same event, with what privateUpdate: takes; the methods may use a class
+	variable that it adds;
+	#check — true to change nothing and hear what would be refused.
+	Answers { aClass. instances. renumbered } for each class at or below a changed one: how many
+	instances it has, some of them perhaps garbage, and how many of its methods and blocks got
+	new slot numbers. Refused before any effect: with InvalidDeclaration the change itself — a
+	value class, a class of the kernel's packages or of protected objects, a name that a class
+	above or below has, a header change that privateUpdate: refuses; with CompilationError a method;
+	with CodeChangeConflict where another change of a layout or of an updated class came between; with ResourceExhausted where memory is short. Today variables are
+	added behind all others only, where no class below has variables of its own. Changes code
+	without a record of its own: primReshape: announces."
+	<primitive: #classReshape>
+	^ InvalidArgument signal: 'privateReshape: takes an Array of pairs, from a caller that announces the change'
+]
+
+{ #category : #'class definition' }
 Behavior class >> privateDefine: aClassDefinition [
 	"Define a class of any kind from a whole ClassDefinition (ADR-021 C.3, C.8; spec §28.3,
 	§1.7.1, §1.8, §4.9.1): an Array of key -> value Associations (or { key. value } pairs) with the

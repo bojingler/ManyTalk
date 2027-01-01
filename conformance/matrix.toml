@@ -440,10 +440,9 @@ text = "an attempt that has written a named field of an instance being discarded
 source = "spec/foundation_specification.md:14809"
 class = "I"
 applies_to = "internal retry"
-stage = 10
-awaits = "layout change of existing instances"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testAnAttemptThatWroteAFieldRunsAgain"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-249"
@@ -6002,10 +6001,9 @@ group = "Value evolution"
 text = "a named instance variable added to an ordinary identity class with instances in a process-owned region, in the region of an actor, and in a shared region: each instance then answering `nil` for the new field, with its identity, its `identityHash`, and the contents of its other fields unchanged, and no application code having run on account of an instance"
 source = "spec/foundation_specification.md:15360"
 class = "B"
-stage = 10
-awaits = "layout change of existing instances"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testAnAddedVariableReachesEveryInstance"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-592"
@@ -6013,10 +6011,9 @@ group = "Value evolution"
 text = "the same modification while one instance lies in a footprint that is lent under an exclusive borrow and another holds a registered range: the modification accepted, the grant and the registration unchanged, the borrower reading and writing the new field, and an access by the owner still signaling `AccessSuspended` until the grant returns"
 source = "spec/foundation_specification.md:15361"
 class = "B"
-stage = 10
-awaits = "layout change of existing instances"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testALoanAndARegisteredRangeStay"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-593"
@@ -6024,10 +6021,9 @@ group = "Value evolution"
 text = "the same modification while one instance is a member of a sealed unit and another is a member of a unit in escrow: the modification accepted, the sealed unit then transferred and the escrowed one claimed, and each new owner finding the new field holding `nil`"
 source = "spec/foundation_specification.md:15362"
 class = "B"
-stage = 10
-awaits = "layout change of existing instances"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testMembersOfASealedUnitAndOfOneInEscrow"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-594"
@@ -6057,10 +6053,9 @@ group = "Value evolution"
 text = "a modification that changes the indexed part of a class being performed for every instance or rejected before effect with no instance changed, and a layout modification of a class of protected runtime objects being rejected before effect"
 source = "spec/foundation_specification.md:15365"
 class = "B"
-stage = 10
-awaits = "layout change of existing instances"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testWhatIsNoLayoutChangeIsRefused"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-120"
@@ -10354,10 +10349,9 @@ id = "E-33.6-59"
 group = "programming-model"
 text = "A class that gains an instance variable while one of its instances is lent under an exclusive borrow and another is a member of a unit in escrow: the modification accepted, the borrower and the later claimant finding the new field holding `nil`, and each domain filling the field of its own instances afterwards (§28.3)"
 source = "spec/foundation_specification.md:14497"
-stage = 10
-awaits = "layout change of existing instances"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Examples-ProgrammingModel.Example59ChangedClass>>testEveryCrateHasTheWeight"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-60"

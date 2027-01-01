@@ -360,6 +360,8 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
 | `classSeal` | seals the bindings, re-using `bindingsSeal`'s mechanism |
 | `classBind` | links and binds in one publication (a new version rebinds) |
 | `classUpdate` | applies the ordinary header changes in place |
+| `classReshape` | changes the instance variables of classes whose instances exist ([below](#a-changed-class-layout)) |
+| `layoutEpoch` | answers the code epoch that the last of these changes made |
 | `globalBinding` | answers the binding objects the literal frames hold |
 | `globalRemove` | removes a name under `globalAtPut`'s protocol |
 | `behaviorMethodDictionary`, `behaviorSubclasses` | snapshots: read one published version |
@@ -369,7 +371,9 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
 
 - `classUpdate` regenerates the method for an added `local`, `dynamic` or `once` class variable and
   installs it as `behaviorInstallMethod` installs a method, through the same two steps: what the
-  method dictionary needs allocated before the world stop, the entry stored within it (WS-M1).
+  method dictionary needs allocated before the world stop, the entry stored within it (WS-M1). Its
+  own two steps are apart as well (`PreparedUpdate`), so that a changed layout can take a header's
+  changes along (WS-LY3).
 - `Heap::collect` keeps the longest pause, the live words and the roots of the last collection
   for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`.
   `leasesIssued` counts the leases that the running process has issued. Since
@@ -400,6 +404,44 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
   [part 4](processes-and-scheduler.md#the-scheduler)).
 - `AuthorityTables` keeps a sorted index of each region's valid range registrations, so that
   §4.13.4's disjointness test costs O(log n).
+
+## A changed class layout
+
+See: §28.3 ("Layout modification of identity classes"); ADR-021's amendment of 2027-01-01;
+`mt_interp::reshaping`, `mt-interp/src/primitives/layouts.rs`.
+
+`Behavior class >> privateReshape:` gives ordinary identity classes other instance variables while
+instances of them exist. In one event every instance of the class and of the classes below it has the new
+layout, in whichever region, actor or unit it lies. Nobody's authority is asked and nobody's changes: a lent object
+stays lent. No method of an instance runs. `Behavior class >> primReshape:` does the same and announces it.
+
+One change may carry several classes, methods compiled for the new layout, and header changes
+(comment, category, package, class variables). It is made whole or not at all:
+
+1. **Before the stop** the plan is made for every class at or below a changed one. The class table says
+   which these are, so classes that no name is bound to are among them: a removed one, a retired version,
+   one whose definition was given up. What the change may not do is refused here. Then everything is allocated: lists of names,
+   methods, larger dictionaries, bindings.
+2. **In a clean stop** ([part 5](heap-and-collector.md#collection-rounds)) the plan is made again if code has changed
+   meanwhile, and the rest compared: room in the dictionaries, the updated classes. Then the walk counts, and the heap's room is tested.
+   Where it isn't enough, the event collects once and asks again.
+3. **The stores**: methods, headers, names, class records.
+4. **Every root is visited** with the plan open. The undo logs of open attempts ([part 6](transactions.md#conflicts-and-retry))
+   and the grants over named variables ([part 3](ownership-and-authority.md)) take their new numbers.
+5. **The copy** gives the instances their new shape and counts them.
+6. Every cached verdict on authority goes, and the code epoch advances. It is the **layout epoch** from now on
+   (`Interpreter::layout_epoch`): an attempt that began before it runs no further instruction.
+
+**A change is made up from what the classes were.** So it names the layout epoch under which its author read them.
+If another change came in between, it is refused with `CodeChangeConflict`, and the author reads again.
+
+**What is refused**, always before any effect: value classes; classes of protected objects, blocks and contexts
+and those below them; remote objects, whose homes and replicas would hold different layouts; every class of the kernel's packages,
+which is stricter than §28.3; a class with an escape schema; a name twice in one layout. Today also each change that would move
+a number: a variable that is removed or not added behind all others, and one added where a class below has variables of its own.
+
+**The layout stress** (`mt_interp::reshape_stress`, a test build) makes such events all the time while the image's own tests
+run, with a variable that no program sees ([development.md](../../maintain/development.md)).
 
 ## The §34.4 baseline
 

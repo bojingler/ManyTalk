@@ -392,6 +392,7 @@ fn load_application(
                 owner,
                 include_sources.then_some(planned.source.as_str()),
                 planned.category.as_deref(),
+                Default::default(),
             )
             .map_err(|e| format!("{what}: {e}"))?
         };

@@ -44,7 +44,8 @@ mt-heap           shared heap, worker handles + TLABs, chunks, moving GC, safepo
 mt-core           Oop tagging, header layout, IDs, error categories; the stacks' type; the plan of a
                   changed class layout (`reshape`, §28.3), which slot of an instance goes where: the
                   collector's copy goes by it (`mt_heap`), and so does the renumbering of code
-                  (`mt_bytecode::renumber`, `mt_interp::renumbering`)
+                  (`mt_bytecode::renumber`, `mt_interp::renumbering`), in one event that
+                  `mt_interp::reshaping` leads
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
 mt-trust          for TESSERA the trust suite TS-1: composite and root signatures,
                   enrollment codes, keys by name in two directories, TLS's one configuration;

@@ -555,6 +555,10 @@ lane_l() {
     ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p manytalk --all-targets \
         --features mt-heap/heap-verify,manytalk/heap-verify --quiet -- -D warnings
 
+    step "cargo clippy --features reshape-stress (the layout stress of §28.3, a test build, never shipped)"
+    ${low[@]+"${low[@]}"} cargo clippy -p mt-interp -p manytalk --all-targets \
+        --features mt-interp/reshape-stress,manytalk/reshape-stress --quiet -- -D warnings
+
     # ADR-033 stage C (slice WS-FC4; WS-FC1's review, n3): the frozen code region's measuring and
     # test builds, never shipped. Each also compiles on Linux, where this script lints the host;
     # the Windows targets below lint them under --all-features, which takes the measuring arm

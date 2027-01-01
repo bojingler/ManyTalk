@@ -100,6 +100,50 @@ Behavior class >> primDefine: aClassDefinition [
 ]
 
 { #category : #'*System' }
+Behavior class >> primReshape: aLayoutChange [
+	"Change the instance variables of classes whose instances exist (Behavior privateReshape:, the
+	primitive method, says what it takes and refuses; §28.3) and announce it to
+	SystemChangeNotifier, a #classChanged for each class that #classes, #update and #methods name:
+	the first for the one advance of the epoch, the others for none. A change with #check announces nothing, for it
+	changes nothing. Answers what the primitive answers. A workspace's evaluation or test run is
+	refused with CodeChangeConflict, before any effect, when another writer changed one of the
+	classes or of their methods last (SystemChangeNotifier conflictOfEvaluationForName:methods:)."
+	| classes before answer |
+	classes := self classesInLayoutChange: aLayoutChange.
+	classes do: [ :each |
+		(SystemChangeNotifier conflictOfEvaluationForName: (self nameOf: each) methods: true) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ] ].
+	before := RuntimeDiagnostics codeModificationEpoch.
+	answer := self privateReshape: aLayoutChange.
+	RuntimeDiagnostics codeModificationEpoch = before ifTrue: [ ^ answer ].
+	classes doWithIndex: [ :each :index |
+		SystemChangeNotifier notify: (index = 1
+			ifTrue: [ SystemChange kind: #classChanged ofClass: each since: before advances: 1 ]
+			ifFalse: [ SystemChange kind: #classChanged ofClass: each since: before + 1 advances: 0 ]) ].
+	^ answer
+]
+
+{ #category : #'*System' }
+Behavior class >> classesInLayoutChange: aLayoutChange [
+	"The classes that a layout change (privateReshape:) names in #classes, #update and #methods, each
+	once, a class for its class side too. What is none is left out: the primitive refuses an argument
+	of another shape."
+	| classes |
+	classes := OrderedCollection new.
+	aLayoutChange isArray ifFalse: [ ^ classes ].
+	aLayoutChange do: [ :each |
+		| pair |
+		pair := (each isKindOf: Association) ifTrue: [ { each key. each value } ] ifFalse: [ each ].
+		(pair isArray and: [ pair size = 2 and: [ (#(#classes #update #methods) includes: (pair at: 1)) and: [ (pair at: 2) isArray ] ] ]) ifTrue: [
+			(pair at: 2) do: [ :entry |
+				(entry isArray and: [ entry isEmpty not ]) ifTrue: [
+					| named |
+					named := entry at: 1.
+					((self isClass: named) or: [ self isMeta: named ]) ifTrue: [
+						(classes includes: (self instanceSideOf: named)) ifFalse: [ classes add: (self instanceSideOf: named) ] ] ] ] ] ].
+	^ classes
+]
+
+{ #category : #'*System' }
 Behavior class >> nameInDefinition: aClassDefinition [
 	"The #name a ClassDefinition — key -> value Associations or { key. value } pairs — gives, as a Symbol, or nil (slice WS-MV3b: the name an evaluation's declaration would take)."
 	aClassDefinition isArray ifFalse: [ ^ nil ].

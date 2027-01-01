@@ -277,6 +277,8 @@ small transaction beside a large commit (ADR-019 B.9), apart from ConformanceRet
 many allocations.
 BlockForAnotherProcessTest tries every operation that takes a block for another process with blocks of
 0 to 4 arguments (ADR-011's amendment on the arguments of a child's block).
+LayoutChangeTest asks what one change of a class's instance variables may carry, and that it is made whole
+or not at all (§28.3); ConformanceLayoutChangeTest in Conformance-Schemas asks what the instances see.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

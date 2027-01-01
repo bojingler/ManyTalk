@@ -110,6 +110,7 @@ answers, and what to write (§1.11; ADR-042; `ArrayLiteralTest` in `corpus/Confo
 | 53 | [An owner that cancels its scope and goes on, beside an owner that is cancelled while it joins](53-owner-cancels-its-scope.md) | 1 | 0.10.0 | executable (`Example53OwnerCancelsItsScope`) |
 | 55 | [A process-local binding whose rule has an external effect, first read outside and inside a transaction](55-rule-with-an-effect.md) | 1 | 0.10.0 | executable (`Example55RuleWithAnEffect`) |
 | 56 | [A handler that forwards a resumable exception with `outer` out of a transaction with an answer plan, beside one that forwards it with `pass`](56-outer-and-pass-under-a-plan.md) | 1 | 0.10.0 | executable (`Example56OuterAndPassUnderAPlan`, fixture `ExampleMissingValue`) |
+| 59 | [A class that gains an instance variable while one of its instances is lent and another is in escrow](59-changed-class.md) | 10 | 0.12 | executable (`Example59ChangedClass`) |
 | 60 | [A program that survives an error with `on: Error do:`, beside `ifCurtailed: [ ^ nil ]`, which does not save a process that ends by it](60-surviving-an-error.md) | 1 | 0.10.0 | executable (`Example60SurvivingAnError`) |
 | 61 | [An actor that is sent one request and then let go, beside the same actor with its reference in a global binding](61-actor-nobody-holds.md) | 1 | 0.11 | executable (`Example61AnActorNobodyHolds`, fixture `ExampleClerk`) |
 

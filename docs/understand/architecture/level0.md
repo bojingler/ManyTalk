@@ -118,7 +118,8 @@ speculative instantiation (`PrimitiveEntry.fun_speculative`; `basicNew`'s and `b
 their receiver and run the row's `::<Plain>`, the allocation with no test of `--low-latency`, which
 Level 0 excludes, since WS-Y4). Any other access, `objectId`,
 `thisContext`, a signal, a non-local return out of it or a moved code epoch drops it before any
-effect. Nothing inside an attempt runs a handler, delivers a cancellation, parks or issues an
+effect. A changed class layout drops it, and a chain, before its next instruction
+([part 6](transactions.md#conflicts-and-retry)). Nothing inside an attempt runs a handler, delivers a cancellation, parks or issues an
 attempt.
 
 ### The deferred reference

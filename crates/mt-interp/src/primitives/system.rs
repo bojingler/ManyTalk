@@ -541,7 +541,7 @@ pub fn code_modification_state(
 ) -> Out {
     if call.arity == 0 {
         // A counter of code modifications: it stays far below the SmallInteger range.
-        let epoch = interp.code_epoch().min(1 << 60) as i64;
+        let epoch = interp.told_code_epoch().min(1 << 60) as i64;
         return Ok(PrimResult::Return(small(epoch)));
     }
     let subject = call.arg(process, 0);
@@ -1319,11 +1319,6 @@ pub fn clock_sleep(
 // effect gate (ADR-019 H.1) before it runs; `globalBinding` is an immutable read.
 // ======================================================================================
 
-/// The selector of the generated class-side method that binds a class's `local`, `dynamic` and
-/// `once` facilities (`mt_compiler::DECLARED_BINDINGS_SELECTOR`, ADR-021 F.1): `classUpdate`
-/// installs the one the host regenerates.
-const DECLARED_BINDINGS_SELECTOR: &str = "initializeDeclaredBindings";
-
 /// How deep `classDefine` and `classUpdate` authorize the read of their argument graph
 /// (`authorize_reads`): the Array of pairs, the pairs, their values (Arrays, Symbols, Strings),
 /// the declarations and schema entries inside those, and their elements.
@@ -1375,13 +1370,14 @@ struct ParsedUpdate {
 /// the graph walk would otherwise refuse with `OwnershipError` — and nothing of a class object is
 /// read here but its identity, which `parse_definition` checks. Every other node is authorized
 /// before its slots are walked; a graph with more slots than [`super::GRAPH_READ_NODES`] fails the
-/// primitive.
-fn authorize_definition_reads(
+/// primitive. Instances of `skipped` are left to who reads them.
+pub(super) fn authorize_definition_reads(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
     argument: Oop,
+    skipped: Option<mt_core::ClassIndex>,
 ) -> Option<PrimResult> {
     let mut seen = std::collections::HashSet::new();
     let mut slots = 0;
@@ -1389,7 +1385,11 @@ fn authorize_definition_reads(
     while let Some((oop, step)) = queue.pop_front() {
         // Slice WS-K34: a recorded class alone is skipped; a forged one is authorized as the
         // process's storage it is.
-        if !oop.is_reference() || !seen.insert(oop) || interp.is_recorded_behavior(heap, oop) {
+        if !oop.is_reference()
+            || !seen.insert(oop)
+            || interp.is_recorded_behavior(heap, oop)
+            || skipped.is_some_and(|class| heap.class_index(oop) == class)
+        {
             continue;
         }
         if let Some(refused) = super::authorize_reads(interp, heap, process, call, &[oop], 0) {
@@ -1407,19 +1407,24 @@ fn authorize_definition_reads(
 }
 
 /// The text of a Symbol or String argument element.
-fn text_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<String> {
+pub(super) fn text_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<String> {
     (is_symbol(interp, heap, oop)
         || interp.is_instance_of_well_known(heap, oop, well_known_classes::STRING))
     .then(|| String::from_utf8_lossy(heap.bytes(oop)).into_owned())
 }
 
 /// Whether `oop` is an `Array`.
-fn is_array(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+pub(super) fn is_array(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_array(heap, oop)
 }
 
 /// The elements of an Array argument element.
-fn elements(interp: &Interpreter, heap: &Heap, oop: Oop, what: &str) -> Result<Vec<Oop>, String> {
+pub(super) fn elements(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+    what: &str,
+) -> Result<Vec<Oop>, String> {
     if !is_array(interp, heap, oop) {
         return Err(format!("{what} is not an Array"));
     }
@@ -1428,7 +1433,7 @@ fn elements(interp: &Interpreter, heap: &Heap, oop: Oop, what: &str) -> Result<V
 
 /// The `(key, value)` pairs of an argument: an Array of `key -> value` Associations or of
 /// two-slot Arrays `{ key. value }`, the keys Symbols. `nil` is no pairs.
-fn pairs_of(
+pub(super) fn pairs_of(
     interp: &Interpreter,
     heap: &Heap,
     oop: Oop,
@@ -1464,7 +1469,7 @@ fn pairs_of(
 }
 
 /// The names of an Array of Symbols or Strings (`#instVars`, `#fields`, `#equalityKey`).
-fn names_of(
+pub(super) fn names_of(
     interp: &Interpreter,
     heap: &Heap,
     oop: Oop,
@@ -2198,7 +2203,8 @@ pub fn class_define(
     if process.txn.is_some() || !is_array(interp, heap, definition) {
         return Ok(PrimResult::Fail);
     }
-    if let Some(refused) = authorize_definition_reads(interp, heap, process, call, definition) {
+    if let Some(refused) = authorize_definition_reads(interp, heap, process, call, definition, None)
+    {
         return Ok(refused);
     }
     let spec = match parse_definition(interp, heap, definition) {
@@ -2645,55 +2651,241 @@ pub fn class_update(
     {
         return Ok(PrimResult::Fail);
     }
-    if let Some(refused) = authorize_definition_reads(interp, heap, process, call, update) {
+    if let Some(refused) = authorize_definition_reads(interp, heap, process, call, update, None) {
         return Ok(refused);
     }
-    let parsed = match parse_update(interp, heap, update) {
-        Ok(parsed) => parsed,
-        Err(message) => {
-            return interp.signal_from_primitive(
-                heap,
-                process,
-                call,
-                global_names::INVALID_DECLARATION,
-                &message,
-            );
+    let base = interp.scratch.len();
+    let prepared = match prepare_update(interp, heap, process, class, update) {
+        Ok(Ok(prepared)) => prepared,
+        Ok(Err(refusal)) => {
+            interp.scratch.truncate(base);
+            return refuse_update(interp, heap, process, call, refusal);
+        }
+        Err(error) => {
+            interp.scratch.truncate(base);
+            return Err(error);
         }
     };
+    let result = install_update(interp, heap, process, &prepared);
+    interp.scratch.truncate(base);
+    Ok(if result? {
+        PrimResult::Return(call.receiver(process))
+    } else {
+        PrimResult::Fail
+    })
+}
+
+/// Carries `prepared` out in a world stop of its own. Answers `false`, with nothing changed, where
+/// another update changed the class meanwhile.
+fn install_update(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    prepared: &PreparedUpdate,
+) -> Result<bool, VmError> {
+    let mut generated = prepared
+        .generated()
+        .map(|(metaclass, method)| super::objects::MethodGroup::new(metaclass, method));
+    let mark = interp.scratch.len();
+    loop {
+        interp.scratch.truncate(mark);
+        if let Some(group) = &mut generated {
+            group.prepare(interp, heap, process)?;
+        }
+        // The change, with the world stopped and nothing allocated.
+        let stop = super::objects::code_stop(interp, heap, process);
+        if !prepared.still_holds(interp, &stop) {
+            return Ok(false);
+        }
+        if let Some(group) = &generated {
+            if !group.fits(interp, &stop) {
+                // A method was installed meanwhile: prepare again.
+                continue;
+            }
+            group.install(interp, &stop);
+        }
+        prepared.install(interp, &stop);
+        interp.bump_code_epoch();
+        return Ok(true);
+    }
+}
+
+/// Why an update of a class is not carried out. Nothing has changed.
+pub(super) enum UpdateRefusal {
+    /// The update itself is none: what, and why.
+    Invalid(String),
+    /// A value is none that the image's shared storage may hold.
+    Access(mt_authority::AccessFault),
+    /// The class has no class side to change, or the host no compiler.
+    Unsupported,
+}
+
+/// The answer of a primitive whose update is refused.
+pub(super) fn refuse_update(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    refusal: UpdateRefusal,
+) -> Out {
+    match refusal {
+        UpdateRefusal::Invalid(message) => interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_DECLARATION,
+            &message,
+        ),
+        UpdateRefusal::Access(f) => Ok(fault(interp, heap, process, call, f)),
+        UpdateRefusal::Unsupported => Ok(PrimResult::Fail),
+    }
+}
+
+/// An update of a class's header (ADR-021 C.3) with everything allocated that it needs, so that a
+/// world stop can carry it out with other changes (§28.3; slice WS-LY3). All by places in the
+/// interpreter's scratch.
+#[derive(Debug)]
+pub(crate) struct PreparedUpdate {
+    /// The class, its metaclass, the comment or null, the Symbols of category and package or null.
+    class: usize,
+    /// The regenerated `initializeDeclaredBindings`, where an addition has a facility.
+    generated: Option<usize>,
+    /// The names of the added class variables, and the first of their bindings.
+    added: Vec<String>,
+    bindings: usize,
+    /// The larger Array of bindings, and after it the larger declarations record.
+    arrays: usize,
+    /// How many bindings and how many pairs of the record there were.
+    before: (usize, usize),
+    /// The first of the new pairs of the record, and how many.
+    pairs: (usize, usize),
+    /// Whether the update names the category, and the package.
+    names: (bool, bool),
+}
+
+impl PreparedUpdate {
+    /// Where the metaclass lies and the method that is to be installed in it, for who installs it.
+    pub(super) fn generated(&self) -> Option<(usize, usize)> {
+        self.generated.map(|method| (self.class + 1, method))
+    }
+
+    /// The name of each added class variable and where its binding lies.
+    pub(super) fn added(&self) -> impl Iterator<Item = (&str, usize)> {
+        let names = self.added.iter().map(String::as_str);
+        names.zip(self.bindings..)
+    }
+
+    /// The class's Array of class variables and its record of declarations, with their lengths.
+    fn current(&self, interp: &Interpreter, heap: &Heap) -> [(Oop, usize); 2] {
+        let (class, metaclass) = (interp.scratch[self.class], interp.scratch[self.class + 1]);
+        [
+            heap.slot(class, class_object::CLASS_VARIABLES),
+            heap.slot(metaclass, class_object::CLASS_SIDE_DECLARATIONS),
+        ]
+        .map(|array| (array, entries(interp, heap, array)))
+    }
+
+    /// Whether no other update has changed the class since.
+    pub(crate) fn still_holds(&self, interp: &Interpreter, stop: &Heap) -> bool {
+        let [(_, bindings), (_, pairs)] = self.current(interp, stop);
+        (bindings, pairs) == self.before
+    }
+
+    /// The change, with the world stopped and nothing allocated, where it
+    /// [still holds](Self::still_holds). The [generated](Self::generated) method is the caller's.
+    pub(crate) fn install(&self, interp: &Interpreter, stop: &Heap) {
+        let at = |place: usize| interp.scratch[place];
+        let [(bindings, _), (record, _)] = self.current(interp, stop);
+        let (new_bindings, new_record) = (at(self.arrays), at(self.arrays + 1));
+        for i in 0..self.before.0 {
+            stop.set_slot(new_bindings, i, stop.slot(bindings, i));
+        }
+        for i in 0..self.added.len() {
+            stop.set_slot(new_bindings, self.before.0 + i, at(self.bindings + i));
+        }
+        for i in 0..self.before.1 {
+            stop.set_slot(new_record, i, stop.slot(record, i));
+        }
+        for i in 0..self.pairs.1 {
+            stop.set_slot(new_record, self.before.1 + i, at(self.pairs.0 + i));
+        }
+        if record.is_reference() && record != interp.nil && stop.tag(record) == Tag::IMMUTABLE {
+            stop.set_tag(new_record, Tag::IMMUTABLE);
+        }
+        let (class, metaclass) = (at(self.class), at(self.class + 1));
+        stop.set_slot(class, class_object::CLASS_VARIABLES, new_bindings);
+        stop.set_slot(metaclass, class_object::CLASS_SIDE_DECLARATIONS, new_record);
+        let comment = at(self.class + 2);
+        if !comment.is_null() {
+            stop.set_slot(class, class_object::COMMENT, comment);
+        }
+        let or_nil = |name: Oop| if name.is_null() { interp.nil } else { name };
+        if self.names.0 {
+            stop.set_slot(class, class_object::CATEGORY, or_nil(at(self.class + 3)));
+        }
+        if self.names.1 {
+            let package = or_nil(at(self.class + 4));
+            stop.set_slot(class, class_object::PACKAGE, package);
+            stop.set_slot(metaclass, class_object::PACKAGE, package);
+        }
+    }
+}
+
+/// How many entries an Array of a class object has: none where there is no Array yet.
+fn entries(interp: &Interpreter, heap: &Heap, array: Oop) -> usize {
+    if array.is_reference() && array != interp.nil {
+        heap.len(array)
+    } else {
+        0
+    }
+}
+
+/// Validates the update of `class` that `update` describes and allocates what it needs, on the
+/// scratch, which the caller truncates. Changes nothing. The reads of `update` are authorized
+/// ([`authorize_definition_reads`]). A GC point.
+pub(super) fn prepare_update(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    class: Oop,
+    update: Oop,
+) -> Result<Result<PreparedUpdate, UpdateRefusal>, VmError> {
+    let parsed = match parse_update(interp, heap, update) {
+        Ok(parsed) => parsed,
+        Err(message) => return Ok(Err(UpdateRefusal::Invalid(message))),
+    };
     if class_side_declarations(interp, heap, class)?.is_none() {
-        return Ok(PrimResult::Fail);
+        return Ok(Err(UpdateRefusal::Unsupported));
     }
     // Validation before effect: the added names (a repetition is `parse_update`'s refusal) and
     // the initial values.
     for addition in &parsed.additions {
         if class_side_name_visible(interp, heap, class, &addition.name)? {
-            return interp.signal_from_primitive(
-                heap,
-                process,
-                call,
-                global_names::INVALID_DECLARATION,
-                &format!(
-                    "classVars: {} is a class-side variable of the class or a superclass already",
-                    addition.name
-                ),
-            );
-        }
-        if let Err(f) = mt_authority::shared_store_check(&interp.authority, heap, addition.value) {
-            return Ok(fault(interp, heap, process, call, f));
+            return Ok(Err(UpdateRefusal::Invalid(format!(
+                "classVars: {} is a class-side variable of the class or a superclass already",
+                addition.name
+            ))));
         }
     }
-    if let Some(comment) = parsed.comment
-        && let Err(f) = mt_authority::shared_store_check(&interp.authority, heap, comment)
-    {
-        return Ok(fault(interp, heap, process, call, f));
+    let values = parsed.additions.iter().map(|addition| addition.value);
+    for value in values.chain(parsed.comment) {
+        if let Err(f) = mt_authority::shared_store_check(&interp.authority, heap, value) {
+            return Ok(Err(UpdateRefusal::Access(f)));
+        }
     }
+    let metaclass = interp.class_of(heap, class)?;
     let base = interp.scratch.len();
-    interp.scratch.push(class);
-    interp.scratch.push(parsed.comment.unwrap_or(Oop::NULL));
+    interp.scratch.extend([
+        class,
+        metaclass,
+        parsed.comment.unwrap_or(Oop::NULL),
+        Oop::NULL,
+        Oop::NULL,
+    ]);
+    let values = interp.scratch.len();
     for addition in &parsed.additions {
         interp.scratch.push(addition.value);
     }
-    let values = base + 2;
     // The additions with a facility form: the host regenerates the class's
     // `initializeDeclaredBindings` and builds their bindings, each holding its facility (C.8).
     let facility_additions: Vec<ClassSideBinding> = parsed
@@ -2702,7 +2894,7 @@ pub fn class_update(
         .filter(|a| a.has_facility())
         .map(Declaration::binding)
         .collect();
-    let generated_at = interp.scratch.len();
+    let mut generated = None;
     if !facility_additions.is_empty() {
         let result = with_host(interp, heap, process, |host, heap, roots| {
             host.update_declared_bindings(heap, roots, class, &facility_additions)
@@ -2710,261 +2902,110 @@ pub fn class_update(
         match result {
             Ok(update) => {
                 // Rooted at once: nothing allocated since the host answered.
+                generated = Some(interp.scratch.len());
                 interp.scratch.push(update.method);
                 interp.scratch.extend(update.bindings);
             }
             Err(crate::traits::HostError::Compilation(message)) => {
-                interp.scratch.truncate(base);
-                return interp.signal_from_primitive(
-                    heap,
-                    process,
-                    call,
-                    global_names::INVALID_DECLARATION,
-                    &message,
-                );
+                return Ok(Err(UpdateRefusal::Invalid(message)));
             }
-            Err(_) => {
-                interp.scratch.truncate(base);
-                return Ok(PrimResult::Fail);
-            }
+            Err(_) => return Ok(Err(UpdateRefusal::Unsupported)),
         }
     }
-    let generated = (!facility_additions.is_empty()).then_some(generated_at);
-    let result = (|| -> Result<Option<PrimResult>, VmError> {
-        let array_class = interp.require_class(well_known_classes::ARRAY)?;
-        // The Symbols of the category, the package and the generated selector.
-        let intern = |interp: &mut Interpreter,
-                      heap: &mut Heap,
-                      process: &mut Process,
-                      text: Option<&str>|
-         -> Result<Oop, VmError> {
-            match text {
-                Some(text) => interp.intern(heap, process, text.as_bytes()),
-                None => Ok(Oop::NULL),
-            }
-        };
-        let category = intern(
-            interp,
-            heap,
-            process,
-            parsed.category.clone().flatten().as_deref(),
-        )?;
-        let symbols = interp.scratch.len();
-        interp.scratch.push(category);
-        let package = intern(
-            interp,
-            heap,
-            process,
-            parsed.package.clone().flatten().as_deref(),
-        )?;
-        interp.scratch.push(package);
-        let selector = intern(
-            interp,
-            heap,
-            process,
-            generated.map(|_| DECLARED_BINDINGS_SELECTOR),
-        )?;
-        interp.scratch.push(selector);
-        // The new bindings: a facility addition's from the host, every other one fresh with its
-        // initial value, sealed unless `var`.
-        let bindings_at = interp.scratch.len();
-        let mut from_host = generated.map(|at| at + 1);
-        for (i, addition) in parsed.additions.iter().enumerate() {
-            if addition.has_facility() {
-                let at = from_host.expect("the host's bindings");
-                interp.scratch.push(interp.scratch[at]);
-                from_host = Some(at + 1);
-                continue;
-            }
-            let key = interp.intern(heap, process, addition.name.as_bytes())?;
-            interp.scratch.push(key);
-            let binding = interp.alloc(
-                heap,
-                process,
-                AllocRequest::pointers(array_class, global_binding::SLOT_COUNT)
-                    .with_tag(Tag(IMAGE_SHARED_TAG)),
-            )?;
-            let key = interp.scratch.pop().expect("pushed above");
-            rt_set_slot(heap, binding, global_binding::KEY, key)?;
-            rt_set_slot(
-                heap,
-                binding,
-                global_binding::VALUE,
-                interp.scratch[values + i],
-            )?;
-            rt_set_slot(
-                heap,
-                binding,
-                global_binding::OREC,
-                small(global_binding::OREC_UNLOCKED_ZERO),
-            )?;
-            if addition.form != BindingForm::Var {
-                heap.set_tag(binding, Tag::IMMUTABLE);
-            }
-            interp.scratch.push(binding);
+    let array_class = interp.require_class(well_known_classes::ARRAY)?;
+    for (place, name) in [(base + 3, &parsed.category), (base + 4, &parsed.package)] {
+        if let Some(Some(name)) = name {
+            interp.scratch[place] = interp.intern(heap, process, name.as_bytes())?;
         }
-        // The larger CLASS_VARIABLES Array and declarations record, filled under the stop.
-        let class = interp.scratch[base];
-        let old_bindings = rt_slot(heap, class, class_object::CLASS_VARIABLES)?;
-        let old_len = if old_bindings.is_reference() && old_bindings != interp.nil {
-            heap.len(old_bindings)
-        } else {
-            0
-        };
-        let metaclass = interp.class_of(heap, class)?;
-        let old_record = rt_slot(heap, metaclass, class_object::CLASS_SIDE_DECLARATIONS)?;
-        let old_pairs = if old_record.is_reference() && old_record != interp.nil {
-            heap.len(old_record)
-        } else {
-            0
-        };
-        let with_form: Vec<(usize, BindingForm)> = parsed
-            .additions
-            .iter()
-            .enumerate()
-            .filter(|(_, a)| a.form != BindingForm::Constant)
-            .map(|(i, a)| (i, a.form))
-            .collect();
-        let new_bindings = interp.alloc(
-            heap,
-            process,
-            AllocRequest::pointers(array_class, old_len + parsed.additions.len())
-                .with_tag(Tag::RUNTIME),
-        )?;
-        let new_bindings_at = interp.scratch.len();
-        interp.scratch.push(new_bindings);
-        let new_record = interp.alloc(
-            heap,
-            process,
-            AllocRequest::pointers(array_class, old_pairs + with_form.len()).with_tag(Tag::RUNTIME),
-        )?;
-        interp.scratch.push(new_record);
-        let pairs_at = interp.scratch.len();
-        for (i, form) in &with_form {
-            let name = interp.intern(heap, process, parsed.additions[*i].name.as_bytes())?;
-            interp.scratch.push(name);
-            let marker = form.marker().expect("a form with a marker");
-            let form = interp.intern(heap, process, marker.as_bytes())?;
-            interp.scratch.push(form);
-            let pair = interp.alloc(
-                heap,
-                process,
-                AllocRequest::pointers(array_class, 2).with_tag(Tag::RUNTIME),
-            )?;
-            let form = interp.scratch.pop().expect("pushed above");
-            let name = interp.scratch.pop().expect("pushed above");
-            rt_set_slot(heap, pair, 0, name)?;
-            rt_set_slot(heap, pair, 1, form)?;
-            heap.set_tag(pair, Tag::IMMUTABLE);
-            interp.scratch.push(pair);
-        }
-        loop {
-            // The regenerated method's installation: a dictionary for a metaclass without one,
-            // larger arrays for a full one (ADR-039 D; slice WS-M1: through the module the
-            // installation primitive uses).
-            let dictionary_at = interp.scratch.len();
-            let prepared = match generated {
-                None => None,
-                Some(at) => {
-                    let metaclass = interp.class_of(heap, interp.scratch[base])?;
-                    let selector = interp.scratch[symbols + 2];
-                    let prepared = super::objects::prepare_installation(
-                        interp, heap, process, metaclass, selector,
-                    )?;
-                    Some((at, prepared))
-                }
-            };
-            // The change, with the world stopped and nothing allocated.
-            let stop = super::objects::code_stop(interp, heap, process);
-            let class = interp.scratch[base];
-            let metaclass = interp.class_of(&stop, class)?;
-            let current_bindings = stop.slot(class, class_object::CLASS_VARIABLES);
-            let current_len = if current_bindings.is_reference() && current_bindings != interp.nil {
-                stop.len(current_bindings)
-            } else {
-                0
-            };
-            let current_record = stop.slot(metaclass, class_object::CLASS_SIDE_DECLARATIONS);
-            let current_pairs = if current_record.is_reference() && current_record != interp.nil {
-                stop.len(current_record)
-            } else {
-                0
-            };
-            if current_len != old_len || current_pairs != old_pairs {
-                // Another update changed the class meanwhile: the preparation is stale.
-                drop(stop);
-                return Ok(Some(PrimResult::Fail));
-            }
-            if let Some((at, prepared)) = prepared {
-                let (method, selector) = (interp.scratch[at], interp.scratch[symbols + 2]);
-                if !super::objects::install_prepared(
-                    interp, &stop, metaclass, selector, method, &prepared,
-                )? {
-                    // A method was installed meanwhile: prepare again.
-                    drop(stop);
-                    interp.scratch.truncate(dictionary_at);
-                    continue;
-                }
-            }
-            let new_bindings = interp.scratch[new_bindings_at];
-            for i in 0..old_len {
-                let binding = stop.slot(current_bindings, i);
-                stop.set_slot(new_bindings, i, binding);
-            }
-            for i in 0..parsed.additions.len() {
-                let binding = interp.scratch[bindings_at + i];
-                stop.set_slot(new_bindings, old_len + i, binding);
-            }
-            let new_record = interp.scratch[new_bindings_at + 1];
-            for i in 0..old_pairs {
-                let pair = stop.slot(current_record, i);
-                stop.set_slot(new_record, i, pair);
-            }
-            for (k, _) in with_form.iter().enumerate() {
-                let pair = interp.scratch[pairs_at + k];
-                stop.set_slot(new_record, old_pairs + k, pair);
-            }
-            let sealed = current_record.is_reference()
-                && current_record != interp.nil
-                && stop.tag(current_record) == Tag::IMMUTABLE;
-            if sealed {
-                stop.set_tag(new_record, Tag::IMMUTABLE);
-            }
-            stop.set_slot(class, class_object::CLASS_VARIABLES, new_bindings);
-            stop.set_slot(metaclass, class_object::CLASS_SIDE_DECLARATIONS, new_record);
-            let comment = interp.scratch[base + 1];
-            if !comment.is_null() {
-                stop.set_slot(class, class_object::COMMENT, comment);
-            }
-            if parsed.category.is_some() {
-                let category = interp.scratch[symbols];
-                let value = if category.is_null() {
-                    interp.nil
-                } else {
-                    category
-                };
-                stop.set_slot(class, class_object::CATEGORY, value);
-            }
-            if parsed.package.is_some() {
-                let package = interp.scratch[symbols + 1];
-                let value = if package.is_null() {
-                    interp.nil
-                } else {
-                    package
-                };
-                stop.set_slot(class, class_object::PACKAGE, value);
-                stop.set_slot(metaclass, class_object::PACKAGE, value);
-            }
-            interp.bump_code_epoch();
-            drop(stop);
-            return Ok(None);
-        }
-    })();
-    interp.scratch.truncate(base);
-    match result? {
-        Some(outcome) => Ok(outcome),
-        None => Ok(PrimResult::Return(call.receiver(process))),
     }
+    // The new bindings: a facility addition's from the host, every other one fresh with its
+    // initial value, sealed unless `var`.
+    let bindings = interp.scratch.len();
+    let mut from_host = generated.map(|at| at + 1);
+    for (i, addition) in parsed.additions.iter().enumerate() {
+        if addition.has_facility() {
+            let at = from_host.expect("the host's bindings");
+            interp.scratch.push(interp.scratch[at]);
+            from_host = Some(at + 1);
+            continue;
+        }
+        let key = interp.intern(heap, process, addition.name.as_bytes())?;
+        interp.scratch.push(key);
+        let binding = interp.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(array_class, global_binding::SLOT_COUNT)
+                .with_tag(Tag(IMAGE_SHARED_TAG)),
+        )?;
+        let key = interp.scratch.pop().expect("pushed above");
+        rt_set_slot(heap, binding, global_binding::KEY, key)?;
+        rt_set_slot(
+            heap,
+            binding,
+            global_binding::VALUE,
+            interp.scratch[values + i],
+        )?;
+        rt_set_slot(
+            heap,
+            binding,
+            global_binding::OREC,
+            small(global_binding::OREC_UNLOCKED_ZERO),
+        )?;
+        if addition.form != BindingForm::Var {
+            heap.set_tag(binding, Tag::IMMUTABLE);
+        }
+        interp.scratch.push(binding);
+    }
+    // The larger CLASS_VARIABLES Array and declarations record, filled under the stop.
+    let forms: Vec<(&str, &str)> = parsed
+        .additions
+        .iter()
+        .filter(|a| a.form != BindingForm::Constant)
+        .map(|a| {
+            let marker = a.form.marker().expect("a form with a marker");
+            (a.name.as_str(), marker)
+        })
+        .collect();
+    let mut prepared = PreparedUpdate {
+        class: base,
+        generated,
+        added: parsed.additions.iter().map(|a| a.name.clone()).collect(),
+        bindings,
+        arrays: 0,
+        before: (0, 0),
+        pairs: (0, forms.len()),
+        names: (parsed.category.is_some(), parsed.package.is_some()),
+    };
+    let [(_, old_bindings), (_, old_pairs)] = prepared.current(interp, heap);
+    prepared.before = (old_bindings, old_pairs);
+    prepared.arrays = interp.scratch.len();
+    for len in [
+        old_bindings + parsed.additions.len(),
+        old_pairs + forms.len(),
+    ] {
+        let request = AllocRequest::pointers(array_class, len).with_tag(Tag::RUNTIME);
+        let array = interp.alloc(heap, process, request)?;
+        interp.scratch.push(array);
+    }
+    prepared.pairs.0 = interp.scratch.len();
+    for (name, marker) in &forms {
+        let name = interp.intern(heap, process, name.as_bytes())?;
+        interp.scratch.push(name);
+        let form = interp.intern(heap, process, marker.as_bytes())?;
+        interp.scratch.push(form);
+        let pair = interp.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(array_class, 2).with_tag(Tag::RUNTIME),
+        )?;
+        let form = interp.scratch.pop().expect("pushed above");
+        let name = interp.scratch.pop().expect("pushed above");
+        rt_set_slot(heap, pair, 0, name)?;
+        rt_set_slot(heap, pair, 1, form)?;
+        heap.set_tag(pair, Tag::IMMUTABLE);
+        interp.scratch.push(pair);
+    }
+    Ok(Ok(prepared))
 }
 
 /// `SystemDictionary >> bindingAt: aSymbol` and `Class >> classVariableBindingAt: aSymbol`

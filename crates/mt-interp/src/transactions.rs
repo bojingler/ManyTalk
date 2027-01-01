@@ -1314,6 +1314,8 @@ pub fn replay_undo(heap: &Heap, entries: &[UndoEntry]) {
                 heap.set_slot(binding, global_binding::VALUE, old)
             }
             (Location::Cell { .. } | Location::Binding { .. }, Undone::Word(_)) => {}
+            // §28.3: the variable is removed, and its old contents with it.
+            (_, Undone::Nothing) => {}
         }
     }
 }
@@ -4098,6 +4100,47 @@ impl Interpreter {
             .attempt
             .as_deref()
             .is_some_and(|attempt| attempt.code_epoch != self.code_epoch())
+    }
+
+    /// §28.3: "The modification discards such an attempt". Where a class's layout has changed since the
+    /// attempt of `process` began, the attempt runs no further instruction: asked at the start of
+    /// each quantum, for a change comes between two (`Heap::safepoint_between`), or while the process
+    /// waits in the host ([`in_host`](Interpreter::in_host), after which the quantum ends). The comparison
+    /// at the next send (B.10) would come too late: until there straight-line code reads its own
+    /// buffered writes by slot numbers that have moved.
+    ///
+    /// Only where the body runs, a member's callback the same. A parent whose operation is open meets
+    /// the doom of its members in the join; an attempt that exits compares the epoch before it
+    /// commits or exports. What is left to do then is the rollback, for which the undo log was
+    /// translated (`mt_process::UndoEntry`).
+    #[cold]
+    fn discard_old_layout(&mut self, heap: &mut Heap, process: &mut Process) -> Option<Step> {
+        let attempt = process.attempt.as_deref()?;
+        if attempt.operation.is_some() {
+            return None;
+        }
+        let runs = if attempt.member.is_some() {
+            Self::running_boundary(process).is_some()
+        } else {
+            process.live_index(attempt.boundary).is_some_and(|index| {
+                matches!(
+                    process.frames[index].kind,
+                    FrameKind::Native(NativeKind::AtomicBoundary {
+                        phase: AtomicPhase::Body
+                    })
+                )
+            })
+        };
+        runs.then(|| self.retry_attempt(heap, process, RetryWait::None))
+    }
+
+    /// [`discard_old_layout`](Self::discard_old_layout) where it is due.
+    #[inline]
+    pub(crate) fn poll_layout(&mut self, heap: &mut Heap, process: &mut Process) -> Option<Step> {
+        if !self.layout_moved(process) {
+            return None;
+        }
+        self.discard_old_layout(heap, process)
     }
 
     /// B.5 step 3 (D.5): the attempt commits through TL2 — an empty redo buffer at its last `rv`

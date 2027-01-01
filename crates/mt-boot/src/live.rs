@@ -38,6 +38,7 @@ use mt_compiler::{
     ClassContext, ClassVariable, CompileOptions, GlobalScope, compile_doit, compile_method_with,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, class_object, global_binding, special_objects};
+use mt_core::reshape::ClassAfter;
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag};
 use mt_heap::symbols::{Insertion, SymbolTableFault};
 use mt_heap::{AllocRequest, ClassRecord, Heap, ImageMeta, Roots, Visit};
@@ -535,6 +536,36 @@ impl<'h> Bindings<LiveHeap<'h>> for LiveBindings {
     }
 }
 
+/// Class variables that a change of classes creates and has not installed yet, found before the
+/// class's chain is searched: each by the name of its class and its own.
+pub(crate) struct PendingBindings<'a> {
+    pub(crate) pending: &'a [(String, String, Handle)],
+    pub(crate) inner: LiveBindings,
+}
+
+impl<'h> Bindings<LiveHeap<'h>> for PendingBindings<'_> {
+    fn global_binding(
+        &mut self,
+        b: &mut LiveHeap<'h>,
+        name: &str,
+    ) -> Result<Option<Handle>, HeapBuildError> {
+        self.inner.global_binding(b, name)
+    }
+
+    fn class_variable_binding(
+        &mut self,
+        b: &mut LiveHeap<'h>,
+        class_name: &str,
+        name: &str,
+    ) -> Result<Option<Handle>, HeapBuildError> {
+        let mut pending = self.pending.iter();
+        if let Some((_, _, handle)) = pending.find(|(c, n, _)| c == class_name && n == name) {
+            return Ok(Some(*handle));
+        }
+        self.inner.class_variable_binding(b, class_name, name)
+    }
+}
+
 /// Why a run-time compilation failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LiveError {
@@ -1008,6 +1039,7 @@ pub fn compile_method_into_image(
 /// nowhere is [`LiveError::Undeclared`] — and interns its Symbols under the heap's symbol lock.
 /// `source` is kept in `SOURCE` (`None` stores `nil` and omits the blocks' source spans),
 /// `category` is interned into `CATEGORY` (`None` stores `nil`).
+#[allow(clippy::too_many_arguments)]
 pub fn assemble_method_into_image(
     heap: &mut Heap,
     roots: &mut dyn Roots,
@@ -1016,6 +1048,7 @@ pub fn assemble_method_into_image(
     class: Oop,
     source: Option<&str>,
     category: Option<&str>,
+    after: ClassAfter<'_>,
 ) -> Result<Oop, LiveError> {
     let (context, classes, known_oops) = {
         let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
@@ -1035,7 +1068,10 @@ pub fn assemble_method_into_image(
         });
     }
     let options = mt_bytecode::VerifyOptions {
-        instance_variables: Some(context.instance_variables.len() as u16),
+        instance_variables: Some(match after.variables {
+            Some(variables) => u16::try_from(variables).unwrap_or(u16::MAX),
+            None => context.instance_variables.len() as u16,
+        }),
     };
     mt_bytecode::verify_method_with(method, options).map_err(LiveError::Verifier)?;
     let mut live = LiveHeap::new(heap, roots, values).map_err(|e| LiveError::Lower(e.into()))?;
@@ -1048,7 +1084,15 @@ pub fn assemble_method_into_image(
     // A class variable resolves along the class's chain by object first: the class may be under
     // definition and unbound, or a new version sharing its name with the class it replaces
     // (ADR-021 C.3, C.5; slice WS-A11.1).
-    let mut bindings = LiveBindings { scope: Some(owner) };
+    let inner = LiveBindings { scope: Some(owner) };
+    let pending = after.class_variables.iter();
+    let pending: Vec<(String, String, Handle)> = pending
+        .map(|(class, name, binding)| (class.clone(), name.clone(), live.handle(*binding)))
+        .collect();
+    let mut bindings = PendingBindings {
+        pending: &pending,
+        inner,
+    };
     let lowered = {
         let mut code = CodeLowerer::new(&mut live, &mut bindings, classes, known);
         code.lower_method(method, owner, source, category)

@@ -69,6 +69,11 @@ plan's own parts are swept, and what the issuer has borrowed and what else is le
 sorted lists (`first_overlap_swept`, `SortedParts`). A live grant's parts are one flat list, and the
 range index finds each by its place (ADR-018's amendment on what a large union costs).
 
+A change of a class's layout (§28.3; WS-LY3) changes no grant. A part over a named variable holds its slot number, so
+`Coverage::trace` gives it the new one while that change visits the roots, and the range index follows
+(`GrantTable::trace_translating`). A part whose variable is removed covers nothing; the grant stays and returns as
+any other. Indexed slots are counted for themselves, so their numbers don't move.
+
 **Registered ranges.** A range is registered by whoever has structural authority over its storage:
 the owner of the region, the manager of a shared region, or the manager of a shared storage, for
 whose slots the storage's control registers them (§4.14.1; ADR-018's amendment on the ranges of a

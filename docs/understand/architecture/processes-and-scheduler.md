@@ -165,7 +165,9 @@ round-robin. A per-worker `attention` word, polled at sends and backward branche
 at a safepoint for a collection ([part 5](heap-and-collector.md#collection-rounds)), a quiescence or
 a stop. That safepoint lies between two instructions of the process (`Heap::safepoint_between`). While
 another worker asks for a stop in which nobody is inside an operation, the word also has the bit
-`ATTN_GATE`, and the worker stays there until that stop has come. The reference executor replaces this with one deterministic seedable worker and named checkpoints
+`ATTN_GATE`, and the worker stays there until that stop has come. Such a stop may change the layout of a
+class, so a quantum begins by asking whether an attempt of its process is older than the last of these
+changes ([part 6](transactions.md#conflicts-and-retry)). The reference executor replaces this with one deterministic seedable worker and named checkpoints
 (ADR-011 A.2 and its implementation notes).
 
 ### Executors and workers

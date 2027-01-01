@@ -318,6 +318,13 @@ and retry count, the record being gone. The frame's later steps then:
 3. back off with yields;
 4. begin the next attempt.
 
+**A changed class layout** (§28.3; WS-LY3) discards every attempt that was open, before its next
+instruction: a moved code epoch alone is met at the next send, and until there code would read its own
+buffered writes under numbers that have moved. So each quantum begins with a comparison of the
+attempt's code epoch with the layout epoch (`Interpreter::poll_layout`), for a change comes between two quanta; a Level 0
+attempt and a chain ask the same. What is left to do is the rollback, and for that the change has given each
+entry of the undo log its slot's new number (`UndoEntry::translate`). An entry of a removed variable restores nothing.
+
 A conflict met once the process's cancellation has begun inside the attempt (`Attempt::cancelling`)
 ends the attempt as a cancellation instead, which a retry would erase. `RetryWait::Grants`'s wait is
 a hook the in-attempt waiting forms install (`RetryWaitHook`).

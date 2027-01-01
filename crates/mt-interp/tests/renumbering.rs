@@ -1,7 +1,9 @@
 //! Compiled code after a change of its class's layout (§28.3; slice WS-LY2): a program goes on with
 //! the variables that it had, whatever number they have now — running activations, blocks that
 //! exist, doits, methods that only the program holds, processes that wait, machine code —, and an
-//! access to a variable that is gone signals `FieldRemoved` before effect.
+//! access to a variable that is gone signals `FieldRemoved` before effect. At the end two tests of the
+//! event itself (slice WS-LY3): what it does to an open attempt, and what another worker may change
+//! while it waits for its stop.
 //!
 //! The changes are made by hand (`mt_interp::layouts_by_hand`): as the event makes them, but
 //! with the instances changed where they lie, so that no heap with a plan is needed. The image is
@@ -14,11 +16,11 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use mt_boot::{
-    BootOptions, BootPlan, ValuesCompleter, build_image_bytes, compile_doit_into_image,
-    open_image_bytes_with,
+    BootOptions, BootPlan, ValuesCompleter, assemble_method_into_image, build_image_bytes,
+    compile_doit_into_image, open_image_bytes_with,
 };
 use mt_bytecode::{EffectCategory, Literal};
-use mt_core::reshape::{LayoutChange, Var};
+use mt_core::reshape::{ClassAfter, LayoutChange, Var};
 use mt_core::{Oop, Xorshift64Star};
 use mt_heap::{Heap, HeapConfig};
 use mt_interp::layouts_by_hand::{self as by_hand, Changed};
@@ -290,6 +292,21 @@ impl Host for TestHost {
         .map_err(|e| HostError::Compilation(e.to_string()))
     }
 
+    fn assemble_method(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn mt_heap::Roots,
+        method: &mt_bytecode::CompiledMethod,
+        class: Oop,
+        source: Option<&str>,
+        category: Option<&str>,
+        after: ClassAfter<'_>,
+    ) -> Result<Oop, HostError> {
+        let values = &self.0;
+        assemble_method_into_image(heap, roots, values, method, class, source, category, after)
+            .map_err(|e| HostError::Compilation(e.to_string()))
+    }
+
     fn net_operation(
         &mut self,
         _heap: &mut Heap,
@@ -476,6 +493,63 @@ const PROGRAMS: &[&str] = &[
     "| r | r := RenumberedBelow new. r fill. (1 to: 6) collect: [ :i | Renumbered change: 1000. r \
      warm: 2000 ]",
 ];
+
+/// §28.3, "Transactions": an attempt that a change of a layout finds begins again at once, and not at
+/// its next send, for until there it would go on by the old numbers. The body is 400 assignments
+/// without a send between them. So what is left to run after the change is the whole body, however
+/// far the attempt had come.
+#[test]
+fn an_attempt_from_before_a_change_runs_no_further_instruction() {
+    let body = "b := a. a := b. ".repeat(200);
+    let source = format!("| var a var b | a := 7. Transaction atomic: [ {body} ]. a printString");
+    let run = |change_after: u64| -> (String, u64) {
+        let mut session = open(REFERENCE);
+        // A quantum of one step: the budgets below are exact.
+        let scheduler = Scheduler::new(REFERENCE.mode).with_quantum(1);
+        session.interp.set_scheduler(Arc::new(scheduler));
+        let nil = session.interp.nil();
+        let (heap, interp) = (&mut session.heap, &mut session.interp);
+        let values = &session.values;
+        let method =
+            compile_doit_into_image(heap, interp, values, &source, nil, None, &effects(), true)
+                .expect("it compiles");
+        let process = interp.spawn(heap, nil, method, &[]).expect("spawn");
+        let mut executor = Executor::new(interp, heap);
+        let pid = executor.admit(process).expect("admitted");
+        let (first, ran) = executor.run_until_counted(pid, Some(change_after), None);
+        assert!(
+            !matches!(first, Run::Done(_)) && ran == change_after,
+            "{first:?}"
+        );
+        by_hand::move_layout_epoch(&mut session.interp);
+        let (heap, interp) = (&mut session.heap, &mut session.interp);
+        let mut executor = Executor::new(interp, heap);
+        let mut left = 0;
+        let answer = loop {
+            left += 1;
+            match executor.run_until(pid, Some(1), None) {
+                Run::Done(answer) => break answer,
+                other => assert!(left < 100_000, "{other:?}"),
+            }
+        };
+        let answer = String::from_utf8_lossy(session.heap.bytes(answer)).into_owned();
+        (answer, left)
+    };
+    let left: Vec<u64> = [200, 300, 400, 600]
+        .into_iter()
+        .map(|change_after| {
+            let (answer, left) = run(change_after);
+            assert_eq!(answer, "7");
+            left
+        })
+        .collect();
+    assert!(left[0] > 800, "the whole body: {left:?}");
+    assert!(
+        left.iter()
+            .all(|left_over| left_over.abs_diff(left[0]) < 20),
+        "{left:?}"
+    );
+}
 
 /// Every program of [`PROGRAMS`] under `setting`, without a change and under random ones.
 fn a_change_of_order_is_invisible(setting: Setting) {
@@ -1102,4 +1176,107 @@ fn the_heap_and_the_bytecodes_agree_on_their_slot() {
         }
     }
     assert!(seen[0] > 10_000 && seen[1] > 10_000, "{seen:?}");
+}
+
+/// §28.3: what the event has prepared may be out of date when its stop comes. Another worker's change
+/// is made here between the two, in place of a race (`before_code_stops`). Either the event does what
+/// it would have done had it begun later, or it is refused with nothing changed.
+#[test]
+fn what_another_worker_changes_while_the_event_waits_is_seen_in_its_stop() {
+    use mt_core::ClassIndex;
+    use mt_core::layout::class_object::{CLASS_VARIABLES, METHOD_DICTIONARY, SUPERCLASS};
+    use mt_interp::primitives::before_code_stops;
+    type Other = fn(&mut Interpreter, &mut Heap, [ClassIndex; 2]);
+    // What the program sees: the answer; of EventChanged how many variables it has, whether the class
+    // variable and the method are there and what its instance holds; the same of EventBeside.
+    let program = "| instances answer |
+        instances := { EventChanged new. EventBeside new }.
+        answer := [ Behavior privateReshape: {
+            #layoutEpoch -> RuntimeDiagnostics layoutEpoch.
+            #classes -> { { EventChanged. #(#beta) } }.
+            #methods -> { { EventChanged. (MethodCompiler modelFor: 'seven ^ 7' in: EventChanged). nil. nil } }.
+            #update -> { { EventChanged. { #classVars -> #(#Added) } } } }.
+            #done ] on: Error do: [ :e | e return: e class name asSymbol ].
+        { answer. EventChanged instSize. EventChanged classVariableNames includes: #Added.
+        EventChanged includesSelector: #seven. EventBeside instSize.
+        instances collect: [ :each | each class instSize = 0 ifTrue: [ #none ] ifFalse: [ each instVarAt: 1 ] ] }";
+    let done = "#(#done 1 true true 0 #(nil #none))";
+    let refused = "#(#CodeChangeConflict 0 false false 0 #(#none #none))";
+    let cases: [(&str, Other, usize, &str); 6] = [
+        ("nothing", |_, _, _| {}, 1, done),
+        // That alone is no reason to begin anew.
+        ("a method", |interp, _, _| interp.bump_code_epoch(), 1, done),
+        (
+            "the class's dictionary",
+            |interp, heap, [changed, _]| {
+                let class = heap.classes().get(changed).unwrap().class_object;
+                heap.set_slot(class, METHOD_DICTIONARY, interp.nil());
+                interp.bump_code_epoch();
+            },
+            2,
+            done,
+        ),
+        (
+            "a class below",
+            |interp, heap, [changed, beside]| {
+                let mut record = heap.classes().get(beside).unwrap();
+                let above = heap.classes().get(changed).unwrap().class_object;
+                record.superclass = Some(changed);
+                heap.set_slot(record.class_object, SUPERCLASS, above);
+                heap.classes_mut().set(beside, record).unwrap();
+                interp.bump_code_epoch();
+            },
+            2,
+            "#(#done 1 true true 1 #(nil nil))",
+        ),
+        (
+            "a layout",
+            |interp, _, _| by_hand::move_layout_epoch(interp),
+            1,
+            refused,
+        ),
+        (
+            // Any longer Array will do: the event compares how many there are.
+            "a class variable",
+            |interp, heap, [changed, _]| {
+                let objects = heap.classes().iter().map(|(_, record)| record.class_object);
+                let objects: Vec<Oop> = objects.filter(|object| object.is_reference()).collect();
+                let variables = objects
+                    .iter()
+                    .map(|object| heap.slot(*object, CLASS_VARIABLES));
+                let some = variables
+                    .filter(|array| array.is_reference() && *array != interp.nil())
+                    .find(|array| heap.len(*array) > 0)
+                    .expect("a class with a class variable");
+                let class = heap.classes().get(changed).unwrap().class_object;
+                heap.set_slot(class, CLASS_VARIABLES, some);
+                interp.bump_code_epoch();
+            },
+            1,
+            refused,
+        ),
+    ];
+    for (what, other, stops, expected) in cases {
+        let mut session = open(REFERENCE);
+        session.interp.set_load_step(true);
+        let classes = ["EventChanged", "EventBeside"].map(|name| {
+            let class = session.interp.global(&session.heap, name).expect(name);
+            let mut all = session.heap.classes().iter();
+            all.find(|(_, record)| record.class_object == class)
+                .unwrap()
+                .0
+        });
+        let counted = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = counted.clone();
+        before_code_stops(Some(Box::new(move |interp, heap, _| {
+            count.set(count.get() + 1);
+            if count.get() == 1 {
+                other(interp, heap, classes);
+            }
+        })));
+        let (answer, _) = session.eval(program, Vec::new(), None);
+        before_code_stops(None);
+        assert_eq!(answer, expected, "{what}");
+        assert_eq!(counted.get(), stops, "{what}");
+    }
 }

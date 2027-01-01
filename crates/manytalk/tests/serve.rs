@@ -6155,3 +6155,64 @@ fn a_hand_edit_refuses_the_browsers_save_until_load_from_disk_takes_it_in() {
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// §28.3 in a server at work: a class that a tab defined gets another variable by the evaluation of
+/// one tab while another tab's evaluation uses its instances without a pause, and the listener, its
+/// connections and idle workers wait. Every instance has the variable, the busy evaluation ends
+/// with what it would have had, and the server goes on.
+#[test]
+fn a_class_gets_another_variable_while_the_server_works() {
+    let Some(image) = kernel("layout-change") else {
+        return;
+    };
+    for extra in [
+        &["--reference"][..],
+        &["--workers", "4"][..],
+        &["--workers", "4", "--low-latency"][..],
+    ] {
+        let server = Server::start(&image, extra);
+        let (port, token) = (server.port, server.token.clone());
+        let [mut busy, mut changing] = [0; 2].map(|_| upgrade(port, &token));
+        let evaluate = |socket: &mut TcpStream, source: &str| {
+            let request =
+                format!(r#"{{"id": 1, "op": "eval.evaluate", "args": {{"source": "{source}"}}}}"#);
+            send_text(socket, &request);
+        };
+        evaluate(
+            &mut changing,
+            "| class | class := Behavior primDefine: { #name -> #ServedCrate. #superclass -> \
+             #IdentityObject. #instVars -> #(#label) }. class privateSealDefined; primBind. \
+             Smalltalk at: #ServedCrates put: (SharedStorage size: 2 initial: 0). 'defined'",
+        );
+        let reply = read_text(&mut changing);
+        assert!(reply.contains("'defined'"), "{extra:?}: {reply}");
+        // It counts its rounds and goes on until the other tab has said that it is done.
+        evaluate(
+            &mut busy,
+            "| crates class var wrong | class := Smalltalk at: #ServedCrate. wrong := 0. crates := \
+             (1 to: 50) asArray collect: [ :i | class new instVarAt: 1 put: i; yourself ]. [ \
+             (ServedCrates at: 2) = 0 ] whileTrue: [ 1 to: 50 do: [ :i | ((crates at: i) instVarAt: 1) \
+             = i ifFalse: [ wrong := wrong + 1 ] ]. ServedCrates at: 1 put: (ServedCrates at: 1) + 1 \
+             ]. { wrong. crates allSatisfy: [ :each | each class instSize = 6 and: [ (each instVarAt: \
+             6) isNil ] ] }",
+        );
+        evaluate(
+            &mut changing,
+            "1 to: 5 do: [ :k | | seen names | seen := ServedCrates at: 1. [ (ServedCrates at: 1) > \
+             seen ] whileFalse: [ Processor yield ]. names := (Smalltalk at: #ServedCrate) \
+             instanceVariableNames. Behavior primReshape: { #layoutEpoch -> RuntimeDiagnostics \
+             layoutEpoch. #classes -> { { Smalltalk at: #ServedCrate. names copyWith: 'added' , k \
+             printString } } } ]. ServedCrates at: 2 put: 1. 'changed'",
+        );
+        let reply = read_text(&mut changing);
+        assert!(reply.contains("'changed'"), "{extra:?}: {reply}");
+        let reply = read_text(&mut busy);
+        assert!(reply.contains("#(0 true)"), "{extra:?}: {reply}");
+        // The listener takes connections as before.
+        assert_eq!(status_of(port, "/web/style.css"), Some(200), "{extra:?}");
+        let (rest, err) = server.finish();
+        assert_eq!(rest, "", "{extra:?}");
+        assert!(!err.contains("panicked"), "{extra:?}: {err}");
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}

@@ -66,6 +66,10 @@ barrier-verify = ["mt-heap/barrier-verify"]
 # the count-up's copies still copying, and under `--gc-compact never` every collection (slice
 # WS-K24). For GC-stress runs of the image suite (`MANYTALK_GC_STRESS`).
 heap-verify = ["mt-heap/heap-verify"]
+# A test binary (§28.3; slice WS-LY3; never shipped): under `MANYTALK_RESHAPE_STRESS=n` every n-th
+# quantum changes the layouts of a few classes, and the image's tests must not notice; the heap
+# verifier looks at every copy (`docs/maintain/development.md`).
+reshape-stress = ["mt-interp/reshape-stress", "heap-verify"]
 # A measuring binary (ADR-031 I.2, J.1, J.3; slice WS-P8.1a; never shipped): the census's first
 # part (`mt_heap::gc_census`), interpreter steps, the stores and loads a barrier would see by kind
 # and the objects and words allocated, written as the command returns under `MANYTALK_GC_CENSUS`

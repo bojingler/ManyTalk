@@ -199,6 +199,21 @@ one that has the same image format and runtime layout.
   passes over the line without a word, and its `run` needs `--eval`. [What a project runs](docs/use/cli.md#what-a-project-runs).
 - **A key of `project.st` that no project has gets a warning,** with the key that was probably meant. So does one of your own,
   `#version` or `#license` for instance, at every command that builds or lints the project: put it into the comment instead.
+- **A class gets another instance variable, and its objects get it too** (§28.3; ADR-021's amendment of 2027-01-01). In one
+  event every instance of the class and of its subclasses has the variable, which holds nil, wherever the instance lies and
+  whoever owns it: lent, in a sealed unit, in an actor, in a shared region. Identity and hash stay, and no method of an
+  instance runs. Methods, comment, category and class variables may change in the same event. Transactions that are
+  open at that moment begin again.
+
+  ```smalltalk
+  Behavior primReshape: {
+      #layoutEpoch -> RuntimeDiagnostics layoutEpoch.
+      #classes -> { { Crate. #(#label #weight) } } }
+  ```
+
+  The new variable stands behind the class's other ones, and no class below may have variables of its own. Anything else is
+  refused before it begins, as are value classes, exception classes with an escape schema, subclasses of `RemoteObject` and the
+  classes of the packages `Kernel-…`, `System` and `SUnit`. The browser and `PackageManager` still make a new version of such a class.
 - **`manytalk lint --loop-variables`** lists the `var` temporaries that all rounds of a loop shared before this version. See "What
   to change in a program of 0.11", item 11.
 - **`manytalk new <path>` makes the folder of a new project** (ADR-035 B.2). `manytalk new bank` makes `bank` with

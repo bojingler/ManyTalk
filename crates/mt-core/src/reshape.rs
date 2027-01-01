@@ -1,6 +1,6 @@
 //! The plan of a changed class layout (§28.3; slice WS-LY0): which slot of an instance goes where
-//! when named instance variables are added, removed, moved or renamed. Plain data: no oop, no heap,
-//! no lock. The heap copies instances by it, the bytecodes' slot numbers are rewritten by it, and
+//! when named instance variables are added, removed, moved or renamed. Plain data: no heap, no lock,
+//! and no oop but the bindings of [`ClassAfter`]. The heap copies instances by it, the bytecodes' slot numbers are rewritten by it, and
 //! the records that hold a slot number beside an object are translated by it, so the three agree.
 //!
 //! # The correspondence
@@ -43,7 +43,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use crate::ClassIndex;
+use crate::{ClassIndex, Oop};
 
 /// The most named instance variables of a layout: a slot number of the bytecodes has 16 bits.
 pub const MAX_VARIABLES: usize = u16::MAX as usize;
@@ -562,5 +562,17 @@ fn is_below(map: &SlotMap, above: &SlotMap) -> Result<(), PlanError> {
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+/// What a method that comes with a change of classes finds of its own class once the change is there,
+/// and the class objects don't show yet (§28.3): for who assembles the method before the change. The
+/// default is the class as it is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ClassAfter<'a> {
+    /// How many named instance variables an instance has.
+    pub variables: Option<u32>,
+    /// The class variables that the change adds to the class or to one above it: the name of the
+    /// class that gets it, its own name and its binding.
+    pub class_variables: &'a [(String, String, Oop)],
+}
+
 #[cfg(test)]
 mod tests;

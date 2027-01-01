@@ -6385,3 +6385,15 @@ error. It is a rule for the runner of tests, in SUnit's sense of failure and err
 
 Tests: `FailedChildrenTest` with `FailedChildrenFixture`, `ToolSessionTest >> testATestRunNamesTheChildThatFailed`, and
 `a_failed_assertion_in_a_child_is_a_failure_of_the_test` (`crates/manytalk/tests/test_cmd.rs`).
+
+## Amendment (B.2, C: the parts of a grant under a changed class layout, 2027-01-01)
+
+§28.3: a layout modification is no conflicting one in the sense of §4.13.4. The grants stay, and with them who may access what. A part of a
+coverage over a *named variable* (§4.23.3) is kept as the object and a slot number, which a change of the class may move.
+
+- While the change visits the roots, `Coverage::trace` gives each such part its variable's new number, in a grant and in a request that waits for
+  its acceptance. The range index has the number in its key, so the grant table moves the key too.
+- A part whose variable is removed has the length 0. It covers nothing, conflicts with nothing and is returned with its grant.
+- Parts over indexed slots are counted from the first indexed one and don't change. A registered range keeps what it names, whatever
+  is added before it.
+- Every verdict that an execution has cached is dropped in the same stop.

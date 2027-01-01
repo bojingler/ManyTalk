@@ -1778,7 +1778,7 @@ impl Interpreter {
     /// The index of the boundary of the member `process` while its callback runs — the frame
     /// still its abort boundary, in `ChildPhase::Body` —, where a doom or its turn reaches it;
     /// `None` once its callback has completed or it re-executes, restarts or abandons.
-    fn running_boundary(process: &Process) -> Option<usize> {
+    pub(crate) fn running_boundary(process: &Process) -> Option<usize> {
         let index = Self::child_boundary(process)?;
         let open = process.frames[index].marker == Marker::AbortBoundary
             && matches!(

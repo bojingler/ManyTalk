@@ -3717,8 +3717,10 @@ What the specification requires since the revision of 2026-12-24 and ManyTalk do
 the number of rows that wait for it. The rows were put here by reading the text against the code,
 not by a test of each: a row that turns out to be met gets its test and stage 1.
 
-- **layout change of existing instances** (§28.3): 8 rows — a changed class layout reaches the
-  instances that exist; today they keep the version they were made with
+- **layout change of existing instances** (§28.3): 2 rows — a removed variable leaves the instances that
+  exist, and old code that goes to it signals `FieldRemoved`. An added variable reaches them since slice WS-LY3, where it
+  stands behind the class's others and no class below has its own. No layout of a class of the kernel's packages
+  changes: §28.3 would have that of an ordinary identity class among them changed too
 - **contexts of live activations only** (§28.1): 6 rows — a context is an instrument for an activation
   that still runs; it dies with it, changes nothing in it and shows another process nothing of it
 - **protected runtime objects** (§28.2): 4 rows — no reflective copy, instantiation or store makes a

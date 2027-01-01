@@ -28,7 +28,8 @@ M2 exit: a class declared at run time enters it as a code modification).
 
 Code modification (ADR-014): codeModificationEpoch answers the code-modification epoch of §28.3,
 which advances with every method installation and removal and every Smalltalk at:put:; isSealed:
-answers whether the class side of a class, or the global binding a Symbol names, is sealed.
+answers whether the class side of a class, or the global binding a Symbol names, is sealed. layoutEpoch
+answers the epoch that the last change of a class's instance variables made (§28.3).
 
 Stage 4 (ADR-018 K): leases answers the live leases by kind and grant class, the range-granted
 subdivisions, temporary footprints and lease-tree depths, scopes the live scopes, collections and
@@ -527,6 +528,15 @@ RuntimeDiagnostics class >> codeModificationEpoch [
 	installation or removal and every Smalltalk at:put: (ADR-014 §3), so two readings around an
 	operation tell whether it was code modification."
 	<primitive: #codeModificationState>
+	self primitiveFailed
+]
+
+{ #category : #'code modification' }
+RuntimeDiagnostics class >> layoutEpoch [
+	"The code-modification epoch that the last change of a class's instance variables made (§28.3),
+	0 before the first. Read it before you read a class's variables to change them or to compile
+	for them: Behavior class >> privateReshape: refuses a change made up before the latest."
+	<primitive: #layoutEpoch>
 	self primitiveFailed
 ]
 

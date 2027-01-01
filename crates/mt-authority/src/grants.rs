@@ -121,7 +121,7 @@ use std::hash::BuildHasherDefault;
 use std::ops::ControlFlow;
 
 use mt_core::{AccessWaitIdx, AttemptId, ErrorCategory, LeaseIdx, Oop, Pid, ScopeIdx};
-use mt_heap::SharedHeap;
+use mt_heap::{SharedHeap, open_plan};
 use mt_ledger::{GrantClass, LeaseKind};
 
 #[cfg(debug_assertions)]
@@ -134,6 +134,7 @@ pub use access_queues::{
 use range_index::{RangeIndex, RangeNode};
 
 use crate::context::{Access, AuthorityContext};
+use crate::fresh::NAMED_SLOTS;
 use crate::shared::CellRange;
 use crate::tables::{
     AuthorityTables, Domain, FootprintId, FootprintKind, IdHasher, Principal, RegionId,
@@ -306,10 +307,19 @@ impl Coverage {
         }
     }
 
-    /// Visits the oops the coverage holds.
+    /// Visits the oops the coverage holds. In the one visit of a change of a class's layout (§28.3)
+    /// a part over a named variable takes the number that the variable has after it; indexed slots
+    /// are counted from the first of them and keep theirs.
     fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         match self {
-            Coverage::Range { target, .. } => visitor(target),
+            Coverage::Range {
+                target, first, len, ..
+            } => {
+                if open_plan::is_open() && *first >= NAMED_SLOTS {
+                    (*first, *len) = translated(*target, *first, *len);
+                }
+                visitor(target);
+            }
             Coverage::SharedCells { storage, .. } => visitor(storage),
             Coverage::Union(parts) => parts.iter_mut().for_each(|p| p.trace(visitor)),
             Coverage::Subtree(_) | Coverage::Fresh(_) => {}
@@ -360,6 +370,20 @@ impl Coverage {
             Coverage::Union(parts) => !parts.is_empty() && parts.iter().all(Coverage::only_ranges),
             _ => false,
         }
+    }
+}
+
+/// The named slot that a part of a coverage covers, `first` in a range's numbering, as it is under
+/// the open plan ([`open_plan`]). A variable that is removed leaves a part without a slot: it covers
+/// nothing and keeps its place among the parts, by which the range index names it, and its grant
+/// stays what it was.
+fn translated(target: Oop, first: u32, len: u32) -> (u32, u32) {
+    debug_assert!(len <= 1, "a part over named slots covers one (ADR-018 C.7)");
+    match open_plan::slot(target, (first - NAMED_SLOTS) as usize) {
+        open_plan::Now::Same => (first, len),
+        // No layout has as many variables as would not fit.
+        open_plan::Now::At(now) => (NAMED_SLOTS + now as u32, len),
+        open_plan::Now::Gone => (first, 0),
     }
 }
 
@@ -1367,8 +1391,40 @@ impl GrantTable {
 
     /// Visits every oop the grants hold.
     pub(crate) fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        if open_plan::is_open() {
+            return self.trace_translating(visitor);
+        }
         for grant in self.by_lease.values_mut() {
             grant.coverage.trace(visitor);
+        }
+    }
+
+    /// [`trace`](Self::trace) in the one visit of a change of a class's layout (§28.3): the range
+    /// index, which keys a part by its first slot, follows the parts that get another number.
+    fn trace_translating(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        let GrantTable {
+            by_lease, ranges, ..
+        } = self;
+        let place = |part: &Coverage| match part {
+            Coverage::Range {
+                hash, first, len, ..
+            } => Some((*hash, *first, *len)),
+            _ => None,
+        };
+        for grant in by_lease.values_mut() {
+            let before: Vec<_> = grant.coverage.flat_parts().iter().map(place).collect();
+            grant.coverage.trace(visitor);
+            let after = grant.coverage.flat_parts().iter().map(place);
+            for (k, (was, is)) in before.into_iter().zip(after).enumerate() {
+                let (Some((hash, old, _)), Some((_, first, len))) = (was, is) else {
+                    continue;
+                };
+                if was != is {
+                    let removed = ranges.remove(hash, old, grant.lease, k as u32);
+                    debug_assert!(removed, "the index holds every range part of a live grant");
+                    ranges.insert(hash, first, len, grant.lease, k as u32);
+                }
+            }
         }
     }
 }
@@ -4340,6 +4396,117 @@ mod tests {
             0,
             "no subdivision"
         );
+    }
+
+    /// §28.3: a change of a class's layout moves no grant. Each part over a named variable goes where
+    /// the variable goes, with the index that finds it; one whose variable is removed covers
+    /// nothing, and its grant stays; the parts over indexed slots stay as they are. A request that
+    /// waits for its acceptance goes along the same way.
+    #[test]
+    fn the_grants_over_named_variables_follow_a_changed_layout() {
+        use mt_core::reshape::{LayoutChange, ReshapePlan, SlotMap, Var};
+        use mt_core::{Branch, Format};
+        use mt_heap::{AllocRequest, ClassRecord, Heap, HeapConfig, RootSet};
+        let mut heap = Heap::new(HeapConfig::default());
+        let class = ClassRecord {
+            name_symbol: Oop::NULL,
+            class_object: Oop::NULL,
+            format: Format::Pointers,
+            branch: Branch::Identity,
+            instance_size: 3,
+            superclass: None,
+            descriptor: None,
+        };
+        let class = heap.classes_mut().define(class).unwrap();
+        let request = AllocRequest::pointers(class, 3 + 4);
+        let worker = heap.worker();
+        let target = heap.alloc(worker, &mut RootSet::new(), request).unwrap();
+        let hash = 0x77;
+        let layout = |names: &str| {
+            let names = names.chars();
+            names
+                .map(|name| Var::new(class, name.to_string()))
+                .collect()
+        };
+        // a b c, then c x a: b is gone.
+        let map = SlotMap::of(LayoutChange {
+            class,
+            superclass: None,
+            ephemeron: false,
+            old: layout("abc"),
+            new: layout("cxa"),
+            renamed: Vec::new(),
+        });
+        let plan = ReshapePlan::new(vec![map.unwrap()], heap.classes().len(), 0).unwrap();
+        let mut w = world();
+        let sub = w.a.0;
+        let part = |first, len| Coverage::Range {
+            target,
+            hash,
+            first,
+            len,
+            layout: 0,
+            sub,
+        };
+        let requests = |w: &World| {
+            let union = Coverage::Union(vec![
+                part(NAMED_SLOTS, 1),
+                part(1, 2),
+                part(NAMED_SLOTS + 1, 1),
+            ]);
+            [(8, union), (9, part(NAMED_SLOTS + 2, 1))].map(|(to, coverage)| GrantRequest {
+                kind: LeaseKind::Exclusive,
+                class: GrantClass::Ordinary,
+                delegation: Delegation::None,
+                footprint: w.a.1,
+                region: Some(w.region),
+                coverage,
+                holder: Pid(to),
+                parent: None,
+                manager: false,
+            })
+        };
+        let mut waiting = requests(&w);
+        let mut lent = requests(&w).to_vec();
+        w.t.reserve_grants(&lent);
+        let owner = w.owner.clone();
+        let leases = [lease(1), lease(2)];
+        w.t.install_grants(&owner, &mut lent, &leases).unwrap();
+        let holders = |w: &World| -> Vec<u64> {
+            let slots = (0..3).map(|k| NAMED_SLOTS + k).chain(0..4);
+            let holder = |first| {
+                let probe = SlotProbe {
+                    target,
+                    hash,
+                    first,
+                    len: 1,
+                    named: false,
+                };
+                let grant = w.t.grants.find_range_over(&probe, |_| true);
+                grant.map_or(0, |grant| grant.holder.0)
+            };
+            slots.map(holder).collect()
+        };
+        assert_eq!(holders(&w), [8, 8, 9, 0, 8, 8, 0]);
+        w.t.grants.trace(&mut |_| {});
+        assert_eq!(holders(&w), [8, 8, 9, 0, 8, 8, 0], "no plan is open");
+        {
+            let _open = open_plan::open(heap.shared(), &plan);
+            w.t.grants.trace(&mut |_| {});
+            for request in &mut waiting {
+                request.trace(&mut |_| {});
+            }
+        }
+        assert_eq!(holders(&w), [9, 0, 8, 0, 8, 8, 0]);
+        for (request, lease) in waiting.iter().zip(leases) {
+            let grant = w.t.grants.get(lease).expect("the grant stays");
+            assert_eq!(grant.coverage, request.coverage);
+        }
+        // Its return finds every part where it is now.
+        for lease in leases {
+            w.t.remove_grant(lease).unwrap();
+        }
+        assert_eq!(holders(&w), [0; 7]);
     }
 
     #[test]

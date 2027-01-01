@@ -34,6 +34,7 @@ mod bytes;
 mod clean_blocks;
 pub mod concurrency;
 mod exceptions;
+mod layouts;
 mod numbers;
 pub(crate) mod objects;
 pub(crate) mod ownership;
@@ -48,6 +49,7 @@ mod trust;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub use objects::{BeforeCodeStop, before_code_stops};
+pub(crate) use objects::{MethodGroup, before_code_stop, declared_size, instance_size};
 pub(crate) use text::CharPositions;
 #[doc(hidden)]
 pub use text::char_positions_stale;
@@ -98,7 +100,7 @@ pub(crate) use ownership::{release_all_covered, release_covered, release_saved};
 pub use ownership::{shared_region_control, shared_region_create};
 /// The host's seal of a class side (ADR-035 B.7; slice WS-AP1), `manytalk build --project`'s
 /// load step's, through [`crate::Interpreter::seal_class_side_by_host`].
-pub(crate) use system::seal_class_side_by_host;
+pub(crate) use system::{PreparedUpdate, seal_class_side_by_host};
 
 /// The activation of a one-shot callable for a process other than the running one, which
 /// structured execution shares with `childCreate` (ADR-018 E.3, F.3).
@@ -1489,6 +1491,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ReflectiveModification,
         system::class_update,
     ),
+    // §28.3, ADR-021's amendment (slice WS-LY3): a class's layout changed under its instances, and the
+    // epoch of the last such change.
+    entry(
+        "classReshape",
+        E::ReflectiveModification,
+        layouts::class_reshape,
+    ),
+    entry("layoutEpoch", E::Diagnostics, layouts::layout_epoch),
     entry("ownerOf", E::Diagnostics, system::owner_of),
     entry("collectionStats", E::Diagnostics, system::collection_stats),
     entry("tagBudget", E::Diagnostics, system::tag_budget),
@@ -2892,7 +2902,9 @@ mod tests {
             + 1
             + 1
             + 1
-            + 1;
+            + 1
+            // The event of a changed class layout and its epoch (§28.3; WS-LY3).
+            + 2;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const RESIDENT_ROWS: usize = 1;
@@ -2956,6 +2968,8 @@ mod tests {
             "classSeal",
             "classBind",
             "classUpdate",
+            "classReshape",
+            "layoutEpoch",
             "objectId",
             "ownerOf",
             "collectionStats",

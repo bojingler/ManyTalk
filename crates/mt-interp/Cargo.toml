@@ -13,6 +13,9 @@ workspace = true
 [features]
 # Development images: `faultInject` installs a `CountingGovernor` runtime-wide (ADR-011 G).
 fault-injection = ["mt-ledger/fault-injection"]
+# A test build, never shipped (§28.3; slice WS-LY3): under `MANYTALK_RESHAPE_STRESS=n` every n-th
+# quantum gives a few classes a hidden instance variable or takes it away (`reshape_stress`).
+reshape-stress = ["mt-heap/heap-verify"]
 # A measuring build, never shipped (slice WS-L1.5, for WS-C9.1; ADR-022's notes of slice L1.5):
 # restricted Level 0 counts per method its candidacies, refusals by cause, attempts, acceptances,
 # drops by cause, rewinds, back-offs and the attempts' time (`level0_stats`); `manytalk --features

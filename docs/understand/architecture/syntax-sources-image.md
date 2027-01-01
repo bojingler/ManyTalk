@@ -419,7 +419,9 @@ program still hold.
   load doesn't look for them.
 
 `mt_interp::renumbering` prepares the new bytecodes before the world stop and stores them in it. So
-far only tests call it: today a changed class is still a new version.
+far only tests call it: the change of a class that programs can ask for
+([part 8](bootstrap-and-corpus.md#a-changed-class-layout)) adds variables behind all others, which moves
+no number.
 
 ## The one writer
 

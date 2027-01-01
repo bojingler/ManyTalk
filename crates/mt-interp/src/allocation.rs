@@ -1450,11 +1450,9 @@ pub(crate) fn temporary_footprints(
         if !interp.is_array(heap, specs) {
             return Err(invalid("the specifications are an Array"));
         }
-        let fixed = heap
-            .class_index_of(object)
-            .and_then(|c| heap.classes().get(c))
-            .map_or(0, |r| r.instance_size as usize);
-        let indexed = interp.logical_len(heap, object).saturating_sub(fixed);
+        let fixed = crate::primitives::declared_size(interp, heap, object);
+        let named = crate::primitives::instance_size(heap, object);
+        let indexed = interp.logical_len(heap, object).saturating_sub(named);
         let n = interp.logical_len(heap, specs);
         let elements = crate::primitives::read_arguments(interp, heap, process, specs, n)
             .map_err(|fault| unread_specification(fault, "the specifications are an Array"))?;

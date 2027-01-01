@@ -1453,8 +1453,10 @@ impl Host for CliHost {
         class: Oop,
         source: Option<&str>,
         category: Option<&str>,
+        after: mt_core::reshape::ClassAfter<'_>,
     ) -> Result<Oop, HostError> {
-        assemble_method_into_image(heap, roots, &self.values, method, class, source, category)
+        let values = &self.values;
+        assemble_method_into_image(heap, roots, values, method, class, source, category, after)
             .map_err(|e| HostError::Compilation(e.to_string()))
     }
 

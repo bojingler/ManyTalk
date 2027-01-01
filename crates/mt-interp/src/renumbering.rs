@@ -641,6 +641,14 @@ pub mod by_hand {
         found
     }
 
+    /// What the event does to the epochs, with no layout changed: every attempt that is open now
+    /// runs no further instruction.
+    pub fn move_layout_epoch(interp: &mut Interpreter) {
+        interp.bump_code_epoch();
+        let epoch = interp.code_epoch();
+        interp.world.layout_epoch.store(epoch, Ordering::Release);
+    }
+
     /// Changes the layouts as `changes` says, one for every class at or below a changed one.
     ///
     /// # Panics

@@ -72,5 +72,6 @@ of the restarts that were on offer (§19.12.3). Example32PlannedCallbacks,
 Example34PlanAtAnAbortBoundary, Example35AnsweredReexecution and Example56OuterAndPassUnderAPlan (with
 ExampleMissingValue) decide in advance which of them to choose, with an AnswerPlan (§19.12.6).
 Example61AnActorNobodyHolds (the revision of 2026-12-26, §4.12.4) lets an actor go after one request and
-keeps another in a global binding, with the behaviour ExampleClerk."
+keeps another in a global binding, with the behaviour ExampleClerk. Example59ChangedClass (the revision of
+2026-12-24, §28.3) gives a class another instance variable while its instances are lent and in escrow."
 Package { #name : #'Examples-ProgrammingModel', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transactions', #'Kernel-Transfer' ] }

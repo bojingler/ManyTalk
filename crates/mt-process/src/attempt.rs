@@ -97,7 +97,7 @@ use std::sync::Arc;
 use mt_authority::tm::{Location, ReadCounts, ReadSet, RedoBuffer, RedoCounts, WitnessLog};
 use mt_authority::{Access, FootprintId, PendingKey, Selection};
 use mt_core::{AttemptId, LeaseIdx, Oop, Tag};
-use mt_heap::{AttemptStamp, Heap};
+use mt_heap::{AttemptStamp, Heap, open_plan};
 
 use crate::family::{TxFamily, TxRoot};
 use crate::frame::FrameRef;
@@ -455,6 +455,10 @@ pub enum Undone {
     Oop(Oop),
     /// The 64-bit unit of a byte or word object that a byte or word write changes.
     Word(u64),
+    /// Nothing any more: a change of the object's class has removed the variable (§28.3). The entry
+    /// stays in its place, since the marks of layers and of Level 0's segments are lengths of the
+    /// log, and a rollback passes it over.
+    Nothing,
 }
 
 /// One undo entry (ADR-019 C.2): `(target, unit, old)` — the location written, read just before
@@ -476,6 +480,20 @@ impl UndoEntry {
         if let Undone::Oop(old) = &mut self.old {
             visitor(old);
         }
+    }
+
+    /// Takes the entry to where its slot is under the plan open on this thread ([`open_plan`]; §28.3,
+    /// slice WS-LY3). Answers whether its slot has another number or is gone.
+    fn translate(&mut self) -> bool {
+        let Location::Slot { object, slot } = &mut self.location else {
+            return false;
+        };
+        match open_plan::slot(*object, *slot) {
+            open_plan::Now::Same => return false,
+            open_plan::Now::At(now) => *slot = now,
+            open_plan::Now::Gone => self.old = Undone::Nothing,
+        }
+        true
     }
 }
 
@@ -539,8 +557,9 @@ enum UndoDedup {
     /// The exact index, which holds the entries from the floor up to `indexed` — the rest, an
     /// established member's appended ones, entered at the next miss.
     Indexed,
-    /// The index, once built: entries were added past an exact filter ([`UndoLog::append`]), or
-    /// a collection cleared it ([`UndoLog::trace`]).
+    /// The index, once built: entries were added past an exact filter ([`UndoLog::append`]), a
+    /// collection cleared it, or a change of a class's layout gave entries other numbers
+    /// ([`UndoLog::trace`]).
     Stale,
 }
 
@@ -903,12 +922,27 @@ impl UndoLog {
     /// not relocate (ADR-019 C.2). An exact index stays valid — it keys on identity hashes and
     /// names entries by number —; an exact filter's entries since the floor, those its ways
     /// remembered and those the spill listed, are rebuilt into an index at the next miss.
+    ///
+    /// The one visit of a change of a class's layout (§28.3; [`open_plan`]) gives the entries the
+    /// numbers that their slots have after it, which makes an index stale as well.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        let mut translated = false;
+        if open_plan::is_open() {
+            for entry in &mut self.entries {
+                translated |= entry.translate();
+            }
+        }
         for entry in &mut self.entries {
             entry.trace(visitor);
         }
         self.filter = [None; UNDO_FILTER_WAYS];
-        if matches!(self.dedup, UndoDedup::Filter { .. }) && self.entries.len() > self.floor {
+        let lost = match self.dedup {
+            UndoDedup::Filter { .. } => self.entries.len() > self.floor,
+            // The index is keyed by the unit too.
+            UndoDedup::Indexed => translated,
+            UndoDedup::Stale => false,
+        };
+        if lost {
             self.dedup = UndoDedup::Stale;
         }
     }
@@ -2273,6 +2307,77 @@ mod tests {
         let mut ranges = ChunkRanges::new();
         assert!(!ranges.contains(int(1)) && ranges.is_empty());
         assert_eq!(QuotaCharges::new().charged(LeaseIdx::new(0, 0)), 0);
+    }
+
+    /// §28.3: in the one visit of a change of a class's layout each entry takes the number that its
+    /// slot has after it, that of a removed variable stays and restores nothing, and the log finds
+    /// by its new number what it has logged. Any other visit changes no number.
+    #[test]
+    fn the_entries_of_a_changed_class_take_their_new_numbers() {
+        use mt_core::reshape::{LayoutChange, ReshapePlan, SlotMap, Var};
+        use mt_core::{Branch, Format};
+        use mt_heap::{AllocRequest, ClassRecord, Heap, HeapConfig, RootSet, open_plan};
+        let mut heap = Heap::new(HeapConfig::default());
+        let class = ClassRecord {
+            name_symbol: Oop::NULL,
+            class_object: Oop::NULL,
+            format: Format::Pointers,
+            branch: Branch::Identity,
+            instance_size: 3,
+            superclass: None,
+            descriptor: None,
+        };
+        let class = heap.classes_mut().define(class).unwrap();
+        let request = AllocRequest::pointers(class, 3 + 200);
+        let worker = heap.worker();
+        let object = heap.alloc(worker, &mut RootSet::new(), request).unwrap();
+        let layout = |names: &str| {
+            let names = names.chars();
+            names
+                .map(|name| Var::new(class, name.to_string()))
+                .collect()
+        };
+        // a b c, then c x a y: b is gone, and the indexed slots move by one.
+        let map = SlotMap::of(LayoutChange {
+            class,
+            superclass: None,
+            ephemeron: false,
+            old: layout("abc"),
+            new: layout("cxay"),
+            renamed: Vec::new(),
+        });
+        let plan = ReshapePlan::new(vec![map.unwrap()], heap.classes().len(), 0).unwrap();
+        let at = |slot: usize| Location::Slot { object, slot };
+        // Few entries, which the filter remembers, and many, which an index holds.
+        for count in [5, 203] {
+            let mut log = UndoLog::new();
+            for slot in 0..count {
+                assert!(log.log(at(slot), Undone::Oop(int(slot as i64)), hash));
+            }
+            let before = log.entries().to_vec();
+            log.trace(&mut |_| {});
+            assert_eq!(log.entries(), before, "no plan is open");
+            {
+                let _open = open_plan::open(heap.shared(), &plan);
+                log.trace(&mut |_| {});
+            }
+            for (slot, entry) in log.entries().iter().enumerate() {
+                let old = Undone::Oop(int(slot as i64));
+                let expected = match slot {
+                    0 => (2, old),
+                    1 => (1, Undone::Nothing),
+                    2 => (0, old),
+                    _ => (slot + 1, old),
+                };
+                assert_eq!((entry.location.unit(), entry.old), expected);
+            }
+            for slot in [0, 2, 4, count] {
+                let old = Undone::Oop(int(-1));
+                assert!(!log.log(at(slot), old, hash), "slot {slot} is logged");
+            }
+            assert!(log.log(at(3), Undone::Oop(int(-1)), hash), "y is new");
+            assert_eq!(log.len(), count + 1);
+        }
     }
 
     #[test]

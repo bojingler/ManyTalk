@@ -546,8 +546,8 @@ removed at an install since — covers the copy's shortfall in B.2's test (G.7, 
 When the instance variables of a class change, its instances have to follow (§28.3). An object can't
 grow in place, for its size is in its header and the next object lies behind it; but a collection's
 copy gives each object another place anyway, and here it gives the instances their new shape on the
-way (`mt_heap::reshape`; WS-LY1; ADR-032 and ADR-033 as amended). The heap has this; nothing asks it
-to yet. All of it happens in one clean stop ([above](#collection-rounds)), by a plan
+way (`mt_heap::reshape`; WS-LY1; ADR-032 and ADR-033 as amended). The event of a changed class asks
+for it ([part 8](bootstrap-and-corpus.md#a-changed-class-layout); WS-LY3). All of it happens in one clean stop ([above](#collection-rounds)), by a plan
 (`mt_core::reshape`) that says for each affected class which old slot each new one takes:
 
 1. **The walk** (`WorldStop::walk`) goes through the semispace's chunks, whose objects lie back to

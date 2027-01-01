@@ -183,10 +183,20 @@ pub fn perform_with_arguments(
     ))
 }
 
-pub(super) fn instance_size(heap: &Heap, oop: Oop) -> usize {
+pub(crate) fn instance_size(heap: &Heap, oop: Oop) -> usize {
     heap.class_index_of(oop)
         .and_then(|c| heap.classes().get(c))
         .map_or(0, |r| r.instance_size as usize)
+}
+
+/// How many of them a program reaches by number ([`instance_size`]): all, but for the hidden one of
+/// the layout stress (a test build).
+pub(crate) fn declared_size(interp: &Interpreter, heap: &Heap, oop: Oop) -> usize {
+    let size = instance_size(heap, oop);
+    #[cfg(feature = "reshape-stress")]
+    let size = size - interp.hidden_slots(heap, oop);
+    let _ = interp;
+    size
 }
 
 /// `Object >> instVarAt:` through the barrier, in mode `M` (ADR-019 C.5, C.11): a reflective
@@ -202,7 +212,10 @@ pub fn inst_var_at<M: Mode>(
     let Some(index) = int_arg(call, process, 0) else {
         return Ok(PrimResult::Fail);
     };
-    if !receiver.is_reference() || index < 1 || index as usize > instance_size(heap, receiver) {
+    if !receiver.is_reference()
+        || index < 1
+        || index as usize > declared_size(interp, heap, receiver)
+    {
         return Ok(PrimResult::Fail);
     }
     let read = read_slot_resolving(
@@ -244,7 +257,10 @@ pub fn inst_var_at_put<M: Mode>(
     // every reader refuses one —, so the bound below fails every index of a weak object and this
     // never writes a weak slot: reflection places a value there only through `basicAt:put:`,
     // which refuses it.
-    if !receiver.is_reference() || index < 1 || index as usize > instance_size(heap, receiver) {
+    if !receiver.is_reference()
+        || index < 1
+        || index as usize > declared_size(interp, heap, receiver)
+    {
         return Ok(PrimResult::Fail);
     }
     // D47 (ADR-023 A.3, D.1; slice WS-W2.2): an ephemeron's key, its first named slot, refuses a
@@ -1267,31 +1283,7 @@ pub fn behavior_install_method(
             &refusal,
         );
     }
-    // §1.7.4, §28.3: a protected selector is the method of no class, root classes and metaclasses
-    // included, and `=` and `hash` are protected in the value branch and at `Object` too. The
-    // runtime answers each before the lookup, so a method of one would never run and the
-    // reflective queries would report it. The compilers refuse a source of the first four
-    // (`PolicyRule::IdentityDefinition`); this refuses the install of any method, one compiled
-    // under another selector included.
-    let one_of = |names: &[&[u8]]| names.iter().any(|s| symbol_is(heap, selector, s));
-    let refusal = if one_of(&PROTECTED_SELECTORS) {
-        Some(
-            "==, ~~, ~= and identityHash are operations of the runtime, answered before any \
-             lookup: no class defines them (§1.7.4)",
-        )
-    } else if one_of(&VALUE_SELECTORS)
-        && (interp.is_value_branch(heap, class)?
-            || interp.class_index_of_class(heap, class).ok()
-                == interp.well_known_class(well_known_classes::OBJECT))
-    {
-        Some(
-            "= and hash of a value are operations of the runtime: no class of the value branch \
-             defines them, nor does Object (§1.7.4)",
-        )
-    } else {
-        None
-    };
-    if let Some(refusal) = refusal {
+    if let Some(refusal) = protected_selector(interp, heap, class, selector)? {
         process.stack.truncate(call.base - 1);
         return Ok(
             match interp.signal_named(
@@ -1338,6 +1330,39 @@ pub fn behavior_install_method(
     }
 }
 
+/// Why no method of the class or metaclass object `class` has the selector `selector`, where none may
+/// (§1.7.4, §28.3). A protected selector is the method of no class, root classes and metaclasses
+/// included, and `=` and `hash` are protected in the value branch and at `Object` too. The runtime
+/// answers each before the lookup, so a method of one would never run and the reflective queries
+/// would report it. The compilers refuse a source of the first four
+/// (`PolicyRule::IdentityDefinition`); this refuses the install of any method, one compiled under
+/// another selector included.
+pub(super) fn protected_selector(
+    interp: &Interpreter,
+    heap: &Heap,
+    class: Oop,
+    selector: Oop,
+) -> Result<Option<&'static str>, VmError> {
+    let one_of = |names: &[&[u8]]| names.iter().any(|s| symbol_is(heap, selector, s));
+    Ok(if one_of(&PROTECTED_SELECTORS) {
+        Some(
+            "==, ~~, ~= and identityHash are operations of the runtime, answered before any \
+             lookup: no class defines them (§1.7.4)",
+        )
+    } else if one_of(&VALUE_SELECTORS)
+        && (interp.is_value_branch(heap, class)?
+            || interp.class_index_of_class(heap, class).ok()
+                == interp.well_known_class(well_known_classes::OBJECT))
+    {
+        Some(
+            "= and hash of a value are operations of the runtime: no class of the value branch \
+             defines them, nor does Object (§1.7.4)",
+        )
+    } else {
+        None
+    })
+}
+
 /// The world stop of a change of a method dictionary ([`Interpreter::stop_world`]), entered with
 /// what the change needs prepared. The wait for it is where another worker's change makes the
 /// preparation stale; a debug build runs there what a test set ([`before_code_stops`]).
@@ -1346,12 +1371,20 @@ pub(super) fn code_stop<'h>(
     heap: &'h mut Heap,
     process: &mut Process,
 ) -> mt_heap::WorldStop<'h> {
+    before_code_stop(interp, heap, process);
+    interp.stop_world(heap, process)
+}
+
+/// Before every world stop of a change of code whose preparation another worker can make stale: what
+/// a test set, in a debug build.
+#[inline]
+pub(crate) fn before_code_stop(interp: &mut Interpreter, heap: &mut Heap, process: &mut Process) {
     #[cfg(debug_assertions)]
     if let Some(mut change) = BEFORE_CODE_STOPS.take() {
         change(interp, heap, process);
         BEFORE_CODE_STOPS.set(Some(change));
     }
-    interp.stop_world(heap, process)
+    let _ = (interp, heap, process);
 }
 
 /// What a test runs between a dictionary change's preparation and its world stop.
@@ -1465,6 +1498,122 @@ pub(super) fn install_prepared(
         Inserted::Full => return Ok(false),
     }
     Ok(true)
+}
+
+/// Methods that go into the dictionary of one class or metaclass in one world stop with other changes
+/// (§28.3; slice WS-LY3): all of them or none, so the room for them is made before, and asked once
+/// more in the stop. Everything by its place in the interpreter's scratch.
+#[derive(Debug)]
+pub(crate) struct MethodGroup {
+    class: usize,
+    methods: Vec<usize>,
+    /// A dictionary for a class without one.
+    dictionary: Option<usize>,
+    /// The first of two larger arrays.
+    arrays: Option<usize>,
+}
+
+impl MethodGroup {
+    /// The method at `method` for the class or metaclass object at `class`.
+    pub(crate) fn new(class: usize, method: usize) -> MethodGroup {
+        MethodGroup {
+            class,
+            methods: vec![method],
+            dictionary: None,
+            arrays: None,
+        }
+    }
+
+    /// One more.
+    pub(crate) fn add(&mut self, method: usize) {
+        self.methods.push(method);
+    }
+
+    /// How many entries the class's dictionary has with them all, and how many it has slots for now.
+    fn needs(&self, interp: &Interpreter, heap: &Heap) -> Result<(usize, usize), VmError> {
+        let class = interp.scratch[self.class];
+        let current = MethodDictionary::of_class(heap, class).map_err(malformed_dictionary)?;
+        let mut new = std::collections::HashSet::new();
+        for &method in &self.methods {
+            let selector = rt_slot(heap, interp.scratch[method], method::SELECTOR)?;
+            let found = match &current {
+                Some(current) => {
+                    current
+                        .probe(heap, selector)
+                        .map_err(malformed_dictionary)?
+                        .found
+                }
+                None => false,
+            };
+            if !found {
+                new.insert(selector);
+            }
+        }
+        let (size, capacity) = current.map_or((0, 0), |c| (c.size(), c.capacity()));
+        Ok((size + new.len(), capacity))
+    }
+
+    /// Makes the room. A GC point.
+    pub(crate) fn prepare(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+    ) -> Result<(), VmError> {
+        (self.dictionary, self.arrays) = (None, None);
+        let (entries, mut capacity) = self.needs(interp, heap)?;
+        if capacity == 0 {
+            self.dictionary = Some(build_method_dictionary(interp, heap, process)?);
+            capacity = MIN_CAPACITY;
+        }
+        if !has_room(entries, capacity) {
+            self.arrays = Some(interp.scratch.len());
+            alloc_runtime_arrays(interp, heap, process, capacity_for(entries))?;
+        }
+        Ok(())
+    }
+
+    /// Whether the room made is enough for the dictionary as it is in the stop.
+    pub(crate) fn fits(&self, interp: &Interpreter, heap: &Heap) -> bool {
+        self.needs(interp, heap).is_ok_and(|(entries, capacity)| {
+            let larger = self.arrays.map(|at| heap.len(interp.scratch[at]));
+            let fresh = self.dictionary.map(|_| MIN_CAPACITY);
+            let room = [Some(capacity).filter(|&c| c > 0), fresh, larger];
+            (capacity > 0 || self.dictionary.is_some())
+                && room
+                    .into_iter()
+                    .flatten()
+                    .any(|capacity| has_room(entries, capacity))
+        })
+    }
+
+    /// Installs them all, with the world stopped and nothing allocated. [`fits`](Self::fits) has said
+    /// that it can't fail.
+    pub(crate) fn install(&self, interp: &Interpreter, heap: &Heap) {
+        const FITS: &str = "the dictionary was asked in this stop";
+        let class = interp.scratch[self.class];
+        let (entries, _) = self.needs(interp, heap).expect(FITS);
+        let current = MethodDictionary::of_class(heap, class).expect(FITS);
+        let mut dictionary = current.unwrap_or_else(|| {
+            let fresh = interp.scratch[self.dictionary.expect(FITS)];
+            heap.set_slot(class, class_object::METHOD_DICTIONARY, fresh);
+            MethodDictionary::read(heap, fresh).expect(FITS)
+        });
+        if !has_room(entries, dictionary.capacity()) {
+            let at = self.arrays.expect(FITS);
+            let (selectors, methods) = (interp.scratch[at], interp.scratch[at + 1]);
+            dictionary.move_into(heap, selectors, methods).expect(FITS);
+        }
+        for &method in &self.methods {
+            let method = interp.scratch[method];
+            let selector = heap.slot(method, method::SELECTOR);
+            match dictionary.insert(heap, selector, method).expect(FITS) {
+                Inserted::Added => interp.world.methods_added(1),
+                Inserted::Replaced(replaced) => heap.note_code_replaced(replaced),
+                Inserted::Full => panic!("{FITS}"),
+            }
+        }
+    }
 }
 
 /// A fresh, empty method dictionary (runtime-protected; its class is `Array` because the corpus
@@ -2832,6 +2981,7 @@ pub fn compiled_method_assemble(
             scope,
             source.as_deref(),
             category.as_deref(),
+            Default::default(),
         )
     });
     match assembled {

@@ -9741,3 +9741,35 @@ The flags go into the variable of the host's target, which cargo joins with the 
 and measures is so the one that is shipped, and a baseline is measured on a binary built with them. Before it writes
 an archive, `scripts/package.sh` searches the binary and the image for the packer's home, its Cargo home and the
 checkout, and refuses what names one of them. A build by hand is as before.
+
+## Amendment (C.4, C.5: the instance variables of a class change in place, 2027-01-01)
+
+C.5 makes a new version of a class whose layout changes, and its instances stay with the old one. §28.3 says since
+2026-12-24 what the change of an ordinary identity class is: one event, after which every instance has the new layout. Slice
+WS-LY3 builds the event for changes that move no slot number. Removing, moving and inserting variables follow with WS-LY5,
+`PackageManager` and the browser with WS-LY4; until then a program reaches it by `Behavior class >> primReshape:` alone.
+
+- **One primitive, one event.** `classReshape` takes all that belongs to one change: the classes with their own
+  variables, the methods as models, `classUpdate`'s header changes, and stated renamings. Two primitives in a row would show a class
+  without its methods, and could stop half way. What needs memory or can fail is done before the stop, where nothing is published.
+- **The methods are compiled before the change.** So the host is told what the class is going to have
+  (`mt_core::reshape::ClassAfter`): how many variables, for the verifier, and the bindings of class variables that
+  the same change adds.
+- **The layout epoch.** A change is made up from the old variables. Comparing the code epoch would refuse it for any method saved
+  meanwhile, and in a system at work it might never get through. The layout epoch moves with layouts alone.
+- **Code that changes while the event waits for its stop** makes it begin anew only where it matters. The plan is made again
+  inside the stop, by reads alone, and compared.
+- **Every class of the kernel's packages is refused**, by `PackageManager`'s rule for these packages. §28.3 would have the ordinary
+  identity classes among them changed too. The runtime, the servers and the tools rely on their layouts, and some are read by slot number.
+  The refusal comes before any effect, and says so.
+- **Remote objects are refused**, and every class below `RemoteObject`: a class is the same at each node only by name, so homes and
+  replicas would differ in their layouts.
+- **Classes that no name is bound to follow**, and refuse nothing. A program can't repair them. If one has a variable
+  of the added name already, its instances have both.
+- **The count that it answers** is the copy's, of living instances. A check (`#check`) makes no copy, so what it
+  tells may have dead ones in it, and misses those in the process-local young space.
+
+Rejected: a hook by which each class is asked. It would run code of a program in the middle of somebody else's change, and no class of today needs it.
+
+Tests: `ConformanceLayoutChangeTest` (F-34.3-591, F-34.3-592, F-34.3-593, F-34.3-596, F-34.3-248, and changes beside busy
+processes), `Example59ChangedClass` (E-33.6-59), `LayoutChangeTest`.

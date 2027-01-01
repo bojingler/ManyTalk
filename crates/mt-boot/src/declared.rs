@@ -61,7 +61,8 @@ use crate::heap_builder::{Handle, HeapBuildError};
 use crate::image::{ImageBuilder, WellKnownObjects};
 use crate::inspect::{ImageView, class_index_of};
 use crate::live::{
-    LiveBindings, LiveError, LiveHeap, class_context, code_classes, compiler_classes, layout_of,
+    LiveBindings, LiveError, LiveHeap, PendingBindings, class_context, code_classes,
+    compiler_classes, layout_of,
 };
 use crate::lower::{Bindings, CodeClasses, CodeLowerer};
 use crate::plan::{declared_binding_statement, declared_bindings_source};
@@ -706,38 +707,6 @@ fn unbound_marker(live: &mut LiveHeap<'_>) -> Result<Handle, LiveError> {
     }
 }
 
-/// Class-variable bindings an update creates but has not installed yet, found before the
-/// class's chain is searched (the added class variables the regenerated method stores into).
-struct PendingBindings<'a> {
-    class_name: &'a str,
-    pending: &'a [(String, Handle)],
-    inner: LiveBindings,
-}
-
-impl<'h> Bindings<LiveHeap<'h>> for PendingBindings<'_> {
-    fn global_binding(
-        &mut self,
-        b: &mut LiveHeap<'h>,
-        name: &str,
-    ) -> Result<Option<Handle>, HeapBuildError> {
-        self.inner.global_binding(b, name)
-    }
-
-    fn class_variable_binding(
-        &mut self,
-        b: &mut LiveHeap<'h>,
-        class_name: &str,
-        name: &str,
-    ) -> Result<Option<Handle>, HeapBuildError> {
-        if class_name == self.class_name
-            && let Some((_, handle)) = self.pending.iter().find(|(n, _)| n == name)
-        {
-            return Ok(Some(*handle));
-        }
-        self.inner.class_variable_binding(b, class_name, name)
-    }
-}
-
 /// What `classUpdate` installs for its added `local`, `dynamic` and `once` class variables
 /// (ADR-021 C.3, C.8): the class's regenerated `initializeDeclaredBindings`, a `CompiledMethod`
 /// installed nowhere, and one fresh class-variable binding per such addition, in the additions'
@@ -898,10 +867,9 @@ pub fn update_declared_bindings(
             .map_err(lower_error)?;
         live.set_slot(binding, global_binding::OREC, orec)
             .map_err(lower_error)?;
-        pending.push((addition.name.clone(), binding));
+        pending.push((class_name.clone(), addition.name.clone(), binding));
     }
     let mut bindings = PendingBindings {
-        class_name: &class_name,
         pending: &pending,
         inner: LiveBindings {
             scope: Some(metaclass_h),
@@ -925,7 +893,7 @@ pub fn update_declared_bindings(
         let FacilityTarget::ClassVariable(name) = &binding.target else {
             continue;
         };
-        let Some((_, handle)) = pending.iter().find(|(n, _)| n == name) else {
+        let Some((_, _, handle)) = pending.iter().find(|(_, n, _)| n == name) else {
             continue;
         };
         live.set_slot(*handle, global_binding::VALUE, facility)

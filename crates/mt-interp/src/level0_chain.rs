@@ -85,8 +85,8 @@ use mt_core::{AllocationClass, AttemptId, CheckpointId, FaultOperation, Injectio
 use mt_heap::Heap;
 use mt_process::attempt::{ChunkRanges, EntryCheckpoint, LayerMarks};
 use mt_process::{
-    Attempt, AttemptKind, ChainMarks, DropCause, FrameRef, LEVEL0_SLOTS, Layer, Level0State,
-    Level0Table, Marker, NativeKind, Process, ReExecuteWait, WaitReason,
+    Attempt, AttemptKind, ChainMarks, DropCause, FrameKind, FrameRef, LEVEL0_SLOTS, Layer,
+    Level0State, Level0Table, Marker, NativeKind, Process, ReExecuteWait, WaitReason,
 };
 
 use crate::level0::{
@@ -1246,8 +1246,30 @@ impl Interpreter {
             },
             1,
         );
+        Some(self.level0_chain_resolved_between(heap, process))
+    }
+
+    /// Resolves the chain between two instructions of `process`, as a barrier does, and answers the
+    /// step that ends the run ([`level0_chain_bound`](Self::level0_chain_bound)). Where a class's
+    /// layout has changed since the chain opened (§28.3), at the start of a quantum: the code epoch
+    /// has moved with it, so every segment that is not released is recovered, and nothing is read or
+    /// released by the old slot numbers.
+    pub(crate) fn level0_chain_resolved_between(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+    ) -> Step {
         let nil = self.nil;
-        Some(match self.level0_chain_resolve(heap, process) {
+        // Here again after a wait that the line below began: its frame has done its work.
+        if let Some(top) = process.frames.last().copied()
+            && let FrameKind::Native(NativeKind::ReExecute {
+                wait: ReExecuteWait::Level0(_) | ReExecuteWait::Level0Checkpoint,
+            }) = top.kind
+        {
+            process.pop_frame();
+            process.stack.truncate(top.receiver_slot());
+        }
+        match self.level0_chain_resolve(heap, process) {
             ChainResolution::Closed | ChainResolution::Again => Step::Yield,
             ChainResolution::Recovered => {
                 // As in `level0_bound`: what a dropped frame had registered goes with it.
@@ -1274,7 +1296,7 @@ impl Interpreter {
                 );
                 crate::level0::park_or_deliver(process, WaitReason::Checkpoint(id))
             }
-        })
+        }
     }
 
     /// The pick's end of a process with an open chain (ADR-028 B.7; the review's re-check finding

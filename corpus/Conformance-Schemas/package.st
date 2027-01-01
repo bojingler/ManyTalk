@@ -41,5 +41,9 @@ F-34.3-700, F-34.3-702, F-34.3-703, F-34.3-705 to F-34.3-707), and ConformanceFa
 offer whose summary has no field is answered like any other (F-34.3-701), with the fixtures
 ConformanceOfferedFailure, ConformanceOfferedCondition, ConformanceComputedCondition,
 ConformanceComputedLocalCondition and ConformanceProjectedValue, and of the kernel's resumable exceptions ConformanceOfferedWarning, ConformanceOfferedNotification
-and ConformanceOfferedNotUnderstood."
+and ConformanceOfferedNotUnderstood.
+
+Slice WS-LY3: ConformanceLayoutChangeTest, the change of an identity class's instance variables while its
+instances exist (§28.3; F-34.3-248, F-34.3-591 to F-34.3-593, F-34.3-596), and such changes beside
+processes that make, read, copy, lend and transact over instances."
 Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured', #'Kernel-Transactions', #'Kernel-Actors', #'Conformance-Values' ] }

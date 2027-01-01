@@ -213,6 +213,9 @@ mod progress;
 #[doc(hidden)]
 pub use progress::in_appends;
 mod renumbering;
+#[cfg(feature = "reshape-stress")]
+mod reshape_stress;
+mod reshaping;
 pub mod retirement;
 pub mod rules;
 pub mod runtime;
@@ -584,6 +587,12 @@ pub struct World {
     /// The code-modification epoch (§28.3); bumped by method installation and removal, read at
     /// every method-cache probe.
     code_epoch: AtomicU64,
+    /// The code epoch that the last change of a class's layout made (§28.3; slice WS-LY3), 0 before
+    /// the first: an attempt that began under an older one runs no further instruction.
+    layout_epoch: AtomicU64,
+    /// The layout stress (a test build).
+    #[cfg(feature = "reshape-stress")]
+    stress: Arc<reshape_stress::Stress>,
     /// The image's methods, which size every worker's method cache (ADR-039 C.2; slice WS-M2):
     /// counted at the session's start, then by each installation of a new selector and each
     /// removal, inside their world stops. The methods of a class nothing reaches any more stay
@@ -764,6 +773,9 @@ impl World {
         let sizes = level0_predictor::Level0Sizes::for_methods(methods);
         let world = World {
             code_epoch: AtomicU64::new(0),
+            layout_epoch: AtomicU64::new(0),
+            #[cfg(feature = "reshape-stress")]
+            stress: Arc::new(reshape_stress::Stress::new()),
             methods: AtomicUsize::new(methods),
             load_step: AtomicBool::new(false),
             code_modifying_indices: OnceLock::new(),
@@ -1918,12 +1930,18 @@ impl Interpreter {
     #[inline(always)]
     fn begin_quantum(&mut self, heap: &mut Heap, process: &mut Process) -> Option<Step> {
         heap.another_runs();
+        #[cfg(feature = "reshape-stress")]
+        self.stress_layouts(heap, process);
         self.yield_requested = false;
         // ADR-020 E.3, J.3 (slice WS-F4.2): a family member's poll of its transaction's doom and,
         // as a candidate, of its turn, once per quantum — the safepoint it reaches anyway —, so
-        // the sends and backward jumps of every loop pay nothing for it.
+        // the sends and backward jumps of every loop pay nothing for it. And §28.3's, slice WS-LY3:
+        // a change of a class's layout comes between two quanta, and discards the attempt before its
+        // next instruction.
         if process.txn.is_some()
-            && let Some(step) = self.poll_member(heap, process)
+            && let Some(step) = self
+                .poll_member(heap, process)
+                .or_else(|| self.poll_layout(heap, process))
         {
             return match step {
                 Step::Continue | Step::ModeSwitch => None,
@@ -2082,6 +2100,11 @@ impl Interpreter {
     /// out of line: `run_for`'s `Plain` arm keeps its code. Reached by shells alone (WS-L1.1).
     #[inline(never)]
     fn run_speculative(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        // §28.3: as in `begin_quantum`. An attempt that has its outcome already meets the epoch where
+        // the outcome is asked for.
+        if process.frames.len() > 1 && self.layout_moved(process) {
+            return self.level0_drop(heap, process, mt_process::DropCause::Epoch);
+        }
         self.run_mode::<transactions::Speculative>(heap, process, left)
     }
 
@@ -2129,6 +2152,10 @@ impl Interpreter {
             && chain.kind == mt_process::AttemptKind::Level0Chain
         {
             chain.chain.quantum = process.steps;
+            // §28.3: as in `begin_quantum`.
+            if self.layout_moved(process) {
+                return self.level0_chain_resolved_between(heap, process);
+            }
             let step = self.run_mode::<transactions::Level0Chain>(heap, process, left);
             if step == Step::Yield
                 && let Some(bound) = self.level0_chain_bound(heap, process, false)
@@ -2410,7 +2437,11 @@ impl Interpreter {
         call: impl FnOnce(&mut dyn crate::traits::Host) -> T,
     ) -> T {
         process.authority.flush();
-        self.in_host_rooted(heap, &mut [process], call)
+        let answer = self.in_host_rooted(heap, &mut [process], call);
+        // §28.3: an attempt that waited through a change of a class's layout ends its quantum here,
+        // and is discarded at the start of the next one (`poll_layout`).
+        self.yield_requested |= self.layout_moved(process);
+        answer
     }
 
     /// [`in_host`](Self::in_host) with `roots` lent beside the interpreter. `call` gets the host
@@ -2563,6 +2594,39 @@ impl Interpreter {
     /// The code-modification epoch (§28.3), shared by every worker.
     pub fn code_epoch(&self) -> u64 {
         self.world.code_epoch.load(Ordering::Acquire)
+    }
+
+    /// The code epoch that the last change of a class's layout made (§28.3), 0 before the first.
+    pub fn layout_epoch(&self) -> u64 {
+        self.world.layout_epoch.load(Ordering::Acquire)
+    }
+
+    /// The code epoch as a program is told it: without those that the layout stress of a test build
+    /// makes.
+    pub(crate) fn told_code_epoch(&self) -> u64 {
+        #[cfg(feature = "reshape-stress")]
+        return self.code_epoch() - self.world.stress.own_epochs();
+        #[cfg(not(feature = "reshape-stress"))]
+        self.code_epoch()
+    }
+
+    /// [`layout_epoch`](Self::layout_epoch) as who asks for a change compares it: the layout stress of
+    /// a test build makes epochs that no caller knows of.
+    pub(crate) fn asked_layout_epoch(&self) -> u64 {
+        #[cfg(feature = "reshape-stress")]
+        return self.world.stress.real_epoch();
+        #[cfg(not(feature = "reshape-stress"))]
+        self.layout_epoch()
+    }
+
+    /// Whether a class's layout has changed since the attempt of `process` began: what it has
+    /// logged, buffered and recorded by slot numbers means nothing to its next instruction.
+    #[inline]
+    pub(crate) fn layout_moved(&self, process: &Process) -> bool {
+        process
+            .attempt
+            .as_deref()
+            .is_some_and(|attempt| attempt.code_epoch < self.layout_epoch())
     }
 
     /// The class index of well-known class `position` (`mt_core::layout::well_known_classes`),

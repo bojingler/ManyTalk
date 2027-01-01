@@ -6490,3 +6490,19 @@ new one in between, which no rule allowed.
 Tests: `ConformanceRollbackTest>>testTheNameThatAProcessGivesItselfOutlivesTheAbort` (F-34.3-906), `ProcessNameTest`'s
 `testANameGivenInANestedTransactionThatAbortsStays`, `testANameGivenInADiscardedAttemptStays`, and
 `ConformanceCallbackIdentityTest>>testTheNameThatACallbackGivesItselfSurvivesItsAbort` (F-34.3-906).
+
+## Amendment (B.3, B.10: a changed class layout discards an attempt at once, 2027-01-01)
+
+§28.3: a layout modification discards an attempt that has written a named field of an instance. B.10 meets a changed epoch at the next
+send, at a read of code metadata and at the commit. Between two sends code goes on, and reads what it has written itself by
+slot numbers. After a changed layout these may be others.
+
+- **Every open attempt is discarded, before its next instruction.** §28.3 allows that for any attempt; to find out which have written
+  such a field would save a retry in a rare event. The comparison is at the beginning of a quantum (`poll_layout`), since the change comes
+  while every worker is between two. A process that waits in the host is asked when it comes back. A Level 0 shell and a chain are asked as well.
+- **The undo log is translated, not replayed.** The change visits all roots with its plan open, and each entry takes the number that its slot has
+  afterwards. So the event needs no process to roll back, and doesn't wait for one. An entry of a removed variable becomes
+  `Undone::Nothing`. The log's index by location is built anew when it is asked next.
+- **The redo log and the read set stay as they are**: nobody reads them after this.
+- **A bound holds** (§16.8.2): such a discard is counted as one by a change of code, and a transaction that conflicts
+  keep discarding holds the next change back.

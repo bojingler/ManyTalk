@@ -23,7 +23,7 @@ use crate::placeholders::global_names;
 use crate::runtime::{rt_bytes, rt_slot};
 
 /// The names the runtime asks for, sorted.
-const KERNEL_CLASSES: [&str; 55] = [
+const KERNEL_CLASSES: [&str; 56] = [
     "Actor",
     global_names::ALLOCATION_DOMAIN,
     "AlreadyClaimed",
@@ -35,6 +35,7 @@ const KERNEL_CLASSES: [&str; 55] = [
     "BoundaryViolation",
     "CapturePlan",
     "Class",
+    global_names::CODE_CHANGE_CONFLICT,
     "CompilationError",
     global_names::ERROR,
     "Exception",
@@ -124,6 +125,12 @@ impl KernelClasses {
 }
 
 impl Interpreter {
+    /// The classes of the table.
+    #[cfg(feature = "reshape-stress")]
+    pub(crate) fn kernel_classes(&self) -> impl Iterator<Item = ClassIndex> {
+        self.kernel_classes.0.into_iter().flatten()
+    }
+
     /// The class index of the kernel's class `name`, as the session found it at its beginning
     /// (`KernelClasses`), whatever the global is bound to. `None` when the image has none.
     ///
@@ -298,6 +305,8 @@ mod tests {
             ("mt-interp/src/kernel_classes.rs", 1),
             // `Smalltalk at:`.
             ("mt-interp/src/primitives/system.rs", 1),
+            // Whether a name is bound to a class that the event has at hand (§28.3).
+            ("mt-interp/src/reshaping.rs", 1),
         ];
         let mut found = Vec::new();
         for (file, text) in every_source() {

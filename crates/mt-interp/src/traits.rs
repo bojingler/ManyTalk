@@ -498,7 +498,9 @@ pub trait Host {
     /// compilation error, "undeclared variable"), nested blocks with their manifests; installing
     /// nothing. A verifier rejection, an undeclared name or a model compiled for another class
     /// is [`HostError::Compilation`] with the message. A host without a compiler declines, and
-    /// the primitive fails into its body.
+    /// the primitive fails into its body. `after` is what the class is about to get where the method
+    /// comes with a change of it (§28.3).
+    #[allow(clippy::too_many_arguments)]
     fn assemble_method(
         &mut self,
         heap: &mut Heap,
@@ -507,8 +509,9 @@ pub trait Host {
         class: Oop,
         source: Option<&str>,
         category: Option<&str>,
+        after: mt_core::reshape::ClassAfter<'_>,
     ) -> Result<Oop, HostError> {
-        let _ = (heap, roots, method, class, source, category);
+        let _ = (heap, roots, method, class, source, category, after);
         Err(HostError::Unsupported)
     }
     /// `compilerWarnings`: the boundary-capture warnings of compiling `source` as the doit of

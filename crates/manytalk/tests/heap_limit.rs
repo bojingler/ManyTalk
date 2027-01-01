@@ -1178,3 +1178,44 @@ fn a_recursion_past_the_ceiling_ends_its_process_and_not_the_program() {
         );
     }
 }
+
+/// §28.3, "Resources and time": a change of a class's layout has its room before its event, or is
+/// refused with `ResourceExhausted` and nothing is changed. The walk counts dead instances too, so the
+/// change collects once before it gives up: the same change passes as soon as nothing holds the
+/// instances, with no collection asked for in between.
+#[test]
+fn a_changed_layout_has_its_room_before_or_changes_nothing() {
+    let Some(image) = kernel() else { return };
+    let ceiling = format!("{}M", common::mib_beside(image, 25));
+    let program = "| class change report var keep before |
+        class := Behavior primDefine: { #name -> #Crowded. #superclass -> #IdentityObject. #instVars -> #(#alpha) }.
+        change := [ [ ((Behavior primReshape: {
+            #layoutEpoch -> RuntimeDiagnostics layoutEpoch.
+            #classes -> { { class. #(#alpha #beta) } } }) at: 1) at: 2 ]
+                on: ResourceExhausted do: [ :e | e return: e messageText ] ].
+        report := OrderedCollection new.
+        keep := (1 to: 330000) asArray collect: [ :i | class basicNew instVarAt: 1 put: i; yourself ].
+        before := RuntimeDiagnostics codeModificationEpoch.
+        report add: change value.
+        report add: class instSize.
+        report add: before = RuntimeDiagnostics codeModificationEpoch.
+        report add: ((1 to: keep size) allSatisfy: [ :i | ((keep at: i) instVarAt: 1) = i ]).
+        keep := (keep at: 7).
+        report add: change value.
+        report add: class instSize.
+        report add: (keep instVarNamed: #alpha).
+        report add: (keep instVarNamed: #beta).
+        report asArray";
+    for executor in EXECUTORS {
+        let output = limited(image, ["--heap-limit", &ceiling], program, executor);
+        let text = stdout(&output);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let refused = "#('the instances of Crowded can''t get their new layout: ";
+        assert!(text.starts_with(refused), "{executor:?}: {text}");
+        assert!(text.contains("more than the heap limit"), "{text}");
+        assert!(
+            text.trim_end().ends_with("there' 1 true true 1 2 7 nil)"),
+            "{executor:?}: {text}"
+        );
+    }
+}
