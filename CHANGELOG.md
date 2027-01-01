@@ -29,7 +29,7 @@ go on to the next when it says that it is ready: the group answers all the while
 - **A TESSERA group no longer falls silent for a home after its leading machine has changed**, which could happen on a slow
   machine or network and did not end by itself. Three rarer faults are repaired too: a power failure at a certain moment no
   longer looks like damage, the loss of a checkpoint file no longer passes to another machine, and a machine that keeps several
-  homes shortens its log in time. [TESSERA's own CHANGELOG](tessera/CHANGELOG.md) has each.
+  homes shortens its log in time. TESSERA's own CHANGELOG, `tessera/CHANGELOG.md` in the repository, has each.
 - **A unit goes to an actor only when nothing of it is lent** (§15.11.3; ADR-017's amendment). A region can be lent after its
   `TransferUnit` has been defined, and the send did not ask. See above.
 - **A `Fraction` divided by zero can be resumed with any value** (§5.5.5). `[ (1/2) / 0 ] on: ZeroDivide do: [ :e | e
