@@ -280,8 +280,91 @@ ConformanceUnitHoldersTest >> testTheOutcomeDoesNotDependOnACollection [
 				self
 					assert: { way. time. isHeld. isHeld ifTrue: [ #BoundaryViolation ] ifFalse: [ #accepted ] }
 					equals: { way. time. isHeld. self send: root of: region collecting: time }.
+				way == #weakOfTheOwner ifTrue: [ self assert: isHeld equals: (own at: 1) notNil ].
 				self deny: own isNil.
 				self assert: isHeld equals: thing notNil ] ] ]
+]
+
+{ #category : #support }
+ConformanceUnitHoldersTest class >> copyIn: aRegion behind: aSymbol [
+	"{ The root of aRegion, which designates a read-only copy weakly. What leads to the copy and is no holder. The copy. }
+	The copy refers to a stray. An object of the region that nobody holds refers to the copy, and is registered, or a
+	variable of an activation that has ended has it."
+	^ RuntimeDiagnostics withoutLevelZeroDo: [
+		| stray copy another something |
+		stray := self strayIn: aRegion.
+		copy := aRegion allocateDuring: [ { stray } asReadOnlyCopy ].
+		another := aRegion allocateDuring: [ Array with: copy ].
+		something := aSymbol == #registeredRange
+			ifTrue: [ aRegion control registerRangeOf: another from: 1 length: 1 ]
+			ifFalse: [ aSymbol == #registeredPart
+				ifTrue: [ aRegion control registerSubregionContaining: { another } ]
+				ifFalse: [ self endedActivationWith: another ] ].
+		{ aRegion allocateDuring: [ Array with: #root with: (WeakArray with: copy) ]. something. copy } ]
+]
+
+{ #category : #support }
+ConformanceUnitHoldersTest class >> endedActivationWith: anObject [
+	| variable |
+	variable := anObject.
+	^ [ variable size. thisContext home ] value
+]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testWhatTheCollectorFollowsAndNobodyHolds [
+	"§4.17.4, collection independence, §4.12.4: a registration and the variable of an activation that has ended hold
+	nothing, though a collection keeps what they lead to. So a read-only copy that only they lead to keeps no unit
+	back, with and without a collection. A variable of this process does."
+	#(#registeredRange #registeredPart #endedActivation) do: [ :way |
+		self times do: [ :time |
+			#(false true) do: [ :isHeld |
+				| region made root something copy |
+				region := OwnedRegion create.
+				made := self class copyIn: region behind: way.
+				root := made at: 1.
+				something := made at: 2.
+				copy := isHeld ifTrue: [ made at: 3 ] ifFalse: [ nil ].
+				made at: 3 put: nil.
+				self
+					assert: { way. time. isHeld. isHeld ifTrue: [ #BoundaryViolation ] ifFalse: [ #accepted ] }
+					equals: { way. time. isHeld. self send: root of: region collecting: time }.
+				self deny: something isNil.
+				self assert: isHeld equals: copy notNil ] ] ]
+]
+
+{ #category : #support }
+ConformanceUnitHoldersTest class >> rootIn: aRegion withEphemeronFor: aSymbol holder: anObject [
+	"The key is one that others may hold as well, and the value is storage of the current process. anObject gets the key."
+	^ RuntimeDiagnostics withoutLevelZeroDo: [
+		| own key |
+		own := Array with: #own.
+		key := aSymbol == #global
+			ifTrue: [ ConformanceUnitKeeper ]
+			ifFalse: [ SharedRegion create allocateDuring: [ Array with: #key ] ].
+		aSymbol == #sharedObject ifTrue: [ anObject at: 1 put: key ].
+		aSymbol == #actor ifTrue: [ (anObject request: #hold: with: key) value ].
+		aRegion allocateDuring: [ Array with: #root with: (Ephemeron key: key value: own) ] ]
+]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testTheKeyThatSomebodyElseMayHold [
+	"§4.12.4: the ephemeron yields its value as long as somebody holds the key: a shared object, an actor, or a global
+	variable. Shared storage has such a key as well, so what single processes hold does not tell."
+	#(#nobody #sharedObject #actor #global) do: [ :way |
+		self times do: [ :time |
+			| region root holder |
+			region := OwnedRegion create.
+			holder := way == #actor
+				ifTrue: [ self actor ]
+				ifFalse: [ SharedRegion create allocateDuring: [ Array new: 1 ] ].
+			root := self class rootIn: region withEphemeronFor: way holder: holder.
+			self
+				assert: { way. time. way == #nobody ifTrue: [ #accepted ] ifFalse: [ #BoundaryViolation ] }
+				equals: { way. time. self send: root of: region collecting: time }.
+			way == #sharedObject ifTrue: [ holder at: 1 put: nil ].
+			way == #actor ifTrue: [ (holder request: #letGo) value ].
+			(#(#sharedObject #actor) includes: way) ifTrue: [
+				self assert: { way. time. #accepted } equals: { way. time. self send: root of: region collecting: time } ] ] ]
 ]
 
 { #category : #support }

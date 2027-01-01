@@ -158,6 +158,33 @@ ConformanceUnitHeldOutsideTest >> testWhatAnotherActorHolds [
 ]
 
 { #category : #'tests - several' }
+ConformanceUnitHeldOutsideTest >> testWhatWaitsInAMessage [
+	"The weak array of the unit designates the root of another one, which waits in a message for an actor. Nobody else
+	holds that root, until the actor receives it."
+	| keeper busy outcomes |
+	keeper := self actor.
+	busy := self actor.
+	outcomes := OrderedCollection new.
+	busy send: #waitFor: with: #mayReceive.
+	(keeper request: #receive: with: (self envelope: [ Array with: (WeakArray new: 1) ])) value.
+	(keeper request: #designate:thenSendItTo: with: (self envelope: [ Array with: #another ]) with: busy) value.
+	outcomes add: (keeper request: #passOnTo: with: self actor) value.
+	Checkpoint reach: #mayReceive.
+	outcomes add: (keeper request: #passOnTo: with: self actor) value.
+	(busy request: #letGo) value.
+	outcomes add: (keeper request: #passOnTo: with: self actor) value.
+	self assert: #(#BoundaryViolation #BoundaryViolation #accepted) asArray equals: outcomes asArray
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest >> envelope: aBlock [
+	"A unit of its own with what aBlock answers."
+	| region |
+	region := OwnedRegion create.
+	^ TransferResult root: (region allocateDuring: aBlock) unit: (TransferUnit define: region)
+]
+
+{ #category : #'tests - several' }
 ConformanceUnitHeldOutsideTest >> testAThirdOwner [
 	"This process holds the second member. The second owner spoils the first one, which nobody holds, and passes the unit
 	on. That this process holds something of it is not forgotten: the third owner spoils the second member, and the unit stays

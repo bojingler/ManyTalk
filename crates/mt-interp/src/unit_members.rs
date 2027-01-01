@@ -9,7 +9,7 @@
 //! |---|---|
 //! | ends with the transfer: a future, a task, a callback of `parallelCollectTransfer:` | Nobody: the owner holds nothing any more. The walk from the root decides |
 //! | goes on: the sender of a message, the actor whose turn answers with a unit | The owner. A second walk goes through the owner's own storage, from its stack and bindings or from the actor's state, and hands over what it meets of the unit |
-//! | either, where others can hold one ([`Interpreter::others_can_hold`]) | The owner, and others, who are not asked yet. Both walks refuse what they find, and nothing is taken for left out |
+//! | either, where others can hold one ([`Interpreter::others_can_hold`]) | The owner, and others. If not everything that lies in the region may go anyway ([`crate::unit_region`]), everybody is asked ([`everybody`]) |
 //!
 //! **Held** is what the specification counts, which is less than the collector's roots
 //! ([`Process::for_each_held`]). A block holds what its code captures. A `Context` holds its receiver and its
@@ -23,11 +23,18 @@
 //! would yield it to the new owner: if the owner holds it, the unit is refused on its account, and otherwise the
 //! reference is cleared. A refused transfer clears nothing.
 //!
-//! **The outcome doesn't depend on a collection** (§4.17.4, "Collection independence"). The walks can't tell
-//! whether somebody holds a shared, a protocol or a read-only object that a weak reference designates. Such
-//! references are followed last, as if somebody did ([`UnitWalk::follow_untold`]). So a unit that is refused
-//! before is refused for certain. Where a refusal hangs on one of them, there is a collection, which can tell, and
-//! all units of the transfer are judged once more ([`Interpreter::judge_units`]).
+//! **No collection decides** (§4.17.4, "Collection independence"). The collector follows more than what somebody
+//! holds: registrations, for example, and the variables of activations that have ended. So whether somebody holds an
+//! object is told by a walk, in the first of three that can tell it:
+//!
+//! 1. Through the owner's own storage. It tells of the objects of the unit and of the owner's.
+//! 2. Through everybody's own storage ([`everybody`]), if others can hold something of the unit, or if a refusal hangs on
+//!    a shared, a protocol or a read-only object that a weak reference designates: the walk has followed such a
+//!    reference last, as if somebody held the object ([`UnitWalk::follow_untold`]).
+//! 3. Through shared storage too, if a refusal still hangs on one. This walk tells of every object.
+//!
+//! An acceptance needs no more than the walk that gives it, also if it has followed something that nobody holds: that
+//! may go along then.
 //!
 //! **In steps.** Neither walk has a limit. After [`STEP`] slots a walk lets go of the tables and answers a stop
 //! that another worker waits for. Nothing of what it has seen changes meanwhile: the owner's process is in
@@ -162,6 +169,9 @@ pub(crate) struct UnitWalk {
     recipient: Domain,
     /// Whose storage is looked through.
     holders: Holders,
+    /// Whether shared storage is as well, where everybody's is. Then the walk tells of every object whether
+    /// somebody holds it.
+    shared_too: bool,
     /// The decision has been made and carried out, or nothing had to be left out. What is left to say is whether
     /// somebody other than the new owner may hold an object of the unit from now on.
     decided: Option<bool>,
@@ -280,6 +290,7 @@ impl UnitWalk {
             region,
             recipient,
             holders,
+            shared_too: false,
             decided: None,
             phase: Phase::Members,
             step: STEP,
@@ -388,10 +399,38 @@ impl UnitWalk {
         if !oop.is_reference() || at.heap.is_reference_free(oop) || self.members.contains(oop) {
             return Ok(());
         }
-        if judge_member(at.heap, at.tables, oop, self.region, self.recipient)? == Member::Inside
-            && self.members.add(oop)?
+        match judge_member(at.heap, at.tables, oop, self.region, self.recipient)? {
+            Member::Whole => self.look_behind(at, oop)?,
+            Member::Inside => {
+                if self.members.add(oop)? {
+                    self.release(oop);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Somebody holds `oop`, which is nobody's storage. Where everybody is asked, what the runtime has made is looked
+    /// into, since somebody may still get something out of it: the unit in a message that waits, for example.
+    /// Anything else matters only if the walk goes through shared storage too.
+    fn look_behind(&mut self, at: &At, oop: Oop) -> Result<(), Violation> {
+        if self.holders != Holders::Everybody
+            || at.heap.is_reference_free(oop)
+            || self.storage.contains(oop)
         {
-            self.release(oop);
+            return Ok(());
+        }
+        let kinds = at.tables.boundary_kinds();
+        let made = at.heap.tag(oop) == Tag::RUNTIME
+            && !kinds.is_class_object(at.heap, oop)
+            && at.heap.format(oop) != Format::Bytes;
+        if self.shared_too || made {
+            self.keep(oop)?;
+        }
+        if self.shared_too
+            && let Ok(class) = at.interp.class_of(at.heap, oop)
+        {
+            self.keep(class)?;
         }
         Ok(())
     }
@@ -402,7 +441,7 @@ impl UnitWalk {
             return Ok(());
         }
         match self.holding(at, oop) {
-            Holding::Foreign => {}
+            Holding::Foreign => self.look_behind(at, oop)?,
             Holding::Member => {
                 self.held = true;
                 self.take_along(at, oop).map_err(|violation| Refused {
@@ -529,7 +568,7 @@ impl UnitWalk {
     /// Whether the walks tell if somebody holds `oop`, which a weak slot of the unit designates: an object of the
     /// unit or of those whose storage is looked through.
     fn is_told(&self, at: &At, oop: Oop) -> bool {
-        self.holding(at, oop).is_exclusive()
+        self.shared_too || self.holding(at, oop).is_exclusive()
     }
 
     /// Goes on from what the weak slot `i` of `holder` designates as if it were held, or from what the ephemeron
@@ -603,9 +642,8 @@ impl UnitWalk {
         if format == Format::Ephemeron && len > 0 {
             let key = self.contents(heap, oop, 0);
             if self.is_unreached(heap, key) {
-                let holding = self.holding(at, key);
-                self.held |= holding == Holding::Member;
-                if holding.is_exclusive() {
+                self.held |= self.holding(at, key) == Holding::Member;
+                if self.is_told(at, key) {
                     self.wait_for(key, oop);
                 } else {
                     self.untold.push((oop, 0));
@@ -618,8 +656,12 @@ impl UnitWalk {
             let referent = self.contents(heap, oop, i);
             if format == Format::Weak && referent.is_reference() {
                 let holding = self.holding(at, referent);
+                // A shared object leads to nothing that is left out.
                 if !self.note(holding, (oop, i)) && holding != Holding::Foreign {
-                    self.untold.push((oop, i));
+                    match self.shared_too {
+                        true => self.weak.push((oop, i)),
+                        false => self.untold.push((oop, i)),
+                    }
                 }
                 continue;
             }
@@ -722,6 +764,10 @@ impl UnitWalk {
             return Ok(true);
         }
         let of_unit = self.in_unit(at, holder);
+        if self.holding(at, holder) == Holding::Foreign {
+            // What shared storage has leads to nothing that is left out.
+            return Ok(true);
+        }
         if self.reached(referent) {
             if of_unit && !self.members.contains(referent) {
                 // All that it leads to has been reached with it, so nothing that was decided here changes.
@@ -840,27 +886,6 @@ impl Interpreter {
             // ADR-037 C.4: what crosses escapes first, with everything that it refers to.
             heap.local_escape(root);
         }
-        let mut judged = self.walk_units(heap, process, roots, regions, recipient, after);
-        if let Err((_, true)) = judged {
-            // It hangs on something that nobody may hold any more. A collection tells, unless a walk keeps it.
-            self.unit_walks.clear();
-            process.authority.flush();
-            let mut holders: [&mut dyn Roots; 2] = [process, self];
-            heap.collect(&mut holders);
-            judged = self.walk_units(heap, process, roots, regions, recipient, after);
-        }
-        judged.map_err(|(why, _)| why)
-    }
-
-    fn walk_units(
-        &mut self,
-        heap: &mut Heap,
-        process: &mut Process,
-        roots: usize,
-        regions: &[RegionId],
-        recipient: Domain,
-        after: Afterwards,
-    ) -> Result<(), (String, bool)> {
         self.unit_walks.clear();
         (regions.iter().zip(roots..)).try_for_each(|(&region, root)| {
             let outcome = self.judge_unit(heap, process, root, region, recipient, after);
@@ -879,7 +904,7 @@ impl Interpreter {
         region: RegionId,
         recipient: Domain,
         after: Afterwards,
-    ) -> Result<(), (String, bool)> {
+    ) -> Result<(), String> {
         let others = self.others_can_hold(process, region, after);
         // A process that ends holds nothing, and if nobody else does, what the root reaches decides.
         if others || after == Afterwards::GoesOn {
@@ -895,14 +920,18 @@ impl Interpreter {
                 return Ok(());
             }
         }
-        if others {
-            return self.walk_everywhere(heap, process, root, region, recipient, after);
+        if !others {
+            match self.walk_unit(heap, process, root, region, recipient, after) {
+                // It hangs on something that others may hold, or nobody.
+                Err((_, true)) => {}
+                judged => return judged.map_err(|(why, _)| why),
+            }
         }
-        self.walk_unit(heap, process, root, region, recipient, after)
+        self.walk_everywhere(heap, process, root, region, recipient, after)
     }
 
-    /// [`judge_units`](Self::judge_units) once, for the unit of `region` with the root in the scratch slot `root`.
-    /// With the reason of a refusal it answers whether that may hang on something that nobody holds.
+    /// Decides by the storage of the owner alone. With the reason of a refusal it answers whether that may hang on
+    /// something that nobody holds.
     fn walk_unit(
         &mut self,
         heap: &mut Heap,

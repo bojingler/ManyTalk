@@ -398,10 +398,11 @@ goes, and nothing is left out. Where they lie is noted at their allocation (`mt_
 has allocated there and no collection has come. Otherwise a second walk looks through what the owner holds itself: its stack, its
 bindings, the state of its actor. What neither finds is left out, and nothing yields it any longer:
 weak references, registered footprints and the variables of activations that have ended are cleared. Both walks go in
-steps, between which they answer a stop. Where a weak reference leaves open whether its object is held, a collection decides
-before the unit is refused. A region remembers whether an earlier owner may have kept a reference (`Region::held_outside`). Then,
-if something lies there that may not go along, the world stops and everybody is asked what he holds (`unit_members::everybody`,
-`mt_heap::Held`): every process, in a transaction by its state at the entry, and every actor. An open transaction that has read
+steps, between which they answer a stop. A region remembers whether an earlier owner may have kept a reference
+(`Region::held_outside`). Then, if something lies there that may not go along, the world stops and everybody is asked what he
+holds (`unit_members::everybody`, `mt_heap::Held`): every process, in a transaction by its state at the entry, and every actor.
+The same happens where a weak reference leaves open whether its object is held, if need be through shared storage too. No
+collection decides, for the collector follows more than what somebody holds. An open transaction that has read
 an object that is left out runs again. After a collection, one walk through the heap finds the objects of all sealed regions
 again.
 

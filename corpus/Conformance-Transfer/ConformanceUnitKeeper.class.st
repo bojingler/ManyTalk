@@ -141,3 +141,21 @@ ConformanceUnitKeeper >> referencesBack [
 	"See ConformanceUnitHoldersTest class >> linkedWithReferencesBack:."
 	^ ConformanceUnitHoldersTest referencesBackOf: root
 ]
+
+{ #category : #receiving }
+ConformanceUnitKeeper >> letGo [
+	root := unit := member := witness := nil
+]
+
+{ #category : #receiving }
+ConformanceUnitKeeper >> waitFor: aSymbol [
+	"What is sent to me meanwhile waits."
+	Checkpoint await: aSymbol
+]
+
+{ #category : #changing }
+ConformanceUnitKeeper >> designate: anEnvelope thenSendItTo: anActorReference [
+	"The weak array that my root holds designates the root of another unit, which I pass on."
+	(root at: 1) at: 1 put: anEnvelope root.
+	anActorReference send: #receive: with: (TransferResult root: anEnvelope root unit: anEnvelope unit)
+]

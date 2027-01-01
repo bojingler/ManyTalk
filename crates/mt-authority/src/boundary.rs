@@ -553,7 +553,7 @@ impl BoundaryKinds {
     }
 
     /// Whether `oop` is a class object: an instance of a metaclass.
-    fn is_class_object(&self, heap: &Heap, oop: Oop) -> bool {
+    pub fn is_class_object(&self, heap: &Heap, oop: Oop) -> bool {
         let Some(metaclass) = self.metaclass else {
             return false;
         };

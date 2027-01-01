@@ -12,6 +12,9 @@
 //! what the runtime keeps to deliver. Shared storage needs no look, since nothing that somebody owns gets there.
 //! What an open attempt has written counts by what was there before.
 //!
+//! Shared storage is looked through as well if a refusal hangs on an object that it can have, the key of an
+//! ephemeron for example ([`Interpreter::ask_everybody`]). Then the walk begins at the globals too.
+//!
 //! What nobody holds is left out in the same stop, and not only at the acceptance: once the others go on, a weak
 //! reference could yield it. To a program that looks like a collection, also if the transfer is refused after
 //! all. An open attempt that has read such an object runs again.
@@ -78,11 +81,11 @@ impl Interpreter {
         region: RegionId,
         recipient: Domain,
         after: Afterwards,
-    ) -> Result<(), (String, bool)> {
+    ) -> Result<(), String> {
         let stop = self.stop_world(heap, process);
         let (walk, refused) = self.ask_everybody(&stop, process, root, region, recipient, after);
         if let Some(refused) = refused {
-            return Err((self.why_refused(&stop, &walk, &refused), walk.uncertain));
+            return Err(self.why_refused(&stop, &walk, &refused));
         }
         self.recall_attempts(&stop, &walk);
         let held = walk.held;
@@ -92,6 +95,10 @@ impl Interpreter {
     }
 
     /// The walk from the root and from what everybody holds, and why the unit can't go, if so. Changes nothing.
+    ///
+    /// Most of the time everybody's own storage tells enough. But a weak reference can designate something that
+    /// shared storage has too, like the key of an ephemeron, and a refusal can hang on whether somebody holds it.
+    /// Then the walk begins again and goes through shared storage as well.
     fn ask_everybody(
         &mut self,
         stop: &WorldStop<'_>,
@@ -101,9 +108,38 @@ impl Interpreter {
         recipient: Domain,
         after: Afterwards,
     ) -> (UnitWalk, Option<Refused>) {
+        let mut asked = None;
+        for shared_too in [false, true] {
+            let (walk, refused) =
+                self.ask(stop, process, root, region, recipient, after, shared_too);
+            let told = refused.is_none() || !walk.uncertain;
+            asked = Some((walk, refused));
+            if told {
+                break;
+            }
+        }
+        asked.expect("asked at least once")
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ask(
+        &mut self,
+        stop: &WorldStop<'_>,
+        process: &Process,
+        root: usize,
+        region: RegionId,
+        recipient: Domain,
+        after: Afterwards,
+        shared_too: bool,
+    ) -> (UnitWalk, Option<Refused>) {
         let mut walk = UnitWalk::new(region, recipient, Holders::Everybody);
         walk.step = ALL;
+        walk.shared_too = shared_too;
         self.held_by_others(stop, &mut walk);
+        if shared_too {
+            // The globals, and with them the classes.
+            walk.others_hold.push(self.special);
+        }
         let begun = {
             let at = &At {
                 interp: self,
@@ -212,7 +248,7 @@ impl Interpreter {
     }
 
     /// Compares a decision that one owner's storage or the region alone has given with the one by what everybody
-    /// holds. They agree unless it hangs on something that nobody may hold.
+    /// holds.
     #[cfg(feature = "heap-verify")]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn assert_everybody_agrees(
@@ -223,13 +259,12 @@ impl Interpreter {
         region: RegionId,
         recipient: Domain,
         after: Afterwards,
-        outcome: &Result<(), (String, bool)>,
+        outcome: &Result<(), String>,
     ) {
         let stop = self.stop_world(heap, process);
-        let (walk, refused) = self.ask_everybody(&stop, process, root, region, recipient, after);
-        let hangs = walk.uncertain || matches!(outcome, Err((_, true)));
+        let (_, refused) = self.ask_everybody(&stop, process, root, region, recipient, after);
         assert!(
-            hangs || outcome.is_ok() == refused.is_none(),
+            outcome.is_ok() == refused.is_none(),
             "the unit of {region:?} by its owner alone: {outcome:?}, by everybody: {}",
             refused.map_or("it may go", |r| r.violation.describe())
         );

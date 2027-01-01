@@ -5563,7 +5563,7 @@ the outcome mustn't depend on one (§4.17.4). The random graphs showed that unde
 Of a shared, a protocol or a read-only object no walk through one owner's storage can tell whether somebody holds it. So a weak
 reference to one is followed last, as if somebody did. What has refused the unit before then refuses it for certain, and most
 of these references lead to nothing, since a shared object holds nothing of a process's. Where a refusal does hang on one,
-there is a collection, which can tell, and all units of the message are judged once more. An acceptance costs no collection.
+everybody is asked (the amendment "who else holds an object of a unit"). The first version had a collection decide.
 
 **No limit, and in steps.** `MAX_OBJECTS` no longer applies to a unit. After 4,096 slots a walk lets go of the tables and
 answers a stop. Only the owner could change what it has seen, and the owner's process is in the walk; storage that the owner
@@ -5672,6 +5672,18 @@ embedder and by what an operation under way keeps; the ledger and the world by t
 reference. So in this third case weak references are cleared before the acceptance, and stay so if the transfer is refused
 after all, for another unit of the same message, say. To a program that is what a collection does at any time.
 
+**No collection decides.** Whether somebody holds an object is told by a walk from the holders of §4.12.4 alone. The reason: the
+collector follows more than they hold, registrations and the variables of ended activations for example, and "a collection
+establishes this only if it traces from the holders of that section alone" (§4.17.4). The first version had a collection tell
+where a refusal hung on a read-only or a shared object that a weak reference designates. So with a registration in play one
+program was refused, and accepted after an earlier collection; a review found it. Now the walk that asks everybody tells:
+
+- *By everybody's own storage*, of whatever belongs to somebody. Shared storage can't lead there, since a store that would make it do so
+  is refused. What the runtime has made is looked into as well: a message that waits has a unit that its receiver still gets.
+- *Through shared storage too*, from the globals on, if a refusal still hangs on an object that all may share, such as the key of an
+  ephemeron or a read-only copy. That is a walk through everything that is held, as long as a collection, and it tells of
+  every object. An acceptance never needs it.
+
 **An open attempt that has such an object** has read it from a weak reference, and is run again (`Roots::recall`, F-34.3-330). It gets a
 code epoch that the session never has (`Attempt::RUN_AGAIN`), so it goes the way of an attempt whose code has changed: at its
 next send, its next quantum or its commit. Whether it has one is found by a walk from its own state, which ends at
@@ -5681,9 +5693,11 @@ everything that somebody holds. Published contents that it has displaced are cle
 stop. The third is taken only if an object that may not go along lies in a region that somebody else has had. Shorter
 would be to ask the earlier owners alone; but they can have handed the reference on to their children, and the
 region would have to know them all. Tried once, on a machine in use and with a process that holds 100,000 objects: an actor passes a
-unit of 50 objects on in 20 µs by the look, in 0.4 ms with the walk through the heap first, and in 3.5 ms where everybody is asked.
+unit of 50 objects on in 20 µs by the look, in 0.4 ms with the walk through the heap first, and in 3.5 ms where everybody is asked. A refusal
+that takes the walk through shared storage too cost 9.5 ms.
 
 **The proof.** The build that verifies the heap asks everybody after each decision that the owner's storage or the region alone
-has made, and compares (`assert_everybody_agrees`): no difference in the whole suite, in four modes. 200 random units go on from one
+has made, and compares (`assert_everybody_agrees`), without an exception. 15,000 random programs of a review, which send a unit to and
+fro, have the same outcomes with a collection before each message as without one. 200 random units go on from one
 actor to another, with nodes that this process, the actor or nobody holds, and with a rule written down a second time. The rows
 F-34.3-279 to -281, -330 and -862 have a test each (`ConformanceUnitHeldOutsideTest`).
