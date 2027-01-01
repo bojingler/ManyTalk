@@ -1638,6 +1638,10 @@ pub fn read_version() -> u64 {
 /// itself). The event did not tick: without this the next attempt could sample the clock below the
 /// position and begin again for ever.
 pub fn raise_clock(position: u64) {
+    #[cfg(test)]
+    if position > GVC.load(Ordering::SeqCst) {
+        shared::clock_moves();
+    }
     GVC.fetch_max(position, Ordering::SeqCst);
 }
 
@@ -1680,6 +1684,8 @@ impl CommitClock for Tick {
 
     #[inline(always)]
     fn tick() -> u64 {
+        #[cfg(test)]
+        shared::clock_moves();
         GVC.fetch_add(1, Ordering::SeqCst) + 1
     }
 
@@ -2054,6 +2060,10 @@ impl<'a> Tx<'a> {
         version: u64,
         window: &mut impl FnMut(Window),
     ) -> Result<u64, Conflict> {
+        #[cfg(test)]
+        if version > GVC.load(Ordering::SeqCst) {
+            shared::clock_moves();
+        }
         let sample = GVC.fetch_max(version, Ordering::SeqCst).max(version);
         window(Window::AfterSample);
         if let Some(view) = self.view
@@ -3892,6 +3902,10 @@ pub fn extend_family(
 ) -> Result<(), Conflict> {
     if rv <= family.rv().load(Ordering::SeqCst) {
         return Ok(());
+    }
+    #[cfg(test)]
+    if rv > GVC.load(Ordering::SeqCst) {
+        shared::clock_moves();
     }
     let sample = GVC.fetch_max(rv, Ordering::SeqCst).max(rv);
     if !retained_hold(tables, heap, family, true) {

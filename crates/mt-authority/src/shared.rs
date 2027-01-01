@@ -1469,11 +1469,40 @@ pub fn initialise(heap: &Heap, storage: Oop, size: usize, initial: Oop, manager:
 /// (a commit, an extension) would otherwise move it under one that asserts how ordinary writes
 /// leave it.
 #[cfg(test)]
-pub(crate) fn clock_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn clock_lock() -> ClockGuard {
     static CLOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    CLOCK
+    let held = CLOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    CLOCK_HELD.store(true, Ordering::SeqCst);
+    ClockGuard(held)
+}
+
+/// What [`clock_lock`] answers: the tests' turn at [`GVC`], until it is dropped.
+#[cfg(test)]
+pub(crate) struct ClockGuard(
+    #[expect(dead_code, reason = "held, never read")] std::sync::MutexGuard<'static, ()>,
+);
+
+#[cfg(test)]
+impl Drop for ClockGuard {
+    fn drop(&mut self) {
+        CLOCK_HELD.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Whether a test holds [`clock_lock`].
+#[cfg(test)]
+static CLOCK_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// In this crate's tests, [`GVC`] moves only while a test holds [`clock_lock`]: another one may be
+/// comparing positions at that moment. Asked wherever the clock is moved; nothing in a build.
+#[cfg(test)]
+pub(crate) fn clock_moves() {
+    assert!(
+        CLOCK_HELD.load(Ordering::SeqCst),
+        "this test moves the global clock and doesn't hold `clock_lock`"
+    );
 }
 
 #[cfg(test)]

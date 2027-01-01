@@ -4805,6 +4805,7 @@ mod tests {
         // lends to 7, 7 to 8, 8 to 9, exclusively, then 8 to 9 read-only. At every step, for every
         // holder and a stranger: what is admitted, and that the suspending grants are empty exactly
         // when it is and name the outermost grant for a stranger.
+        let _clock = crate::shared::clock_lock();
         let mut w = world();
         let storage = Oop::small_integer(500).unwrap();
         let manager = w.owner.clone();
@@ -4952,6 +4953,7 @@ mod tests {
         // read-only, and 8 to a closed child of its own, 9. Each of them uses cells that came back
         // to 7, so each finds the position 7 finds; what returns within the transaction records
         // none.
+        let _clock = crate::shared::clock_lock();
         let mut w = world();
         let storage = Oop::small_integer(501).unwrap();
         let manager = w.owner.clone();
