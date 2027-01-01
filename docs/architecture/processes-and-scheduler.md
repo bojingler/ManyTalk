@@ -468,7 +468,7 @@ runtime of milestone M3; WS-A4 built its core.
   turn starts, so a queued message has no process and no scheduling decision can start it early
   (§13.1).
 - **Acceptance** follows §15.2 under the actor's lock, inside a world stop when transfer envelopes
-  move regions into the actor.
+  move regions into the actor. A region of which a part is lent is refused with `BorrowConflict`.
 - **Mailboxes** reject (`MailboxFull`) or let senders wait with a FIFO hand-off (Companion §3).
 - **Requests** answer a `Task`. **Closing** runs the seven steps of §15.7.
 - **Diagnostics.** `RuntimeDiagnostics actors` and `waitChains` present known wait edges and cycles

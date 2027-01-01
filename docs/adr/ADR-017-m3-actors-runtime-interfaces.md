@@ -261,7 +261,9 @@ acceptance; a failure before it leaves the sender's authority unchanged and crea
    process-owned and actor-owned identity objects, ordinary blocks, contexts and owner-bound
    handles fail. An argument that is a `TransferResult` is a **transfer envelope**: its unit must be
    sealed over a region the sender owns (`TransferStateError`, `OwnershipError` otherwise); its
-   outgoing references are validated inside the acceptance stop (B.4).
+   outgoing references are validated inside the acceptance stop (B.4). *Amended 2027-01-01:* no
+   part of the region may be lent (`BorrowConflict`, §15.11.3). The unit's definition asks that
+   too, but a loan can begin after it.
 3. **Capacity.** Capacity counts accepted messages whose turns have not started (Companion §3.1);
    the active turn is not counted. With `queue.len() + handed_off >= capacity`: a `Reject`
    mailbox signals `MailboxFull` (no transfer, nothing accepted; C-6-007), a `Wait` mailbox parks
@@ -298,8 +300,8 @@ record — one indivisible point (§15.2 items 1, 4, 5).
 
 With envelopes it runs inside `Interpreter::stop_world` (ADR-015 H4: the stop is the quiescence
 round that flushes the sender's caches, so its retained aliases fault afterwards): inside the stop
-the envelopes are revalidated (the sender still owns every region, every unit still seals it, the
-outgoing references of each unit's graph pass `Recipient::Transfer { unit, recipient:
+the envelopes are revalidated (the sender still owns every region, every unit still seals it, no
+part of it is lent, the outgoing references of each unit's graph pass `Recipient::Transfer { unit, recipient:
 Domain::Actor(aid) }`, Companion §3.5), then `accept_message`, then every unit's region moves with
 the new `AuthorityTables::transfer_to(region, unit, Domain::Actor(aid))` — all or none: any failed
 check before the first move refuses the whole send (§15.2 "Multiple transfers are all-or-none").
