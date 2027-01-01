@@ -138,13 +138,15 @@ squares := SharedCache new: 64 keeping: 1000.
 | Message | |
 |---|---|
 | `SharedCache new: 64` | no limit. 64 is the number of parts that it is divided into: say about as many as results |
-| `SharedCache new: 64 keeping: 1000` | keeps about 1000 results. Each part keeps its share, so it can be a few more, or fewer |
+| `SharedCache new: 64 keeping: 1000` | keeps about 1000 results. Each part keeps its share, here 16 |
 | `limit` | 1000, or `nil` without a limit |
 | `at: key ifAbsentPut: [ … ]` | looks it up, or computes it and keeps the result |
 | `at: key ifAbsent: [ … ]`, `includesKey:` | looks it up |
 | `at: key put: value`, `removeKey:`, `flush` | keeps it, drops it, drops all |
 
 - **A result may be lost,** if two processes store something at the same moment. So keep nothing there that you can't compute again. For the rest it is never wrong.
+- **Take the limit well above the number of results that you ask for again and again,** twice as many, say. Keys don't spread evenly over the parts. With
+  1000 keys in turn and a limit of 1000, some parts are too small for theirs, and about half of the results are computed anew in every round.
 - **Without a limit it doesn't forget by itself.** And nothing has an end date, with a limit or without one. `flush` empties it.
 - It has no `size`, no `keys` and no `do:`.
 - Inside a transaction a new result counts for that transaction at once. Others get it when the transaction has ended, and never if it has failed.

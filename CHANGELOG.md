@@ -724,7 +724,7 @@ them now: rename yours.
 ### Fixed
 
 - **`-0.0 abs` is `0.0`,** `rounded` of a `Float` is the nearest integer for every number, and `Float nan sign` is 0, as its comment says.
-  See "What to change in a program of 0.11", 31.
+  See "What to change in a program of 0.11", 33.
 - **A fault of the runtime in a worker thread ends the program,** with the message of the panic and the status 101, as one in the main
   thread does, or as an abort (134 in a shell) where compiled code called it. Until now it ended the thread alone: the process that ran
   there was lost, whoever waited for it waited for ever, and `manytalk test` could report success all the same. This holds for `serve` too,
