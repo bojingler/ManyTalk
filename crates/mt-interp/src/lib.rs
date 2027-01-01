@@ -2013,13 +2013,17 @@ impl Interpreter {
         step: Step,
     ) -> Step {
         let (words, refused) = heap.end_allocation_limit();
-        if let Some(attempt) = process.attempt.as_deref_mut() {
+        let limited = process.attempt.as_deref_mut().is_some_and(|attempt| {
             attempt.count_words(words);
             if refused {
                 attempt.refused_words();
             }
-        }
-        if step != Step::Error(VmError::AllocationLimit) {
+            attempt.words_floor() != mt_process::StepMeter::NONE
+        });
+        // Only an attempt that is still there to end takes the refusal for its end. Without one the error stays
+        // one and ends the process: whatever the broken-off step has left on the stack is no answer.
+        debug_assert!(limited || step != Step::Error(VmError::AllocationLimit));
+        if !limited || step != Step::Error(VmError::AllocationLimit) {
             return step;
         }
         self.scratch.truncate(mark);

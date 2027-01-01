@@ -830,7 +830,10 @@ with `key: aKey`, is a second bound beside the one on steps, with no default. Th
   (contexts, an interned Symbol), and so do those of an `atomicNested:` layer that is discarded. What the session's tables take
   when one of them grows just then, those of the Symbols and of compiled code, is nobody's
   (`Heap::outside_run_limit`). The limit is a number of bytes, as `--heap-limit` is, of which whole words of eight count. Memory
-  outside the heap does not: the logs, the stacks, the working memory of large Integers, what `privateKeep:key:` keeps.
+  outside the heap does not: the logs, the stacks, the working memory of large Integers, what `privateKeep:key:` keeps. An
+  endless recursion is so ended by the limit on steps: after 1,000,000 steps its stack had taken 66 MiB, and 620 MiB where
+  each activation had 250 arguments, out of an Array in one step. Without that limit the bound of the stacks ends it (1 GiB;
+  ADR-003), with a `ResourceExhausted` that a handler inside may take.
 - **Where it is compared.** Never at an allocation that finds room in its chunk, in the runtime or from compiled code, whose
   sequences are as they were. `Interpreter::run_within_allocation` gives the heap the words left before a dispatch
   (`Heap::limit_allocation`) and takes the count back after it. In between the heap compares where `reserve` has to open a
@@ -855,6 +858,13 @@ with `key: aKey`, is a second bound beside the one on steps, with no default. Th
   and `TransactionFailure` answers `isAllocationLimit`. New is that it can come within a step. What the step had begun lies in
   the frames and the attempt. That a process goes on after it as before was tried with a refusal in every allocating step of
   some thirty kinds of run (`tests/transactions.rs`).
+- **The heap's limit ends with the attempt**, in `rollback_attempt`, through which every attempt goes that does not commit:
+  at either limit, for an exhaustion, an exception, a cancellation, a transfer out of it and a retry. An attempt may end in the
+  middle of the steps that the heap was limited for, in a primitive (`transactionStepCharge`, `transactionLimitsRead`), and
+  what follows in the same steps, the failure's delivery or the next attempt, is no part of the run. At a commit no limit
+  is left, since each has ended with its block. The dispatch takes a refusal for the attempt's end only while there is an
+  attempt with a limit; any other ends the process, as an error of a step does. So a transaction's expression never answers
+  the failure that it should have signalled.
 - **The meter** is a `StepMeter` with a limit in words, on a clock of its own (`Attempt.words`), which moves while a
   meter of words counts. It shares the key, `uncounted:key:`, `privateKeep:key:` and the floors. What the key's holder
   allocates in a pause does not count, and there is no charge for it. Unlike a meter of steps it does not end

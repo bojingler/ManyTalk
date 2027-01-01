@@ -64,6 +64,11 @@ impl Heap {
         };
     }
 
+    /// Whether there is a limit.
+    pub fn allocation_is_limited(&self) -> bool {
+        self.run_limit.in_force()
+    }
+
     /// The words allocated under the limit since it was set, or since this was asked last. 0 without one.
     pub fn take_allocated(&mut self) -> u64 {
         if !self.run_limit.in_force() {

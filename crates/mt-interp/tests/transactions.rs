@@ -3076,6 +3076,159 @@ fn no_handler_inside_takes_a_large_refusal_however_many_steps_it_has() {
     }
 }
 
+/// Ends of a transaction, each a block of its own, whose failure a handler outside receives: what the blocks answer is
+/// never an exception. `limit` is the bytes of an allocation limit.
+fn ends_of_a_transaction(limit: u32) -> Vec<String> {
+    [
+        "Transaction allocationLimit: {limit} during: [ 1 to: 20000 do: [ :i | Array new: 3 ] ]",
+        "Transaction allocationLimit: {limit} during: [ 1 to: 9 do: [ :i | Array new: 20 ] ]",
+        "Transaction allocationLimit: {limit} during: [ Array new: 1000000000 ]",
+        "Transaction allocationLimit: {limit} during: [ Transaction stepLimit: 900 during: [ [ true ] whileTrue: [ Array new: 3 ] ] ]",
+        "Transaction stepLimit: 900 during: [ Transaction allocationLimit: {limit} during: [ [ true ] whileTrue: [ Array new: 3 ] ] ]",
+        "Transaction allocationLimit: {limit} during: [ Transaction stepLimit: 5000 key: key during: [ \
+           Array new: 9. Transaction chargeSteps: 9000 key: key ] ]",
+        "Transaction stepLimit: 5000 key: key during: [ Transaction allocationLimit: {limit} during: [ \
+           Array new: 9. Transaction chargeSteps: 9000 key: key ] ]",
+        "Transaction allocationLimit: {limit} during: [ Array new: 9. Error signal: 'typed' ]",
+        "Transaction allocationLimit: {limit} during: [ Array new: 9. nil foo ]",
+        "Transaction allocationLimit: {limit} during: [ \
+           [ Transaction atomicNested: [ Array new: 9. Error signal: 'layer' ] ] on: Error do: [ :e | e signal ] ]",
+        "Transaction stepLimit: 5000 key: key during: [ Array new: 9. Transaction chargeSteps: 9000 key: key ]",
+        "Error signal: 'typed'",
+        "Transaction atomicNested: [ Transaction atomicNested: [ Error signal: 'layers' ] ]",
+    ]
+    .iter()
+    .map(|end| end.replace("{limit}", &limit.to_string()))
+    .collect()
+}
+
+/// A program that runs a transaction with the end `end` `times` times, the attempt's chunk a little fuller each time, and
+/// answers how often the transaction's expression has answered an exception.
+fn answered_exceptions(end: &str, times: u32) -> String {
+    format!(
+        "| key | key := IdentityObject new. \
+         (1 to: {times}) count: [ :k | \
+           [ (Transaction atomic: [ 1 to: k \\\\ 211 do: [ :i | Array new: 3 ]. {end} ]) isKindOf: Exception ] \
+             on: Error do: [ :e | e return: false ] ]"
+    )
+}
+
+#[test]
+fn a_failure_is_signalled_and_never_answered_wherever_the_limit_lies() {
+    // The end of a limited run may come in a primitive, in the middle of the steps that the heap was limited for. The
+    // failure's delivery at the `atomic:` send is no part of the run any more: refused there, it left the exception on the
+    // stack, and the transaction's expression answered it. It is refused only where its first allocation finds no room in
+    // the committed chunk, so a collection in the transaction takes that chunk away; and without one there are many.
+    for quantum in [1, 64, 1 << 20] {
+        let scheduler = Scheduler::new(Mode::Reference { seed: 1 }).with_quantum(quantum);
+        let mut s = Session::over(scheduler);
+        for limit in [400, 1_200, 2_408, 7_000] {
+            for end in ends_of_a_transaction(limit) {
+                let collecting = format!("RuntimeDiagnostics collectGarbage. {end}");
+                assert_eq!(s.int(&answered_exceptions(&collecting, 2)), 0, "{end}");
+                if quantum > 1 {
+                    assert_eq!(s.int(&answered_exceptions(&end, 250)), 0, "{end}");
+                }
+            }
+        }
+        assert_eq!(s.heap.open_attempt(), None);
+    }
+}
+
+/// Failures that other operations than a transaction deliver: a future, a task scope, a collection, in a transaction too.
+const OTHER_DELIVERIES: [&str; 6] = [
+    "[ Error signal: 'child' ] future value",
+    "[ Transaction atomic: [ Error signal: 'inside' ] ] future value",
+    "TaskScope run: [ :scope | scope fork: [ Error signal: 'forked' ]. scope join ]",
+    "#(1 2 3) parallelCollect: [ :x | Error signal: 'member' ]",
+    "Transaction atomic: [ #(1 2 3) parallelCollect: [ :x | Error signal: 'member' ] ]",
+    "#(1 2 3) parallelReduce: [ :a :b | Error signal: 'member' ] initial: 0",
+];
+
+#[test]
+fn a_failure_whose_delivery_finds_no_memory_is_never_answered() {
+    // The same without a limit, and for every delivery: the heap refuses one allocation, each in turn. The process may
+    // fail for it, or a handler take what is signalled; an exception is no answer.
+    // Speculating too, where an error takes the process back to an earlier send.
+    for form in [Level0Form::Off, Level0Form::Restricted, Level0Form::Broad] {
+        no_refused_delivery_is_answered(form);
+    }
+}
+
+fn no_refused_delivery_is_answered(form: Level0Form) {
+    let mut s = Session::open(1);
+    s.interp.world.set_level0_form(form);
+    let mut refused = 0;
+    let transactions = ends_of_a_transaction(2_400)
+        .into_iter()
+        .map(|end| answered_exceptions(&end, 1));
+    let others = OTHER_DELIVERIES.iter().map(|delivery| {
+        format!("[ ({delivery}) isKindOf: Exception ] value ifTrue: [ 1 ] ifFalse: [ 0 ]")
+    });
+    let others = others.map(|source| format!("[ {source} ] on: Error do: [ :e | e return: 0 ]"));
+    for source in transactions.chain(others) {
+        assert_eq!(s.int(&source), 0, "{source}");
+        for class in [
+            mt_core::AllocationClass::Application,
+            mt_core::AllocationClass::Admission,
+            mt_core::AllocationClass::Reporting,
+        ] {
+            let count = |s: &Session| s.heap.alloc_stats().count[class.index()];
+            let before = count(&s);
+            s.int(&source);
+            let all = count(&s) - before;
+            // Where there are very many, the last ones, which the end and its delivery make.
+            for after in all.saturating_sub(300)..all {
+                let pid = s.admit(&source);
+                s.heap.inject_allocation_failure(class, after);
+                if let Run::Done(answer) = s.run(pid) {
+                    assert_eq!(
+                        answer,
+                        int(0),
+                        "{form:?}, {source}, {class:?} {after} of {all}"
+                    );
+                }
+                // Disarmed, where the run has not got as far this time.
+                s.heap
+                    .inject_allocation_failure(mt_core::AllocationClass::Settlement, u64::MAX);
+                refused += 1;
+            }
+        }
+    }
+    assert!(refused > 500, "{refused}");
+    assert_eq!(s.heap.open_attempt(), None);
+}
+
+#[test]
+fn a_failure_at_the_bound_of_the_stack_is_never_answered() {
+    // The third resource that can end while a failure is delivered: the transaction lies at the bottom of a recursion that
+    // comes to the bound of the process's stacks there, a little deeper each time. What is signalled for the stack comes on
+    // top of the delivery, and no handler of it makes the failure an answer.
+    for (quantum, times) in [(1, 40), (64, 400)] {
+        let scheduler = Scheduler::new(Mode::Reference { seed: 1 }).with_quantum(quantum);
+        let mut s = Session::over(scheduler);
+        s.interp.world.set_stack_bound(1 << 20);
+        for end in ends_of_a_transaction(2_400) {
+            let source = format!(
+                "| var deep key signalled | key := IdentityObject new. signalled := SharedStorage size: 1 initial: 0. \
+                 deep := nil. deep := [ :n | n = 0 \
+                   ifTrue: [ [ (Transaction atomic: [ {end} ]) isKindOf: Exception ] on: Error do: [ :e | e return: false ] ] \
+                   ifFalse: [ deep value: n - 1 ] ]. \
+                 ((1 to: {times}) count: [ :k | \
+                   [ deep value: 3000 + (k * 4000 // {times}) ] on: ResourceExhausted do: [ :e | \
+                     signalled at: 1 put: (signalled at: 1) + 1. e return: false ] ]) * 10000 + (signalled at: 1)"
+            );
+            let answer = s.int(&source);
+            assert!(answer < 10_000, "{end}: {answer}");
+            assert!(
+                (1..i64::from(times)).contains(&answer),
+                "{end}: {answer} of {times} met the bound"
+            );
+        }
+        assert_eq!(s.heap.open_attempt(), None);
+    }
+}
+
 /// Large arithmetic that asks the heap for more than any run may have, and answers nevertheless.
 struct Careless(BigInts);
 

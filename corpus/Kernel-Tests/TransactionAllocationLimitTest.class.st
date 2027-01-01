@@ -132,6 +132,34 @@ TransactionAllocationLimitTest >> testOneLargeRequestIsRefusedBeforeItIsServed [
 ]
 
 { #category : #tests }
+TransactionAllocationLimitTest >> testTheFailureIsSignalledAndNeverAnswered [
+	"The transaction's expression answers no exception, whichever limit ends it, in whichever order they nest, and by the
+	count, a charge or a large request: the delivery is no part of the run, and its allocations are refused to nobody. Only
+	one that finds its chunk full asks for a new one. A collection in the transaction takes the chunk away; without one it
+	takes many."
+	| key ends |
+	key := IdentityObject new.
+	ends := {
+		[ Transaction allocationLimit: 80000 during: [ 1 to: 2000 do: [ :i | Array new: 3 ] ] ].
+		[ Transaction allocationLimit: 2000 during: [ Array new: 300 ] ].
+		[ Transaction allocationLimit: 2000 during: [
+			Transaction stepLimit: 50000 key: key during: [
+				Array new: 300. Transaction chargeSteps: 1000000 key: key ] ] ].
+		[ Transaction stepLimit: 50000 key: key during: [
+			Transaction allocationLimit: 2000 during: [
+				Array new: 300. Transaction chargeSteps: 1000000 key: key ] ] ].
+		[ Transaction allocationLimit: 2000 during: [ Array new: 240. Error signal ] ] }.
+	self
+		assert: #(0 0 0 0 0) asArray
+		equals: (ends collect: [ :end |
+			(1 to: 1500) count: [ :k |
+				[ (Transaction atomic: [
+						k <= 5 ifTrue: [ RuntimeDiagnostics collectGarbage ].
+						end value ]) isKindOf: Exception ]
+					on: Error do: [ :e | e return: false ] ] ])
+]
+
+{ #category : #tests }
 TransactionAllocationLimitTest >> testHandlersCleanupsAndDeferredBlocksInsideNeverRun [
 	"Neither at a large request nor at the end of many small ones does a handler inside see the end, for ResourceExhausted
 	either; no ensure: or ifCurtailed: block inside runs, and the afterCommit: registrations are dropped."

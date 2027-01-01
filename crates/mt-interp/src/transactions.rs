@@ -4351,6 +4351,8 @@ impl Interpreter {
         let Some(mut attempt) = process.attempt.take() else {
             return Ok(Vec::new());
         };
+        // B.12: its limits have ended with their blocks, the heap's with them (`transactionLimitsRead`).
+        debug_assert!(!heap.allocation_is_limited(), "a limit beyond its block");
         let deferred = std::mem::take(&mut attempt.after_commit);
         let worker = heap.worker();
         if heap.current_attempt(worker) == Some(attempt.id) {
@@ -4382,6 +4384,10 @@ impl Interpreter {
         let Some(mut attempt) = process.attempt.take() else {
             return;
         };
+        // B.12: a limit on what the attempt allocates goes with it. What follows in the same steps is
+        // nobody's run — a failure's delivery at the `atomic:` send, a retry's next attempt —, and a
+        // refusal there would have no attempt left to end.
+        heap.end_allocation_limit();
         let _zone = NoAllocZone::enter();
         // C.2, C.3: backwards, so the oldest contents of a unit logged twice come back last —
         // the open layers' segments included (ADR-020 B.2): the whole log is the attempt's.

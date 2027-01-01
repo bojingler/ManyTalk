@@ -432,7 +432,8 @@ them now: rename yours.
   of memory. The end is that of a step limit: no handler, `ensure:` or `ifCurtailed:` inside, everything rolled back, and a
   `TransactionFailure` outside that answers `true` to `isAllocationLimit`. The two limits nest, and `allocationLimit:key:during:`
   shares `uncounted:key:` with `stepLimit:key:during:`. A transaction may be up to 1 MiB past the limit when it ends, and a block that
-  has passed it never answers. Nothing has such a limit unless a program sets it.
+  has passed it never answers. Memory outside the heap does not count, the stack of the process above all: an endless recursion
+  is ended by a limit on steps, or by the stack's own bound. Nothing has such a limit unless a program sets it.
 - **A project says what it runs** (D273; ADR-035's amendment). With `#run : 'Account demo'` in its `project.st`, `manytalk run
   --project ../bank` needs no `--eval`. The image that `build` makes of it runs it too, `manytalk run
   bank/build/Bank.mtimage`, in the image format as it was. An expression that cannot run is said with its line and column by

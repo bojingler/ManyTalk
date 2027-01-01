@@ -395,7 +395,8 @@ allocationLimit: aByteCount during: aBlock`, ends an attempt in the same way, wi
 (`Reason::AllocationLimit`) and the tag `#AllocationLimitExceeded`. Its meter counts words on a clock of the attempt's
 (`Attempt::words`) and shares everything else with the other kind: the nesting, the key and its pauses, the kept value,
 the refusal of families. The heap counts and refuses ([part 5](heap-and-collector.md#semispaces-handles-and-the-store-site)), and the
-dispatch takes a refused step for the end of the attempt. When it ends, the attempt may have allocated up to 131,072
+dispatch takes a refused step for the end of the attempt. Its rollback takes the heap's limit away, so that the
+delivery of the failure is no part of the run. When it ends, the attempt may have allocated up to 131,072
 words (1 MiB) more than its limit, the rest of the two chunks in hand. A block that has passed its limit never
 answers: `allocationLimit:during:` has the limits read again where its block ends, and the exact count decides there.
 
