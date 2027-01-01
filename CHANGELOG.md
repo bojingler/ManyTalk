@@ -384,7 +384,8 @@ with the version that has built it, or with a later one that has the same image 
     at all. Several classes change in one event with `Behavior primReshape:`. In an evaluation of Claude's neither takes a value from an object.
   - An object gets the variable wherever it is, also if it is lent, in a sealed unit, in an actor or in a shared region.
     A transaction that is open at that moment begins again. Everything waits while the change is made, about as long as one
-    garbage collection of the whole memory takes.
+    garbage collection of the whole memory takes: with 30,000 classes and 50 million objects, 2.4 GB, a quarter to a third of a second on
+    half of a Linux machine with 128 processors. The change needs room for a copy of these 2.4 GB meanwhile.
   - A method that used a class variable or a global of the same name means the variable from then on, and a warning names it.
   - **Variables go, change places and get other names too,** and the browser asks before something is lost. Each object keeps what it has in every
     variable that stays.

@@ -457,6 +457,21 @@ One change may carry several classes, methods compiled for the new layout, and h
    began before it runs no further instruction. Cached verdicts on authority stay: a process keeps one about a tag alone,
    and never while a range is lent in it, whose numbers are all that the event changes there.
 
+**How long the stop is** goes by the objects that live, not by how many of them change. At full size, 30,000 classes and 50 million
+objects (2.4 GB) on 64 processors of a Linux machine in use, two runs on 2027-01-01, in ms:
+
+| The change | The stop |
+|---|---|
+| a garbage collection, for comparison | 223 to 246 |
+| one variable more for 10,000 objects | 266, 361 |
+| for 1 million | 251, 303 |
+| for 49 million | 311, 333 |
+| for the class above all 30,000, which have no objects, with the methods of all of them renumbered | 302, 419 |
+| other variables for a class without objects, which copies nothing | 55, 68 |
+
+The process had 5.8 GB at most, twice what lives. Under `--heap-limit 4G` the changes that copy are refused after 1.1 to 1.5 s, in which the heap is collected
+once to see whether that helps; nothing has changed then.
+
 **A change is made up from what the classes were.** So it names the layout epoch under which its author read them.
 If another change came in between, it is refused with `CodeChangeConflict`, and the author reads again.
 
