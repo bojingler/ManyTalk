@@ -10,7 +10,7 @@ repository's history (`git show v0.4.0:docs/maintain/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.11.1** (2027-01-01; D275) is the current release, 0.11.0 (2026-12-31; D259, D262, D266) with repairs alone. 0.11
+**ManyTalk 0.11.2** (2027-01-01; D280) is the current release, after 0.11.1 (D275) the second with repairs alone of 0.11.0 (2026-12-31; D259, D262, D266). 0.11
 brings TESSERA into the repository, lends parts of a shared collection, and lifts most of 0.10's known limits. The 0.11 series is the one supported series (D45); it is repaired
 from a branch at its tag, since `main` goes on to 0.12. The 0.10 series, the first on the Foundation Specification of 2026-12-24
 (D221, D241), ended with 0.10.2 (2026-12-28; D260).
@@ -121,7 +121,7 @@ v0.9.0:docs/maintain/roadmap.md` the slices one by one.
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
 What is released from `main` from now on is **0.12**. The 0.11 series is repaired from a branch at its last tag, now
-`v0.11.1`.
+`v0.11.2`.
 
 `main` carries since 0.11.0:
 - `#resume` on offer for a `ZeroDivide` outside its process, to answer plans and supervised children (D244), and a wait for the

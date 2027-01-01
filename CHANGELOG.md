@@ -729,11 +729,6 @@ them now: rename yours.
   thread does, or as an abort (134 in a shell) where compiled code called it. Until now it ended the thread alone: the process that ran
   there was lost, whoever waited for it waited for ever, and `manytalk test` could report success all the same. This holds for `serve` too,
   which says then what is saved and that you can start it again.
-- **What the runtime notes about the storage of a child goes with that storage** (§4.3; ADR-022). If a child of a parallel operation that had
-  children itself settled, and the process that had started it ended at the same moment on another worker, the note could stay a little
-  longer than the storage. Its number was then free for the storage of another process, and the late note took away what the runtime knew of
-  that. By reading, a program would have got `OwnershipError` for storage of its own; no run has shown it. A build that checks itself stopped.
-  Since 0.2.0.
 - **A limit on steps holds in the rule of a write-once binding too** (ADR-019 B.12). The first read of such a binding evaluates
   its rule in the process that reads, and inside `Transaction stepLimit:during:` the steps of the rule counted, but nothing
   ended it: an endless one went on for ever. The transaction ends at its limit now, and the next read evaluates the rule.
@@ -755,11 +750,6 @@ them now: rename yours.
 - **`adopt_changes` no longer says that the files differ** when it has just taken them in.
 - **`cancel_evaluation` of a process that runs no evaluation** answers `notFound` and where the right number stands, over standard input and output as
   over HTTP. It spoke of a listener that the session lacked.
-- **`adopt_changes` takes nothing into the image without your yes.** The tool asks you before it takes in files that were changed
-  outside ManyTalk. When Claude called it a second time with the same arguments while the question was still open, it took them in
-  all the same, and the question stayed open. This was so in every version from 0.6.0 to 0.11.1. It wrote nothing to your files: what the image
-  got was what stood in them, before you had agreed to it. Now a second call asks again. The other tools that ask you, and
-  `checkpoint` with `accept`, did that already; each of them has a test of it now.
 - **An evaluation of Claude's has no way around your approval by name any more.** `PackageManager apply:` refused it another writer's code. Sent
   with `PackageManager request: … withArguments:` instead, or through `PackageManager service`, the same change met no check, in 0.11.1 and before: it
   could replace your method, remove your class, and sign as a tab of the browser. Now `PackageManager` knows who sends, whichever way
@@ -774,11 +764,6 @@ them now: rename yours.
   And it asks while an application in the image serves, whoever started it, and names its port: people may have entered something there.
 - **A change that `replay_entry` can't make again, for objects have values in a variable that goes,** is refused with the call of `define_class` that makes it
   and asks you. It said to send the replay again with an argument that a replay doesn't take.
-- **The methods that come with a new class belong to whoever wrote them.** Claude asks you before it replaces a method that you, or
-  another session, wrote last. For a method that was defined together with its class, or with a new version of it, ManyTalk noted nobody,
-  so another session could replace it without asking, by a tool or in an evaluation. This was so in every version from 0.6.0 to 0.11.1. Now it
-  notes whoever sent the class. A class stays one entry in Changes, and one notice for a session that listens, however many methods come with it, also
-  when its variables change.
 - **Claude needs your approval again for some methods that it didn't write.** When Claude changed the header of a class that came with the image,
   the class's methods counted as nobody's afterwards, and it could replace them without asking you. So could it after a `rewind_image`, with a
   method that one of your evaluations had installed, and after `replay_entry` of such an entry. A method that you had corrected together with a
@@ -919,6 +904,32 @@ One more was there before. It concerns tests:
   'not tidy' ]` the failure of the cleanup block alone is left. In a child of a test, and under `manytalk test` in the
   test itself, the test fails with `not tidy`, and nothing says that there was an error. Assert after the `ensure:`, not in its
   block.
+
+## [0.11.2] - 2027-01-01
+
+ManyTalk 0.11.2, the 0.11 series' second patch release (decision D280): 0.11.1 with four repairs: two for whoever works
+with Claude Code, one of a rare fault of the runtime, and one of TESSERA. Programs run as they did, and no option and no default is another.
+
+**Build your image again** with `manytalk build`, from the `corpus/` that comes with 0.11.2: two of the repairs are in the
+kernel's classes, which an image carries. With a project, every start of the plugin's server does that by itself. The image format stays 4 and the
+runtime layout 16. It keeps 0.11.0's baseline (D280).
+
+### Fixed
+
+- **`adopt_changes` takes nothing into the image without your yes.** The tool asks you before it takes in files that were changed
+  outside ManyTalk. When Claude called it a second time with the same arguments while the question was still open, it took them in
+  all the same, and the question stayed open. This was so in every version from 0.6.0 to 0.11.1. It wrote nothing to your files: what the image
+  got was what stood in them, before you had agreed to it. Now a second call asks again. The other tools that ask you, and
+  `checkpoint` with `accept`, did that already; each of them has a test of it now.
+- **The methods that come with a new class belong to whoever wrote them.** Claude asks you before it replaces a method that you, or
+  another session, wrote last. For a method that was defined together with its class, or with a new version of it, ManyTalk noted nobody,
+  so another session could replace it without asking, by a tool or in an evaluation. This was so in every version from 0.6.0 to 0.11.1. Now it
+  notes whoever sent the class. A class stays one entry in Changes, and one notice for a session that listens, however many methods it has.
+- **What the runtime notes about the storage of a child goes with that storage** (§4.3; ADR-022). If a child of a parallel operation that had
+  children itself settled, and the process that had started it ended at the same moment on another worker, the note could stay a little
+  longer than the storage. Its number was then free for the storage of another process, and the late note took away what the runtime knew of
+  that. By reading, a program would have got `OwnershipError` for storage of its own; no run has shown it. This was so in every version from
+  0.2.0 to 0.11.1.
 
 ## [0.11.1] - 2027-01-01
 
