@@ -2279,9 +2279,7 @@ mod tests {
     fn file_writes_go_to_the_tonel_files_of_the_sources_directory_only() {
         // ADR-021 D.6: `--sources-dir` grants writes of the Tonel files of its package
         // directories (mt_net::sources), and reads of them back; nothing without it.
-        let dir =
-            std::env::temp_dir().join(format!("manytalk-host-sources-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = mt_scratch::path("manytalk-host-sources");
         std::fs::create_dir_all(dir.join("corpus/Pkg")).unwrap();
         std::fs::write(dir.join("corpus/Pkg/A.class.st"), b"Class { }").unwrap();
         std::fs::write(dir.join("notes.txt"), b"no").unwrap();
@@ -2322,7 +2320,6 @@ mod tests {
                 .readable_file(dir.join("notes.txt").to_str().unwrap())
                 .is_err()
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2330,8 +2327,7 @@ mod tests {
         // ADR-024 B.5: the corpus joins paths with `'/'` (`HttpRequestHandler`, `SourcesWriter`)
         // onto the canonical root it was given; under Windows' verbatim roots the host turns them
         // into `\` before the rules apply, so the same strings name the same files everywhere.
-        let dir = std::env::temp_dir().join(format!("manytalk-host-joins-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = mt_scratch::path("manytalk-host-joins");
         std::fs::create_dir_all(dir.join("corpus/Pkg")).unwrap();
         std::fs::create_dir_all(dir.join("web")).unwrap();
         std::fs::write(dir.join("corpus/Pkg/A.class.st"), b"Class { }").unwrap();
@@ -2350,7 +2346,6 @@ mod tests {
             settings.readable_file(&asset).unwrap(),
             assets.join("app.js")
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2358,8 +2353,7 @@ mod tests {
         // ADR-T01 F row H5: no command grants one by default; `run --data-dir` makes the directory
         // when it is missing and opens it; a file at the path is refused.
         assert!(HostSettings::default().data_root.borrow().is_none());
-        let dir = std::env::temp_dir().join(format!("manytalk-host-data-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = mt_scratch::path("manytalk-host-data");
         let path = dir.join("node-1").join("data");
         let root = data_directory(&path).unwrap();
         std::fs::write(path.join("kept"), b"").unwrap();
@@ -2445,7 +2439,7 @@ mod tests {
 
     #[test]
     fn file_reads_stay_inside_the_granted_directory() {
-        let dir = std::env::temp_dir().join(format!("manytalk-host-files-{}", std::process::id()));
+        let dir = mt_scratch::path("manytalk-host-files");
         let inside = dir.join("web");
         std::fs::create_dir_all(&inside).unwrap();
         std::fs::write(inside.join("app.js"), b"// app").unwrap();
@@ -2457,6 +2451,5 @@ mod tests {
         assert!(resolve_under(&inside, Path::new("missing.js")).is_err());
         assert!(resolve_under(&inside, Path::new("")).is_err());
         assert!(resolve_under(&dir.join("absent"), Path::new("app.js")).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

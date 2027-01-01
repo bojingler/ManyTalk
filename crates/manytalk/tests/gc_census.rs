@@ -31,10 +31,7 @@ fn image() -> PathBuf {
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
-    let dir =
-        std::env::temp_dir().join(format!("manytalk-gc-census-{}-{call}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory(&format!("manytalk-gc-census-{call}"));
     let image = dir.join("kernel.mtimage");
     let built = common::manytalk_command()
         .args([

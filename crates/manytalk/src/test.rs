@@ -3453,9 +3453,7 @@ mod tests {
         // active — the parallel executor settles the reply before it ends the turn; here the
         // flush is stopped as soon as its request is accepted — it is not counted. The same
         // request of a process the test left is: the sender tells them apart, nothing else does.
-        let dir = std::env::temp_dir().join(format!("manytalk-flush-turn-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = mt_scratch::directory("manytalk-flush-turn");
         let image = dir.join("kernel.mtimage");
         let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
         let options = mt_boot::BootOptions {
@@ -3520,7 +3518,6 @@ mod tests {
             "a turn the test caused stays counted: {counted:?}"
         );
         drop(session);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

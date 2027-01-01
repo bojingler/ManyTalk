@@ -105,7 +105,7 @@ fn a_disk_that_stands_still_is_told() {
     drop(waits);
     assert!(gone.load(SeqCst), "the watch ended what it began");
 
-    let path = std::env::temp_dir().join(format!("manytalk-waits-{}.waits", std::process::id()));
+    let path = mt_scratch::path("manytalk-waits");
     let waits = waits::Waits::at(&path);
     within(SOON, "a write to a file", || {
         (!waits.told(zero).contains(" of 0 writes") && path.exists()).then_some(())

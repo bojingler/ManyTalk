@@ -35,6 +35,13 @@ pub fn command_at(exe: impl AsRef<OsStr>) -> Command {
     command
 }
 
+/// A directory for what the tests of a file make once and share ([`mt_scratch::shared`]); a test's
+/// own is [`mt_scratch::directory`]'s.
+#[allow(dead_code)]
+pub fn shared(name: &str) -> std::path::PathBuf {
+    mt_scratch::shared(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")), name)
+}
+
 /// Held while a process starts, so that the tests of a binary start one at a time.
 ///
 /// A pipe for one test's process must not pass to another's. macOS has no call that makes such a

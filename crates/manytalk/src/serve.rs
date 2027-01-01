@@ -1883,8 +1883,7 @@ mod tests {
     #[test]
     fn the_two_tokens_never_share_a_file() {
         // The review of slice WS-MC3, m2.
-        let dir = std::env::temp_dir().join(format!("manytalk-serve-files-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = mt_scratch::path("manytalk-serve-files");
         // Slice WS-K53: each file's holder recorded in a records directory of the test's own, and
         // the record removed with the file.
         let records = dir.join("records");
@@ -1913,7 +1912,6 @@ mod tests {
         files.remove();
         assert!(!dir.join("page.token").exists());
         assert_eq!(std::fs::read_dir(&records).unwrap().count(), 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2017,9 +2015,7 @@ mod tests {
 
     #[test]
     fn the_sources_directory_must_exist() {
-        let dir =
-            std::env::temp_dir().join(format!("manytalk-serve-sources-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = mt_scratch::directory("manytalk-serve-sources");
         assert!(sources_root(&dir).unwrap().is_absolute());
         let file = dir.join("file");
         std::fs::write(&file, b"x").unwrap();
@@ -2037,8 +2033,7 @@ mod tests {
 
     #[test]
     fn the_assets_directory_must_exist() {
-        let dir = std::env::temp_dir().join(format!("manytalk-serve-args-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = mt_scratch::directory("manytalk-serve-args");
         assert!(assets_root(&dir).unwrap().is_absolute());
         let file = dir.join("file");
         std::fs::write(&file, b"x").unwrap();
@@ -2055,9 +2050,7 @@ mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn the_stub_opener_appends_each_url_to_a_private_file() {
-        let dir = std::env::temp_dir().join(format!("manytalk-open-stub-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = mt_scratch::directory("manytalk-open-stub");
         let stub = dir.join("opened");
         record_open(&stub, "http://127.0.0.1:1/?token=00").unwrap();
         record_open(&stub, "http://127.0.0.1:2/?token=11").unwrap();
@@ -2079,7 +2072,6 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept\n");
         }
         assert!(record_open(&dir, "http://127.0.0.1:4/?token=33").is_err());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

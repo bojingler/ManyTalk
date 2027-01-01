@@ -35,9 +35,7 @@ fn kernel(name: &str) -> Option<PathBuf> {
         println!("skipped: no corpus directory");
         return None;
     }
-    let dir = std::env::temp_dir().join(format!("manytalk-test-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory(&format!("manytalk-test-{name}"));
     let image = dir.join("kernel.mtimage");
     if common::kernel_from_check(&image) {
         return Some(image);
@@ -115,7 +113,6 @@ fn filtered_suite_passes_and_writes_valid_results() {
             Err(error) => println!("python3 not available, schema check skipped: {error}"),
         }
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 #[test]
@@ -137,7 +134,6 @@ fn usage_errors_and_empty_filters() {
     ]);
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("no test matches"));
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// Runs the scheduler tests under `extra` flags and answers standard output.
@@ -267,7 +263,6 @@ fn seeds_replay_and_soak_runs_aggregate() {
     let json = std::fs::read_to_string(&single).unwrap();
     assert!(json.contains("\"seed\": 4,\n"), "{json}");
     assert!(json.contains("\"seed\": 4, \"orders\""), "{json}");
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 #[test]
@@ -328,7 +323,6 @@ fn a_soaks_budget_stops_a_tests_remaining_seeds() {
     let out = stdout(&unbounded);
     assert!(unbounded.status.success(), "{out}\n{}", stderr(&unbounded));
     assert!(out.contains(" ... ok [100 seeds, "), "{out}");
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The seconds the runner reports for its tests, from its summary line `N tests: … (S s, …)`.
@@ -384,7 +378,6 @@ fn a_seed_of_the_transcript_service_tests_costs_the_same_however_many_ran_before
         "{many:.4} s per seed over 64 seeds against {few:.4} s over 4: the cost of a seed grows \
          with the seeds that ran before it"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// ADR-T01 F row H5: every `manytalk test` run grants the image a scratch data directory of its
@@ -477,7 +470,6 @@ fn a_runs_scratch_data_directory_is_granted_and_removed_at_its_end() {
         0,
         "the scratch directory is removed when a closed reader ends the run"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The probe project of the next tests (slice WS-K77): test classes run in name order, each test
@@ -843,8 +835,7 @@ fn probe_image(name: &str) -> Option<(PathBuf, PathBuf)> {
         println!("skipped: no corpus directory");
         return None;
     };
-    let project = std::env::temp_dir().join(format!("manytalk-test-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&project);
+    let project = mt_scratch::path(&format!("manytalk-test-{name}"));
     for (path, contents) in PROBE_FILES {
         let path = project.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1003,7 +994,6 @@ fn what_a_test_leaves_never_reaches_the_next() {
         );
         assert!(!json.contains("limits_scale"), "{json}");
     }
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
@@ -1077,7 +1067,6 @@ fn turns_queued_behind_an_init_turn_are_a_knock_on_suspect() {
             "{json}"
         );
     }
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
@@ -1121,7 +1110,6 @@ fn a_failure_beside_what_an_earlier_test_left_is_the_tests_own() {
         let json = std::fs::read_to_string(&results).unwrap();
         assert!(json.contains("\"failed_seeds\": [1, 2]"), "{json}");
     }
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
@@ -1133,7 +1121,7 @@ fn what_an_actors_turn_began_is_never_cancelled() {
     // test1 also ends once the turn has ended: under the parallel executor on a busy machine the
     // Task can run to its end before test1 looks, and test1 waited for it to its time limit
     // (0.8.1's release gate).
-    let Some((project, image)) = probe_image("probe-turn") else {
+    let Some((_, image)) = probe_image("probe-turn") else {
         return;
     };
     for executor in EXECUTORS {
@@ -1149,7 +1137,6 @@ fn what_an_actors_turn_began_is_never_cancelled() {
             "{context}"
         );
     }
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
@@ -1159,7 +1146,7 @@ fn a_tests_step_budget_counts_none_of_an_earlier_tests_steps() {
     // million (`MANYTALK_TEST_STEP_BUDGET`). Under the reference executor the turn takes about as
     // many steps beside it; a budget counting every step ends test2's first run, a knock-on, where
     // a budget counting its own passes it at once.
-    let Some((project, image)) = probe_image("probe-budget") else {
+    let Some((_, image)) = probe_image("probe-budget") else {
         return;
     };
     let (output, out, context) = probe_run(
@@ -1196,7 +1183,6 @@ fn a_tests_step_budget_counts_none_of_an_earlier_tests_steps() {
         out.contains(" ... ERROR: [seed 1] step budget exhausted"),
         "{context}"
     );
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
@@ -1209,7 +1195,7 @@ fn what_a_test_began_is_cancelled_however_many_creators_settled() {
     // takes its operation's, recorded at admission), so the runner cancels it after its test
     // passed, its creator's record freed or not, and test2, test4, test6 and test8 find none,
     // under every executor. A walk of the live records' creators missed the first three.
-    let Some((project, image)) = probe_image("probe-orphan") else {
+    let Some((_, image)) = probe_image("probe-orphan") else {
         return;
     };
     for executor in EXECUTORS {
@@ -1224,7 +1210,6 @@ fn what_a_test_began_is_cancelled_however_many_creators_settled() {
             "{context}"
         );
     }
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// The probe project of `--jobs` (slice WS-K86): four test classes — passing tests, one writing
@@ -1350,8 +1335,7 @@ fn project_image(
         println!("skipped: no corpus directory");
         return None;
     };
-    let project = std::env::temp_dir().join(format!("manytalk-test-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&project);
+    let project = mt_scratch::path(&format!("manytalk-test-{name}"));
     for (path, contents) in files {
         let path = project.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1519,7 +1503,6 @@ fn jobs_run_the_selection_in_sessions_side_by_side_as_one_job_does() {
         "{}",
         stdout(&built)
     );
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
@@ -1537,8 +1520,14 @@ fn a_session_that_ends_early_ends_the_run_with_its_status() {
         return;
     };
     let results = project.join("results.json");
+    // The session that aborts leaves its scratch data directory: in a directory of this test's.
+    let temporary = project.join("tmp");
+    std::fs::create_dir(&temporary).unwrap();
     let output = common::manytalk_command()
         .env("MANYTALK_TEST_SHARD_ABORT", "2")
+        .env("TMPDIR", &temporary)
+        .env("TMP", &temporary)
+        .env("TEMP", &temporary)
         .args([
             "test",
             "--image",
@@ -1636,7 +1625,6 @@ fn a_session_that_ends_early_ends_the_run_with_its_status() {
         "{text}"
     );
     assert!(stdout(&replaced).is_empty(), "{}", stdout(&replaced));
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
@@ -1706,7 +1694,6 @@ fn what_a_test_leaves_is_reported_from_a_session_side_by_side() {
         knock.contains(" ... ok [a knock-on beside ") && first_run_at_its_limit(&knock),
         "{knock}\n{context}"
     );
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// A project whose tests' children fail (decision D245).
@@ -1939,7 +1926,6 @@ fn a_failed_assertion_in_a_child_is_a_failure_of_the_test() {
             "{entry}"
         );
     }
-    let _ = std::fs::remove_dir_all(project);
 }
 
 const ENDLESS_FILES: &[(&str, &str)] = &[

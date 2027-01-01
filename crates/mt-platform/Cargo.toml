@@ -25,3 +25,6 @@ timer-period = []
 # committed page by page as the default's are; no foreign function is added. No default build
 # compiles it; `mt-heap`'s feature `placement` forwards to it on Windows.
 placement = []
+
+[dev-dependencies]
+mt-scratch = { path = "../mt-scratch" }

@@ -1090,8 +1090,7 @@ mod tests {
 
     #[test]
     fn file_types_tell_a_pipe_from_nul_and_a_file() {
-        let dir = std::env::temp_dir().join(format!("mt-platform-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = mt_scratch::directory("mt-platform");
         let file = std::fs::File::create(dir.join("probe.txt")).unwrap();
         assert_eq!(file_type(file.as_handle()), FileType::Disk);
         drop(file);
@@ -1108,7 +1107,6 @@ mod tests {
         let handle =
             unsafe { BorrowedHandle::borrow_raw(socket.as_raw_socket() as usize as *mut c_void) };
         assert_eq!(file_type(handle), FileType::Pipe);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

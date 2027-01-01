@@ -525,9 +525,7 @@ mod tests {
 
     /// A fresh scratch directory, its user's alone (0700 on POSIX, whatever the umask).
     fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("manytalk-holders-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = mt_scratch::path(&format!("manytalk-holders-{name}"));
         private_dir(&dir);
         dir
     }
@@ -646,7 +644,6 @@ mod tests {
         );
         assert!(!file.exists() && !record.exists());
         assert_eq!(std::fs::read_dir(&records).unwrap().count(), 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// WS-K53: a record naming a live process — a reused pid, here this test's own — whose lock is
@@ -660,7 +657,6 @@ mod tests {
         let swept = sweep(&dir);
         assert_eq!(swept.removed.len(), 1, "{swept:?}");
         assert!(!file.exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// WS-K53: a gone holder's record whose path a later server wrote again — another file there —
@@ -696,7 +692,6 @@ mod tests {
             !dir.join(format!("1-00112233aabbccdd{HELD_SUFFIX}"))
                 .exists()
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// WS-K53: a gone holder's file that is no longer what manytalk writes stays.
@@ -711,7 +706,6 @@ mod tests {
         let swept = sweep(&dir);
         assert!(swept.removed.is_empty(), "{swept:?}");
         assert!(file.exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     thread_local! {
@@ -764,7 +758,6 @@ mod tests {
         drop(probe);
         holder.remove();
         assert!(file.exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// [`sweep`] as another process runs it, this process's own records not left alone.
@@ -794,7 +787,6 @@ mod tests {
         assert_eq!(swept.removed.len(), 1, "{swept:?}");
         assert!(!taking.exists() && !file.exists());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The slice review's nit 3: a record others could have written — another mode, here 0644 —
@@ -835,6 +827,5 @@ mod tests {
         dead_record(&open, 1, &file, Written::McpToken);
         assert_eq!(sweep(&open), Swept::default());
         assert!(file.exists());
-        let _ = std::fs::remove_dir_all(&open);
     }
 }

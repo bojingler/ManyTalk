@@ -15,3 +15,6 @@ workspace = true
 # through the platform crate's safe wrappers; on every platform since ADR-T01's H13
 # (TESSERA's decision T46): the clock that counts through sleep, `clockContinuousMicros`.
 mt-platform = { path = "../mt-platform" }
+
+[dev-dependencies]
+mt-scratch = { path = "../mt-scratch" }

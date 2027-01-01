@@ -1,0 +1,11 @@
+[package]
+name = "mt-scratch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The directories that ManyTalk's own tests work in, removed when a test has passed; no part of the program"
+
+[lints]
+workspace = true

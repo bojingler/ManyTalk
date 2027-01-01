@@ -59,9 +59,7 @@ fn repository_corpus_plans_and_builds() {
     );
 
     // Build into a temporary directory.
-    let dir = std::env::temp_dir().join(format!("mt-boot-corpus-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory("mt-boot-corpus");
     let path = dir.join("kernel.mtimage");
     let options = BootOptions::default();
     let report = build_image(&plan, &options, Box::new(ValuesCompleter::new()), &path)
@@ -294,5 +292,4 @@ fn repository_corpus_plans_and_builds() {
         inspected.heap_words,
         report.elapsed.as_secs_f64()
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }

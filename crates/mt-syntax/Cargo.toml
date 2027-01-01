@@ -11,3 +11,6 @@ description = "Lexer, parser, AST and Tonel reader for ManyTalk sources"
 workspace = true
 
 [dependencies]
+
+[dev-dependencies]
+mt-scratch = { path = "../mt-scratch" }

@@ -48,11 +48,7 @@ fn repo_root() -> PathBuf {
 
 /// A fresh scratch directory of this test process.
 fn scratch(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("manytalk-supervisor-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    mt_scratch::directory(&format!("manytalk-supervisor-{name}"))
 }
 
 /// Builds the kernel image into a scratch directory; `None` without a corpus.
@@ -1637,7 +1633,6 @@ fn a_rewind_asks_where_a_tab_has_only_evaluated() {
     mcp.close();
     let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
     assert!(status.success(), "{status:?}\n{errors}");
-    let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }
 
 /// ADR-035 J.7, K.4 item 6: people may have put data into an application that the image serves, whoever started
@@ -1708,7 +1703,6 @@ fn a_rewind_asks_where_an_application_serves() {
     mcp.close();
     let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
     assert!(status.success(), "{status:?}\n{errors}");
-    let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }
 
 /// Slice WS-K53 (WS-MC5's re-check, its nit): the second test above without the stub opener, so

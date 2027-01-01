@@ -565,8 +565,7 @@ mod tests {
     #[test]
     fn a_checkouts_binary_finds_the_checkouts_corpus_and_no_other() {
         use crate::session::checkout_corpus;
-        let base = std::env::temp_dir().join(format!("manytalk-checkout-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = mt_scratch::path("manytalk-checkout");
         // Found: every profile's directory of the checkout.
         let root = base.join("ManyTalk");
         checkout(&root, true, true, true);
@@ -613,7 +612,6 @@ mod tests {
         let nested = root.join("examples/app");
         std::fs::create_dir_all(nested.join("target/release")).unwrap();
         assert_eq!(checkout_corpus(&nested.join("target/release")), None);
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Slice WS-CC3, its review's n4: G.1's order is kept — the working directory's `corpus/`,
@@ -621,8 +619,7 @@ mod tests {
     #[test]
     fn the_working_directory_the_executable_and_kernel_come_before_the_checkout() {
         use crate::session::find_corpus_from;
-        let base = std::env::temp_dir().join(format!("manytalk-order-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = mt_scratch::path("manytalk-order");
         let root = base.join("ManyTalk");
         checkout(&root, true, true, true);
         let release = root.join("target/release");
@@ -678,7 +675,6 @@ mod tests {
             "{}",
             found.describe()
         );
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// A key that nobody knows is named, with the one that was meant where there is one. The projects of
@@ -735,9 +731,7 @@ mod tests {
         assert_eq!(readonly_pid("Shapes.readonly-4242.mtimage"), Some(4242));
         assert_eq!(readonly_pid("Shapes.mtimage"), None);
         assert_eq!(readonly_pid("Shapes.readonly-x.mtimage"), None);
-        let build = std::env::temp_dir().join(format!("manytalk-ro-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&build);
-        std::fs::create_dir_all(&build).unwrap();
+        let build = mt_scratch::directory("manytalk-ro");
         let gone = build.join("Shapes.readonly-7.mtimage");
         let live = build.join("Shapes.readonly-8.mtimage");
         let own = build.join(format!("Shapes.readonly-{}.mtimage", std::process::id()));
@@ -750,6 +744,5 @@ mod tests {
             vec![gone.clone()]
         );
         assert!(!gone.exists() && live.exists() && own.exists() && writer.exists());
-        let _ = std::fs::remove_dir_all(&build);
     }
 }

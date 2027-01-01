@@ -836,9 +836,7 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Scratch {
-            let dir = std::env::temp_dir()
-                .join(format!("manytalk-sources-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
+            let dir = mt_scratch::path(&format!("manytalk-sources-{name}"));
             fs::create_dir_all(dir.join("Shapes")).unwrap();
             fs::write(dir.join("Shapes/package.st"), "Package { #name : #Shapes }").unwrap();
             Scratch(dir)
@@ -846,12 +844,6 @@ mod tests {
 
         fn file(&self, rel: &str) -> PathBuf {
             self.0.canonicalize().unwrap().join(rel)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 

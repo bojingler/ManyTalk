@@ -23,8 +23,7 @@ fn synchronous_operations_bypass_the_waker_and_submitted_ones_still_wake_it() {
     net.pool()
         .completions()
         .set_waker(Box::new(move |id| seen.lock().unwrap().push(id)));
-    let dir = std::env::temp_dir().join(format!("mt-net-sync-waker-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory("mt-net-sync-waker");
     let file = dir.join("app.js");
     std::fs::write(&file, b"// app").unwrap();
     let mut submitted = Vec::new();
@@ -77,7 +76,6 @@ fn synchronous_operations_bypass_the_waker_and_submitted_ones_still_wake_it() {
     );
     assert_eq!(woken, submitted, "each submitted operation wakes it once");
     assert!(net.pool().completions().is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -225,8 +223,7 @@ fn accept_read_and_write_time_out() {
 #[test]
 fn files_are_read_through_the_pool() {
     let net = SyncNet::new(1);
-    let dir = std::env::temp_dir().join(format!("mt-net-sync-file-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory("mt-net-sync-file");
     let file = dir.join("style.css");
     std::fs::write(&file, b"body { margin: 0 }").unwrap();
     assert_eq!(net.read_file(&file).unwrap(), b"body { margin: 0 }");
@@ -235,7 +232,6 @@ fn files_are_read_through_the_pool() {
         matches!(missing.kind, NetErrorKind::Io(std::io::ErrorKind::NotFound)),
         "{missing}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

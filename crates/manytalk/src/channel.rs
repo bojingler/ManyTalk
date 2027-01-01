@@ -691,7 +691,7 @@ mod tests {
     #[test]
     fn messages_are_written_one_a_line_and_a_line_end_is_refused() {
         let sink = Sink::default();
-        let traced = std::env::temp_dir().join(format!("manytalk-trace-{}", std::process::id()));
+        let traced = mt_scratch::path("manytalk-trace");
         let trace_file = File::create(&traced).unwrap();
         let channel = Channel::over(
             Cursor::new(b"{\"in\":1}\n".to_vec()),
@@ -721,7 +721,6 @@ mod tests {
             .map(|line| line.split_once(' ').unwrap().1)
             .collect();
         assert_eq!(lines, ["< {\"in\":1}", "> {\"id\":1}", "> {\"id\":2}"]);
-        let _ = std::fs::remove_file(&traced);
     }
 
     #[test]

@@ -46,6 +46,7 @@ mt-sched = { path = "../mt-sched" }
 mt-platform = { path = "../mt-platform" }
 
 [dev-dependencies]
+mt-scratch = { path = "../mt-scratch" }
 # The crates the tests and benches alone name: the library names mt-core, mt-ledger and
 # mt-sched, and the features need mt-heap, mt-authority and mt-platform (cargo 1.100's
 # `unused_dependencies`).

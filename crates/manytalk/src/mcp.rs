@@ -2207,10 +2207,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("manytalk-mcp-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+        mt_scratch::directory(&format!("manytalk-mcp-{name}"))
     }
 
     #[test]
@@ -2291,7 +2288,6 @@ mod tests {
             assert!(!left.exists() && !at_root.exists());
         }
         assert!(live.exists() && source.exists());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -2334,7 +2330,6 @@ mod tests {
             panic!("the lock released, the next start writes");
         };
         again.release();
-        let _ = std::fs::remove_dir_all(build.parent().unwrap());
     }
 
     /// Slice WS-K35 on Windows (the review's n4 and m1): the system's lock is on `mcp.held` — a
@@ -2381,7 +2376,6 @@ mod tests {
             .read_to_string(&mut cleared)
             .unwrap();
         assert_eq!(cleared, "", "the clean stop clears the pid");
-        let _ = std::fs::remove_dir_all(build.parent().unwrap());
     }
 
     #[test]
@@ -2436,7 +2430,6 @@ mod tests {
             let error = replaceable(&link, "--token-file", Written::Trace).unwrap_err();
             assert!(error.contains("not a regular file"), "{error}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2460,7 +2453,6 @@ mod tests {
         assert!(!path.exists());
         assert!(same_path(&dir, &dir.join(".")));
         assert!(!same_path(&dir.join("x"), &dir.join("y")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2479,7 +2471,6 @@ mod tests {
             let mode = std::fs::metadata(&file).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Slice WS-MC5: the page's URL read back as its port and token, nothing else taken for one.

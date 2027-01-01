@@ -39,10 +39,7 @@ fn kernel(name: &str) -> Option<PathBuf> {
         println!("skipped: no corpus directory");
         return None;
     }
-    let dir =
-        std::env::temp_dir().join(format!("manytalk-statement-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory(&format!("manytalk-statement-{name}"));
     let image = dir.join("kernel.mtimage");
     if common::kernel_from_check(&image) {
         return Some(image);
@@ -416,7 +413,6 @@ fn the_image_carries_the_statement_the_binary_prints() {
             stderr(&refused)
         );
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// `manytalk serve <flag> --port 0` on `image` with `executor`'s flags starts, prints its URL —
@@ -515,5 +511,4 @@ fn every_primitive_the_image_uses_is_implemented() {
         "{}",
         stdout(&inspected)
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }

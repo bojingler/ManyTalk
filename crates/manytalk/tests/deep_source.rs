@@ -26,8 +26,7 @@ fn kernel() -> Option<PathBuf> {
 /// A project `Deep` in a fresh directory, whose class `Deep` has the class-side `methods` (selector,
 /// pragmas and body).
 fn project(name: &str, methods: &[(&str, String)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("manytalk-deep-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = mt_scratch::path(&format!("manytalk-deep-{name}"));
     let package = dir.join("src/Deep");
     std::fs::create_dir_all(&package).unwrap();
     let write = |file: PathBuf, text: String| std::fs::write(file, text).unwrap();
@@ -144,7 +143,6 @@ fn a_project_with_deep_methods_goes_through_every_command() {
     let (sources, classic) = (sources.to_str().unwrap(), classic.to_str().unwrap());
     ends_with(0, &["convert", sources, "--to-classic", "--out", classic]);
     ends_with(0, &["convert", classic, "--in-place", "--initialised"]);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -165,5 +163,4 @@ fn a_method_beyond_the_bound_is_a_compile_error_with_its_place() {
         refused.contains("nested too deep: more than 32768 levels"),
         "{line}"
     );
-    let _ = std::fs::remove_dir_all(dir);
 }

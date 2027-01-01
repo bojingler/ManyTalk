@@ -16,10 +16,7 @@ fn corpus_dir() -> PathBuf {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("manytalk-lookup-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    mt_scratch::directory(&format!("manytalk-lookup-{name}"))
 }
 
 fn stdout(output: &Output) -> String {
@@ -248,7 +245,6 @@ fn the_image_is_found_by_flag_then_environment_then_working_directory_then_next_
         "{}",
         stderr(&output)
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -331,7 +327,6 @@ fn the_corpus_next_to_the_executable_builds_the_default_image_into_the_working_d
     assert!(err.contains("MANYTALK_IMAGE"), "{err}");
     assert!(err.contains("next to the executable"), "{err}");
     assert!(err.contains("--image"), "{err}");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// ADR-005's note on runtime layout 16: a `corpus/` of another version in the working directory is
@@ -446,7 +441,6 @@ fn a_corpus_of_another_runtime_layout_is_built_by_no_command() {
             );
         }
     }
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// What the refusal of an old `corpus/` tells its reader to do works when pasted: the command between
@@ -584,7 +578,6 @@ fn the_way_out_of_an_old_corpus_works_as_the_message_has_it() {
         let output = run_in(&exe, &cwd, None, args);
         assert_eq!(stdout(&output), "7\n", "{args:?}: {}", stderr(&output));
     }
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The commands in a refusal name the paths that are meant: `sh` gets them as they are printed and
@@ -694,5 +687,4 @@ fn the_paths_in_a_refusals_commands_arrive_as_they_are() {
         err.contains("own: manytalk build with ") && err.contains("not a command to paste"),
         "{err}"
     );
-    let _ = std::fs::remove_dir_all(&root);
 }

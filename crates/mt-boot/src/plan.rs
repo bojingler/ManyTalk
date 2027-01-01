@@ -2747,8 +2747,7 @@ Object >> l [ ^ 1 ]"];
 
     #[test]
     fn plans_a_corpus_directory() {
-        let dir = std::env::temp_dir().join(format!("mt-boot-plan-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = mt_scratch::path("mt-boot-plan");
         std::fs::create_dir_all(dir.join("Kernel-Objects")).unwrap();
         std::fs::write(
             dir.join("Kernel-Objects/package.st"),
@@ -2771,7 +2770,6 @@ Object >> l [ ^ 1 ]"];
         std::fs::write(dir.join("Kernel-Objects/package.st"), "Package { }").unwrap();
         let error = plan_corpus(&dir, &BootOptions::default()).unwrap_err();
         assert!(error.message.contains("missing header key #name"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

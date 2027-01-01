@@ -892,9 +892,7 @@ mod tests {
 
     /// A package directory of its own under the temporary directory, holding `files`.
     fn fixture(name: &str, files: &[(&str, &str)]) -> (PathBuf, TonelPackage) {
-        let dir = std::env::temp_dir().join(format!("manytalk-lint-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = mt_scratch::directory(&format!("manytalk-lint-{name}"));
         for (file, text) in files {
             std::fs::write(dir.join(file), text).unwrap();
         }
@@ -962,7 +960,6 @@ mod tests {
             blank.at,
             format!("{}:2", dir.join("Blank.class.st").display())
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -986,19 +983,17 @@ mod tests {
                 dir.join("package.st").display()
             )
         );
-        let (dir2, commented) = fixture("package-commented", &[("package.st", COMMENTED_PACKAGE)]);
+        let (_, commented) = fixture("package-commented", &[("package.st", COMMENTED_PACKAGE)]);
         assert!(
             source_findings(std::slice::from_ref(&commented), Citation::Contributing).is_empty()
         );
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&dir2);
     }
 
     /// Slice WS-K41 (WS-K39's finding): under `--project` the comment checks cite no
     /// `CONTRIBUTING.md`, which an application project lacks; a corpus's findings keep it.
     #[test]
     fn a_projects_comment_findings_cite_no_contributing_file() {
-        let (dir, package) = fixture(
+        let (_, package) = fixture(
             "project-citation",
             &[
                 ("package.st", "Package { #name : #Bare }\n"),
@@ -1046,7 +1041,6 @@ mod tests {
                 .all(|f| f.message.contains("(CONTRIBUTING.md: every ")),
             "{cited:?}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1105,7 +1099,6 @@ mod tests {
                 .iter()
                 .any(|f| f.message.contains("compilerCompile"))
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

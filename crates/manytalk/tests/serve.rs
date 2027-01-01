@@ -71,9 +71,7 @@ fn kernel(name: &str) -> Option<PathBuf> {
         println!("skipped: no corpus directory");
         return None;
     }
-    let dir = std::env::temp_dir().join(format!("manytalk-serve-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory(&format!("manytalk-serve-{name}"));
     let image = dir.join("kernel.mtimage");
     if common::kernel_from_check(&image) {
         return Some(image);
@@ -181,8 +179,7 @@ fn takeover_project(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
         return None;
     }
     let corpus = corpus.canonicalize().unwrap();
-    let dir = std::env::temp_dir().join(format!("manytalk-serve-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = mt_scratch::path(&format!("manytalk-serve-{name}"));
     let project = dir.join("shapes");
     copy_tree(&repo_root().join("examples/shapes"), &project);
     let _ = std::fs::remove_dir_all(project.join("build"));
@@ -199,7 +196,7 @@ fn takeover_project(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
 /// server is gone recovers nothing: the writer's method stays in the files.
 #[test]
 fn a_browser_only_reader_takes_writing_over_when_the_writer_is_killed() {
-    let Some((dir, project, corpus)) = takeover_project("takeover") else {
+    let Some((_, project, corpus)) = takeover_project("takeover") else {
         return;
     };
     let (p, k) = (project.to_str().unwrap(), corpus.to_str().unwrap());
@@ -287,7 +284,6 @@ fn a_browser_only_reader_takes_writing_over_when_the_writer_is_killed() {
             .unwrap()
             .contains("takenOver")
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// ADR-035 K.7 (slice WS-MV10; the review's 4): a supervised `serve --project --mcp` that serves
@@ -391,7 +387,6 @@ fn a_supervised_serve_mcp_reader_takes_writing_over_when_the_writer_is_killed() 
     drop(stdin);
     assert_eq!(status.code(), Some(0), "{err}");
     assert!(err.contains("took writing the project over"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A running `manytalk serve`, killed when dropped.
@@ -908,7 +903,6 @@ fn serves_the_page_with_the_token_and_evaluates_over_the_websocket() {
         !err.contains(&token),
         "the token leaked to standard error: {err}"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The exit criterion of ADR-011 I (WS-E): two tabs evaluate concurrently — a long evaluation
@@ -987,7 +981,6 @@ fn serves_two_tabs_concurrently_and_lists_both_connection_tasks() {
         !err.contains(&token),
         "the token leaked to standard error: {err}"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 #[test]
@@ -1063,7 +1056,6 @@ fn serves_the_assets_from_a_directory() {
         "{}",
         String::from_utf8_lossy(&missing.stderr)
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// Whether nothing accepts connections on `port` any more.
@@ -1112,7 +1104,6 @@ fn a_stop_line_on_standard_input_stops_the_server_cleanly() {
     assert!(ends_without_a_reply(&mut socket));
     assert!(refuses_connections(port));
     drop(stdin);
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The end of standard input (a pipe closed by the supervising program) stops the server the
@@ -1132,7 +1123,6 @@ fn the_end_of_standard_input_stops_the_server_cleanly() {
     assert_eq!(rest, "");
     assert!(err.contains("manytalk serve: stopped"), "{err}");
     assert!(refuses_connections(port));
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The `server.stop` operation stops the server from the page (ADR-008, ADR-017 J): it answers
@@ -1168,7 +1158,6 @@ fn the_server_stop_operation_stops_the_server_cleanly() {
     assert!(err.contains("manytalk serve: stopped"), "{err}");
     assert!(ends_without_a_reply(&mut socket));
     assert!(refuses_connections(port));
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// Work an evaluation leaves parked for good — two actors in a request cycle (§15.9.1) — is not a
@@ -1221,7 +1210,6 @@ fn an_actor_cycle_an_evaluation_leaves_does_not_end_the_server() {
         assert_eq!(rest, "", "{extra:?}");
         assert!(!err.contains("deadlock"), "{extra:?}: {err}");
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The actor inspector's operations (ADR-017 J, §31.1): `diag.actors` lists the system services
@@ -1294,7 +1282,6 @@ fn the_actor_diagnostics_list_the_services_and_the_listener() {
         !err.contains(&token),
         "the token leaked to standard error: {err}"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The region and lease inspector (ADR-018 K): `lifecycle.regions` describes the region a tab's
@@ -1433,7 +1420,6 @@ fn the_region_inspector_shows_regions_and_structured_diagnostics() {
         !err.contains(&token),
         "the token leaked to standard error: {err}"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The provisional-attempts view (ADR-019 N; Foundation §31, §4.16.7): while one tab's evaluation
@@ -1536,7 +1522,6 @@ fn the_provisional_attempts_view_lists_a_held_attempt_from_another_tab() {
         !err.contains(&token),
         "the token leaked to standard error: {err}"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// Sleeps in a served image last their duration (ADR-011 notes "WS-K3"). `manytalk serve` runs
@@ -1624,7 +1609,6 @@ fn a_forked_sleep_ends_in_real_time_while_the_listener_waits() {
         !err.contains(&token),
         "the token leaked to standard error: {err}"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The number after the first `"epoch":` of a reply.
@@ -1721,7 +1705,6 @@ fn the_inspector_describes_an_evaluated_object_over_the_websocket() {
         !err.contains(&token),
         "the token leaked to standard error: {err}"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The browser's editing half for methods over real sockets (ADR-021 D.1, C.2, C.7; slice
@@ -1845,7 +1828,6 @@ fn the_browser_saves_a_method_and_refuses_a_stale_save_over_the_websocket() {
         !err.contains(&token),
         "the token leaked to standard error: {err}"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// A string field of a JSON object's text (`"key":"value"`, no escapes in the value), or `None`.
@@ -2015,7 +1997,6 @@ fn a_tab_cancels_another_tabs_long_evaluation_and_that_tab_reconnects() {
         !err.contains(&token),
         "the token leaked to standard error: {err}"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// Durable sessions over real sockets (the owner's decision D42, slice WS-E9.0): a new
@@ -2189,7 +2170,6 @@ fn a_reload_reattaches_to_its_session_and_a_newer_tab_takes_it_over() {
         !err.contains(&id),
         "the session id leaked to standard error"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The error-report viewer's second half (ADR-021 D.5; slice WS-E8.4): under `manytalk serve` a
@@ -2240,7 +2220,6 @@ fn an_unhandled_callback_error_reaches_the_transcript_not_standard_error() {
         !err.contains("Unhandled") && !err.contains("ended with"),
         "the report reached standard error: {err}"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// ADR-011, "An idle worker sleeps until it is woken": the workers of an idle server don't look for
@@ -2270,7 +2249,6 @@ fn an_idle_server_costs_next_to_nothing_with_many_workers() {
     let taken = common::processor_time(server.child.id()) - before;
     assert!(taken < Duration::from_millis(400), "{taken:?} in 4 s");
     drop(server);
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// A port that somebody has: `serve` and `mcp --web-port` end with 1 and one line that names the port and
@@ -2361,7 +2339,6 @@ fn a_taken_port_is_said_in_one_line() {
         Some(200)
     );
     server.finish();
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// ADR-011 A.1's report under `manytalk serve` (slice WS-K96): the fatal error of a Task an
@@ -2416,7 +2393,6 @@ fn a_task_s_fatal_error_reaches_the_transcript_not_standard_error() {
         !err.contains("fatal interpreter error"),
         "the report reached standard error: {err}"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// Copies the directory tree `from` into `to`.
@@ -2512,8 +2488,7 @@ fn a_save_under_the_sources_directory_rewrites_the_class_file_for_build_and_veri
         println!("skipped: no corpus directory");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("manytalk-serve-sources-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = mt_scratch::path("manytalk-serve-sources");
     let copy = dir.join("corpus");
     copy_tree(&corpus, &copy);
     let copy = copy.canonicalize().unwrap();
@@ -2667,7 +2642,6 @@ fn a_save_under_the_sources_directory_rewrites_the_class_file_for_build_and_veri
         "{}",
         String::from_utf8_lossy(&answered.stderr)
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The objects of a JSON array reply's array whose objects are flat (no nested object or array),
@@ -2700,8 +2674,7 @@ fn a_class_is_defined_versioned_and_removed_and_its_files_written_under_the_sour
         println!("skipped: no corpus directory");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("manytalk-serve-classes-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = mt_scratch::path("manytalk-serve-classes");
     let copy = dir.join("corpus");
     copy_tree(&corpus, &copy);
     let copy = copy.canonicalize().unwrap();
@@ -2957,7 +2930,6 @@ fn a_class_is_defined_versioned_and_removed_and_its_files_written_under_the_sour
         "{}",
         String::from_utf8_lossy(&answered.stderr)
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The reply to request `id` among the next frames (events may come before it).
@@ -3140,8 +3112,7 @@ fn a_project_is_served_and_its_write_back_confined_to_the_application() {
         return;
     }
     let corpus = corpus.canonicalize().unwrap();
-    let dir = std::env::temp_dir().join(format!("manytalk-serve-project-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = mt_scratch::path("manytalk-serve-project");
     let project = dir.join("shapes");
     copy_tree(&repo_root().join("examples/shapes"), &project);
     let _ = std::fs::remove_dir_all(project.join("build"));
@@ -3273,7 +3244,6 @@ fn a_project_is_served_and_its_write_back_confined_to_the_application() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&ran.stdout).trim_end(), "true");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The count `key` of a `diag.actors` reply (`"reclaimed":N`).
@@ -3356,7 +3326,6 @@ fn an_evaluations_idle_actors_are_reclaimed_by_a_collection() {
         !err.contains(&token),
         "the token leaked to standard error: {err}"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -4104,7 +4073,6 @@ fn the_mcp_endpoint_serves_both_eras_and_each_token_opens_its_own_routes() {
         .unwrap();
     assert_eq!(missing.status.code(), Some(1));
     assert!(missing.stdout.is_empty());
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// A modern `tools/list` carrying `Origin: origin`.
@@ -4242,7 +4210,6 @@ fn an_mcp_evaluation_streams_its_progress_and_a_closed_stream_cancels_it() {
     let (status, rest, err) = mcp.stop();
     assert_eq!(status.code(), Some(0), "stderr: {err}");
     assert_no_token(&[&rest, &err], &[&token]);
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// Reads an HTTP head through a buffered reader.
@@ -4367,7 +4334,6 @@ fn a_legacy_cancel_ends_its_call_and_the_workspace_goes_on() {
     let (status, rest, err) = mcp.stop();
     assert_eq!(status.code(), Some(0), "stderr: {err}");
     assert_no_token(&[&rest, &err], &[&token]);
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// Slice WS-LIM (§8.3; ADR-035 E.3, E.4, C.3): work that goes on after its cancel, in a cleanup of
@@ -4487,7 +4453,6 @@ fn work_that_never_ends_keeps_no_tab_and_no_stop(executor: &str, kind: &str) {
     let (status, rest, err) = mcp.stop();
     assert_eq!(status.code(), Some(0), "stderr: {err}");
     assert_no_token(&[&rest, &err], &[&token, &page_token]);
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 #[test]
@@ -4580,7 +4545,6 @@ fn the_read_only_profile_is_a_boundary_over_http() {
     let (status, rest, err) = mcp.stop();
     assert_eq!(status.code(), Some(0), "stderr: {err}");
     assert_no_token(&[&rest, &err], &[&token]);
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// ADR-035 C.4: a workspace is named by its handle, never held by a connection or a legacy
@@ -4659,7 +4623,6 @@ fn an_mcp_workspace_survives_a_reconnect() {
     let (status, rest, err) = mcp.stop();
     assert_eq!(status.code(), Some(0), "stderr: {err}");
     assert_no_token(&[&rest, &err], &[&token]);
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The administrator's decisions D243 and D267 (ADR-035's notes on an evaluation that waits at its
@@ -4796,7 +4759,6 @@ fn an_evaluation_waits_for_any_client_over_http() {
     let (status, rest, err) = mcp.stop();
     assert_eq!(status.code(), Some(0), "stderr: {err}");
     assert_no_token(&[&rest, &err], &[&token]);
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The administrator's decision D142 (slice WS-MV3b; ADR-035 K.4 item 6 as amended), end to end
@@ -4867,7 +4829,6 @@ fn an_approval_is_answered_in_the_browser_page() {
     let (status, rest, err) = mcp.stop();
     assert_eq!(status.code(), Some(0), "stderr: {err}");
     assert_no_token(&[&rest, &err], &[&token, &page]);
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The administrator's decisions D144 and D145 (slice WS-MV7), end to end over `serve --mcp
@@ -4996,7 +4957,6 @@ fn a_grant_is_given_listed_and_revoked_in_the_browser_page() {
     let (status, rest, err) = mcp.stop();
     assert_eq!(status.code(), Some(0), "stderr: {err}");
     assert_no_token(&[&rest, &err], &[&token, &page]);
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// Slice WS-MV3b, its review's M1: a socket handle is held by the process that opened, accepted
@@ -5036,7 +4996,6 @@ fn an_evaluation_uses_none_of_the_web_servers_sockets() {
     let (status, rest, err) = mcp.stop();
     assert_eq!(status.code(), Some(0), "stderr: {err}");
     assert_no_token(&[&rest, &err], &[&token, &page]);
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// ADR-035 D.3: without `--mcp-token-file` the MCP token goes to `~/.manytalk/tokens/<port>.mcp.token`
@@ -5154,7 +5113,6 @@ fn the_token_files_and_the_header_helper() {
         "the clean stop removes both files"
     );
     assert_no_token(&[&err], &[&token]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The holder records of a home's default token directory (slice WS-K53).
@@ -5380,7 +5338,6 @@ fn the_token_files_of_a_killed_server_go_at_the_next_start() {
         "the file no record names is left as it is"
     );
     assert_no_token(&[&err, &mcp_errors, &refusal], &[&token_b]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The review of slice WS-MC3, m2: two servers given the same `--mcp-token-file` — the second
@@ -5458,7 +5415,6 @@ fn a_shared_token_file_is_removed_by_its_last_writer_alone() {
         String::from_utf8_lossy(&refused.stderr)
     );
     assert!(!same.exists());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Starts `manytalk serve --port 0 --mcp` on `image` with the page's token in `page_file` and the
@@ -5613,7 +5569,6 @@ fn a_signal_removes_the_token_files(signal: &str, name: &str) {
         "{signal}: the second's signal removes both of its files"
     );
     assert_no_token(&[&err], &tokens);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -5753,7 +5708,6 @@ fn a_signal_ignored_at_the_start_stays_ignored() {
     let mut rest = String::new();
     err.read_to_string(&mut rest).unwrap();
     assert_no_token(&[&rest], &[&token]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The re-check of slice WS-MC3, m8 (slice WS-MC3b): a body is read in time proportional to its
@@ -5838,7 +5792,6 @@ fn a_long_body_is_read_in_linear_time_and_a_route_without_one_refuses_it_unread(
     }
     let (status, _, err) = mcp.stop();
     assert_eq!(status.code(), Some(0), "{}", redacted(&err, &[&token]));
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The output of `command`, which must end within `limit`: else it is killed and the test fails,
@@ -5876,8 +5829,7 @@ fn serve_project_mcp_takes_the_projects_lock() {
         return;
     }
     let corpus = corpus.canonicalize().unwrap();
-    let dir = std::env::temp_dir().join(format!("manytalk-serve-lock-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = mt_scratch::path("manytalk-serve-lock");
     let project = dir.join("shapes");
     copy_tree(&repo_root().join("examples/shapes"), &project);
     let _ = std::fs::remove_dir_all(project.join("build"));
@@ -5953,7 +5905,6 @@ fn serve_project_mcp_takes_the_projects_lock() {
         !first_file.exists(),
         "the clean stop removes the token file"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Starts `manytalk serve --port 0` with `args` and its standard output's reader gone before the
@@ -5993,8 +5944,7 @@ fn a_serving_line_without_a_reader_removes_the_token_files_and_releases_the_lock
         return;
     }
     let corpus = corpus.canonicalize().unwrap();
-    let dir = std::env::temp_dir().join(format!("manytalk-serve-no-reader-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = mt_scratch::path("manytalk-serve-no-reader");
     let project = dir.join("shapes");
     copy_tree(&repo_root().join("examples/shapes"), &project);
     let _ = std::fs::remove_dir_all(project.join("build"));
@@ -6045,7 +5995,6 @@ fn a_serving_line_without_a_reader_removes_the_token_files_and_releases_the_lock
         "",
         "the project's lock is released"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Waits until `child` has ended (at most `PATIENCE`) and answers its status.
@@ -6159,7 +6108,6 @@ fn a_standard_error_without_a_reader_removes_the_token_files_and_releases_the_lo
         !page.exists(),
         "the stopped line's broken write removes the token file"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The resident memory of the process `pid` in KiB, read by `ps -o rss=` run as a process.
@@ -6212,7 +6160,6 @@ fn a_declared_payload_holds_no_memory_before_it_arrives() {
     );
     drop(sockets);
     let _ = server.finish();
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// ADR-035 K.7, K.8 (the administrator's decision D140, K7 (a); slice WS-MV5) under a
@@ -6229,8 +6176,7 @@ fn a_hand_edit_refuses_the_browsers_save_until_load_from_disk_takes_it_in() {
         return;
     }
     let corpus = corpus.canonicalize().unwrap();
-    let dir = std::env::temp_dir().join(format!("manytalk-serve-disk-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = mt_scratch::path("manytalk-serve-disk");
     let project = dir.join("shapes");
     copy_tree(&repo_root().join("examples/shapes"), &project);
     let _ = std::fs::remove_dir_all(project.join("build"));
@@ -6295,7 +6241,6 @@ fn a_hand_edit_refuses_the_browsers_save_until_load_from_disk_takes_it_in() {
     );
     drop(socket);
     drop(server);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// §28.3 in a server at work: a class that a tab defined gets another variable by the evaluation of
@@ -6356,5 +6301,4 @@ fn a_class_gets_another_variable_while_the_server_works() {
         assert_eq!(rest, "", "{extra:?}");
         assert!(!err.contains("panicked"), "{extra:?}: {err}");
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }

@@ -349,8 +349,7 @@ mod tests {
     /// names the option and the path as given.
     #[test]
     fn the_directories_are_apart_and_one_process_has_them() {
-        let dir = std::env::temp_dir().join(format!("manytalk-trust-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = mt_scratch::path("manytalk-trust");
         let (keys, secrets, data) = (dir.join("keys"), dir.join("secrets"), dir.join("data"));
         std::fs::create_dir_all(&data).unwrap();
         assert!(Grant::open(None, None, Some(&data)).unwrap().is_none());

@@ -34,8 +34,7 @@ fn shapes(name: &str) -> Option<PathBuf> {
         println!("skipped: no examples/shapes or corpus");
         return None;
     }
-    let dir = std::env::temp_dir().join(format!("manytalk-journal-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = mt_scratch::path(&format!("manytalk-journal-{name}"));
     copy_tree(&example, &dir);
     Some(dir)
 }
@@ -393,8 +392,7 @@ fn a_crash_is_recovered_at_the_next_start_and_the_image_is_a_build_of_its_files(
     assert!(offered.contains("isTiny"), "{offered}");
 
     // The recovered image is a build of the files it was recovered to.
-    let copy = std::env::temp_dir().join(format!("manytalk-journal-copy-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&copy);
+    let copy = mt_scratch::path("manytalk-journal-copy");
     copy_tree(&project, &copy);
     let built = common::manytalk_command()
         .args(["build", "--project"])
@@ -427,7 +425,6 @@ fn a_crash_is_recovered_at_the_next_start_and_the_image_is_a_build_of_its_files(
     let last = journal.lines().last().unwrap_or("");
     assert!(last.contains(r#""kind":"stop""#), "{journal}");
     assert!(journal.contains(r#""writer":"workspace w"#), "{journal}");
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
@@ -492,7 +489,6 @@ fn a_rewind_of_the_files_is_detected_refused_and_undone_in_the_legacy_era() {
         errors.contains("rewind_image: recovered to unit 1"),
         "{errors}"
     );
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
@@ -565,7 +561,6 @@ fn a_line_that_does_not_validate_stops_the_reading_and_the_journal_is_owner_only
     let aside = r#""setAsideIn":["build/journal/previous/1/journal.jsonl"]"#;
     assert!(info.contains(aside), "{info}");
     mcp.stop();
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
@@ -613,7 +608,6 @@ fn serve_with_a_project_and_mcp_keeps_the_journal_too() {
         "{journal}"
     );
     assert!(project.join("build/journal/units/0.json").is_file());
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// Opens a workspace for the Claude Code session `client` (`open_workspace`'s `client`; none
@@ -729,7 +723,6 @@ fn the_same_claude_code_session_replaces_its_own_code_after_a_restart_unasked() 
             .is_some_and(|l| l.contains(r#""kind":"writers""#)),
         "{journal}"
     );
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// The administrator's decision D146 (slice WS-MV8): under one writer name (`--writer`, the
@@ -778,7 +771,6 @@ fn one_writer_name_replaces_another_sessions_code_after_a_restart_unasked() {
     assert!(info.contains(r#""writer":null"#), "{info}");
     mcp.stop();
     assert!(read(&extension).contains("self < 4"));
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// The review of slice WS-MV8 (m1, n3): `--writer session` is a writer per Claude Code session,
@@ -819,7 +811,6 @@ fn a_per_session_change_stays_the_sessions_after_a_start_under_a_name() {
         text.contains("self < 3") && text.contains("self < 11"),
         "{text}"
     );
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// The review of slice WS-MV7, n4 and n3: after `rewind_image` the record of latest writers is the
@@ -876,7 +867,6 @@ fn the_writers_after_rewind_image_are_the_units_and_a_replay_names_its_session()
     assert!(asked.contains("approvalUnavailable"), "{asked}");
     assert!(read(&extension).contains("self < 5"));
     mcp.stop();
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// ADR-035, J.7 and K.4 item 6: `rewind_image` asks the user where somebody else has changed code since the unit, here
@@ -961,7 +951,6 @@ fn a_rewind_over_anothers_changes_asks() {
     );
     assert!(!read(&extension).contains("isHuge"));
     mcp.stop();
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// Slice WS-MC5 (0.7.0's walkthrough, the administrator's decision D160): a checkpoint with a label
@@ -1016,7 +1005,6 @@ fn a_labelled_checkpoint_names_a_unit_even_with_nothing_new_in_it() {
     let labelled = structured.find("before the crash").unwrap_or(0);
     assert!(recovered < labelled, "{info}");
     mcp.stop();
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// How many units the journal records closed.
@@ -1193,7 +1181,6 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
     let journal = read(&project.join("build/journal/journal.jsonl"));
     assert!(journal.contains("accepted"), "{journal}");
     mcp.stop();
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// The base `list_packages` answers for the package `name` in `reply`, or `None`.
@@ -1254,7 +1241,6 @@ fn an_evaluation_writes_no_line_that_says_who_changed_what() {
         );
     }
     mcp.stop();
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// Slice WS-K42's review, n1 and n3: a package's redefinition through `define_package` is a line
@@ -1321,7 +1307,6 @@ fn a_packages_redefinition_is_replayed_only_while_its_record_is_as_it_was() {
         .unwrap_or("");
     assert!(last_change.contains(r#""redefines":true"#), "{last_change}");
     assert!(last_change.contains("Second."), "{last_change}");
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// §28.3, D274: a header change that gives a class a new variable, with the methods that came along,
@@ -1427,7 +1412,6 @@ fn a_new_variable_is_undone_by_a_rewind_and_replayed_with_its_methods() {
         assert!(refused.contains(part), "{part}: {refused}");
     }
     mcp.stop();
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// The journal's writer is in the image, its reader in the host, and a start after a crash is where they meet: a key
@@ -1718,7 +1702,6 @@ fn every_field_of_every_kind_of_change_is_read_by_the_next_start() {
     assert_eq!(number(&info, "linesSetAside"), Some(0), "{info}");
     assert!(info.contains(r#""setAsideIn":[]"#), "{info}");
     mcp.stop();
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// Of two changes of a class the second can't be made again before the first: the refusal names the
@@ -1783,7 +1766,6 @@ fn the_second_of_two_class_changes_is_replayed_after_the_first() {
     }
     assert_eq!(read(&file), with_both);
     mcp.stop();
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
@@ -1888,7 +1870,6 @@ fn a_class_whose_class_side_overrides_name_is_written_recovered_and_replayed_by_
     let journal = read(&project.join("build/journal/journal.jsonl"));
     assert!(journal.contains(r#""className":"Tag""#), "{journal}");
     assert!(!journal.contains(r#""className":"Label""#), "{journal}");
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
@@ -2043,7 +2024,6 @@ fn a_class_whose_class_side_overrides_its_reflective_protocol_is_written_recover
     let journal = read(&project.join("build/journal/journal.jsonl"));
     assert!(journal.contains(r#""className":"Tag""#), "{journal}");
     assert!(journal.contains(r#""kind":"classRemoval""#), "{journal}");
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// A save on `Tag`'s instance side through the known `workspace` on the base its read answers —

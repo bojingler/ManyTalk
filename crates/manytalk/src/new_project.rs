@@ -354,16 +354,12 @@ impl Made {
 mod tests {
     use super::*;
 
-    /// A scratch directory of the test's own, removed at its end.
+    /// A scratch directory of the test's own.
     struct Scratch(PathBuf);
 
     impl Scratch {
         fn new(name: &str) -> Scratch {
-            let dir =
-                std::env::temp_dir().join(format!("manytalk-new-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).unwrap();
-            Scratch(dir)
+            Scratch(mt_scratch::directory(&format!("manytalk-new-{name}")))
         }
 
         fn entries(&self) -> Vec<String> {
@@ -373,12 +369,6 @@ mod tests {
                 .collect();
             names.sort();
             names
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 

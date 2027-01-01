@@ -2878,8 +2878,7 @@ mod tests {
             "; for the kernel alone, with the path of the corpus/ that came with this binary for \
              path/to/corpus: `manytalk build path/to/corpus -o build/kernel.mtimage`"
         );
-        let app = std::env::temp_dir().join(format!("manytalk-rebuild-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&app);
+        let app = mt_scratch::path("manytalk-rebuild");
         std::fs::create_dir_all(app.join("src")).unwrap();
         std::fs::write(app.join("project.st"), "Project { #name : 'App' }").unwrap();
         assert_eq!(
@@ -2894,15 +2893,13 @@ mod tests {
         );
         let other = rebuild_line(&app.join("build/other.mtimage"), Some(own));
         assert!(other.contains("for the kernel alone"), "{other}");
-        let _ = std::fs::remove_dir_all(&app);
     }
 
     /// The kernel is found by its root package's `#name`, as the reader finds it, and not by the
     /// name of a folder.
     #[test]
     fn a_kernel_is_known_by_the_name_of_its_package() {
-        let root = std::env::temp_dir().join(format!("manytalk-kernel-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = mt_scratch::path("manytalk-kernel");
         let write = |path: &str, text: &str| {
             let path = root.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -2925,7 +2922,6 @@ mod tests {
             &format!("RuntimeLayout {{ #version : {RUNTIME_LAYOUT_VERSION} }}"),
         );
         assert_eq!(check_kernel_layout(&kernel, None, None), Ok(()));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Slice WS-J1c (the re-review of ae6551b6): `MANYTALK_GC_STRESS` takes a whole number, and

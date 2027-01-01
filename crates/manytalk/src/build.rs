@@ -579,14 +579,10 @@ mod tests {
 
     /// A fresh scratch directory for `name`.
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "manytalk-build-{name}-{}-{}",
-            std::process::id(),
+        mt_scratch::directory(&format!(
+            "manytalk-build-{name}-{}",
             WRITES.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+        ))
     }
 
     /// ADR-035 B.3 (slice WS-AP1): the image is written to a temporary file beside its target and
@@ -644,6 +640,5 @@ mod tests {
             .unwrap();
         write_atomically(&image, b"third").unwrap();
         assert!(!old.exists() && young.exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -40,10 +40,7 @@ fn repo_root() -> PathBuf {
 
 /// A fresh scratch directory of this test process.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("manytalk-mcp-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    mt_scratch::directory(&format!("manytalk-mcp-{name}"))
 }
 
 /// Builds the kernel image into a scratch directory; `None` without a corpus.
@@ -769,7 +766,6 @@ fn a_project_is_locked_its_leftovers_removed_and_its_changes_written() {
     assert_only_messages(&lines);
     // The lock released: cleared, and taken again by the next start.
     assert_eq!(std::fs::read_to_string(&lock).unwrap(), "");
-    let _ = std::fs::remove_file(&live);
 }
 
 /// Slice WS-MC5 (0.7.0's walkthrough, the administrator's decision D160): a method whose source
@@ -2558,7 +2554,6 @@ fn both_runners_select_the_same_tests_honouring_the_class_side_overrides() {
         );
         assert!(!format!("{out}{err}").contains(asked), "{out}{err}");
     }
-    let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }
 
 /// The room, in KiB beyond the image file's size, of the fixed heap below. Low space ends when a
@@ -2878,7 +2873,6 @@ fn a_cleanup_that_never_ends_keeps_no_caller(executor: &str, kind: &str) {
         !lines.iter().any(|line| is_response_to(line, 5)),
         "nothing answers the cancelled call: {lines:?}"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 #[test]
@@ -3131,5 +3125,4 @@ fn a_process_at_a_queue_waits_with_an_idle_server_and_costs_nothing() {
         let errors = mcp.stderr.lock().unwrap().clone();
         assert!(!errors.contains("deadlock"), "{errors}");
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }

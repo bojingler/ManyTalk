@@ -31,9 +31,7 @@ fn kernel(name: &str) -> Option<PathBuf> {
         println!("skipped: no corpus directory");
         return None;
     }
-    let dir = std::env::temp_dir().join(format!("manytalk-run-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory(&format!("manytalk-run-{name}"));
     let image = dir.join("kernel.mtimage");
     if common::kernel_from_check(&image) {
         return Some(image);
@@ -247,7 +245,6 @@ fn compile_errors_and_missing_images_are_reported() {
     let entry = manytalk(&["run", image.to_str().unwrap()]);
     assert_eq!(entry.status.code(), Some(2), "{}", stderr(&entry));
     assert!(stdout(&entry).contains("no entry point"));
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 #[test]
@@ -337,7 +334,6 @@ fn no_run_time_definition_makes_a_class_without_a_superclass() {
         "| defined save version update | defined := PackageManager apply: (ClassSave package: #'Examples-ProgrammingModel' definition: 'Class { #name : #K10Leaf, #superclass : #IdentityObject }' comment: 'A class to re-parent.'). save := PackageManager apply: (ClassSave package: #'Examples-ProgrammingModel' definition: 'Class { #name : #K10Root, #superclass : nil }' comment: 'A second root.') ifRefused: [ :each | each ]. version := PackageManager apply: (ClassSave package: #'Examples-ProgrammingModel' definition: 'Class { #name : #K10Leaf, #superclass : nil }' comment: 'A second root.' newVersion: true methods: #()) ifRefused: [ :each | each ]. update := PackageManager apply: (ClassUpdate className: #K10Leaf definition: 'Class { #name : #K10Leaf, #superclass : nil }' comment: nil) ifRefused: [ :each | each ]. { defined kind. save tag. save text. version tag. version properties. update tag. update properties. Smalltalk includesKey: #K10Root. (Smalltalk at: #K10Leaf) superclass name. Object subclasses size }",
         "#(#classDefined #notFound 'no class named nil to define #K10Root under' #refused #(#superclass) #refused #(#superclass) false #IdentityObject 3)",
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 #[test]
@@ -346,9 +342,7 @@ fn pre_boot_images_run_with_a_warning() {
     if !corpus.is_dir() {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("manytalk-run-preboot-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory("manytalk-run-preboot");
     let image = dir.join("preboot.mtimage");
     let built = manytalk(&[
         "build",
@@ -370,7 +364,6 @@ fn pre_boot_images_run_with_a_warning() {
     // Without the boot, Transcript's listener list is nil and show: fails.
     let output = eval(&image, "Transcript show: 'hi'. 42");
     assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -445,7 +438,6 @@ fn futures_run_and_deadlocks_are_reported_under_either_executor() {
     ]);
     assert!(large.status.success(), "{}", stderr(&large));
     assert_eq!(stdout(&large), "18446744073709551615\n");
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// `manytalk run` sleeps in real time (ADR-011 notes "WS-K3"): its reference executor measures
@@ -493,7 +485,6 @@ fn sleeps_last_their_duration_in_real_time() {
             );
         }
     }
-    let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
 }
 
 /// ADR-026 B.4 (the owner's decision D62), Windows alone: Windows ends the standard library's
@@ -532,7 +523,6 @@ fn a_one_millisecond_sleep_ends_within_three_milliseconds_on_windows() {
             "{flags:?}: 50 sleeps of 1 ms took {tries:?} ms, more than 150"
         );
     }
-    let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
 }
 
 #[test]
@@ -589,7 +579,6 @@ fn a_read_only_plan_lends_a_collection_wider_than_the_lease_capacity() {
             );
         }
     }
-    let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
 }
 
 /// A frame's stack slots keep nothing alive once the frame is materialised (ADR-032 F item 1;
@@ -612,7 +601,6 @@ fn a_materialised_frames_stack_slots_keep_nothing_alive() {
         assert!(output.status.success(), "{flags:?}: {}", stderr(&output));
         assert_eq!(stdout(&output), "#(true true)\n", "{flags:?}");
     }
-    let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
 }
 
 /// The count-up at the session's start (ADR-032 D.4 to D.6; slice WS-R1P.4), end to end: without
@@ -761,7 +749,6 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
         );
         assert_eq!(one[7], "1", "{form}: the collection copied at one thread");
     }
-    let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
 }
 
 /// ADR-T01 F row H12 (TESSERA's decision T28): `--no-step-limit` lifts the step budget and
@@ -825,7 +812,6 @@ fn without_the_step_limit_run_answers_as_before() {
             stderr(&parked)
         );
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The administrator's decision D271: an evaluation of more than 200 million steps of its own ends
@@ -859,7 +845,6 @@ fn only_the_reference_executor_ends_an_evaluation_after_its_steps() {
         assert!(output.status.success(), "{options:?}: {}", stderr(&output));
         assert_eq!(stdout(&output), "1250000025000000\n", "{options:?}");
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// Processes that never end spend none of the steps that the command takes for the result's text and
@@ -903,7 +888,6 @@ fn a_result_and_the_lines_before_it_are_whole_beside_processes_that_never_end() 
         assert_eq!(lines, 100, "{workers} workers");
         assert!(text.ends_with("\n7\n"), "{workers} workers");
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// What the command says of another end than an answer begins a line too: standard output and
@@ -936,7 +920,6 @@ fn a_line_that_is_open_is_ended_before_the_report_of_any_end() {
         );
         assert_eq!(stdout(&output), "abc\n", "{then}");
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The result has the last line to itself, whatever other processes still write: they stop before it
@@ -973,7 +956,6 @@ fn the_result_has_the_last_line_to_itself() {
             );
         }
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// ADR-T01 F row H12 (T28): an evaluation that serves runs until the process is stopped, its
@@ -1046,7 +1028,6 @@ fn a_serving_evaluation_runs_until_a_signal_stops_it() {
         };
         assert_eq!(status.signal(), Some(number), "{signal}: {status:?}");
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// TESSERA's decision T32: `netConnect` reaches the ports of the image's own open listeners and
@@ -1146,7 +1127,6 @@ fn a_connect_reaches_own_listeners_and_granted_ports_alone() {
         );
         assert_eq!(own, "'false refused'\n", "{executor:?}");
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// TESSERA's decision T70, cases M1-01 and M1-02 at the command: a refused form of an address
@@ -1302,7 +1282,6 @@ fn a_grant_is_for_one_address_in_any_spelling() {
         );
         assert_eq!(said, "'1 true over'\n", "{executor:?}");
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// A connection to `place` once somebody listens there, within a minute.
@@ -1408,7 +1387,6 @@ fn a_plain_byte_passes_on_loopback_and_nowhere_else() {
             }
         }
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// TESSERA's decision T70, case M1-06: a listener listens on the one address it was given. Nobody
@@ -1460,7 +1438,6 @@ fn a_listener_listens_on_its_one_address() {
             break;
         }
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// ADR-T01 F row H5: `run --data-dir <dir>` grants the image one directory, made when it is
@@ -1598,7 +1575,6 @@ fn a_data_directory_is_granted_by_data_dir_and_outlives_the_process() {
         );
         assert_eq!(std::fs::read(outside.join("secret")).unwrap(), b"outside");
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// ADR-T01 F row H8 (TESSERA §6.5.3 "Keys are not home state"): `run --keys-dir <dir>` and
@@ -1747,7 +1723,6 @@ fn key_directories_are_granted_by_name_and_outlive_the_process() {
         assert_eq!(twice.status.code(), Some(2), "{}", stderr(&twice));
         assert!(stderr(&twice).contains(&format!("{option} is given twice")));
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// TESSERA's decision T48 (ADR-T01 F row H5): a data directory is one process's. While
@@ -1839,7 +1814,6 @@ fn a_data_directory_is_held_by_one_process_at_a_time() {
         dir.join(".manytalk+lock").is_file(),
         "the empty lock file stays"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 #[test]
@@ -2118,7 +2092,6 @@ fn output_nobody_reads_holds_up_no_collection() {
             "{flags:?}"
         );
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 #[test]
@@ -2302,7 +2275,6 @@ fn an_error_is_reported_with_its_text_and_who_receives_it() {
             None => assert_eq!(lines, [""; 0], "{start}"),
         }
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 #[test]
@@ -2336,7 +2308,6 @@ fn output_nobody_reads_holds_up_no_process_queued_behind_it() {
         assert_eq!(out.lines().count(), 5001, "{flags:?}");
         assert!(out.ends_with("number 5000\n5000\n"), "{flags:?}");
     }
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// `DeepCopies` offers `defersCopyOf:` and `afterWalk` to a class extension of an application

@@ -24,9 +24,7 @@ fn kernel(name: &str) -> Option<PathBuf> {
         println!("skipped: no corpus directory");
         return None;
     }
-    let dir = std::env::temp_dir().join(format!("manytalk-export-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory(&format!("manytalk-export-{name}"));
     let image = dir.join("kernel.mtimage");
     if common::kernel_from_check(&image) {
         return Some(image);
@@ -144,7 +142,6 @@ fn assert_exported_class_reads_back(name: &str, package: &str, class: &str) {
         exported_text.ends_with("]\n"),
         "{class}: the export ends with its last method"
     );
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 // An identity class with instance variables, a value class, an exception class with an escape
@@ -244,7 +241,6 @@ fn an_exported_extension_file_reads_back_as_its_corpus_file() {
         "((ToolSession on: nil) tonelOfExtensionsOf: Integer inPackage: 'System') printString",
     );
     assert_eq!(none, "nil");
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// The `code.export { package }` path (ADR-021 D.1): a package answers `{ tonel, files }`, its
@@ -300,5 +296,4 @@ fn an_exported_package_lists_its_classes_sorted_and_each_reads_back() {
     // `tonel` is the files joined: it begins with the first file.
     let tonel_head = evaluated_string(&image, &doit("(result at: 'tonel') copyFrom: 1 to: 60"));
     assert!(first.starts_with(&tonel_head), "{tonel_head}\n--\n{first}");
-    let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }

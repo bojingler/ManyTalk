@@ -4516,24 +4516,15 @@ Registry >> count [ ^ count ]
         fn new(label: &str) -> Self {
             static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let dir = std::env::temp_dir().join(format!(
-                "mt-syntax-tonel-{label}-{}-{n}",
-                std::process::id()
-            ));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
+            Self(mt_scratch::directory(&format!(
+                "mt-syntax-tonel-{label}-{n}"
+            )))
         }
 
         fn write(&self, relative: &str, text: &str) {
             let path = self.0.join(relative);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

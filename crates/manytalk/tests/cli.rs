@@ -28,10 +28,7 @@ fn corpus_dir() -> PathBuf {
 }
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("manytalk-cli-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    mt_scratch::directory(&format!("manytalk-cli-{name}"))
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -359,8 +356,6 @@ fn build_inspect_verify_the_corpus() {
     assert!(err.contains("undeclared variable zork"), "{err}");
     assert!(err.contains("no image written"), "{err}");
     assert!(!broken.exists());
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -503,7 +498,6 @@ fn usage_and_unimplemented_commands() {
     assert!(stderr(&inspected).contains("not a ManyTalk image"));
     let verified = manytalk(&["verify", dir.to_str().unwrap(), garbage.to_str().unwrap()]);
     assert_eq!(verified.status.code(), Some(1));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Every allocation is followed by a collection that moves what may move, the kernel's symbols too
@@ -560,7 +554,6 @@ fn a_send_to_a_stand_in_survives_a_collection_at_every_allocation() {
         assert!(run.status.success(), "{executor:?}: {out}{}", stderr(&run));
         assert!(out.contains("23 tests: 23 passed"), "{executor:?}: {out}");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Runs `manytalk args` with its standard output a pipe whose read end is closed after the first
@@ -641,7 +634,6 @@ fn a_reader_that_closes_early_ends_the_output_quietly() {
         }
         assert!(stopped, "{name}: no run wrote after the reader had gone");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -679,7 +671,6 @@ fn a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image() {
         "{err}"
     );
     assert!(!image.exists());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The runtime writes the slots of a `StructuredFailure` by position (`structured_failure` in
@@ -714,7 +705,6 @@ fn a_kernel_whose_structured_failure_has_other_slots_is_not_built() {
         "{err}"
     );
     assert!(!image.exists());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Slice WS-M2 (ADR-039 I, D201 (5)): `--method-cache-sets N` fixes the sets of the session's
@@ -792,5 +782,4 @@ fn the_method_caches_sets_are_the_options_then_the_variables_then_the_images() {
     let refused = run(&["--method-cache-sets", "100"], None);
     assert_eq!(refused.status.code(), Some(2));
     assert!(stderr(&refused).contains("between 64 and 65536"));
-    let _ = std::fs::remove_dir_all(&dir);
 }

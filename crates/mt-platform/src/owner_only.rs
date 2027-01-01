@@ -878,26 +878,22 @@ mod tests {
         assert!(!holds_no_acl("NTFS") && !holds_no_acl("ReFS"));
     }
 
-    /// A scratch directory under the system's temporary directory, removed when dropped.
+    /// A scratch directory of the test's own. On Windows a test leaves files there that refuse their
+    /// removal until they are given back.
     struct Scratch(std::path::PathBuf);
 
     impl Scratch {
         fn new(name: &str) -> Scratch {
-            let dir = std::env::temp_dir().join(format!(
-                "mt-platform-owner-only-{name}-{}",
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Scratch(dir)
+            Scratch(mt_scratch::directory(&format!(
+                "mt-platform-owner-only-{name}"
+            )))
         }
     }
 
+    #[cfg(windows)]
     impl Drop for Scratch {
         fn drop(&mut self) {
-            #[cfg(windows)]
             windows_tests::give_back(&self.0);
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

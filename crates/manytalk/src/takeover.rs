@@ -228,9 +228,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("manytalk-takeover-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = mt_scratch::path(&format!("manytalk-takeover-{name}"));
         std::fs::create_dir_all(dir.join("build")).unwrap();
         std::fs::create_dir_all(dir.join("src")).unwrap();
         dir
@@ -288,7 +286,6 @@ mod tests {
         assert_eq!(holder_of("process 7 — manytalk mcp"), "process 7");
         assert_eq!(holder_of("another process"), "another process");
         won.release();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The parent's word reaches the body once; a journal opened first, the floor opened after.
@@ -322,6 +319,5 @@ mod tests {
         assert_eq!(sources.read_only().as_deref(), Some("process 8"));
         sources.journal_started();
         assert!(sources.read_only().is_none());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

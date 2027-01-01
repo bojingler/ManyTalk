@@ -40,6 +40,8 @@ would write ourselves.
   its own arguments; the web server is written in ManyTalk over `mt-net`'s byte primitives).
   *Amended 2026-12-24 (TESSERA, slice tessera-hood-trust; T67, T68):* one more tooling crate,
   `mt-trust`, and the only one that names third-party crates: the last section.*
+- **A crate of the tests** (2027-01-01): `mt-scratch`, std only, the directories that tests work in. It is named in
+  `[dev-dependencies]` alone, so the program doesn't hold it and `deny.toml`'s list, which is the program's, doesn't name it.
 - **Dev-dependencies** (tests, benches): allowed without amendment from this list —
   `proptest` (property tests), `loom` (concurrency model checking), `criterion` (benchmarks),
   `stateright` (model checking of protocols). Anything else requires an amendment.

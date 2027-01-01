@@ -2082,9 +2082,7 @@ mod tests {
 
     #[test]
     fn files_are_replaced_whole_and_a_missing_package_directory_is_created() {
-        let dir = std::env::temp_dir().join(format!("mt-net-write-file-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = mt_scratch::directory("mt-net-write-file");
         let file = dir.join("Pkg/A.class.st");
         // The package directory is created, one level.
         assert_eq!(
@@ -2116,13 +2114,11 @@ mod tests {
             NetErrorKind::InvalidArgument
         );
         assert_eq!(fs::read(&file).unwrap(), b"2");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn files_are_read_whole_and_missing_ones_fail() {
-        let dir = std::env::temp_dir().join(format!("mt-net-read-file-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = mt_scratch::directory("mt-net-read-file");
         let file = dir.join("asset.txt");
         fs::write(&file, b"first light").unwrap();
         assert_eq!(
@@ -2135,7 +2131,6 @@ mod tests {
         ));
         // A directory is not a file; the operating system's error, not a panic.
         assert!(read_file(&dir).is_err());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

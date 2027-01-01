@@ -212,25 +212,16 @@ pub fn source_file(root: &Path, path: &Path) -> Result<SourceFile, NetError> {
 mod tests {
     use super::*;
 
-    /// A fresh directory under the system's temporary directory, removed when dropped.
+    /// A fresh directory of the test's own.
     struct Scratch(PathBuf);
 
     impl Scratch {
         fn new(name: &str) -> Scratch {
-            let dir = std::env::temp_dir().join(format!(
-                "mt-net-sources-{name}-{}-{:?}",
-                std::process::id(),
+            let dir = mt_scratch::directory(&format!(
+                "mt-net-sources-{name}-{:?}",
                 std::thread::current().id()
             ));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).unwrap();
             Scratch(dir.canonicalize().unwrap())
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 

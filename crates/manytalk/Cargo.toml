@@ -155,3 +155,7 @@ mt-trust = { path = "../mt-trust" }
 # (D94): the machine's memory and processors on every platform, through the platform crate's
 # safe wrappers.
 mt-platform = { path = "../mt-platform" }
+
+# The tests' directories; nothing of it is in the program.
+[dev-dependencies]
+mt-scratch = { path = "../mt-scratch" }

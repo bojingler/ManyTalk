@@ -36,9 +36,7 @@ fn kernel() -> Option<&'static str> {
                 println!("skipped: no corpus directory");
                 return None;
             }
-            let dir = std::env::temp_dir().join(format!("manytalk-low-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = common::shared("low");
             let image = dir.join("kernel.mtimage");
             if common::kernel_from_check(&image) {
                 return Some(image.to_str().unwrap().to_string());

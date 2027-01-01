@@ -21,9 +21,7 @@ fn image() -> &'static Path {
     static IMAGE: OnceLock<PathBuf> = OnceLock::new();
     IMAGE.get_or_init(|| {
         let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
-        let dir = std::env::temp_dir().join(format!("manytalk-jit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = common::shared("jit");
         let image = dir.join("kernel.mtimage");
         if common::kernel_from_check(&image) {
             return image;
@@ -204,7 +202,7 @@ fn compiled_sends_and_returns_answer_as_the_reference_executor() {
         "the reference executor"
     );
     let jit = ["--workers", "1", "--jit", "on"];
-    let stats = std::env::temp_dir().join(format!("manytalk-jit-stats-{}", std::process::id()));
+    let stats = mt_scratch::path("manytalk-jit-stats");
     let stats_path = stats.to_str().unwrap();
     let _ = std::fs::remove_file(&stats);
     assert_eq!(
@@ -298,7 +296,7 @@ fn compiled_allocation_is_refused_under_a_sealed_and_a_handed_over_region() {
     );
     let interpreted = ["--workers", "1", "--jit", "off"];
     assert_eq!(run(&interpreted, &[], &doit), want, "--jit off");
-    let stats = std::env::temp_dir().join(format!("manytalk-jit-sealed-{}", std::process::id()));
+    let stats = mt_scratch::path("manytalk-jit-sealed");
     let stats_path = stats.to_str().unwrap();
     let _ = std::fs::remove_file(&stats);
     let jit = ["--workers", "1", "--jit", "on"];
@@ -352,7 +350,7 @@ fn a_level0_session_with_the_jit_on_runs_no_compiled_code() {
         want, "#(265252859812191058636308480000021 4501500 6 #(45151 45152 45153 45154) 4501500)",
         "the reference executor"
     );
-    let stats = std::env::temp_dir().join(format!("manytalk-jit-level0-{}", std::process::id()));
+    let stats = mt_scratch::path("manytalk-jit-level0");
     let stats_path = stats.to_str().unwrap();
     let with_stats = |args: &[&str]| -> (String, String) {
         let _ = std::fs::remove_file(&stats);
@@ -469,9 +467,8 @@ fn gc_stress_is_reported_ignored_when_malformed_and_counted_when_in_force() {
 /// its standard error, its exit status and the stats line.
 fn session(command: &str, args: &[&str], env: &[(&str, &str)]) -> (String, String, i32, String) {
     static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let stats = std::env::temp_dir().join(format!(
-        "manytalk-jit-default-{}-{}",
-        std::process::id(),
+    let stats = mt_scratch::path(&format!(
+        "manytalk-jit-default-{}",
         RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let _ = std::fs::remove_file(&stats);

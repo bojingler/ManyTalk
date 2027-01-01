@@ -14,9 +14,7 @@ use mt_net::{
 
 /// A fresh, canonical directory of the test's own, removed first if a run before left it.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mt-net-data-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory(&format!("mt-net-data-{name}"));
     dir.canonicalize().unwrap()
 }
 
@@ -83,7 +81,6 @@ fn appends_make_the_file_and_its_directories_and_answer_the_new_size() {
     assert_eq!(fs::read(root.join("log/a/0001.seg")).unwrap(), b"one-two");
     assert!(root.join("log/b/c").is_dir());
     assert_eq!(fs::read(root.join("empty")).unwrap(), b"");
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -124,7 +121,6 @@ fn reads_answer_a_range_shorter_at_the_end_and_a_missing_file_fails() {
         bytes_of(read(&root, "large", MAX_READ_BYTES as u64, MAX_READ_BYTES)),
         [7u8; 5]
     );
-    let _ = fs::remove_dir_all(&root);
 }
 
 fn bytes_of(result: Result<Outcome, NetError>) -> Vec<u8> {
@@ -218,7 +214,6 @@ fn sizes_listings_and_deletes() {
         refused(run(&root, "f", DataKind::List)),
         NetErrorKind::InvalidArgument
     );
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -257,7 +252,6 @@ fn a_replace_is_whole_and_leaves_no_temporary_file() {
     // An empty replace leaves an empty file.
     run(&root, "state/term", DataKind::Replace { bytes: Vec::new() }).unwrap();
     assert_eq!(fs::read(root.join("state/term")).unwrap(), b"");
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -292,7 +286,6 @@ fn a_truncate_shortens_a_file_and_never_lengthens_one() {
         append(&root, "log/seg", b"x", false).unwrap(),
         Outcome::DataWritten(1)
     );
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -323,7 +316,6 @@ fn the_operations_run_on_the_pool_as_a_host_submits_them() {
         .data(DataOperation::new(granted, DataPath::default(), DataKind::List).unwrap())
         .unwrap();
     assert_eq!(listed, Outcome::DataEntries(vec![entry("log", true)]));
-    let _ = fs::remove_dir_all(&root);
 }
 
 /// No symbolic link is followed out of the directory, nor inside it: a link where a directory of
@@ -407,8 +399,6 @@ fn a_symbolic_link_is_never_followed() {
     assert_eq!(fs::read_dir(root.join("inside")).unwrap().count(), 0);
     assert!(root.join("file-link").is_symlink());
     assert_eq!(list(&root, ""), [entry("inside", true)]);
-    let _ = fs::remove_dir_all(&root);
-    let _ = fs::remove_dir_all(&outside);
 }
 
 /// ADR-T01 F row H5, TESSERA's decision T48: the granted directory is the one that was opened.
@@ -427,8 +417,7 @@ fn an_operation_stays_in_the_directory_that_was_granted() {
     let on = |path: &str, kind| {
         execute(&DataOperation::new(granted.clone(), DataPath::parse(path).unwrap(), kind).unwrap())
     };
-    let moved = root.with_extension("moved");
-    let _ = fs::remove_dir_all(&moved);
+    let moved = mt_scratch::path("mt-net-data-granted-moved");
     fs::rename(&root, &moved).unwrap();
     symlink(&outside, &root).unwrap();
     let whole = DataKind::Read {
@@ -455,6 +444,4 @@ fn an_operation_stays_in_the_directory_that_was_granted() {
     assert_eq!(fs::read(outside.join("log/1")).unwrap(), b"outside");
     assert_eq!(fs::read_dir(outside.join("log")).unwrap().count(), 1);
     fs::remove_file(&root).unwrap();
-    let _ = fs::remove_dir_all(&moved);
-    let _ = fs::remove_dir_all(&outside);
 }

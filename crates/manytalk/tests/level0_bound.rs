@@ -24,12 +24,7 @@ const PUSH: u64 = 1 << 2;
 /// A kernel image built by this binary, in a per-test directory.
 fn image(name: &str) -> PathBuf {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
-    let dir = std::env::temp_dir().join(format!(
-        "manytalk-level0-bound-{name}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory(&format!("manytalk-level0-bound-{name}"));
     let image = dir.join("kernel.mtimage");
     let built = common::manytalk_command()
         .args([

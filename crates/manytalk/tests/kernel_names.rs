@@ -22,13 +22,7 @@ const LIMIT: Duration = Duration::from_secs(120);
 /// A scratch directory of this file's tests.
 fn scratch() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| {
-        let dir =
-            std::env::temp_dir().join(format!("manytalk-kernel-names-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    })
+    DIR.get_or_init(|| common::shared("kernel-names"))
 }
 
 /// The kernel's sources, or `None` where they are not beside the crate.

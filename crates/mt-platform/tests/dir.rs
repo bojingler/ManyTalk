@@ -10,9 +10,7 @@ use mt_platform::{Dir, DirError, EntryKind, FileAccess, Standing};
 
 /// A fresh, canonical directory of the test's own.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mt-platform-dir-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory(&format!("mt-platform-dir-{name}"));
     dir.canonicalize().unwrap()
 }
 

@@ -674,9 +674,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = env::temp_dir().join(format!("mt-conformance-results-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        dir.join(name)
+        mt_scratch::directory(&format!("mt-conformance-results-{name}")).join(name)
     }
 
     fn entry(test: &str, status: Status) -> Entry {

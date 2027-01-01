@@ -2,7 +2,7 @@
 
 **Modules:** `Cargo.toml` · `crates/manytalk` · `crates/mt-interp` · `crates/mt-jit` ·
 `crates/mt-platform` · `crates/mt-core` · `crates/mt-values` · `crates/mt-net` ·
-`crates/mt-trust` ·
+`crates/mt-trust` · `crates/mt-scratch` ·
 `tools/level0_diff.py`
 
 ManyTalk is a stack of Rust crates under the `manytalk` command, its dependencies pointing
@@ -55,6 +55,8 @@ mt-trust          for TESSERA the trust suite TS-1: composite and root signature
                   the one crate that links third-party ones (ADR-T01 F row H8, ADR-007)
 mt-net            external effects: sockets, files, clock, entropy
 mt-platform       the platforms' foreign calls behind safe wrappers (ADR-024; ADR-032 D.8)
+mt-scratch        for the tests of every crate alone: the directories they work in; nothing of
+                  it is in the program
 ```
 
 Dependencies point downward. Two traits break the cycles the runtime would otherwise have:

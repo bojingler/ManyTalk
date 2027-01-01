@@ -10,25 +10,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use mt_trust::keys::{KeyPairs, LOCK_NAME, Secrets};
 use mt_trust::{Scheme, TrustError, verify};
 
-/// A directory of the test's own, removed at its end.
+/// A directory of the test's own.
 struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
-        let path = std::env::temp_dir().join(format!("mt-trust-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir(&path).unwrap();
-        Scratch(path)
+        Scratch(mt_scratch::directory(&format!("mt-trust-{name}")))
     }
 
     fn path(&self, name: &str) -> PathBuf {
         self.0.join(name)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

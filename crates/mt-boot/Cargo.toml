@@ -17,3 +17,6 @@ mt-values = { path = "../mt-values" }
 mt-bytecode = { path = "../mt-bytecode" }
 mt-syntax = { path = "../mt-syntax" }
 mt-compiler = { path = "../mt-compiler" }
+
+[dev-dependencies]
+mt-scratch = { path = "../mt-scratch" }

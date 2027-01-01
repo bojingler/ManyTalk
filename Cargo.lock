@@ -437,6 +437,7 @@ dependencies = [
  "mt-platform",
  "mt-process",
  "mt-sched",
+ "mt-scratch",
  "mt-syntax",
  "mt-trust",
  "mt-tx",
@@ -511,6 +512,7 @@ dependencies = [
  "mt-compiler",
  "mt-core",
  "mt-heap",
+ "mt-scratch",
  "mt-syntax",
  "mt-values",
 ]
@@ -546,6 +548,7 @@ dependencies = [
  "mt-platform",
  "mt-process",
  "mt-sched",
+ "mt-scratch",
  "mt-tx",
  "mt-values",
  "stateright",
@@ -625,11 +628,15 @@ name = "mt-net"
 version = "0.11.0"
 dependencies = [
  "mt-platform",
+ "mt-scratch",
 ]
 
 [[package]]
 name = "mt-platform"
 version = "0.11.0"
+dependencies = [
+ "mt-scratch",
+]
 
 [[package]]
 name = "mt-process"
@@ -654,8 +661,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mt-scratch"
+version = "0.11.0"
+
+[[package]]
 name = "mt-syntax"
 version = "0.11.0"
+dependencies = [
+ "mt-scratch",
+]
 
 [[package]]
 name = "mt-trust"
@@ -669,6 +683,7 @@ dependencies = [
  "ml-kem",
  "mt-net",
  "mt-platform",
+ "mt-scratch",
  "rustls",
  "sha2",
  "slh-dsa",

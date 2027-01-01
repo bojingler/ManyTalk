@@ -44,9 +44,7 @@ fn kernel() -> Option<PathBuf> {
 
 /// A fresh scratch directory for `name`.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("manytalk-project-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mt_scratch::directory(&format!("manytalk-project-{name}"));
     dir.canonicalize().unwrap()
 }
 
@@ -259,7 +257,6 @@ fn an_exception_whose_class_makes_its_text_is_reported_with_it() {
         said.contains("testPay ... ERROR: [seed 1] Unhandled NotEnough: not enough money\n"),
         "{said}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// D273: `#run` of `project.st` is what `run --project` evaluates, and what the image that `build` makes
@@ -544,7 +541,6 @@ fn the_example_project_builds_verifies_tests_and_runs() {
             .status
             .success()
     );
-    let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }
 
 /// Slice WS-CC3 (ADR-035 B.2's note): the binary Cargo built, `<checkout>/target/<profile>/
@@ -593,7 +589,6 @@ fn a_checkouts_binary_finds_the_checkouts_corpus() {
         )),
         "{err}"
     );
-    let _ = std::fs::remove_dir_all(elsewhere);
 }
 
 /// ADR-035 B.3: the kernel's corpus is the root that defines `Object`, wherever it stands: every order of
@@ -664,7 +659,6 @@ fn the_order_of_the_roots_does_not_matter() {
         err.contains("SmallInteger >> squared would override") && err.contains("no image written"),
         "{err}"
     );
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// ADR-035 B.2: `--kernel` names the kernel's corpus. Every command of a project refuses another
@@ -783,7 +777,6 @@ fn a_package_or_a_method_two_roots_define_is_refused() {
         std::fs::read(project.join("build/Clash.mtimage")).unwrap(),
         b"the old image"
     );
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// A method on a class of another package names the package in whose directory it stands. `build`, `test`,
@@ -987,7 +980,6 @@ fn the_load_step_runs_the_applications_initialize_unprivileged() {
             && out.contains("1 tests: 1 passed"),
         "{out}"
     );
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// A method's name may begin with any letter (ADR-021's amendment on it): the load step installs
@@ -1050,7 +1042,6 @@ fn a_methods_name_may_begin_with_any_letter() {
     ]);
     assert!(ran.status.success(), "{}", text(&ran.stderr));
     assert_eq!(text(&ran.stdout).trim_end(), "#(4 4 5 2)");
-    let _ = std::fs::remove_dir_all(&project);
 }
 
 /// ADR-035 K.9's WS-MV1 row (the administrator's decision D140): the load step installs the
@@ -1077,7 +1068,6 @@ fn the_load_step_announces_nothing_and_the_primitives_own_selectors_do() {
     ]);
     assert!(ran.status.success(), "{}", text(&ran.stderr));
     assert_eq!(text(&ran.stdout).trim_end(), "#(0 1 #mv1Probe)");
-    let _ = std::fs::remove_dir_all(project.parent().unwrap_or(&project));
 }
 
 /// `run --project … --build-dir <dir>` processes started at once on one project, each with its own
@@ -1144,7 +1134,6 @@ fn processes_with_build_directories_of_their_own_share_a_project() {
         !project.join("build").exists(),
         "the project's build/ is untouched"
     );
-    let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }
 
 /// ADR-T01 F row H12 (T28), TESSERA's TM3 node as it is started: `run --project … --build-dir
@@ -1234,7 +1223,6 @@ fn nodes_serve_until_a_signal_stops_them() {
         !project.join("build").exists(),
         "the project's build/ is untouched"
     );
-    let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }
 
 /// The usage rules (exit status 2): `--kernel` needs `--project`; `--image` and `--sources-dir`
@@ -1307,7 +1295,6 @@ fn the_project_options_and_their_usage_errors() {
     ]);
     assert_eq!(output.status.code(), Some(1));
     assert!(text(&output.stderr).contains("project.st is missing"));
-    let _ = std::fs::remove_dir_all(&empty);
 }
 
 /// Writes a generated application into `project`: `classes` classes `SizeEdge<i>` directly under
@@ -1513,5 +1500,4 @@ fn no_image_carries_a_home_its_log_or_its_authority() {
             }
         }
     }
-    let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }
