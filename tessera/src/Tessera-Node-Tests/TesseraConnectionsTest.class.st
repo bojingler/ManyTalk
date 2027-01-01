@@ -341,7 +341,7 @@ TesseraConnectionsTest >> readAll: someLinks of: someConnections [
 { #category : #tests }
 TesseraConnectionsTest >> testAPeerThatDoesNotReadHoldsNobodyUp [
 	"node-2 opens its channel and then reads nothing. Eight frames of 1 MiB are taken from node-1 at once, a frame to node-3 passes beside them, a kept link would leave further messages out; once node-2 reads again all eight arrive in order. Stopped anew, it ends alone after stallMicros."
-	| one two three slow quick began var got |
+	| one two three slow quick var began var got var took |
 	one := self voters: 'node-1'.
 	two := self voters: 'node-2'.
 	three := self voters: 'node-3'.
@@ -350,12 +350,13 @@ TesseraConnectionsTest >> testAPeerThatDoesNotReadHoldsNobodyUp [
 	self stepUntil: [ slow isOpen and: [ quick isOpen and: [ two accepted size = 1 and: [ three accepted size = 1 ] ] ] ].
 	all remove: two.
 	began := SystemClock monotonicMillis.
-	1 to: 8 do: [ :i | self assert: (one write: (self bytes: 1048577 ending: i) to: slow) ].
-	self assert: slow isCrowded.
-	self assert: (one write: #[7] to: quick).
+	1 to: 8 do: [ :i | self assert: (one write: (self bytes: 1048577 ending: i) to: slow) description: 'frame ' , i printString , ' is taken' ].
+	self assert: slow isCrowded description: 'a kept link would leave further messages out'.
+	self assert: (one write: #[7] to: quick) description: 'the frame to node-3 is taken'.
 	got := OrderedCollection new.
 	self stepUntil: [ got addAll: (self framesOf: three). got notEmpty ].
-	self assert: SystemClock monotonicMillis - began < 5000.
+	took := SystemClock monotonicMillis - began.
+	self assert: took < 5000 description: 'the frame to node-3 took ' , took printString , ' ms'.
 	self assert: got asArray equals: { #[7] }.
 	all addLast: two.
 	got := OrderedCollection new.
@@ -369,13 +370,15 @@ TesseraConnectionsTest >> testAPeerThatDoesNotReadHoldsNobodyUp [
 		self assert: (got at: i) last equals: i ].
 	self deny: slow hasWaiting.
 	all remove: two.
+	began := SystemClock monotonicMillis.
 	1 to: 8 do: [ :i | one write: (self bytes: 1048577 ending: i) to: slow ].
 	one stepAt: one reading.
-	self assert: slow isOpen.
+	took := SystemClock monotonicMillis - began.
+	self assert: slow isOpen description: 'the peer that takes nothing ends after 10 s alone; writing to it took ' , took printString , ' ms, and ended are ' , reports asArray printString.
 	one stepAt: one reading + TesseraChannelLink stallMicros.
-	self assert: slow isClosed.
+	self assert: slow isClosed description: 'the peer took nothing for 10 s'.
 	self assert: reports asArray equals: #('NetError: the peer took nothing for 10000 ms') asArray.
-	self assert: quick isOpen.
+	self assert: quick isOpen description: 'the link to node-3 goes on'.
 	all addLast: two
 ]
 
