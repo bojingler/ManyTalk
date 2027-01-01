@@ -85,6 +85,14 @@ pub const ATTN_STOP: u32 = 2;
 ///
 /// [`Heap::with_growth_alarm`]: crate::Heap::with_growth_alarm
 pub const ATTN_STACK: u32 = 4;
+/// Attention bit: a worker waits for a stop in which no other is inside an operation
+/// ([`Heap::stop_world_clean`]) and found one that was. The worker ends its quantum and stays at its
+/// safepoint between two instructions ([`Heap::safepoint_between`]), which takes the bit down,
+/// until that stop has come.
+///
+/// [`Heap::stop_world_clean`]: crate::Heap::stop_world_clean
+/// [`Heap::safepoint_between`]: crate::Heap::safepoint_between
+pub const ATTN_GATE: u32 = 8;
 
 /// Running Smalltalk code (or anything else that may touch the heap): not acknowledged.
 pub(crate) const RUNNING: u32 = 0;
@@ -179,6 +187,19 @@ pub struct StopSleeps {
     /// the sleeper's (the sleeper sleeps out the backstop). A seat offer that wakes no one is not
     /// counted (the release ends that sleep): 0 proves the release's wakes, not the offers'.
     pub timeout_wakes: u64,
+}
+
+/// Where a worker parks (§28.3; slice WS-LY1, ADR-011 A.2 as amended). A stop that gives objects
+/// another shape needs every other worker [`Between`](Place::Between): a worker that parks inside an
+/// operation may hold a length, a slot number or the place of a word in a local of Rust's, which no
+/// root visit reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// Between two instructions of the process it runs, in a managed wait, or itself waiting for a
+    /// clean stop, whose asker checks inside it what it prepared.
+    Between,
+    /// Anywhere else: waiting to lead a collection or a stop, or at a primitive's own safepoint.
+    Inside,
 }
 
 /// What a round does besides stopping the world.
@@ -276,6 +297,9 @@ pub struct WorkerSlot {
     id: u32,
     attention: AtomicU32,
     state: AtomicU32,
+    /// Whether the worker parked or waits [`Place::Between`]: stored before `state`, whose release
+    /// publishes it to the leader that reads `state`.
+    between: AtomicBool,
     lent: Mutex<Lent>,
     hash_state: AtomicU64,
     attached: AtomicBool,
@@ -323,6 +347,7 @@ impl WorkerSlot {
             id,
             attention: AtomicU32::new(0),
             state: AtomicU32::new(DETACHED),
+            between: AtomicBool::new(false),
             lent: Mutex::new(Lent(None)),
             hash_state: AtomicU64::new(0),
             attached: AtomicBool::new(false),
@@ -407,19 +432,40 @@ impl WorkerSlot {
         self.hash_state.load(Ordering::Acquire)
     }
 
-    /// Publishes roots and parks: state `PARKED` (the acknowledgement); the worker then spins
-    /// on `released`.
-    pub(crate) fn park(&self, roots: &mut dyn Roots, hash_state: u64) {
+    /// Publishes roots and parks at `place`: state `PARKED` (the acknowledgement); the worker then
+    /// spins on `released`.
+    pub(crate) fn park(&self, roots: &mut dyn Roots, hash_state: u64, place: Place) {
         self.lend(roots);
         self.hash_state.store(hash_state, Ordering::Relaxed);
+        self.between
+            .store(place == Place::Between, Ordering::Relaxed);
         self.state.store(PARKED, Ordering::Release);
     }
 
-    /// Publishes roots and enters a managed wait: state `IDLE`.
+    /// Publishes roots and enters a managed wait: state `IDLE`, [`Place::Between`].
     pub(crate) fn go_idle(&self, roots: &mut dyn Roots, hash_state: u64) {
         self.lend(roots);
         self.hash_state.store(hash_state, Ordering::Relaxed);
+        self.between.store(true, Ordering::Relaxed);
         self.state.store(IDLE, Ordering::Release);
+    }
+
+    /// Whether the worker, parked or held, stands [`Place::Between`]; a slot without a worker does.
+    pub(crate) fn is_between(&self) -> bool {
+        self.state.load(Ordering::Acquire) == DETACHED || self.between.load(Ordering::Relaxed)
+    }
+
+    /// Asks the worker to stay at its next place between two instructions ([`ATTN_GATE`]); nothing
+    /// for one in a managed wait, which stands at such a place already.
+    pub(crate) fn send_to_the_gate(&self) {
+        if self.state.load(Ordering::Acquire) == PARKED {
+            self.attention.fetch_or(ATTN_GATE, Ordering::Release);
+        }
+    }
+
+    /// Leaves the gate.
+    pub(crate) fn leave_the_gate(&self) {
+        self.attention.fetch_and(!ATTN_GATE, Ordering::AcqRel);
     }
 
     /// Leaves `PARKED` after the release: takes the roots back, state `RUNNING`.
@@ -591,6 +637,8 @@ pub(crate) struct Handshake {
     leader: AtomicU32,
     epoch: AtomicU64,
     released: AtomicU64,
+    /// How many workers wait for a clean stop after a round in vain: what keeps others at the gate.
+    asking: AtomicU32,
     kind: AtomicU32,
     /// The tests' lost wake (slice WS-PF7): the release looks at no `sleeping` flag.
     #[cfg(test)]
@@ -603,6 +651,7 @@ impl Handshake {
             leader: AtomicU32::new(NO_LEADER),
             epoch: AtomicU64::new(0),
             released: AtomicU64::new(0),
+            asking: AtomicU32::new(0),
             kind: AtomicU32::new(0),
             #[cfg(test)]
             skip_wakes: AtomicBool::new(false),
@@ -720,6 +769,21 @@ impl Handshake {
         self.leader.store(NO_LEADER, Ordering::Release);
     }
 
+    /// One more worker waits for a clean stop; [`has_got`](Self::has_got) takes it back.
+    pub(crate) fn asks(&self) {
+        self.asking.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// The worker has its stop, or gave up by a panic.
+    pub(crate) fn has_got(&self) {
+        self.asking.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    /// Whether a worker waits for a clean stop after a round in vain.
+    pub(crate) fn is_asked(&self) -> bool {
+        self.asking.load(Ordering::Acquire) > 0
+    }
+
     /// Worker side: whether the round `epoch` has been released.
     pub(crate) fn released(&self, epoch: u64) -> bool {
         self.released.load(Ordering::Acquire) >= epoch
@@ -742,7 +806,7 @@ mod tests {
         assert_eq!(slot.state(), RUNNING);
         let mut roots = RootSet::new();
         roots.push(Oop::from_raw(0x1000));
-        slot.park(&mut roots, 7);
+        slot.park(&mut roots, 7, Place::Inside);
         assert_eq!(slot.state(), PARKED);
         assert_eq!(slot.published_hash_state(), 7);
         let mut seen = Vec::new();
@@ -778,7 +842,7 @@ mod tests {
         assert!(others.iter().all(|s| s.attention() & ATTN_SAFEPOINT != 0));
         let mut r1 = RootSet::new();
         let mut r2 = RootSet::new();
-        slots[1].park(&mut r1, 1);
+        slots[1].park(&mut r1, 1, Place::Inside);
         slots[2].go_idle(&mut r2, 2);
         hs.wait_parked(&others);
         assert_eq!((slots[1].state(), slots[2].state()), (PARKED, HELD));

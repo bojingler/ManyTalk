@@ -1306,13 +1306,14 @@ impl<'vm> Executor<'vm> {
             let mut budget = quantum;
             let step = loop {
                 let step = self.interp.run_for(self.heap, process, budget);
-                if step == Step::Yield && self.heap.attention() & mt_heap::ATTN_SAFEPOINT != 0 {
+                let asked = mt_heap::ATTN_SAFEPOINT | mt_heap::ATTN_GATE;
+                if step == Step::Yield && self.heap.attention() & asked != 0 {
                     process.authority.flush();
                     self.sched
                         .publish_parked(self.worker, process.object, process.steps, shell);
                     let interp: &mut Interpreter = self.interp;
                     let mut roots: [&mut dyn Roots; 2] = [&mut **process, interp];
-                    self.heap.safepoint(&mut roots);
+                    self.heap.safepoint_between(&mut roots);
                     self.sched.clear_parked(self.worker);
                     let used = process.steps.saturating_sub(start) as u32;
                     if used < quantum && self.heap.attention() & mt_heap::ATTN_STOP == 0 {

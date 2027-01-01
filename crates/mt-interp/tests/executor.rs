@@ -7,6 +7,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ use mt_core::layout::footprint_descriptor_object as fd;
 use mt_core::layout::{special_objects, symbol_table, well_known_classes};
 use mt_core::{ActorId, Oop, Pid, ServiceId};
 use mt_heap::symbols::SymbolCounts;
-use mt_heap::{Heap, HeapConfig, Roots};
+use mt_heap::{ATTN_GATE, Heap, HeapConfig, Roots};
 use mt_interp::primitives::{PrimCall, PrimResult, PrimitiveEntry};
 use mt_interp::{
     CompileRequest, CompletionFailure, Executor, Host, HostError, Interpreter, PrimitiveRegistry,
@@ -3665,6 +3666,53 @@ fn open_parallel_on(
         polls: Arc::new(Mutex::new(0)),
     };
     (session, pool)
+}
+
+/// §28.3; ADR-011's amendment of 2027-01-01: a stop in which no worker is inside an operation comes
+/// beside eight workers that allocate in endless loops and collect at every twentieth allocation, in
+/// a few rounds, and each of them goes on afterwards.
+#[test]
+fn a_clean_stop_comes_beside_workers_that_allocate_and_collect() {
+    const STOPS: u32 = 10;
+    let (mut s, pool) = open_parallel(9);
+    s.heap.set_gc_stress_every(20);
+    for _ in 0..8 {
+        s.admit("[ true ] whileTrue: [ Array new: 10 ]");
+    }
+    // Where the executor's safepoint counted as one inside an operation, no such stop would come; where
+    // the executor passed the gate by, its workers would end a quantum at every poll from then on.
+    let (done, waits) = std::sync::mpsc::channel::<()>();
+    let watch = std::thread::spawn(move || {
+        if waits.recv_timeout(Duration::from_secs(60)) == Err(RecvTimeoutError::Timeout) {
+            eprintln!("no clean stop beside eight busy workers, or one that kept them");
+            std::process::abort();
+        }
+    });
+    let collections = |s: &Session| s.heap.stats().collections;
+    let mut rounds = 0;
+    for _ in 0..STOPS {
+        // Each stop meets workers that have gone on since the last one.
+        let before = collections(&s);
+        while collections(&s) < before + 2 {
+            s.heap.safepoint(&mut [&mut s.interp]);
+            std::thread::yield_now();
+        }
+        rounds += s.heap.stop_world_clean(&mut [&mut s.interp]).rounds();
+    }
+    // No worker is kept at the gate once nobody asks.
+    let kept = |s: &Session| {
+        let slots = s.heap.shared().slots();
+        slots.iter().any(|w| w.attention() & ATTN_GATE != 0)
+    };
+    while kept(&s) {
+        s.heap.safepoint(&mut [&mut s.interp]);
+        std::thread::yield_now();
+    }
+    drop(done);
+    watch.join().unwrap();
+    assert!(rounds < 10 * STOPS, "{rounds} rounds for {STOPS} stops");
+    // As a session ends its pool: the workers still collect.
+    s.heap.idle(&mut [&mut s.interp], || drop(pool));
 }
 
 /// ADR-015 H3 under the parallel executor (WS-A6, slice A6.5; ADR-018 B.3, B.6): an owner lends

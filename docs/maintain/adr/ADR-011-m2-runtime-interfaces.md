@@ -5424,3 +5424,44 @@ after the other, chains of them and `parallelCollect:` took 0.99 to 1.01 of thei
 their deadline's keeper wakes for it and not at the end of a slice. The first 100 tasks after 80 ms of rest take 1.04 (the
 pairs' quartiles 0.96 and 1.09). With 127 workers the first future after such a rest takes 90 µs, where it took 69: the
 processors sleep now too. Indicative, not a baseline's readings.
+
+## Amendment (A.2: a stop in which no worker is inside an operation, 2027-01-01)
+
+A.2's stop is over the other workers wherever they can park. Most of these places are inside an
+operation: `basicNew` has computed a length when its allocation waits to lead a collection,
+`shallowCopy` the receiver's size, and a primitive may ask for a safepoint itself. For a stop that
+moves objects that is no harm, since what moves is traced. A stop that gives instances another
+shape (§28.3; ADR-032's amendment of the same day) makes such a number wrong, and nothing would
+notice.
+
+- **A park says where it stands** (`handshake::Place`): `Between` two instructions, or `Inside`.
+  `Heap::safepoint_between` is the first, and the executor calls it at its one safepoint; `safepoint`,
+  a wait to lead and a wait to stop the world are the second. A managed wait (`Heap::idle`) is
+  `Between`: the executor's own, the end of the pool, and a host call, whose closure has no heap.
+  Its five callers were read: they hold oops, through the interpreter's scratch, and no length or
+  slot number. A new caller has to keep to that.
+- **`Heap::stop_world_clean`** opens a round. Where a worker stands inside, it releases the round,
+  waits until a round of another worker has passed or for 50 µs, doubled up to 1.6 ms, and opens the
+  next. An idle worker that sleeps is not woken for it: the leader takes its managed wait as it is.
+- **The gate.** With such a round every worker that had parked gets an attention bit, `ATTN_GATE`. It
+  ends the worker's quantum, and `safepoint_between` keeps the worker until the stop has come, parking
+  it through the rounds in between. So each worker finishes the operation that it is in and begins
+  no other one: the stop comes after the longest of these operations, however many workers there are.
+  The executor asks for the bit where it asks for a stop. Nobody stays longer than 10 ms without a
+  round, so nothing depends on the gate should the asker wait for something that a worker there has
+  yet to do; the next round sends it there again.
+- **Whoever waits for a clean stop counts as `Between`.** Otherwise each asker would cost the others
+  rounds, and without the gate two of them could send each other away without end. So its own locals
+  are the asker's affair: in the stop it compares what it had prepared with the code epoch and the
+  class table (`ReshapePlan::still_holds`).
+
+The first form had no gate. A single worker that was inside an operation nearly always, for it did
+nothing but collect, then let two askers open millions of rounds for 2,000 stops: each found it
+outside by chance. And the chance falls with every worker. Now they take about 3,600.
+
+Rejected: to let the workers run on to their next safepoint inside the round, which a worker that
+waits to lead never reaches; and to make every length in the runtime a traced one.
+
+**Read**, on a machine in use: with 5 workers about one stop in twenty found a worker inside an
+operation (16,677 stops of the image's suite; 1 in 22 under a heap limit of 48 MiB). Beside 12 workers
+that each collect at every twentieth allocation a clean stop takes about 3.5 rounds, beside three 1.2.

@@ -265,6 +265,15 @@ An allocation that finds the space above the threshold leads a round of the safe
   (§28.3) rewrites its method dictionary or the globals table inside such a round, a *world stop*
   (ADR-015 H7). No collection or compaction rehashes a method dictionary: a Symbol's hash never
   changes ([part 7](syntax-sources-image.md#packages-declarations-and-the-image-format)).
+- **Clean stops** (ADR-011 A.2 as amended; WS-LY1). A worker may stop inside an operation, where it waits
+  to lead a collection for an allocation, say, with a length or a slot number in a local that no
+  root visit reaches. So each park says where it stands: the executor's own safepoint
+  (`Heap::safepoint_between`) and every managed wait are between two instructions, every other place
+  is inside. `Heap::stop_world_clean` takes a stop only with all others between; else it releases
+  the round and opens another. Meanwhile the others stay at the gate: an attention bit
+  (`ATTN_GATE`) ends a worker's quantum, and its safepoint between two instructions keeps it until
+  the stop has come. So each finishes the operation that it is in and begins no other. Whoever waits
+  for a clean stop counts as between, and checks inside it what it prepared.
 - **What asked for it, and its pause** (ADR-032 E as amended; WS-E11, the System view's group C). At
   a collection's end, inside its round, the leader counts it once under its trigger
   (`mt_heap::Trigger`) and once in its pause's bucket (`PAUSE_BOUNDS`: below 1 ms, 1 to 10, 10 to

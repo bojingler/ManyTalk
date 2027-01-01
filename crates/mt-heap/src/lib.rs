@@ -127,6 +127,7 @@ pub mod census;
 #[cfg(any(test, all(windows, not(feature = "zeroed-semispaces"))))]
 mod charge;
 mod classes;
+mod clean_stop;
 // ADR-034 A (slice WS-RC1): the sliding compaction, `--gc-compact always`.
 pub mod compact;
 // ADR-034 E.4 (slice WS-RC1): the compaction against the layout oracle and `Copier`, its seeded
@@ -242,7 +243,7 @@ pub use gc::{
     Visit,
 };
 pub use gc_par::{CopyPool, MAX_COPY_THREADS};
-pub use handshake::{ATTN_SAFEPOINT, ATTN_STACK, ATTN_STOP, StopSleeps, WorkerSlot};
+pub use handshake::{ATTN_GATE, ATTN_SAFEPOINT, ATTN_STACK, ATTN_STOP, StopSleeps, WorkerSlot};
 pub use hash::{SYMBOL_DOMAIN, SemanticMixer, symbol_hash};
 pub use idle::{IdleCollected, IdleReading};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
@@ -278,7 +279,7 @@ use mt_core::{
 
 use crate::alloc::{Several, WorkerState};
 use crate::gc::Cause;
-use crate::handshake::{Handshake, RoundKind};
+use crate::handshake::{Handshake, Place, RoundKind};
 use crate::space::{ChunkTable, Shape, Space, View};
 use crate::store_site::Overwritten;
 
@@ -3241,9 +3242,10 @@ impl Heap {
         }
     }
 
-    /// Parks at a requested safepoint: lends `roots`, acknowledges, spins until the round is
-    /// released. `false` when no round is requested (the attention word is clear).
-    fn park_if_requested(&mut self, roots: &mut [&mut dyn Roots]) -> bool {
+    /// Parks at a requested safepoint, standing at `place`: lends `roots`, acknowledges, spins
+    /// until the round is released. `false` when no round is requested (the attention word is
+    /// clear).
+    pub(crate) fn park_if_requested(&mut self, roots: &mut [&mut dyn Roots], place: Place) -> bool {
         if self.slot.attention() & ATTN_SAFEPOINT == 0 {
             return false;
         }
@@ -3251,7 +3253,7 @@ impl Heap {
         self.publish_tlab();
         self.local_flush_tally();
         let mut several = Several(roots);
-        self.slot.park(&mut several, self.state.hash_state());
+        self.slot.park(&mut several, self.state.hash_state(), place);
         let mut backoff = handshake::Backoff::new();
         while !self.shared.handshake.released(epoch) {
             // ADR-032 B.1: a parked worker takes a seat of the round's copy when one is offered.
@@ -3314,7 +3316,7 @@ impl Heap {
         self.may_stop();
         let me = self.worker.0;
         if !self.shared.handshake.try_lead(me) {
-            if self.park_if_requested(roots) {
+            if self.park_if_requested(roots, Place::Inside) {
                 self.lead_backoff.reset();
             } else {
                 self.lead_backoff.snooze();
@@ -3536,12 +3538,15 @@ impl Heap {
         while !self.lead(roots, RoundKind::Collect, Cause::CodeGarbage, 0, |_, _| ()) {}
     }
 
-    /// The safepoint of the dispatch loop (ADR-011 A.2): when [`Heap::attention`] has
-    /// [`ATTN_SAFEPOINT`] set, lends `roots` and parks until the round is released; a no-op
-    /// otherwise. The caller flushes its authority caches first (quiescence, ADR-002).
+    /// A safepoint (ADR-011 A.2): when [`Heap::attention`] has [`ATTN_SAFEPOINT`] set, lends
+    /// `roots` and parks until the round is released; a no-op otherwise. The caller flushes its
+    /// authority caches first (quiescence, ADR-002). It may stand inside an operation, with a
+    /// length or a slot number in a local: a clean stop ([`Heap::stop_world_clean`]) does not
+    /// begin while it parks here. The executor's own is
+    /// [`safepoint_between`](Self::safepoint_between).
     pub fn safepoint(&mut self, roots: &mut [&mut dyn Roots]) {
         self.may_stop();
-        self.park_if_requested(roots);
+        self.park_if_requested(roots, Place::Inside);
     }
 
     /// Stops the world and answers the stop (the code-modification boundary of ADR-015 H7, which
@@ -3554,15 +3559,28 @@ impl Heap {
     /// a GC point: no oop may live in a Rust local across this call.
     pub fn stop_world(&mut self, roots: &mut [&mut dyn Roots]) -> WorldStop<'_> {
         self.may_stop();
-        let me = self.worker.0;
+        self.take_lead(roots, Place::Inside);
+        let (epoch, slots, others) = self.open_stop();
+        WorldStop::new(self, epoch, slots, others, 0)
+    }
+
+    /// Takes the lead of the rounds, parking at `place` through those of other requesters
+    /// meanwhile. A GC point.
+    pub(crate) fn take_lead(&mut self, roots: &mut [&mut dyn Roots], place: Place) {
         let mut backoff = handshake::Backoff::new();
-        while !self.shared.handshake.try_lead(me) {
-            if self.park_if_requested(roots) {
+        while !self.shared.handshake.try_lead(self.worker.0) {
+            if self.park_if_requested(roots, place) {
                 backoff.reset();
             } else {
                 backoff.snooze();
             }
         }
+    }
+
+    /// Opens a quiescence round, whose lead this worker has, and answers once every other worker is
+    /// parked or held: the round's epoch, the worker slots and the numbers of the others.
+    pub(crate) fn open_stop(&mut self) -> (u64, Vec<Arc<WorkerSlot>>, Vec<u32>) {
+        let me = self.worker.0;
         let slots = self.shared.slots();
         let (epoch, others) = {
             let (epoch, others) = self.shared.handshake.open(me, RoundKind::Quiesce, &slots);
@@ -3572,16 +3590,9 @@ impl Heap {
                 self.shared.handshake.wait_parked(&others);
                 self.publish_tlab();
             });
-            (epoch, others.iter().map(|s| s.id()).collect::<Vec<u32>>())
+            (epoch, others.iter().map(|s| s.id()).collect())
         };
-        self.stopping = true;
-        WorldStop {
-            heap: self,
-            epoch,
-            slots,
-            others,
-            unwinding: std::thread::panicking(),
-        }
+        (epoch, slots, others)
     }
 
     /// A managed wait: `roots` are lent for its duration (the slot is `IDLE`, which a leader may
@@ -3644,6 +3655,9 @@ pub struct WorldStop<'h> {
     /// Whether the thread was unwinding already when the stop began (a drop's stop), so that only
     /// a panic inside the stop ends the process.
     unwinding: bool,
+    /// The rounds opened until every other worker stood between two instructions, this one
+    /// included; 0 where the stop did not ask ([`Heap::stop_world`]).
+    clean: u32,
 }
 
 impl Deref for WorldStop<'_> {
@@ -3657,6 +3671,27 @@ impl Deref for WorldStop<'_> {
 impl DerefMut for WorldStop<'_> {
     fn deref_mut(&mut self) -> &mut Heap {
         self.heap
+    }
+}
+
+impl<'h> WorldStop<'h> {
+    /// The stop of `heap`, whose round `epoch` is open and the workers `others` stopped.
+    fn new(
+        heap: &'h mut Heap,
+        epoch: u64,
+        slots: Vec<Arc<WorkerSlot>>,
+        others: Vec<u32>,
+        clean: u32,
+    ) -> WorldStop<'h> {
+        heap.stopping = true;
+        WorldStop {
+            heap,
+            epoch,
+            slots,
+            others,
+            unwinding: std::thread::panicking(),
+            clean,
+        }
     }
 }
 
