@@ -704,9 +704,12 @@ keys where nobody else can read them, and exclude a machine as soon as you doubt
   that is full refuses what would make it larger, and goes on answering ([guide.md](guide.md), "Limits").
 - **The classes whose objects a home stores keep their instance variables, in the same order.** A node that is started with a
   class that has one more or one less ends with `a version of <class> with another shape`, and so does the next one: start them
-  with the earlier class again, nothing is lost. **Where their number is the same, nothing warns you.** Put two in another order, or
-  replace one by another, and each reads what the other held; what a request writes then is stored so. The superclasses' variables count as well. For another shape, add a class
+  with the earlier class again, nothing is lost. A node that is started with two of them in another order, or with another name in the
+  place of one, does not start either: it says which names it stored the objects with. The superclasses' variables count as well. For another shape, add a class
   and move the state by a request. Methods may change: stop every node, then start all of them with the new code.
+- **A variable that only gets another name** keeps its values, since a stored object holds them in their order and without names. Stop every node, remove the file `classes` in the
+  data directory of each, and start them with the new class. The nodes write that file anew. So do that for a mere renaming alone: nothing looks at the order then.
+- **The names are looked at from the second start on** with this version or a later one. ManyTalk 0.11 does not look at them: a changed order passes there without a word.
 - **A node at rest uses 5 to 9 % of a processor core**, measured on a Linux machine, and 500 MB of memory; the identity
   authority uses 3 %. The first request after more than a second without one takes some 10 ms longer than the ones
   that follow it, and some 25 where the node that the caller asks first does not lead: a node at rest looks every

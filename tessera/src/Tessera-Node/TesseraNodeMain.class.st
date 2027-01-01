@@ -385,6 +385,7 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 	facts := self class deploymentFactsAt: authorityPort machine: keeper store issuerMachine role: (self class replicaRoleOf: trust) over: connections disk: aDisk homes: homes size.
 	self checkVoter: facts trust: trust.
 	configurations := self configurationsFrom: facts trust: trust.
+	TesseraStoredClasses checkClassesOf: configurations on: aDisk.
 	named := homes size > 1.
 	base := TesseraNodeAddress node: id inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife.
 	replicas := (configurations collect: [ :each |

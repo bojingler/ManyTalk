@@ -8505,3 +8505,15 @@ The administrator read the three texts, changed each and approved them so (T105 
 - **Tested** in the three executors' modes, one test with a group whose homes are of timeline 2, and by the process run of a restoration. The checks of T102 to T107 were broken on purpose, 144 breaks, one at a time. In the last round 136 were noticed; for the
   other eight a case was written each, and then they were. Not tried: a decision about a lost change between real processes. The simulation and the desk's own test have that.
 - **Record 129 and a finding's row have other parts than in the notes above,** and no conversion is written: restoring was never switched on, and no release has them.
+
+## Implementation notes on the names of a stored class's variables (2027-01-01)
+
+An object's version holds its fields in the order of its class's variables, and no name (R3). `fillNamed:from:` compares their number. So a class whose two variables had changed places between two starts read `label=5, count='widget'`, and a group of
+three nodes started with it and said that it was ready. It was noticed by reading, for D274's sake, by which a class will get variables while its objects exist.
+
+- **Each node keeps the names** (`TesseraStoredClasses`), in the file `classes` of its data directory, and looks at them before it spawns a home. It refuses a class that has as many variables as a form it saw before and other names.
+- **Not in the log, and not in a checkpoint.** Nodes of two versions run side by side while a deployment is updated, and one of 0.11 knows no entry of a new type. The specification's way is the code manifest in the home's state (§1.1.6, `CodeControl`), which is not built
+  (T38); when it is, the shapes go there, and this file goes.
+- **Every form that was seen is kept, and only one of the same number of variables is compared.** A start with a class of another number ends as the first object is read, as before, and leaves its form in the file. Had it taken the place of the right one, the right class would have been refused next.
+- **What it does not see:** a class that was changed before the first start with this version, or two nodes that were given different classes at their first start; and the operator's machine that recovers a state from old voters, which is told the classes by hand.
+- **Tried** with three real nodes and the authority: without the check all three said that they were ready with the two variables of `TesseraStock` swapped, and the next request was rejected; with it none started, each said why, and with the class as it was the group went on.

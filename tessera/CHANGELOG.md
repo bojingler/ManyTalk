@@ -11,6 +11,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### A stored class whose variables changed places (2027-01-01)
+
+- **A node does not start with a class whose instance variables have another order or other names** than those with which it stored the class's objects. It says both. Until now only their number was looked at:
+  with two variables swapped the group started, and each value stood in the other's place; what a request wrote then would have stayed so. **ManyTalk 0.11 does not look at them either.** Each node keeps the names in the file `classes` of its data directory from its
+  first start with this version on. [docs/deploying.md](docs/deploying.md) says what to do where a variable only gets another name.
+
 ### Who may do what in a restoration (2027-01-01)
 
 Restoring stays switched off. What a deployment will need when it is switched on:
