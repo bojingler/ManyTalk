@@ -195,3 +195,64 @@ ConformanceUnitKeeper >> spoilTheEphemeron [
 	"Its value is storage of mine from now on."
 	(root at: 2) value: OrderedCollection new
 ]
+
+{ #category : #answering }
+ConformanceUnitKeeper class >> waysToAMember [
+	"Each way that leads to an object and holds it not: what somebody keeps of the object, and how they take it, or
+	something that leads to it, out of there again."
+	^ {
+		#object -> { [ :it | WeakArray with: (Array with: it) ]. [ :kept | kept at: 1 ] }.
+		#block -> { [ :it | WeakArray with: [ it ] ]. [ :kept | kept at: 1 ] }.
+		#weakArray -> { [ :it | WeakArray with: (WeakArray with: it) ]. [ :kept | (kept at: 1) ifNotNil: [ :inner | inner at: 1 ] ] }.
+		#key -> { [ :it | Ephemeron key: (Array with: it) value: 5 ]. [ :kept | kept key ] }.
+		#value -> { [ :it | Ephemeron key: (Array with: 1) value: it ]. [ :kept | kept value ] }.
+		#anotherRegion -> {
+			[ :it | WeakArray with: (OwnedRegion create allocateDuring: [ Array with: it ]) ].
+			[ :kept | kept at: 1 ] }.
+		#range -> {
+			[ :it | | region |
+				region := OwnedRegion create.
+				region control registerRangeOf: (region allocateDuring: [ Array with: it ]) from: 1 length: 1 ].
+			[ :kept | kept target ] } }
+]
+
+{ #category : #answering }
+ConformanceUnitKeeper class >> wayToAMember: aSymbol [
+	^ (self waysToAMember detect: [ :way | way key == aSymbol ]) value
+]
+
+{ #category : #answering }
+ConformanceUnitKeeper >> resultWhoseMemberIReachBy: aSymbol [
+	"A unit whose root holds a member. I keep what leads to the member in that way, and nothing that holds it."
+	| region held |
+	region := OwnedRegion create.
+	held := region allocateDuring: [ Array new: 1 ].
+	witness := ((self class wayToAMember: aSymbol) at: 1) value: held.
+	^ TransferResult
+		root: (region allocateDuring: [ Array with: held ])
+		unit: (TransferUnit define: region)
+]
+
+{ #category : #changing }
+ConformanceUnitKeeper >> holdWhatIReachBy: aSymbol [
+	"Answer whether it is still there."
+	member := ((self class wayToAMember: aSymbol) at: 2) value: witness.
+	^ member notNil
+]
+
+{ #category : #answering }
+ConformanceUnitKeeper >> attemptsOnTheMember [
+	"I hold an Array that holds the member of a unit which is no longer mine. What comes out of each attempt to get
+	something out of the member, or to change it: the name of the exception, or #succeeded."
+	| it |
+	it := member at: 1.
+	^ ({
+		[ it at: 1 ]. [ it first ]. [ it at: 1 put: 5 ]. [ it do: [ :each | each ] ]. [ it collect: [ :each | each ] ].
+		[ it copy ]. [ it deepCopy ]. [ it asReadOnlyCopy ]. [ it asOrderedCollection ]. [ it , #(1) ].
+		[ it printString ]. [ member printString ]. [ it hash ]. [ it = (Array with: #secret) ].
+		[ (Array with: #secret) = it ]. [ (Array new: 1) replaceFrom: 1 to: 1 with: it startingAt: 1 ].
+		[ Set with: it ]. [ ((WeakArray with: it) at: 1) at: 1 ]. [ (Ephemeron key: it value: 1) key at: 1 ].
+		[ [ it at: 1 ] future value ]. [ Transaction atomic: [ it at: 1 ] ].
+		[ (SharedStorage size: 1 initial: nil) at: 1 put: it ] } collect: [ :attempt |
+			[ attempt value. #succeeded ] on: Error do: [ :e | e return: e class name asSymbol ] ]) asReadOnlyCopy
+]

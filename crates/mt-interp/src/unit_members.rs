@@ -890,9 +890,14 @@ impl UnitWalk {
         Ok(true)
     }
 
-    /// Something that the owner doesn't hold leads to `oop`.
+    /// Something that the owner doesn't hold leads to `oop`. If that is a member that goes, the owner can still get a
+    /// reference to it afterwards.
     fn doubt(&mut self, at: &At, oop: Oop) {
-        if !oop.is_reference() || self.reached(oop) {
+        if !oop.is_reference() {
+            return;
+        }
+        if self.reached(oop) {
+            self.held |= self.in_unit(at, oop);
             return;
         }
         match self.holding(at, oop) {

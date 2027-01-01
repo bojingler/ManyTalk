@@ -1155,3 +1155,48 @@ ConformanceUnitHoldersTest >> testAnObjectOfAnotherRegionThatLeadsIntoTheUnit [
 ConformanceUnitHoldersTest class >> refer: anArray toAStrayIn: aRegion [
 	anArray at: 1 put: (self strayIn: aRegion)
 ]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testWhatAnEarlierOwnerReachesWithoutHoldingIt [
+	"An actor answers with a unit and keeps something that leads to a member and holds nothing, a weak reference to an object
+	of its own, say. Later the actor takes that object and holds it, and with it the member, which alone has the reference
+	to a stray of another unit of this process. So that unit can't go, and it can once the actor has let go."
+	ConformanceUnitKeeper waysToAMember do: [ :way |
+		| keeper receiver first root outcome |
+		keeper := self actor.
+		receiver := TransferReceiver new.
+		keeper request: #resultWhoseMemberIReachBy: withArguments: { way key } transferTo: receiver.
+		first := OwnedRegion create.
+		root := self rootIn: first.
+		self class referTheFirstOf: receiver claim toAStrayIn: first.
+		outcome := (keeper request: #holdWhatIReachBy: with: way key) value
+			ifTrue: [ #BoundaryViolation ]
+			ifFalse: [ #accepted ].
+		self assert: { way key. outcome } equals: { way key. self send: root of: first }.
+		outcome == #accepted ifFalse: [
+			(keeper request: #letGo) value.
+			self assert: { way key. #accepted } equals: { way key. self send: root of: first } ] ]
+]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testWhatAnEarlierOwnerReachesIsNoLongerTheirs [
+	"§4.17.2: the actor of the test before gets nothing out of the member that it reaches, and can't change it."
+	| keeper receiver root |
+	keeper := self actor.
+	receiver := TransferReceiver new.
+	keeper request: #resultWhoseMemberIReachBy: withArguments: #(#object) transferTo: receiver.
+	root := receiver claim.
+	(root at: 1) at: 1 put: #secret.
+	(keeper request: #holdWhatIReachBy: with: #object) value ifTrue: [
+		| attempts |
+		attempts := (keeper request: #attemptsOnTheMember) value.
+		self assert: 22 equals: attempts size.
+		self assert: #() asArray equals: (attempts reject: [ :each | #(#OwnershipError #BoundaryViolation) includes: each ]) ].
+	self assert: #secret equals: ((root at: 1) at: 1)
+]
+
+{ #category : #support }
+ConformanceUnitHoldersTest class >> referTheFirstOf: anArray toAStrayIn: aRegion [
+	self refer: (anArray at: 1) toAStrayIn: aRegion.
+	anArray at: 1 put: nil
+]

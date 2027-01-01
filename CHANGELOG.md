@@ -294,7 +294,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     The same holds for an actor that passes a unit on, and then for everybody who had the unit before. If you keep a
     reference to an object of a unit that you have sent, and the actor puts something of its own into that object, takes it out
     of the unit's root and passes the unit on, its send is refused until you let go. The text says that somebody else
-    holds the object.
+    holds the object. It counts as well if you have kept a weak reference to an object of your own that leads there, and have
+    taken that object out of it since. 0.11.0 accepted all of these. You could not read or change such an object in
+    0.11.0 either: each access signals `OwnershipError`.
 
 26. **A weak reference to an object that is left behind is `nil` after the transfer.** *Without an error.* Nobody held the
     object, so a collection could have cleared the reference at any time. Now a transfer can do it too. If everything that lies

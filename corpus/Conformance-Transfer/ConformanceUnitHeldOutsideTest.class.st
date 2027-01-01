@@ -146,6 +146,49 @@ ConformanceUnitHeldOutsideTest class >> weakArraysAndEnvelope [
 			-> (TransferResult root: root unit: (TransferUnit define: region)) ]
 ]
 
+{ #category : #'tests - variables' }
+ConformanceUnitHeldOutsideTest >> testWhatAWeakReferenceOfAnEarlierOwnerLeadsTo [
+	"This process has a weak reference to an object of its own that holds a member of the unit, or a variable of an
+	activation that has ended. Nothing else holds that object when the unit goes. Then this process takes it out of there, and
+	with it it holds the member. A collection in between may have cleared the weak reference."
+	#(#nothingBeside #aStrayBeside) do: [ :unit |
+		#(#weak #ended) do: [ :way |
+			| made keeper holder outcome |
+			keeper := self actor.
+			made := self class leadTo: way aHolderOfAMemberThatGoesTo: keeper with: unit.
+			holder := way == #weak ifTrue: [ made at: 1 ] ifFalse: [ made tempAt: 1 ].
+			(keeper request: #spoil) value.
+			outcome := (keeper request: #passOnTo: with: self actor) value.
+			self
+				assert: { unit. way. outcome }
+				equals: { unit. way. holder isNil ifTrue: [ #accepted ] ifFalse: [ #BoundaryViolation ] } ] ]
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest class >> leadTo: way aHolderOfAMemberThatGoesTo: anActorReference with: unit [
+	"Nothing of this process has the unit afterwards but what the answer leads to."
+	^ RuntimeDiagnostics withoutLevelZeroDo: [
+		| leading |
+		leading := Array new: 1.
+		(anActorReference request: #receive: with: (self envelopeWith: unit leading: way into: leading)) value.
+		leading at: 1 ]
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest class >> envelopeWith: unit leading: way into: anArray [
+	| region member root holder own |
+	region := OwnedRegion create.
+	own := OrderedCollection new.
+	member := region allocateDuring: [ Array new: 1 ].
+	root := region allocateDuring: [ Array with: member ].
+	unit == #aStrayBeside ifTrue: [ region allocateDuring: [ Array with: own ] ].
+	holder := Array with: member.
+	anArray at: 1 put: (way == #weak
+		ifTrue: [ WeakArray with: holder ]
+		ifFalse: [ ConformanceUnitHoldersTest endedActivationWith: holder ]).
+	^ TransferResult root: root unit: (TransferUnit define: region)
+]
+
 { #category : #'tests - actors' }
 ConformanceUnitHeldOutsideTest >> testAStrayThatAnIdleActorHolds [
 	<conforms: 'F-34.3-862'>
