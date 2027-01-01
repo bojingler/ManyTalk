@@ -149,7 +149,7 @@ alone, and after it the debugger.
     comparison is not. What they showed first: a Float's result is hashed through big integers, which costs half the time of
     NBody and Mandelbrot; Array accesses leave compiled code; `to:by:do:` isn't inlined;
   - the JIT in a macOS virtual machine, where macOS offers no per-thread switch of the write protection and ManyTalk interprets;
-  - the package for Linux, which the checks at GitHub do not make yet, and their badge in the README once they have been green for a while;
+  - the package for Linux, which the checks at GitHub do not make yet;
   - after the features that are decided, **one version with repairs alone**; then **the debugger** (§31; it was part of M10),
     before any new feature of the language; then dates and times, files, and a client for HTTP;
   - later, a page that compares ManyTalk with its relatives, once there are numbers to compare;

@@ -1,5 +1,7 @@
 # ManyTalk
 
+[![checks](https://github.com/bojingler/ManyTalk/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/bojingler/ManyTalk/actions/workflows/checks.yml)
+
 **ManyTalk is a Smalltalk whose processes really run at the same time**, on several processor cores, over the same
 objects in one image. To make that safe it changes the language: every object that can change has an owner, and the runtime checks
 who may use it. Futures, task scopes, actors and transactions are part of the language, not libraries.
