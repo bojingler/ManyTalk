@@ -1744,6 +1744,224 @@ ClassDefinitionTest >> testAMethodThatUsedAGlobalMeansTheNewVariable [
 		ensure: [ Smalltalk removeKey: global ]
 ]
 
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> assertAGlobalShadowedBy: aDeclaration initially: aValue [
+	"Of a class that uses a global on both sides, as one below it does: with a class variable of the
+	global's name, declared as aDeclaration, each of these methods means the variable, which has aValue
+	at first, and the answer names each. A temporary of the name is left alone."
+	| package global |
+	package := self scratchPackage.
+	global := self freshName: 'LyShadow'.
+	Smalltalk at: global put: 7.
+	[ | name below object result texts epoch |
+	name := self freshName: 'LyUser'.
+	PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #IdentityObject')
+		in: package
+		methods: {
+			{ #instance. 'rate ^ [ ' , global , ' ] value'. #accessing }.
+			{ #instance. 'mine | ' , global , ' | ' , global , ' := 3. ^ ' , global. nil }.
+			{ #class. 'rate ^ ' , global. nil } }).
+	below := Smalltalk at: (PackageManager apply: (self
+		save: (self header: (self freshName: 'LyUserBelow') keys: ', #superclass : #' , name)
+		in: package
+		methods: { { #instance. 'below ^ ' , global. nil }. { #class. 'below ^ ' , global. nil } })) className.
+	object := below new.
+	self assert: { 7. 3. 7. 7. 7 } equals: { object rate. object mine. below rate. object below. below below }.
+	epoch := { RuntimeDiagnostics codeModificationEpoch. RuntimeDiagnostics layoutEpoch }.
+	result := PackageManager apply: (ClassUpdate
+		className: name
+		definition: (self header: name keys: ', #superclass : #IdentityObject, #classVars : [ ''' , aDeclaration , ''' ]' withName: global)
+		comment: nil).
+	self assert: { aValue. 3. aValue. aValue. aValue } equals: { object rate. object mine. below rate. object below. below below }.
+	self assert: { #classChanged. nil. nil } equals: { result kind. result variables. result objects }.
+	self assert: { (epoch at: 1) + 1. epoch at: 2 } equals: { RuntimeDiagnostics codeModificationEpoch. RuntimeDiagnostics layoutEpoch }.
+	texts := { name , '>>rate'. name , ' class>>rate'. below name , '>>below'. below name , ' class>>below' } collect: [ :each |
+		each , ' used the global ' , global , ', and means the new class variable now' ].
+	self assert: texts asArray sorted equals: result warnings asArray sorted.
+	self assert: #accessing equals: ((Smalltalk at: name) >> #rate) category ]
+		ensure: [ Smalltalk removeKey: global ]
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> header: aName keys: aString withName: aSymbol [
+	"header:keys: with aSymbol for each NAME of aString."
+	| text rest |
+	text := StringBuilder new.
+	rest := aString substrings: '@'.
+	rest doWithIndex: [ :each :index | index = 1 ifFalse: [ text nextPutAll: aSymbol ]. text nextPutAll: each ].
+	^ self header: aName keys: text contents
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> testANewPlainClassVariableIsMeantByWhoUsedAGlobalOfItsName [
+	"ADR-021 C.4: after a save the image means what its sources mean; a variable without a keyword."
+	self assertAGlobalShadowedBy: '@' initially: nil
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> testANewVarClassVariableIsMeantByWhoUsedAGlobalOfItsName [
+	"ADR-021 C.4: a variable declared var."
+	self assertAGlobalShadowedBy: 'var @' initially: nil
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> testANewLocalClassVariableIsMeantByWhoUsedAGlobalOfItsName [
+	"ADR-021 C.4, F.1: a variable declared local, whose rule gives it its value."
+	self assertAGlobalShadowedBy: 'local @ := [ 5 ]' initially: 5
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> testANewDynamicClassVariableIsMeantByWhoUsedAGlobalOfItsName [
+	"ADR-021 C.4, F.1: a variable declared dynamic."
+	self assertAGlobalShadowedBy: 'dynamic @ := 5' initially: 5
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> testANewOnceClassVariableIsMeantByWhoUsedAGlobalOfItsName [
+	"ADR-021 C.4, F.1: a variable declared once."
+	self assertAGlobalShadowedBy: 'once @ := [ 5 ]' initially: 5
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> testAClassVariableHasItsNameAloneUpAndDownTheLine [
+	"ADR-014, ADR-021 C.4: a header with a class variable whose name a class above or below has on its
+	class side is refused, with the sentence that says so: no image is built from such sources."
+	| package above name below other check |
+	package := self scratchPackage.
+	above := (self define: (self header: (self freshName: 'LyOver') keys: ', #superclass : #IdentityObject, #classVars : [ ''var Rate'' ]') in: package) name.
+	name := (self define: (self header: (self freshName: 'LyMiddle') keys: ', #superclass : #' , above) in: package) name.
+	below := (self define: (self header: (self freshName: 'LyUnder') keys: ', #superclass : #' , name , ', #classVars : [ ''Limit'' ], #classInstVars : [ ''count'' ]') in: package) name.
+	other := self header: name keys: ', #superclass : #' , above , ', #classVars : [ ''Other'' ]'.
+	check := [ :declaration :sentence |
+		| header epoch classification refusal |
+		header := self header: name keys: ', #superclass : #' , above , ', #classVars : [ ''' , declaration , ''' ]'.
+		epoch := RuntimeDiagnostics codeModificationEpoch.
+		classification := self classify: header against: (Smalltalk at: name).
+		self assert: classification is: #refused deciding: #(#classVariables).
+		self assert: sentence equals: classification text.
+		refusal := self refusalOf: (ClassUpdate className: name definition: header comment: nil).
+		self assert: { #refused. sentence. epoch } equals: { refusal tag. refusal text. RuntimeDiagnostics codeModificationEpoch } ].
+	check value: 'Rate' value: name , ' has the class variable Rate already, from ' , above , ' above it'.
+	check value: 'local Limit := [ 3 ]' value: 'the class ' , below , ' below ' , name , ' has a class variable Limit of its own: give the new one another name'.
+	check value: 'count' value: 'the class ' , below , ' below ' , name , ' has a class variable count of its own: give the new one another name'.
+	self assert: #classChanged equals: (PackageManager apply: (ClassUpdate className: name definition: other comment: nil)) kind
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> testANewClassVariableOfAValueClassIsMeantByItsMethods [
+	"ADR-021 C.4: the objects of a value class have no part in the change; its methods have."
+	| package global |
+	package := self scratchPackage.
+	global := self freshName: 'LyValueShadow'.
+	Smalltalk at: global put: 7.
+	[ | name class value result |
+	name := self freshName: 'LyValueUser'.
+	class := Smalltalk at: (PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #ValueObject, #kind : #value, #fields : [ #x ]')
+		in: package
+		methods: { { #instance. 'rate ^ ' , global. nil }. { #class. 'x: anX ^ self basicNew setX: anX; complete'. nil }. { #instance. 'setX: anX x := anX'. nil }. { #instance. 'x ^ x'. nil } })) className.
+	value := class x: 1.
+	self assert: 7 equals: value rate.
+	result := PackageManager apply: (ClassUpdate
+		className: name
+		definition: (self header: name keys: ', #superclass : #ValueObject, #kind : #value, #fields : [ #x ], #classVars : [ ''local @ := [ 5 ]'' ]' withName: global)
+		comment: nil).
+	self assert: { 5. 1. 1 } equals: { value rate. value x. result warnings size } ]
+		ensure: [ Smalltalk removeKey: global ]
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> testANewInstanceVariableAndANewClassVariableOfOneHeader [
+	"§28.3, D274: both reach the methods in one event, each on the side that sees it."
+	| package name |
+	package := self scratchPackage.
+	name := self freshName: 'LyBoth'.
+	Smalltalk at: #LyBothOne put: 7; at: #LyBothTwo put: 8.
+	[ | class object result |
+	class := Smalltalk at: (PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #IdentityObject')
+		in: package
+		methods: { { #instance. 'both ^ { LyBothOne. LyBothTwo }'. nil }. { #class. 'both ^ { LyBothOne. LyBothTwo }'. nil } })) className.
+	object := class new.
+	result := PackageManager apply: (ClassUpdate
+		className: name
+		definition: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''LyBothOne'' ], #classVars : [ ''local LyBothTwo := [ 5 ]'' ]')
+		comment: nil).
+	self assert: { nil. 5. 7. 5 } equals: object both , class both.
+	self assert: { #(#LyBothOne) asArray. 1. 2 } equals: { result variables asArray. result objects. result warnings size } ]
+		ensure: [ Smalltalk removeKey: #LyBothOne; removeKey: #LyBothTwo ]
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> testARuleThatUsesTheNameOfANewClassVariable [
+	"ADR-021 C.4, F.1: what a rule has made keeps the rule's block, which means the global. So the
+	variable is no change in place, in the class and in one below it, and the sentence says why."
+	| package global |
+	package := self scratchPackage.
+	global := self freshName: 'LyRuled'.
+	Smalltalk at: global put: 7.
+	[ | name below class epoch header classification refusal result |
+	name := self freshName: 'LyRuler'.
+	class := self define: (self header: name keys: ', #superclass : #IdentityObject, #classVars : [ ''local Cache := [ @ ]'' ]' withName: global) in: package.
+	header := self header: name keys: ', #superclass : #IdentityObject, #classVars : [ ''local Cache := [ @ ]'', ''@'' ]' withName: global.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	classification := self classify: header against: class.
+	self assert: classification is: #descriptorChanging deciding: #(#classVariables).
+	self assert: classification newVersionPossible.
+	self assert: 'a rule in the header of ' , name , ' uses the global ' , global , ', and what it has made would go on with that: give the new class variable another name' equals: classification reason.
+	refusal := self refusalOf: (ClassUpdate className: name definition: header comment: nil).
+	self assert: { #refused. epoch } equals: { refusal tag. RuntimeDiagnostics codeModificationEpoch }.
+	below := self freshName: 'LyRuledBelow'.
+	self define: (self header: below keys: ', #superclass : #' , name) in: package.
+	self deny: (self classify: header against: class) newVersionPossible.
+	PackageManager apply: (ClassRemoval className: below).
+	result := PackageManager apply: (self version: header in: package methods: { { #class. 'cache ^ Cache'. nil }. { #class. 'initialize ' , global , ' := 5'. nil } }).
+	self assert: { #classVersioned. 5 } equals: { result kind. (Smalltalk at: name) cache } ]
+		ensure: [ Smalltalk removeKey: global ]
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> testANewVersionNamesTheMethodsThatMeanSomethingElse [
+	"ADR-021 C.5: a new version compiles every method anew. Where a class variable or an instance
+	variable is left out whose name a global has, or a new variable has the name of what a method used,
+	or the class goes under another whose class variable has the name, the answer names the methods:
+	those of the class that don't come with the save."
+	| package global other |
+	package := self scratchPackage.
+	global := self freshName: 'LyLeftOut'.
+	other := self freshName: 'LyComesIn'.
+	Smalltalk at: global put: 7; at: other put: 8.
+	[ | above name version var result |
+	above := (self define: (self header: (self freshName: 'LyVersionAbove') keys: ', #superclass : #IdentityObject, #classVars : [ ''local Rate := [ 6 ]'' ]') in: package) name.
+	name := self freshName: 'LyVersion'.
+	version := [ :keys :methods | PackageManager apply: (self version: (self header: name keys: ', #superclass : #' , above , keys withName: global) in: package methods: methods) ].
+	PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''gone'' ], #classVars : [ ''local @ := [ 5 ]'', ''local Rate := [ 5 ]'' ]' withName: global)
+		in: package
+		methods: {
+			{ #instance. 'left ^ [ ' , global , ' ] value'. nil }.
+			{ #instance. 'rate ^ Rate'. nil }.
+			{ #instance. 'other ^ ' , other. nil }.
+			{ #instance. 'again ^ ' , global. nil }.
+			{ #class. 'left ^ ' , global. nil } }).
+	self assert: { 5. 5. 8. 5 } equals: { (Smalltalk at: name) new left. (Smalltalk at: name) new rate. (Smalltalk at: name) new other. (Smalltalk at: name) left }.
+	result := version value: ', #instVars : [ ''' , other , ''' ]' value: { { #instance. 'again ^ ' , global. nil } }.
+	self assert: { 7. 6. nil. 7 } equals: { (Smalltalk at: name) new left. (Smalltalk at: name) new rate. (Smalltalk at: name) new other. (Smalltalk at: name) left }.
+	self
+		assert: {
+			name , ' class>>left used the class variable ' , global , ', and means the global now'.
+			name , '>>left used the class variable ' , global , ', and means the global now'.
+			name , '>>other used the global ' , other , ', and means the instance variable now'.
+			name , '>>rate used the class variable Rate, and means the class variable of ' , above , ' now' }
+		equals: result warnings asArray sorted.
+	result := version value: ', #instVars : [ ''' , other , ''', ''more'' ]' value: #().
+	self assert: 0 equals: result warnings size.
+	result := version value: '' value: #().
+	self assert: { name , '>>other used the instance variable ' , other , ', and means the global now' } equals: result warnings asArray ]
+		ensure: [ Smalltalk removeKey: global; removeKey: other ]
+]
+
 { #category : #'tests - layout' }
 ClassDefinitionTest >> testTheClassifierSaysWhatToWriteInstead [
 	"D274, §28.3: each header whose new variables the objects that exist can't take is classified with

@@ -483,6 +483,12 @@ one that has the same image format and runtime layout.
 - **A unit goes to an actor only when nothing of it is lent** (§15.11.3; ADR-017's amendment). A region can be lent after its
   `TransferUnit` has been defined, and the send did not ask, in 0.11.0 and before. Now it signals `BorrowConflict`. See "What to
   change in a program of 0.11".
+- **A method means a new class variable and no longer the global of its name** (§28.3; ADR-021's amendment of 2027-01-01). Since class
+  variables can be added in place, in 0.11 and before, a method that used the global went on with it, without a warning, until somebody
+  saved the method or built the image from the files. It is compiled anew with the variable now, as for a new instance variable, and the
+  answer names it. A new version names the methods for which a name means something else, for instance because a variable was left out
+  whose name a global has. And two headers are refused that were taken: a class variable whose name a class below has for one of its
+  own, for no image could be built from such files, and one whose name the rule of another variable uses, which needs a new version.
 - **The refusal of a replay names what has changed** (ADR-035 J.4). `replay_entry` called everything a method, also a class or a
   package. It names the target now, says what it was and what it is, and that the earlier entries come first. The answer to
   `rewind_image` says that the image's objects are gone, with what was stored in them.

@@ -129,7 +129,8 @@ definition, refused with C.8's text.
   ordinary. `PackageManager >> reshape:by:to:from:` compiles what the change brings, and one event
   ([part 8](bootstrap-and-corpus.md#a-changed-class-layout)) makes all of it: the class and the
   objects that exist, the ordinary changes of the header, the `ClassUpdate`'s methods, and the methods
-  that meant a class variable or a global by the new name. The layout epoch is read before the
+  that meant a class variable or a global by the new name. A new class variable whose name such a
+  method uses goes the same way, with no layout in the event. The layout epoch is read before the
   class's variables are, so a layout that changed meanwhile makes the turn begin again.
   `layoutChangeOf:to:` says what stands in the way otherwise, as a sentence with what to write
   instead (`Classification >> reason`); the dry run asks the primitive besides (`#check`), which also

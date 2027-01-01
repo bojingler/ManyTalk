@@ -9803,6 +9803,16 @@ it (§28.3; D274): by the header change that they make anyway.
   anew in the same event, in the class and in the classes below it that have a name, and the answer names it. Such a method is found
   by the bindings that it holds (`methodsHoldingBindingsNamed:`), not by parsing sources: a global's, and a class variable's of every
   form. A variable declared `var` has a binding that is never sealed (ADR-014), and counts as well.
+- **The same for a new class variable** (C.4's ordinary change). It hides a global of its name from the methods of both sides, in the
+  class and below it, and until now they went on with the global. They are compiled anew with the variable in one event, which
+  has no `#classes` and so reaches no object. What a name means before and after is asked of two `ScopeAnalyser`s, one of the
+  class as it is and one with the header's variables; only methods for which the two differ are touched. What the rule
+  of another class variable has made holds its block already, so a new variable whose name such a rule uses is
+  `#descriptorChanging`, with the sentence. And a class variable whose name a class above or below has on its class side is
+  refused by the classifier: the image took one above a class that has its own, and no image could be built from the files.
+- **A new version says what means something else.** It compiles every method anew, so the image and its files agree. But a
+  variable left out of the header whose name a global or a class variable above has, or a new one with the name of what a
+  method used, changes the method silently: the answer's warnings name these methods.
 - **The layout epoch is read first**, before the variables of the class. Where another change of a layout came between, the manager's
   turn begins again; no tool sees that.
 - **The record.** One `#classChanged` for the one advance of the epoch, with `properties`, the header properties that changed. Each

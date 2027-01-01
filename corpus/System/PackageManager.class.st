@@ -95,9 +95,17 @@ refusal leaves everything as it was. The new variable holds nil in each object; 
 the other contents stay, and no method of an object runs. The class keeps its version. Until the
 runtime moves slot numbers, a new variable goes behind all others: one that is removed, moved or
 written before another, and one above a class with variables of its own, is #descriptorChanging, and
-the Classification's reason says what to write instead (layoutChangeOf:to:). A method that used a
-class variable or a global by the new variable's name is compiled anew in the same event and means
-the variable, as if it were saved again; the result's warnings name it (methodsThatMean:in:but:).
+the Classification's reason says what to write instead (layoutChangeOf:to:).
+
+What a name means. After a change the image means what its sources mean. A method that used a class
+variable or a global by the name of a new instance variable or a new class variable, in the class or
+in one below it, is compiled anew in the same event and means the new variable, as if it were saved
+again; the result's warnings name it (methodsThatMean:in:but:). A new class variable whose name the
+rule of another one uses is #descriptorChanging, for what a rule has made stays as it was
+(ruleThatMeans:in:). A new version compiles every method anew; its warnings name those that mean
+something else by a name, as after a variable was left out whose name a global has
+(meaningsChangedFrom:to:superclass:models:triples:).
+
 The objects of a subclass of RemoteObject keep the variables they have, and no new version of such a
 class is offered: layoutAdviceOf: says why, and what to do instead, in the words of the nearest class
 up the line whose class side declares them in a pragma.
@@ -859,6 +867,32 @@ PackageManager class >> clashIn: aClass of: someNames [
 ]
 
 { #category : #classifying }
+PackageManager class >> classSideClashIn: aClass with: aDefinition [
+	"Which class above or below aClass has a class variable or a class-side instance variable already by
+	the name of a class variable that aDefinition adds, as a sentence, or nil: sources with both are no
+	image, for a class-side variable has its name alone among the superclasses. Below aClass only the
+	classes count that are bound to their names."
+	| name |
+	name := (Behavior nameOf: aClass) asString.
+	aDefinition classVariableNames do: [ :each |
+		(self class: aClass declaresOnItsClassSide: each) ifFalse: [
+			(Behavior withAllSuperclassesOf: (Behavior superclassOf: aClass)) do: [ :class |
+				(self class: class declaresOnItsClassSide: each) ifTrue: [
+					^ name, ' has the class variable ', each asString, ' already, from ', (Behavior nameOf: class) asString, ' above it' ] ].
+			(Behavior allSubclassesOf: aClass) do: [ :class |
+				((self class: class declaresOnItsClassSide: each) and: [ self isBound: class ]) ifTrue: [
+					^ 'the class ', (Behavior nameOf: class) asString, ' below ', name, ' has a class variable ', each asString, ' of its own: give the new one another name' ] ] ] ].
+	^ nil
+]
+
+{ #category : #classifying }
+PackageManager class >> class: aClass declaresOnItsClassSide: aSymbol [
+	"Whether aSymbol names a class variable or a class-side instance variable that aClass itself declares."
+	^ ((Behavior classVariableNamesOf: aClass) anySatisfy: [ :each | each asSymbol == aSymbol asSymbol ])
+		or: [ (Behavior instanceVariableNamesOf: (Behavior classOf: aClass)) anySatisfy: [ :each | each asSymbol == aSymbol asSymbol ] ]
+]
+
+{ #category : #classifying }
 PackageManager class >> obstacleIn: aClass from: old to: new [
 	"Why the objects of aClass that exist can't take the instance variables new for old, as a sentence
 	that says what to write instead where something helps, or nil: new ones go behind all others, and
@@ -890,6 +924,43 @@ PackageManager class >> obstacleIn: aClass from: old to: new [
 PackageManager class >> class: aClass declares: aSymbol [
 	"Whether aSymbol names an instance variable that aClass itself declares."
 	^ (Behavior instanceVariableNamesOf: aClass) anySatisfy: [ :each | each asSymbol == aSymbol ]
+]
+
+{ #category : #classifying }
+PackageManager class >> namesAddedBy: aDefinition to: aClass [
+	"The names of the instance variables and the class variables that aClass itself has in aDefinition and not today, each once."
+	| names |
+	names := OrderedCollection new.
+	aDefinition slotNames do: [ :each | (self class: aClass declares: each asSymbol) ifFalse: [ names add: each asSymbol ] ].
+	aDefinition classVariableNames do: [ :each |
+		((Behavior classVariableNamesOf: aClass) anySatisfy: [ :name | name asSymbol == each asSymbol ]) ifFalse: [
+			(names includes: each asSymbol) ifFalse: [ names add: each asSymbol ] ] ].
+	^ names asArray
+]
+
+{ #category : #classifying }
+PackageManager class >> meaningOf: aSymbol in: aScope [
+	"What aSymbol means in a method of the class that the ScopeAnalyser aScope describes: { 'instance variable'. nil }, { 'class variable'. the name of the class that declares it } or { 'global'. nil }."
+	(aScope instanceVariables includes: aSymbol) ifTrue: [ ^ { 'instance variable'. nil } ].
+	^ (aScope classVariableNamed: aSymbol)
+		ifNil: [ { 'global'. nil } ]
+		ifNotNil: [ :variable | { 'class variable'. variable className } ]
+]
+
+{ #category : #classifying }
+PackageManager class >> namesBoundIn: aModel [
+	"The names of the class variables and the globals that the MethodModel or BlockModel aModel refers to, its blocks included."
+	| names |
+	names := OrderedCollection new.
+	aModel literals do: [ :each | (each isKindOf: BindingReference) ifTrue: [ names add: each name ] ].
+	aModel blocks do: [ :each | names addAll: (self namesBoundIn: each) ].
+	^ names asArray
+]
+
+{ #category : #classifying }
+PackageManager class >> textOfMethod: aSelector in: aBehavior [
+	"Foo>>bar or Foo class>>bar."
+	^ (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asString, ((Behavior isMeta: aBehavior) ifTrue: [ ' class>>' ] ifFalse: [ '>>' ]), aSelector asString
 ]
 
 { #category : #classifying }
@@ -1611,7 +1682,7 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	refused with the classification and nothing changes. The update advances the epoch once and may
 	regenerate the class side's initializeDeclaredBindings (a class variable added with a form), so the
 	selector index enters the class's own selectors again."
-	| class definition epoch classification update before |
+	| class definition epoch classification others update before |
 	class := self boundClassNamed: aClassUpdate className.
 	class == nil ifTrue: [ ^ self noClassNamed: aClassUpdate className ].
 	definition := ClassDefinitionReader read: aClassUpdate definition.
@@ -1626,6 +1697,11 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	classification isNoChange ifTrue: [
 		^ CodeChangeResult kind: #noChange className: (Behavior nameOf: class) asSymbol classKind: (self class kindOf: class) version: (self versionOf: class) package: (Behavior packageOf: class) epoch: RuntimeDiagnostics codeModificationEpoch ].
 	classification isOrdinary ifFalse: [ ^ CodeChangeRefusal refusedBy: classification ].
+	"Where a method means a class variable that is added by what it used so far, both change in one event."
+	others := self methodsThatMean: definition in: class but: #().
+	(others isKindOf: CodeChangeRefusal) ifTrue: [ ^ others ].
+	others isEmpty ifFalse: [
+		^ (self reshape: class by: aClassUpdate to: definition from: epoch) ifNil: [ self applyClassUpdate: aClassUpdate ] ].
 	update := self updateOf: class to: definition comment: aClassUpdate comment.
 	before := RuntimeDiagnostics codeModificationEpoch.
 	Behavior privateIn: class update: update.
@@ -1636,14 +1712,15 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 
 { #category : #applying }
 PackageManager >> reshape: aClass by: aClassUpdate to: aDefinition from: aLayoutEpoch [
-	"New instance variables for aClass and for the objects of it, and of the classes below it, that exist
-	(§28.3, D274), with what else the header changes and the methods that come along: everything is
-	compiled first, then one event (Behavior class >> privateReshape:) makes the whole change or
-	none of it. A method of the class or of one below it that used a class variable or a global by
-	the name of a new variable means the variable now, as it would if it were saved again: it is
-	compiled anew in the same event, and the answer warns of it. Answers nil where another change of
-	a layout came between, for which the caller begins again."
-	| package saved triples others methods update change before answer added var installed |
+	"The change of aClass in place to aDefinition, with the methods that it concerns, in one event: new
+	instance variables for aClass and for the objects of it, and of the classes below it, that exist
+	(§28.3, D274), what else the header changes, class variables among it, and the methods that come
+	along. Everything is compiled first, then one event (Behavior class >> privateReshape:) makes the
+	whole change or none of it. A method of the class or of one below it that used a class variable or
+	a global by the name of a new variable means the variable now, as it would if it were saved again:
+	it is compiled anew in the same event, and the answer warns of it. Answers nil where another
+	change of a layout or of the class's variables came between, for which the caller begins again."
+	| package saved triples others methods update change before answer added properties var installed |
 	package := self packageOf: aDefinition explicit: nil for: aClass.
 	triples := aClassUpdate methods.
 	saved := self compiled: triples for: aDefinition superclass: (Behavior superclassOf: aClass) package: package.
@@ -1654,14 +1731,16 @@ PackageManager >> reshape: aClass by: aClassUpdate to: aDefinition from: aLayout
 		behavior := (triple at: 1) == #class ifTrue: [ Behavior classOf: aClass ] ifFalse: [ aClass ].
 		installed add: { behavior. model. triple at: 2. self categorySymbolOf: (triple at: 3) } ].
 	added := aDefinition instanceVariables reject: [ :each | self class class: aClass declares: each asSymbol ].
-	others := self methodsThatMean: aDefinition instanceVariables in: aClass but: installed.
+	others := self methodsThatMean: aDefinition in: aClass but: installed.
 	(others isKindOf: CodeChangeRefusal) ifTrue: [ ^ others ].
 	methods := installed asArray, (others collect: [ :each | each first ]) asArray.
 	update := self updateOf: aClass to: aDefinition comment: aClassUpdate comment.
 	change := OrderedCollection new.
-	change add: #classes -> { { aClass. aDefinition instanceVariables asArray } }; add: #layoutEpoch -> aLayoutEpoch.
+	added isEmpty ifFalse: [ change add: #classes -> { { aClass. aDefinition instanceVariables asArray } } ].
+	change add: #layoutEpoch -> aLayoutEpoch.
 	methods isEmpty ifFalse: [ change add: #methods -> methods ].
 	update isEmpty ifFalse: [ change add: #update -> { { aClass. update } } ].
+	properties := self ordered: (added isEmpty ifTrue: [ #() ] ifFalse: [ #(#instanceVariables) ]), (self propertiesOfUpdate: update).
 	Checkpoint reach: #packageManagerCompiled.
 	installed := installed collect: [ :each | { each at: 1. (each at: 2) selector. Behavior methodOf: (each at: 1) at: (each at: 2) selector } ].
 	before := RuntimeDiagnostics codeModificationEpoch.
@@ -1671,57 +1750,71 @@ PackageManager >> reshape: aClass by: aClassUpdate to: aDefinition from: aLayout
 				tag: #refused
 				text: error messageText asString
 				reason: (Behavior nameOf: error class) asSymbol
-				properties: #(#instanceVariables)) ]
+				properties: properties) ]
 		on: CodeChangeConflict do: [ :error | error return: nil ].
 	(answer isNil or: [ answer isKindOf: CodeChangeRefusal ]) ifTrue: [ ^ answer ].
 	self index: [ self enterClass: aClass ] retiring: nil afterAdvancing: 1 from: before.
 	applied := applied + 1.
 	^ self
 		publishChangeOf: aClass
-		properties: (self ordered: #(#instanceVariables), (self propertiesOfUpdate: update))
+		properties: properties
 		lists: (others collect: [ :each | CodeAspect referencesTo: (each at: 2) ]) asSet
 		since: before
 		warnings: (others collect: [ :each | each at: 3 ])
-		variables: added
-		objects: (self objectsIn: answer)
+		variables: (added isEmpty ifTrue: [ nil ] ifFalse: [ added ])
+		objects: (added isEmpty ifTrue: [ nil ] ifFalse: [ self objectsIn: answer ])
 		methods: installed
 ]
 
 { #category : #applying }
-PackageManager >> methodsThatMean: someNames in: aClass but: installed [
-	"The methods of aClass and of the classes below it that use a class variable or a global of one of
-	someNames, the class's instance variables from now on, but those that installed replaces: each {
-	{ class. model. source. category }. name. warning }, compiled for the variables after the
-	change. Only the methods of classes bound to their names: nobody saves another's. Or the
-	refusal of the change where one doesn't compile, or has no source here."
+PackageManager >> methodsThatMean: aDefinition in: aClass but: installed [
+	"The methods of aClass and of the classes below it, of either side, that use a class variable or a
+	global by the name of a variable that aDefinition adds to aClass, and that mean the variable from now
+	on, but those that installed replaces: each { { behavior. model. source. category }. name. warning
+	}, compiled for the class after the change. Only the methods of classes bound to their names:
+	nobody saves another's. Or the refusal of the change where one doesn't compile, or has no source
+	here. The generated initializeDeclaredBindings is none of them (ruleThatMeans:in:)."
 	| found failures |
 	found := OrderedCollection new.
 	failures := OrderedCollection new.
-	(someNames reject: [ :name | self class class: aClass declares: name ]) do: [ :name |
-		| held |
-		held := Behavior methodsHoldingBindingsNamed: name.
-		1 to: held size by: 3 do: [ :index |
-			| class selector |
-			class := held at: index.
-			selector := held at: index + 1.
-			((self is: class atOrBelow: aClass)
-				and: [ (self class isBound: class)
-				and: [ (installed anySatisfy: [ :each | (each at: 1) == class and: [ (each at: 2) selector == selector ] ]) not
-				and: [ (found anySatisfy: [ :each | (each first at: 1) == class and: [ (each first at: 2) selector == selector ] ]) not ] ] ]) ifTrue: [
+	self usersOf: (self class namesAddedBy: aDefinition to: aClass) atOrBelow: aClass do: [ :name :behavior :selector |
+		| before after |
+		before := self class meaningOf: name in: (ScopeAnalyser for: behavior).
+		after := self class meaningOf: name in: (ScopeAnalyser for: behavior changing: aClass to: aDefinition).
+		(before = after
+			or: [ (self isGenerated: selector in: behavior)
+			or: [ (installed anySatisfy: [ :each | (each at: 1) == behavior and: [ (each at: 2) selector == selector ] ])
+			or: [ found anySatisfy: [ :each | (each first at: 1) == behavior and: [ (each first at: 2) selector == selector ] ] ] ] ]) ifFalse: [
 				| method text model |
-				method := Behavior methodOf: class at: selector.
-				text := (Behavior nameOf: class) asString, '>>', selector asString.
-				model := self model: method sourceCode of: class changing: aClass to: someNames.
+				method := Behavior methodOf: behavior at: selector.
+				text := self class textOfMethod: selector in: behavior.
+				model := self model: method sourceCode of: behavior changing: aClass to: aDefinition.
 				(model isKindOf: MethodModel)
 					ifTrue: [ found add: {
-						{ class. model. method sourceCode. method category isNil ifTrue: [ nil ] ifFalse: [ method category asSymbol ] }.
+						{ behavior. model. method sourceCode. method category isNil ifTrue: [ nil ] ifFalse: [ method category asSymbol ] }.
 						name.
-						text, ' used ', (self whatIs: name in: class), ' ', name asString, ', and means the new instance variable now' } ]
-					ifFalse: [ failures add: text, ': ', model ] ] ] ].
+						text, ' used the ', (before at: 1), ' ', name asString, ', and means the new ', (after at: 1), ' now' } ]
+					ifFalse: [ failures add: text, ': ', model ] ] ].
 	failures isEmpty ifTrue: [ ^ found ].
 	^ CodeChangeRefusal
 		tag: #compileFailed
-		text: failures size printString, ' method(s) would mean the new instance variable instead of what they use by its name, and do not compile so: ', (self listOf: failures)
+		text: failures size printString, ' method(s) would mean the new variable instead of what they use by its name, and do not compile so: ', (self listOf: failures)
+]
+
+{ #category : #applying }
+PackageManager >> usersOf: someNames atOrBelow: aClass do: aBlock [
+	"Evaluate aBlock with the name, the behavior and the selector of each method of aClass or of a class
+	below it, of either side, that holds a class variable or a global by one of someNames. Classes
+	bound to their names alone."
+	someNames do: [ :name |
+		| held |
+		held := Behavior methodsHoldingBindingsNamed: name.
+		1 to: held size by: 3 do: [ :index |
+			| behavior class |
+			behavior := held at: index.
+			class := Behavior instanceSideOf: behavior.
+			((self is: class atOrBelow: aClass) and: [ self class isBound: class ]) ifTrue: [
+				aBlock value: name value: behavior value: (held at: index + 1) ] ] ]
 ]
 
 { #category : #applying }
@@ -1731,21 +1824,32 @@ PackageManager >> is: aBehavior atOrBelow: aClass [
 ]
 
 { #category : #applying }
-PackageManager >> whatIs: aSymbol in: aClass [
-	"What aSymbol named in a method of aClass: 'the class variable' or 'the global'."
-	^ ((Behavior withAllSuperclassesOf: aClass) anySatisfy: [ :each | (Behavior classVariableNamesOf: each) anySatisfy: [ :name | name asSymbol == aSymbol ] ])
-		ifTrue: [ 'the class variable' ]
-		ifFalse: [ 'the global' ]
+PackageManager >> isGenerated: aSelector in: aBehavior [
+	"Whether aSelector names the method of the class side aBehavior that the header's rules make."
+	^ aSelector == #initializeDeclaredBindings and: [ Behavior isMeta: aBehavior ]
 ]
 
 { #category : #applying }
-PackageManager >> model: aSourceOrNil of: aClass changing: aChangedClass to: someNames [
-	"aSourceOrNil compiled for aClass as it will be with the instance variables someNames in
-	aChangedClass, itself or a class above it: the MethodModel, or the failure's text."
+PackageManager >> ruleThatMeans: aDefinition in: aClass [
+	"Why aClass can't get the class variables that aDefinition adds in place, or nil: the rule of a class
+	variable of aClass or of a class below it, such as #'local Cache := [ Sizes new ]', uses a class
+	variable or a global by the name of a new one. What a rule has made holds the block as it was
+	compiled, and no method saved anew would change that."
+	self usersOf: (self class namesAddedBy: aDefinition to: aClass) atOrBelow: aClass do: [ :name :behavior :selector |
+		((self isGenerated: selector in: behavior)
+			and: [ (self class meaningOf: name in: (ScopeAnalyser for: behavior)) ~= (self class meaningOf: name in: (ScopeAnalyser for: behavior changing: aClass to: aDefinition)) ]) ifTrue: [
+				^ 'a rule in the header of ', (Behavior nameOf: (Behavior instanceSideOf: behavior)) asString, ' uses the ', ((self class meaningOf: name in: (ScopeAnalyser for: behavior)) at: 1), ' ', name asString, ', and what it has made would go on with that: give the new class variable another name' ] ].
+	^ nil
+]
+
+{ #category : #applying }
+PackageManager >> model: aSourceOrNil of: aBehavior changing: aChangedClass to: aDefinition [
+	"aSourceOrNil compiled for aBehavior as it will be with the variables of aDefinition in
+	aChangedClass, its class or one above it: the MethodModel, or the failure's text."
 	aSourceOrNil isNil ifTrue: [ ^ 'this image keeps no source of it (manytalk build --no-sources)' ].
 	^ [ (CodeGenerator
-			context: (ScopeAnalyser for: aClass changing: aChangedClass to: someNames)
-			policy: (ScopeAnalyser temporariesPolicyOf: aClass)) compileMethod: (Parser parseMethod: aSourceOrNil) ]
+			context: (ScopeAnalyser for: aBehavior changing: aChangedClass to: aDefinition)
+			policy: (ScopeAnalyser temporariesPolicyOf: aBehavior)) compileMethod: (Parser parseMethod: aSourceOrNil) ]
 		on: Error
 		do: [ :error | error return: error messageText asString ]
 ]
@@ -1821,7 +1925,7 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	before any effect; then classDefine under the bound name, the methods, the class-side
 	initialize, privateSealDefined, privateBind rebinding the name, #classVersioned; the old class
 	retired."
-	| old classification superclass triples models before class |
+	| old classification superclass triples models warnings before class |
 	old := self boundClassNamed: aDefinition name.
 	old == nil ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: 'no class named ', aDefinition name printString, ' to make a new version of' ].
 	classification := self classificationOf: aDefinition package: aClassSave package comment: aClassSave comment against: old.
@@ -1832,18 +1936,19 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	triples := self methodsOfNewVersionOf: old save: aClassSave.
 	models := self compiled: triples for: aDefinition superclass: superclass package: aClassSave package.
 	(models isKindOf: CodeChangeRefusal) ifTrue: [ ^ models ].
+	warnings := self meaningsChangedFrom: old to: aDefinition superclass: superclass models: (models copyFrom: 1 to: models size - (self methodsOfSave: aClassSave) size) triples: triples.
+	(self class layoutAdviceOf: old) isNil ifFalse: [
+		warnings addFirst: (self textOfTwoClassesNamed: (Behavior nameOf: old) asString) ].
 	Checkpoint reach: #packageManagerCompiled.
 	before := RuntimeDiagnostics codeModificationEpoch.
 	class := Behavior privateDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
-	^ self warning: (self class layoutAdviceOf: old) notNil of: (self complete: class with: models sources: triples kind: #classVersioned version: (self versionOf: old) + 1 from: before replacing: old)
+	^ self warnings: warnings asArray of: (self complete: class with: models sources: triples kind: #classVersioned version: (self versionOf: old) + 1 from: before replacing: old)
 ]
 
 { #category : #defining }
-PackageManager >> warning: aBoolean of: aResult [
-	"aResult, the answer to a new version, or with aBoolean, where the class's objects are kept beside the image (layoutAdviceOf:), the same with a warning of what a second class of the name means there."
-	| name |
-	(aBoolean and: [ aResult isRefusal not ]) ifFalse: [ ^ aResult ].
-	name := aResult className asString.
+PackageManager >> warnings: someStrings of: aResult [
+	"aResult, the answer to a new version, with the warnings someStrings."
+	(someStrings isEmpty or: [ aResult isRefusal ]) ifTrue: [ ^ aResult ].
 	^ CodeChangeResult
 		kind: aResult kind
 		className: aResult className
@@ -1851,9 +1956,50 @@ PackageManager >> warning: aBoolean of: aResult [
 		version: aResult version
 		package: aResult package
 		epoch: aResult epoch
-		warnings: { 'there are two classes named ', name, ' now, and the objects that exist keep the old one. A home looks its classes up by name once, as it starts: one that runs goes on with the old ', name }
+		warnings: someStrings
 		variables: nil
 		objects: nil
+]
+
+{ #category : #defining }
+PackageManager >> textOfTwoClassesNamed: aString [
+	"What a second class of the name aString means where the class's objects are kept beside the image (layoutAdviceOf:)."
+	^ 'there are two classes named ', aString, ' now, and the objects that exist keep the old one. A home looks its classes up by name once, as it starts: one that runs goes on with the old ', aString
+]
+
+{ #category : #defining }
+PackageManager >> meaningsChangedFrom: aClass to: aDefinition superclass: aSuperclass models: models triples: triples [
+	"A warning for each method of aClass that means something else by a name in its new version, which
+	aDefinition describes under aSuperclass: a class variable or an instance variable left out of the
+	header while a global or an inherited variable has its name, or one that is new and has the name of
+	what the method used. models are the methods compiled anew from the old class's sources, the first
+	of triples; a method that the save brings says what it means itself."
+	| warnings |
+	warnings := OrderedCollection new.
+	#(#instance #class) do: [ :side |
+		| behavior before after slots held |
+		behavior := side == #class ifTrue: [ Behavior classOf: aClass ] ifFalse: [ aClass ].
+		before := ScopeAnalyser for: behavior.
+		after := ScopeAnalyser forDefinition: aDefinition superclass: aSuperclass meta: side == #class.
+		"A new instance variable leaves no reference in the model: who uses it is found by what it held."
+		slots := after instanceVariables reject: [ :name | before instanceVariables includes: name ].
+		held := Dictionary new.
+		slots do: [ :name |
+			| found |
+			found := Behavior methodsHoldingBindingsNamed: name.
+			1 to: found size by: 3 do: [ :index |
+				(found at: index) == behavior ifTrue: [
+					(held at: (found at: index + 1) ifAbsentPut: [ OrderedCollection new ]) add: name ] ] ].
+		models doWithIndex: [ :model :index |
+			((triples at: index) at: 1) == side ifTrue: [
+				((self class namesBoundIn: model) , (held at: model selector ifAbsent: [ #() ])) asSet asArray sorted do: [ :name |
+					| was is |
+					was := self class meaningOf: name in: before.
+					is := self class meaningOf: name in: after.
+					was = is ifFalse: [
+						warnings add: (self class textOfMethod: model selector in: behavior), ' used the ', (was at: 1), ' ', name asString, ', and means the ', (is at: 1),
+							(((is at: 2) isNil or: [ (is at: 2) == aDefinition name ]) ifTrue: [ '' ] ifFalse: [ ' of ', (is at: 2) asString ]), ' now' ] ] ] ] ].
+	^ warnings
 ]
 
 { #category : #defining }
@@ -2076,7 +2222,7 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 	headers leg makes —: what is refused, what is descriptor-changing, what is ordinary; the
 	kernel's packages beyond their comment and category refused; then the kind, the deciding
 	properties, newVersionPossible, the subclasses and the text."
-	| refused changing ordinary reasons superclass oldPackage newPackage comment kernel subclasses kind properties noVersion advice layout |
+	| refused changing ordinary reasons superclass oldPackage newPackage comment kernel subclasses kind properties noVersion advice rule layout |
 	refused := OrderedCollection new.
 	changing := OrderedCollection new.
 	ordinary := OrderedCollection new.
@@ -2111,6 +2257,11 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 	(self class schemaOf: aClass) = (self class schemaOfDefinition: aDefinition) ifFalse: [ changing add: #escapeSchema ].
 	(self class projectionOf: aClass) = (self class projectionOfDefinition: aDefinition) ifFalse: [ changing add: #exportProjection ].
 	self classifyClassSideOf: aClass to: aDefinition changing: changing ordinary: ordinary.
+	(self class classSideClashIn: aClass with: aDefinition) ifNotNil: [ :text |
+		refused add: #classVariables.
+		reasons add: text ].
+	rule := ((changing includes: #classVariables) or: [ refused includes: #classVariables ]) ifTrue: [ nil ] ifFalse: [ self ruleThatMeans: aDefinition in: aClass ].
+	rule isNil ifFalse: [ changing add: #classVariables. ordinary remove: #classVariables ifAbsent: [ nil ] ].
 	oldPackage := Behavior packageOf: aClass.
 	newPackage := self packageOf: aDefinition explicit: aPackageNameOrNil for: aClass.
 	newPackage = oldPackage ifFalse: [
@@ -2130,7 +2281,7 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 	advice := (kernel or: [ changing isEmpty ]) ifTrue: [ nil ] ifFalse: [ self class layoutAdviceOf: aClass ].
 	layout := (refused isEmpty and: [ kernel not and: [ advice isNil and: [ changing size = 1 and: [ changing first == #instanceVariables ] ] ] ])
 		ifTrue: [ self class layoutChangeOf: aClass to: aDefinition instanceVariables ]
-		ifFalse: [ { #descriptorChanging. advice } ].
+		ifFalse: [ { #descriptorChanging. advice ifNil: [ rule ] } ].
 	(layout at: 1) == #refused ifTrue: [
 		refused add: #instanceVariables.
 		reasons add: (layout at: 2) ].

@@ -60,11 +60,11 @@ ScopeAnalyser class >> for: aBehavior [
 ]
 
 { #category : #'instance creation' }
-ScopeAnalyser class >> for: aBehavior changing: aClass to: someNames [
-	"The class context aBehavior will have once the own instance variables of aClass, itself or a class
-	above it, are someNames (§28.3, D274): PackageManager compiles methods for the layout after a
-	change before it makes the change."
-	^ self new setBehavior: aBehavior changing: aClass to: someNames
+ScopeAnalyser class >> for: aBehavior changing: aClass to: aDefinition [
+	"The class context aBehavior will have once the variables of aClass, itself or a class above it, are
+	those of aDefinition, which adds instance and class variables to it (§28.3, D274): PackageManager
+	compiles methods for the class as it is after a change before it makes the change."
+	^ self new setBehavior: aBehavior changing: aClass to: aDefinition
 ]
 
 { #category : #'instance creation' }
@@ -150,17 +150,17 @@ ScopeAnalyser class >> temporariesPolicyOfPackage: aPackageNameOrNil [
 
 { #category : #initialization }
 ScopeAnalyser >> setBehavior: aBehavior [
-	self setBehavior: aBehavior changing: nil to: #()
+	self setBehavior: aBehavior changing: nil to: nil
 ]
 
 { #category : #initialization }
-ScopeAnalyser >> setBehavior: aBehavior changing: aClassOrNil to: someNames [
+ScopeAnalyser >> setBehavior: aBehavior changing: aClassOrNil to: aDefinitionOrNil [
 	"live::class_context: the instance variables of the chain root first (behind the runtime slots
 	for a class-like receiver), the class variables of the instance side's chain with their
 	declaring classes and forms, and on the class side the forms of the class-side instance
 	variables the chain declares local, dynamic or once — every form from the declaring class's
-	record. The own instance variables of aClassOrNil are someNames, those of every other class its
-	own."
+	record. The own instance variables and class variables of aClassOrNil are aDefinitionOrNil's, those
+	of every other class its own."
 	| instanceSide chain names forms |
 	behavior := aBehavior.
 	isMeta := Behavior isMeta: aBehavior.
@@ -170,15 +170,17 @@ ScopeAnalyser >> setBehavior: aBehavior changing: aClassOrNil to: someNames [
 	names := OrderedCollection new.
 	(isMeta or: [ chain anySatisfy: [ :each | self class classLikeNames includes: (Behavior nameOf: each) asSymbol ] ])
 		ifTrue: [ names addAll: self class classObjectSlotNames ].
-	chain reverseDo: [ :each | names addAll: ((each == aClassOrNil ifTrue: [ someNames ] ifFalse: [ Behavior instanceVariableNamesOf: each ]) collect: [ :name | name asSymbol ]) ].
+	chain reverseDo: [ :each | names addAll: ((each == aClassOrNil ifTrue: [ aDefinitionOrNil slotNames ] ifFalse: [ Behavior instanceVariableNamesOf: each ]) collect: [ :name | name asSymbol ]) ].
 	instanceVariables := names asArray.
 	classVariables := OrderedCollection new.
 	forms := OrderedCollection new.
 	slotForms := Dictionary new.
 	(Behavior withAllSuperclassesOf: instanceSide) do: [ :each |
-		| declarations |
-		declarations := Behavior classSideDeclarationsOf: each.
-		(Behavior classVariableNamesOf: each) do: [ :name |
+		| changing declarations own |
+		changing := each == aClassOrNil.
+		declarations := changing ifTrue: [ aDefinitionOrNil classSideForms ] ifFalse: [ Behavior classSideDeclarationsOf: each ].
+		own := changing ifTrue: [ aDefinitionOrNil classVariableNames ] ifFalse: [ Behavior classVariableNamesOf: each ].
+		own do: [ :name |
 			classVariables add: (BindingReference classVariable: name asSymbol of: (Behavior nameOf: each) asSymbol).
 			forms add: (self class formOf: name asSymbol in: declarations) ].
 		isMeta ifTrue: [
