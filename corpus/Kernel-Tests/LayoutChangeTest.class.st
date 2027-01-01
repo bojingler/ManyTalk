@@ -690,6 +690,9 @@ LayoutChangeTest >> testARenamingSaysWhatItMeans [
 		says value: (try value: (row at: 1) value: { { class. row at: 2. row at: 3 } }) value: (row at: 4) ].
 	says value: (try value: #(#owner #limit) value: { { other. #owner. #who } }) value: 'doesn''t change'.
 	self assert: #(1 2) asArray equals: { keep instVarAt: 1. keep instVarAt: 2 }.
+	"The sentences call the class by its name."
+	says value: (try value: #(#who #whom) value: { { class. #owner. #who }. { class. #owner. #whom } }) value: 'the change of ' , name asString , ' states owner twice: a variable gets one other name'.
+	says value: (try value: #(#who #whom) value: { { class. #owner. #who }. { class. #limit. #who } }) value: ' states who twice'.
 	"Two that exchange their names are both spoken of."
 	self assert: #changed equals: (try value: #(#limit #owner) value: { { class. #owner. #limit }. { class. #limit. #owner } }).
 	self assert: #(1 2) asArray equals: { keep instVarNamed: #limit. keep instVarNamed: #owner }.

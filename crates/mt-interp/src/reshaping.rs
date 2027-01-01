@@ -709,18 +709,7 @@ impl Interpreter {
 
     /// A plan's error with the classes' names.
     fn refusal_of(&self, heap: &Heap, error: &PlanError) -> ReshapeRefusal {
-        let class = match error {
-            PlanError::TooMany { class, .. }
-            | PlanError::Twice { class, .. }
-            | PlanError::Unknown { class, .. }
-            | PlanError::StatedTwice { class, .. }
-            | PlanError::KeyMoved { class }
-            | PlanError::ClassTwice { class }
-            | PlanError::NoSuchClass { class }
-            | PlanError::NotBelow { class, .. }
-            | PlanError::Apart { class, .. } => *class,
-        };
-        ReshapeRefusal::change(format!("{}: {error}", self.name_of(heap, class)))
+        ReshapeRefusal::change(error.sentence(|class| self.name_of(heap, class)))
     }
 
     /// Carries `request` out with the methods `groups`, which lie compiled for the new layout in the
@@ -833,7 +822,9 @@ impl Interpreter {
                     }
                     Err(VmError::NamesExhausted(class)) => {
                         refuse!(
-                            "code of {} that still runs would have to find more than 256 removed or far variables by name",
+                            "older code of {} uses more than 256 variables that are removed or stand behind the 256th place then. \
+                             Let go of the blocks and end the processes that still have such code, save the methods that use these \
+                             variables again, or put new variables behind the others; then make the change again",
                             self.name_of(heap, class)
                         )
                     }

@@ -140,6 +140,7 @@ fn change(
             // Refused before effect: the program sees nil.
             Err(refusal) => {
                 assert!(refusal.contains("more than 256"), "{refusal}");
+                assert!(refusal.contains("Let go of the blocks"), "{refusal}");
                 return Ok(PrimResult::Return(interp.nil()));
             }
         }

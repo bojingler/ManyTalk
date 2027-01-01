@@ -165,55 +165,67 @@ pub enum PlanError {
     },
 }
 
-impl fmt::Display for PlanError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl PlanError {
+    /// The refusal as a sentence, with the classes called what `name` calls them: a reader of the image
+    /// knows their names and no numbers.
+    pub fn sentence(&self, name: impl Fn(ClassIndex) -> String) -> String {
+        // A variable of the class that the sentence is about needs no more than its name.
+        let of = |class: &ClassIndex, variable: &Var| {
+            if variable.declarer == *class {
+                variable.name.to_string()
+            } else {
+                format!("{} of {}", variable.name, name(variable.declarer))
+            }
+        };
         match self {
-            PlanError::TooMany { class, variables } => write!(
-                f,
-                "class {} would have {variables} instance variables, more than {MAX_VARIABLES}",
-                class.get()
+            PlanError::TooMany { class, variables } => format!(
+                "{} would have {variables} instance variables, more than {MAX_VARIABLES}",
+                name(*class)
             ),
             PlanError::Twice { class, variable } => {
-                write!(f, "class {} names {variable} twice", class.get())
+                format!("{} names {} twice", name(*class), of(class, variable))
             }
-            PlanError::Unknown { class, variable } => write!(
-                f,
-                "class {} has no variable {variable} that the change could state",
-                class.get()
+            PlanError::Unknown { class, variable } => format!(
+                "{} has no variable {} that the change could state",
+                name(*class),
+                of(class, variable)
             ),
-            PlanError::StatedTwice { class, variable } => write!(
-                f,
-                "the change of class {} states {variable} twice",
-                class.get()
+            PlanError::StatedTwice { class, variable } => format!(
+                "the change of {} states {} twice: a variable gets one other name, and no two get the same",
+                name(*class),
+                of(class, variable)
             ),
-            PlanError::KeyMoved { class } => write!(
-                f,
-                "the first variable of class {}, an ephemeron's key, would be another one",
-                class.get()
+            PlanError::KeyMoved { class } => format!(
+                "the first variable of {}, an ephemeron's key, would be another one",
+                name(*class)
             ),
             PlanError::ClassTwice { class } => {
-                write!(f, "class {} stands in the plan twice", class.get())
+                format!("{} stands in the plan twice", name(*class))
             }
             PlanError::NoSuchClass { class } => {
-                write!(f, "class {} is not in the class table", class.get())
+                format!("{} is not in the class table", name(*class))
             }
-            PlanError::NotBelow { class, superclass } => write!(
-                f,
-                "the layout of class {} does not begin with that of its superclass {}",
-                class.get(),
-                superclass.get()
+            PlanError::NotBelow { class, superclass } => format!(
+                "the layout of {} does not begin with that of its superclass {}",
+                name(*class),
+                name(*superclass)
             ),
             PlanError::Apart {
                 class,
                 superclass,
                 slot,
-            } => write!(
-                f,
-                "class {} and its superclass {} send slot {slot} to different places",
-                class.get(),
-                superclass.get()
+            } => format!(
+                "{} and its superclass {} send slot {slot} to different places",
+                name(*class),
+                name(*superclass)
             ),
         }
+    }
+}
+
+impl fmt::Display for PlanError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.sentence(|class| format!("class {}", class.get())))
     }
 }
 

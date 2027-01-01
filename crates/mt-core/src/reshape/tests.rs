@@ -509,25 +509,25 @@ fn every_refusal_names_what_it_refuses() {
                 class,
                 variable: variable.clone(),
             },
-            ["4", "size (class 3)"],
+            ["4", "size of class 3"],
         ),
         (
             PlanError::Unknown {
                 class,
                 variable: variable.clone(),
             },
-            ["4", "size (class 3)"],
+            ["4", "size of class 3"],
         ),
         (
             PlanError::StatedTwice { class, variable },
-            ["4", "size (class 3)"],
+            ["4", "size of class 3"],
         ),
         (PlanError::KeyMoved { class }, ["4", "key"]),
         (PlanError::ClassTwice { class }, ["4", "twice"]),
         (PlanError::NoSuchClass { class }, ["4", "class table"]),
         (
             PlanError::NotBelow { class, superclass },
-            ["class 4", "superclass 3"],
+            ["class 4", "superclass class 3"],
         ),
         (
             PlanError::Apart {
@@ -535,12 +535,22 @@ fn every_refusal_names_what_it_refuses() {
                 superclass,
                 slot: 7,
             },
-            ["superclass 3", "slot 7"],
+            ["superclass class 3", "slot 7"],
         ),
     ] {
         let text = error.to_string();
         for part in parts {
             assert!(text.contains(part), "{text}: {part}");
         }
+    }
+    // Who knows the classes' names gets these, and of the class's own variable the name alone.
+    let named = |class: ClassIndex| ["Account", "Savings"][class.get() as usize - 3].to_string();
+    for (declarer, text) in [
+        (superclass, "Savings names size of Account twice"),
+        (class, "Savings names size twice"),
+    ] {
+        let variable = Var::new(declarer, "size");
+        let error = PlanError::Twice { class, variable };
+        assert_eq!(error.sentence(named), text);
     }
 }
