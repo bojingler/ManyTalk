@@ -9768,6 +9768,21 @@ A program reaches it by `Behavior class >> primReshape:`, the tools by `PackageM
   meanwhile, and in a system at work it might never get through. The layout epoch moves with layouts alone.
 - **Code that changes while the event waits for its stop** makes it begin anew only where it matters. The plan is made again
   inside the stop, by reads alone, and compared.
+- **Each change discards every open attempt**, those too that touch nothing of the class, as any change of code does (ADR-019 B.10).
+  A transaction gets through all the same: after 16 discards whoever makes the next change waits for it (§16.8.2;
+  `testAChangeOfALayoutIsHeldBack`, which ends neither side without that wait). One transaction beside a process that changes a class over and over, one
+  run each, 3 workers, on a Mac in use, 2027-01-01:
+
+  | Between two changes | 10,000 writes (3 ms alone) | 100,000 writes (24 ms alone) |
+  |---|---|---|
+  | 0 ms | 30 ms, 21 discards | 67 ms, 23 discards |
+  | 10 ms | 3 ms, 1 discard | 303 ms, 24 discards |
+  | 50 ms and more | 3 ms, 1 discard | 27 ms, 1 discard |
+
+  So a transaction that is shorter than the gap between two changes runs twice at most, and a longer one some 25 times at worst. Rejected: to spare an attempt that touches
+  nothing of the class. It would have to note at every send whose code it has run, a cost everywhere for a case that has a bound.
+- **The cached verdicts on authority stay.** The event emptied them at first. A process keeps one about a tag alone, and never while a range is lent
+  in it, and the event changes nothing there but the numbers in lent ranges.
 - **A class of the kernel's packages stays there.** The protection goes by the package's name, so a class that `privateIn:update:` moved to another one
   had lost it. The primitives refuse the move now, as `PackageManager` did before. A mark on the class itself was rejected: it
   would be another field of the class object, for a rule that the name tells as well.

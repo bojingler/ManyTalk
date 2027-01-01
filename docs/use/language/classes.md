@@ -282,6 +282,8 @@ basket instVarNamed: 'owner'
 - The change is made as a whole or not at all. With `className:definition:comment:methods:` the methods that use the variable come along,
   each `{ side. source. category }`, and one of a class below with its class's name as a fourth element.
 - Everything waits while it is made, about as long as one garbage collection of the whole memory takes.
+- A transaction that runs while classes change may begin again, also one that has nothing to do with them. Both come to an end: after some
+  such restarts the next change waits for the transaction.
 - It needs room for a copy of what is alive. If that is missing below a limit that you have set yourself (`--heap-limit`), the change is
   refused. The sentence says how much is missing: start the program with a larger limit, or with none.
 - A method that used a class variable of any form or a global of the same name means the new variable from now on. The answer names
