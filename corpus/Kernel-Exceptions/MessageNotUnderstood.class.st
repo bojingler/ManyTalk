@@ -4,7 +4,9 @@ reconstruction default nil (§19.11.6). The selector, a Symbol, is a field of my
 sets and the schema declares, so a reconstruction beyond an abort boundary or from a future's
 failure description (§19.11.8), which has no message, still names it: my description reads the
 selector, never the message (slice WS-K39). I am resumable: the value a handler resumes with
-becomes the value of the failed send. sendAgain gives that value by sending the message once more,
+becomes the value of the failed send. Where a number asked an operand that is no number to take part in
+its arithmetic (3 + 'a' sends the operand adaptToInteger:andSend:), my messageText says that, in place of
+a message that the program never wrote. sendAgain gives that value by sending the message once more,
 for a handler that has seen to the missing method meanwhile."
 Class {
 	#name : #MessageNotUnderstood,
@@ -35,7 +37,22 @@ MessageNotUnderstood >> receiver [
 
 { #category : #accessing }
 MessageNotUnderstood >> receiver: anObject [
-	receiver := anObject
+	receiver := anObject.
+	self refusesArithmetic ifTrue: [
+		messageText := message arguments last , ' takes a number, not ' , (InvalidArgument kindOf: anObject) ]
+]
+
+{ #category : #private }
+MessageNotUnderstood >> refusesArithmetic [
+	"Whether a number asked my receiver to take part in its arithmetic (Number, double dispatch) and the receiver understands that of
+	no kind of number: one that understands some has to be told the selector that it lacks. Asked for every
+	message that is not understood, so the selectors are compared one by one."
+	| class |
+	(selector == #adaptToInteger:andSend: or: [ selector == #adaptToFloat:andSend: or: [
+		selector == #adaptToFraction:andSend: or: [ selector == #adaptToScaledDecimal:andSend: ] ] ]) ifFalse: [ ^ false ].
+	(message numArgs = 2 and: [ message arguments last isSymbol ]) ifFalse: [ ^ false ].
+	class := Behavior classOf: receiver.
+	^ #(#adaptToInteger:andSend: #adaptToFloat:andSend: #adaptToFraction:andSend: #adaptToScaledDecimal:andSend:) noneSatisfy: [ :each | (Behavior lookupSelector: each in: class) notNil ]
 ]
 
 { #category : #accessing }

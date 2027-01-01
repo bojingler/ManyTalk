@@ -215,6 +215,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     variable another name. Otherwise give it its value in the header, `'local Tariff := [ 7 ]'` or `'once Tariff := [ 7 ]'`, or set the
     `var` right after the save, with `Account classVarNamed: 'Tariff' put: 7`.
 
+22. **A few mistakes signal another error, or signal at all.** *With an error,* but for the last row:
+
+    | | in 0.11.0 | now |
+    |---|---|---|
+    | `'pen' , 3`, `#(1 2) , 3`, `'pen' < 3` | `MessageNotUnderstood` | `InvalidArgument` |
+    | `Base64 encode: 'hi'`, `Hex encode: 'hi'` | `MessageNotUnderstood`, and no error for an empty string | `InvalidArgument` |
+    | `WriteStream on: ByteArray new` | a stream that failed at its first `nextPut:` | `InvalidArgument` |
+    | `Json parse: '123456' maxDigits: 5` | `Infinity` | an `Error` |
+    | `Json render: Float nan` | `NaN`, which is no JSON | `null` |
+
+    A program that handles `MessageNotUnderstood` there names `InvalidArgument` or `Error`. One that counts on the infinity
+    sends `Json parse: aText maxDigits: 5 unread: Float infinity`. `3 + nil` signals `MessageNotUnderstood` as before. Its
+    text is another, and so are those of `Json parse:` and of `CannotReturn`.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -504,6 +518,16 @@ one that has the same image format and runtime layout.
 
 ### Fixed
 
+- **Errors of every day say what is wrong.** `3 + nil` said `Message not understood: adaptToInteger:andSend:`, and says `+ takes a number, not
+  nil`. `'pen' , 3`, `'pen' < 3` and `Base64 encode: 'hi'` named an inner message in the same way, and have a sentence of their own. `Error signal: 3`
+  has `its text is a SmallInteger, not a String` in the workspace. `Json parse:` says at which byte its text is wrong. See "What to change in a
+  program of 0.11", 22.
+- **`Json render:` writes `null` for `NaN`**, as for an infinity. It wrote `NaN`, which its own reader refuses.
+- **A number that is too long for `Json parse:maxDigits:` is an error.** It became an infinity without a word.
+- **A process without a name can be printed.** `Processor activeProcess printString` signalled `Message not understood: do:`. It answers `a Process`.
+- **Every character can be made text** (§1.11). A surrogate, `Character value: 16rD800` for instance, is a code point and so a character, and UTF-8 has
+  no form for it. The text has `�` in its place; an error spoke of the buffer of a `StringBuilder`.
+- **A `WriteStream` on a `ByteArray` is refused at once,** with what to take in its place.
 - **A page that is still open when ManyTalk is started again says so.** It said "Disconnected, reconnecting" for ever, since each start
   has a new token. Within seconds of the new start it now says what has happened and stops trying. A running evaluation is given up, so that
   everything that was typed can be selected and copied, and a field takes the new address and opens a fresh page in a tab of its own, with the

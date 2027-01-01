@@ -166,3 +166,9 @@ ProcessNameTest >> testTheProcessesAreListedWhateverOneCallsItself [
 	process value.
 	self assert: listed
 ]
+
+{ #category : #tests }
+ProcessNameTest >> testAProcessWithoutANamePrints [
+	self assert: 'a Process' equals: [ Processor activeProcess printString ] future value.
+	self assert: 'a Process(import)' equals: [ Processor activeProcess name: 'import'. Processor activeProcess printString ] future value
+]

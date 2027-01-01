@@ -684,8 +684,8 @@ McpEndpoint >> changesNotWritten [
 
 { #category : #receiving }
 McpEndpoint class >> messageIn: aText [
-	"The JSON value aText, a client's text, denotes, or an Error. No number in it needs more than 100 digits: a longer one stays unread (Json class >> parse:maxDigits:) and fits nothing that asks for an integer or a string."
-	^ Json parse: aText maxDigits: 100
+	"The JSON value aText, a client's text, denotes, or an Error. No number in it needs more than 100 digits: a longer one stays unread, an infinite Float in its place (Json class >> parse:maxDigits:unread:), and fits nothing that asks for an integer or a string. So the message is answered under its id."
+	^ Json parse: aText maxDigits: 100 unread: Float infinity
 ]
 
 { #category : #receiving }

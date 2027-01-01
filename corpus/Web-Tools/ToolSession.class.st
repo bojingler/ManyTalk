@@ -1914,13 +1914,18 @@ ToolSession >> failureText: anException [
 	no message of its own. Handlers around a program's code ask it, so it is built with
 	AllocationDomain reporting: (slice WS-RG)."
 	^ AllocationDomain reporting: [
-		| raw text description |
+		| raw class text description |
 		"Since slice WS-MV6 (the audit's group 4) both texts are Strings told by their class, or a
 		String saying what was answered instead, and the class is read without a message to the
 		exception, which may be of a program's own class."
 		description := SystemChange plainText: anException description what: 'the exception''s description'.
 		raw := anException messageText.
-		text := raw == nil ifTrue: [ description ] ifFalse: [ SystemChange plainText: raw what: 'the exception''s messageText' ].
+		class := Behavior classOf: raw.
+		text := raw == nil ifTrue: [ description ] ifFalse: [
+			"Error signal: 3 is no fault of messageText: what the signaller gave is no text."
+			(class == String or: [ class == Symbol or: [ raw ~~ anException signalerText ] ])
+				ifTrue: [ SystemChange plainText: raw what: 'the exception''s messageText' ]
+				ifFalse: [ 'its text is ' , (InvalidArgument kindOf: raw) , ', not a String' ] ].
 		"Slice WS-L1a: description answers the signaller's text too, so a text of the exception's own
 		is asked of signalerText."
 		(anException signalerText isNil and: [ text = description ])

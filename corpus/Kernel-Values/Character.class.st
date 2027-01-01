@@ -1,6 +1,7 @@
 "I am a Unicode code point, an immediate value of the privileged #character domain (spec §1.8):
 two characters are equal exactly when their code points are equal, and they are ordered by code
-point. Characters are created with Character value: or by the literal syntax $a; the
+point. A surrogate, 16rD800 to 16rDFFF, is a code point as well (§1.11), but a text, which is kept in UTF-8, has
+U+FFFD in its place. Characters are created with Character value: or by the literal syntax $a; the
 classification and case methods cover the ASCII range only."
 Class {
 	#name : #Character,

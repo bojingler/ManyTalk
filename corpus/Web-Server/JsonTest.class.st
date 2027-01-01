@@ -205,15 +205,45 @@ JsonTest >> testReadsANumberOfManyDigitsAtOnce [
 ]
 
 { #category : #tests }
-JsonTest >> testLeavesANumberOfMoreDigitsUnread [
-	"parse:maxDigits: counts the digits of each run; everything else in the text is read as ever."
+JsonTest >> testRefusesANumberOfMoreDigits [
+	"parse:maxDigits: counts the digits of each run; everything else in the text is read as ever. What is not
+	read is an Error, or what parse:maxDigits:unread: has for it."
 	| read |
 	read := [ :text | Json parse: text maxDigits: 5 ].
 	self assert: (read value: '{"a":[12345,-12345,12345.12345,1e00002],"b":"123456"}') equals: (Json parse: '{"a":[12345,-12345,12345.12345,1e00002],"b":"123456"}').
 	#('123456' '1.123456' '1e000001' '0.123456e1' '1.5E-123456') do: [ :text |
-		self assert: (read value: '[', text, ',7]') equals: { Float infinity. 7 }.
-		self assert: (read value: '[-', text, ',7]') equals: { Float infinity negated. 7 } ].
-	self assert: 'null' equals: (Json render: (read value: '123456')).
+		#('[' '[-') do: [ :start |
+			self
+				assert: 'JSON number with more than 5 digits in a row, at byte 2'
+				equals: ([ read value: start , text , ',7]' ] on: Error do: [ :error | error return: error messageText ]).
+			self assert: #(unread 7) asArray equals: (Json parse: start , text , ',7]' maxDigits: 5 unread: #unread) ] ].
 	#('012345' '123456.' '123456e' '123456x') do: [ :text |
 		self should: [ read value: text ] raise: Error ]
+]
+
+{ #category : #tests }
+JsonTest >> testWritesNullForWhatIsNoNumberInJson [
+	"RFC 8259, section 6: infinities and NaN cannot be represented. NaN equals itself here (§1.5)."
+	self assert: '[null,null,null,0.5]' equals: (Json render: { Float nan. Float infinity. Float infinity negated. 0.5 }).
+	self assert: nil equals: (Json parse: (Json render: Float nan))
+]
+
+{ #category : #tests }
+JsonTest >> testSaysWhereATextIsWrong [
+	"The byte, counted from 1, of what does not belong there; the end of the text is one behind its last byte."
+	#(('' 1 'unexpected end of JSON text') ('[1, 2' 6 'unexpected end of JSON text') ('"abc' 5 'unexpected end of JSON text')
+		('1 2' 3 'JSON text continues after the value') ('{"a": 1,}' 9 'JSON object keys must be strings')
+		('{"a" 1}' 6 'unexpected character in JSON text') ('[1,]' 4 'unexpected character in JSON text')
+		('[tru]' 5 'invalid literal in JSON text') ('{"a":1;' 7 'expected a comma or closing brace in JSON object')
+		('[1 2]' 4 'expected a comma or closing bracket in JSON array') ('"é\q"' 4 'unknown escape in JSON string')
+		('"a\ud800"' 3 'lone high surrogate in JSON string') ('"\ud800\u0041"' 8 'invalid low surrogate in JSON string')
+		('"\udc00"' 2 'lone low surrogate in JSON string') ('"\u00g0"' 6 'invalid unicode escape in JSON string')
+		('[-]' 3 'digit expected in JSON number') ('[01]' 2 'leading zero in JSON number')
+		('1.' 3 'digit expected after the decimal point') ('1e+' 4 'digit expected in JSON exponent')) do: [ :each |
+			self
+				assert: each last , ', at byte ' , (each at: 2) printString
+				equals: ([ Json parse: each first ] on: Error do: [ :error | error return: error messageText ]) ].
+	self
+		assert: 'control character in JSON string, at byte 3'
+		equals: ([ Json parse: '"a' , String lf , '"' ] on: Error do: [ :error | error return: error messageText ])
 ]

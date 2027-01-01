@@ -29,11 +29,11 @@ When two kinds meet, the answer has the later one in this table. So one `Float` 
 "=> #((7/2) 2.00s2 1.75 2)"
 ```
 
-With something that is no number the message names an inner part of the arithmetic, and it means just that:
+With something that is no number it is an error, a `MessageNotUnderstood`:
 
 ```smalltalk
 3 + 'a'
-"=> Message not understood: adaptToInteger:andSend:"
+"=> MessageNotUnderstood: + takes a number, not a String"
 ```
 
 ## Calculating

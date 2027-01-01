@@ -233,10 +233,16 @@ ValueSequence >> copyFrom: start to: stop [
 { #category : #copying }
 ValueSequence >> , aSequence [
 	| joined |
+	(aSequence isCollection or: [ aSequence respondsTo: #do: ]) ifFalse: [ ^ self refuseToJoin: aSequence ].
 	joined := OrderedCollection new.
 	self do: [ :each | joined add: each ].
 	aSequence do: [ :each | joined add: each ].
 	^ self species withAll: joined
+]
+
+{ #category : #private }
+ValueSequence >> refuseToJoin: anObject [
+	^ InvalidArgument signal: '#, takes a collection' not: anObject
 ]
 
 { #category : #copying }

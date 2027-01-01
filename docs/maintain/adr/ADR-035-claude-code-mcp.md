@@ -849,7 +849,7 @@ under no longer one (`McpEndpoint class >> isRequestId:`; an id that is neither 
 4 096 characters (`McpTools class >> nameLimit`): every string of its arguments but source text, a
 class's definition, a comment, the literals of `answer_evaluation` and the background tasks. The uri of `resources/read` has the same limit,
 and a refusal repeats no longer name. A number of more than 100 digits in a message isn't even read
-(`McpEndpoint class >> messageIn:`, `Json class >> parse:maxDigits:`): an infinite Float stands for it.
+(`McpEndpoint class >> messageIn:`, `Json class >> parse:maxDigits:unread:`): an infinite Float stands for it.
 
 **E.7 Resources** (read-only, by template): `manytalk://class/{name}` (a class's Tonel text),
 `manytalk://package/{name}` (a package's), `manytalk://transcript` and `manytalk://image` (as

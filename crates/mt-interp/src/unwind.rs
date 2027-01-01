@@ -1369,7 +1369,7 @@ impl Interpreter {
                 heap,
                 process,
                 well_known_classes::CANNOT_RETURN,
-                "outer or pass: no handler of the exception is running",
+                "outer or pass found no running handler of the exception",
                 FaultCompletion::PushValue,
             ));
         };

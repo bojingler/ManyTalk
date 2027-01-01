@@ -2176,6 +2176,16 @@ fn an_error_is_reported_with_its_text_and_who_receives_it() {
             "key not found: nil",
         ),
         ("Error signal: 'boom'", "Error", "boom"),
+        (
+            "3 + 'a'",
+            "MessageNotUnderstood",
+            "+ takes a number, not a String",
+        ),
+        (
+            "1.5 < nil",
+            "MessageNotUnderstood",
+            "< takes a number, not nil",
+        ),
     ] {
         let said = reported(expression);
         assert_eq!(

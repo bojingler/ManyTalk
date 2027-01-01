@@ -6015,3 +6015,16 @@ ToolSessionTest >> testInspectsAStandInWithoutItsHome [
 	elements := (self ask: session op: 'inspect.elements' ref: ref) at: 'result'.
 	self assert: ((elements at: 'elements') first at: 'readable')
 ]
+
+{ #category : #tests }
+ToolSessionTest >> testAnErrorWhoseTextIsNoStringSaysSo [
+	"Error signal: 3: the signaller's mistake is named, and not one of messageText."
+	| session textOf |
+	session := ToolSession on: nil.
+	textOf := [ :block | block on: Error do: [ :error | error return: (session failureText: error) ] ].
+	self assert: 'Error: its text is a SmallInteger, not a String' equals: (textOf value: [ Error signal: 3 ]).
+	self assert: 'Error: its text is an Array, not a String' equals: (textOf value: [ Error new messageText: (Array new: 1); signal ]).
+	self assert: 'Error: three' equals: (textOf value: [ Error signal: 'three' ]).
+	self assert: 'Error: three' equals: (textOf value: [ Error signal: #three ]).
+	self assert: 'MessageNotUnderstood: + takes a number, not a String' equals: (textOf value: [ 3 + 'a' ])
+]

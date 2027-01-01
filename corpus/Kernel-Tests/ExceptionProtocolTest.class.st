@@ -232,11 +232,39 @@ ExceptionProtocolTest >> testAnExceptionWithoutARunningHandlerCannotReturn [
 			do: [ :e | e return: e class name ].
 		(#(#resume #resume:) includes: each key)
 			ifTrue: [ self assert: (each key == #resume: ifTrue: [ 1 ]) equals: seen ]
-			ifFalse: [ self assert: (seen endsWith: ': no handler of the exception is running') ] ].
+			ifFalse: [ self assert: (seen endsWith: ' found no running handler of the exception') ] ].
 	"Another signal's handler is no handler of the ended one, and is left alone."
 	self assert: #(#CannotReturn #own) asArray equals: ([ Warning signal. #resumed ] on: Warning do: [ :e | | first |
 		first := [ ended return: 7 ] on: CannotReturn do: [ :c | c return: #CannotReturn ].
 		{ first. #own } asReadOnlyCopy ]).
 	"Signaled again, the exception has an active signal again."
 	self assert: 8 equals: ([ ended signal ] on: Warning do: [ :e | e resume: 8 ])
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testAnOperandThatIsNoNumberIsNamed [
+	"3 + 'a' asks the operand a question that the program never wrote (Number, double dispatch). The exception
+	is the same MessageNotUnderstood, and its text says what was wrong, also beyond a boundary."
+	| wrong |
+	wrong := '+ takes a number, not a String'.
+	{ [ 3 + 'a' ]. [ 1.5 + 'a' ]. [ 1 / 2 + 'a' ]. [ 1.5s2 + 'a' ]. [ (2 raisedTo: 80) + 'a' ] } do: [ :each |
+		self assert: wrong equals: (self descriptionOf: each) ].
+	self assert: '< takes a number, not nil' equals: (self descriptionOf: [ 3 < nil ]).
+	self assert: '>= takes a number, not true' equals: (self descriptionOf: [ 1.5 >= true ]).
+	self assert: 'quo: takes a number, not an Array' equals: (self descriptionOf: [ 3 quo: (Array new: 1) ]).
+	self assert: '- takes a number, not an Object class' equals: (self descriptionOf: [ 3 - Object ]).
+	[ 3 + 'a' ] on: MessageNotUnderstood do: [ :e |
+		self assert: #adaptToInteger:andSend: equals: e selector.
+		self assert: 'a' equals: e receiver ].
+	self assert: 9 equals: ([ 3 + 'a' ] on: MessageNotUnderstood do: [ :e | e resume: 9 ]).
+	self assert: wrong equals: ([ [ 3 + 'a' ] future value ] on: MessageNotUnderstood do: [ :e | e messageText ]).
+	self assert: wrong equals: ([ 3 + 'a' ] future awaitOutcome) failureDescription messageText.
+	self assert: wrong equals: ([ Transaction atomic: [ 3 + 'a' ] ] on: MessageNotUnderstood do: [ :e | e messageText ])
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testAnOperandOfOneKindOfNumberIsToldWhatItLacks [
+	"An object that takes part in some arithmetic is no number either; whoever writes it needs the selector."
+	self assert: 9 equals: 3 + IntegerOperandFixture new.
+	self assert: 'Message not understood: adaptToFloat:andSend:' equals: (self descriptionOf: [ 1.5 + IntegerOperandFixture new ])
 ]

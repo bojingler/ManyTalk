@@ -55,11 +55,11 @@ A `String` is a sequence of characters, so it understands what [every list](coll
 "=> #(7 4 'pen')"
 ```
 
-With something that is neither text nor a list, the messages name an inner part. This one means that 3 is no string:
+A number is no text, and nothing makes one of it unasked. `printString` does:
 
 ```smalltalk
 'pen' , 3
-"=> Message not understood: do:"
+"=> InvalidArgument: #, takes a String, not a SmallInteger: send it printString first"
 ```
 
 ## Comparing
@@ -97,11 +97,12 @@ Outside the image there are only bytes. `utf8Encoded` and `utf8Decoded` lead the
 ```
 
 - `asByteArray` of a string, and `asString` of bytes, do the same.
-- Bytes that are no UTF-8 become the character `�`, without an error. So a picture that is read as text can't be saved again.
+- Bytes that are no UTF-8 become the character `�`, without an error. So a picture that is read as text can't be saved again. `�` also stands for
+  the characters that UTF-8 has no form for, from `Character value: 16rD800` to `16rDFFF`.
 - A `ByteArray` is a value. A `ByteBuffer` can be changed: `ByteBuffer new: 100`, `at:put:`, `replaceFrom:to:with:startingAt:`, and `asByteArray` when
   it is ready.
 - `Base64 encode:` and `decode:`, and `Hex encode:`, take and answer bytes as text. `Sha384 digest:` and `hexDigest:` answer a checksum. All of them
-  want bytes: `Base64 encode: 'text' utf8Encoded`.
+  want bytes, and refuse a string: `Base64 encode: 'text' utf8Encoded`.
 
 ```smalltalk
 { Base64 encode: 'pen' utf8Encoded. (Base64 decode: 'cGVu') utf8Decoded. Hex encode: #[255 1] }
@@ -131,7 +132,8 @@ String streamContents: [ :out |
 
 For a long text a builder is much faster than many `,`, for each of them copies everything before it.
 
-`WriteStream on: Array new` collects other objects, and `WriteStream on: (ByteBuffer new: 0)` bytes. `Transcript` understands the same messages and
+`WriteStream on: Array new` collects other objects, and `WriteStream on: (ByteBuffer new: 0)` bytes. On a `ByteArray`, a value, nothing can be
+written, and it is refused. `Transcript` understands the same messages and
 shows the text at once; [in a transaction](transactions.md#what-is-refused-inside) at its end.
 
 ## Reading
@@ -216,15 +218,16 @@ is rarely what you want: a `Fraction`, a `ScaledDecimal`, an `Interval`, an obje
 "=> #('{""count"":3}' '""1.50s2""' '1.5' '""(1 to: 3)""' '[1,2,3]')"
 ```
 
-- A text that is no JSON is an `Error`. It doesn't say where.
+- A text that is no JSON is an `Error`. It says at which byte, counted from 1. A letter beyond A to Z takes several.
+- An infinity and `NaN` become `null`, for JSON has no form for them.
 - If a name stands twice in an object, the last one counts.
 - The order of a dictionary's names is not that of the text.
 - At most 1024 arrays and objects can stand one in another. `Json parse: aText maxDigits: 100` keeps somebody else's text from costing time with
-  endless numbers: a longer one becomes `Infinity`.
+  endless numbers: a longer one is an `Error`.
 
 ```smalltalk
 Json parse: '{ "count": }'
-"=> Error: unexpected character in JSON text"
+"=> Error: unexpected character in JSON text, at byte 12"
 ```
 
 ## If you come from Pharo
@@ -240,6 +243,7 @@ Json parse: '{ "count": }'
 | `'7' padLeftTo: 3 with: $0` | `7 printPaddedWith: $0 to: 3` |
 | `$a displayString` is `'$a'` | `'a'` |
 | `#[255] utf8Decoded` is an error | `'�'` |
+| `WriteStream on: ByteArray new` | `WriteStream on: (ByteBuffer new: 0)`, and `contents asByteArray` |
 | `'pen' readStream size` | there is none: `contents size` |
 | `contractTo:`, `repeat:`, `asCamelCase`, `isAllSeparators`, `streamContents:limitedTo:` | not there |
 

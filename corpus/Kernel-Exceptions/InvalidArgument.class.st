@@ -11,3 +11,20 @@ Class {
 	#escapeSchema : { #tag : #InvalidArgument, #delivery : #typed, #fields : { #messageText : #immutableText } },
 	#category : 'Kernel-Exceptions'
 }
+
+{ #category : #'instance creation' }
+InvalidArgument class >> signal: aString not: anObject [
+	"Signal that aString, which says what somebody takes, is not what anObject is: '#, takes a String' not: 3
+	says '#, takes a String, not a SmallInteger'."
+	^ self signal: aString , ', not ' , (self kindOf: anObject)
+]
+
+{ #category : #private }
+InvalidArgument class >> kindOf: anObject [
+	"What an error calls an object that it did not expect: nil, true and false by themselves, any other by
+	its class, with an article. Read without a message to anObject (Behavior class >> classOf:)."
+	| name |
+	(anObject == nil or: [ anObject == true or: [ anObject == false ] ]) ifTrue: [ ^ anObject printString ].
+	name := (Behavior nameOf: (Behavior classOf: anObject)) asString.
+	^ (name first isVowel ifTrue: [ 'an ' ] ifFalse: [ 'a ' ]) , name
+]

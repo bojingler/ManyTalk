@@ -991,9 +991,12 @@ pub fn string_builder_next_put<M: Mode>(
     call: &PrimCall,
 ) -> Out {
     let character = call.arg(process, 0);
-    let Some(c) = character.character_value().and_then(char::from_u32) else {
+    let Some(code) = character.character_value() else {
         return Ok(PrimResult::Fail);
     };
+    // A surrogate is a code point and so a Character (§1.11), and UTF-8 has no form for it: a text
+    // holds U+FFFD in its place, as it does for bytes that are no UTF-8 (`bytes_decode_utf8`).
+    let c = char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER);
     let mut buf = [0u8; 4];
     let encoded = c.encode_utf8(&mut buf);
     if let Some(r) = append_to_builder::<M>(interp, heap, process, call, encoded.as_bytes(), 1)? {

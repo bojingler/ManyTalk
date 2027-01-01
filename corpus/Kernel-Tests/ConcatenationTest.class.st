@@ -50,3 +50,12 @@ ConcatenationTest >> testOtherSequencesJoinAsBefore [
 	self assert: #[1 2 3] equals: #[1 2] , #(3).
 	self assert: #(1 2 3) asArray equals: (1 to: 2) , #(3)
 ]
+
+{ #category : #tests }
+ConcatenationTest >> testWhatIsNoSequenceIsNamed [
+	| textOf |
+	textOf := [ :block | block on: InvalidArgument do: [ :e | e return: e messageText ] ].
+	self assert: '#, takes a String, not a SmallInteger: send it printString first' equals: (textOf value: [ 'pen' , 3 ]).
+	self assert: '#, takes a String, not nil: send it printString first' equals: (textOf value: [ #pen , nil ]).
+	self assert: '#, takes a collection, not a SmallInteger' equals: (textOf value: [ #(1 2) , 3 ])
+]

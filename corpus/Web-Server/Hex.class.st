@@ -10,6 +10,7 @@ Class {
 Hex class >> encode: aByteArray [
 	"Two lowercase hex digits per byte."
 	| digits writer |
+	aByteArray isString ifTrue: [ ^ InvalidArgument signal: 'Hex encode: takes bytes, not a String: send it utf8Encoded first' ].
 	digits := '0123456789abcdef'.
 	writer := ByteWriter new.
 	1 to: aByteArray size do: [:index | | byte |

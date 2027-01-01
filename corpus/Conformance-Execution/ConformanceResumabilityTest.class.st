@@ -220,7 +220,7 @@ ConformanceResumabilityTest >> testWhatNeedsASignalDoesNotAskOutsideOne [
 			[ :e | e resume ] -> 'resume:'.
 			[ :e | e outer ] -> 'outer or pass'.
 			[ :e | e invokeRestart: #resume with: 5 ] -> 'invokeRestart:' } do: [ :each |
-				self assert: each value , ': no handler of the exception is running' equals: ([ each key value: row key ]
+				self assert: each value , ' found no running handler of the exception' equals: ([ each key value: row key ]
 					on: Error
 					do: [ :e | e return: (e class == CannotReturn ifTrue: [ e messageText ] ifFalse: [ e class name ]) ]) ].
 		self assert: row value equals: row key asked ]

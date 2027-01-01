@@ -18,19 +18,21 @@ ReadWriteStream class >> on: aSequence [
 	"A stream writing on aSequence from its start, which reads back what was written. A String, a
 	value that cannot be written, answers an empty TextReadWriteStream (Pharo's ReadWriteStream on:
 	String new: contents, upToEnd and upTo: answer Strings); a StringBuilder, which does not read
-	back, is refused before any effect."
+	back, is refused before any effect, and so is a ByteArray."
 	aSequence isString ifTrue: [ ^ TextReadWriteStream basicNew on: (Array new: 8) ].
 	aSequence class == StringBuilder ifTrue: [ ^ self refuseBuilder ].
+	aSequence class == ByteArray ifTrue: [ ^ self refuseByteArray ].
 	^ self basicNew on: aSequence
 ]
 
 { #category : #'instance creation' }
 ReadWriteStream class >> with: aSequence [
 	"A stream writing on aSequence after its elements, which it keeps and reads back after reset
-	(ANSI). A String answers a TextReadWriteStream holding its characters; a StringBuilder is
-	refused before any effect."
+	(ANSI). A String answers a TextReadWriteStream holding its characters; a StringBuilder and a
+	ByteArray are refused before any effect."
 	aSequence isString ifTrue: [ ^ TextReadWriteStream basicNew with: (Array withAll: aSequence) ].
 	aSequence class == StringBuilder ifTrue: [ ^ self refuseBuilder ].
+	aSequence class == ByteArray ifTrue: [ ^ self refuseByteArray ].
 	^ self basicNew with: aSequence
 ]
 

@@ -5495,3 +5495,19 @@ waits to lead never reaches; and to make every length in the runtime a traced on
 
 **Read**, on a machine in use: with 5 workers about one stop in twenty found a worker inside an
 operation (16,677 stops of the image's suite; 1 in 22 under a heap limit of 48 MiB).
+
+## Amendment (an operand that is no number, 2027-01-01)
+
+`3 + 'a'` sends the operand `adaptToInteger:andSend:` (`Number`'s double dispatch), which it doesn't understand, and the text of the
+`MessageNotUnderstood` named that selector. Now the exception says `+ takes a number, not a String`.
+
+- **The text is given when the exception gets its receiver** (`MessageNotUnderstood >> receiver:`), for the four selectors of the
+  dispatch alone. It is the `messageText` of the exception, which the encoder carries and the report of an unhandled error reads, so it
+  says the same beyond every boundary. WS-K39's fix, above, did not set `messageText` for every message that isn't understood, and that
+  stays so.
+- **The class of the exception, its selector and `resume:` are as before.** An operand that understands one of the four, a class of an
+  application that works with Integers alone, for instance, gets the text with the selector that it lacks.
+- *Not chosen*: methods in `Object` that answer the four. `RemoteObject` is below `Object`, and a stand-in would answer there what its
+  object should be asked. `Object >> isFraction` and `isScaledDecimal` are new and answer false, as `isFloat` does: a `Fraction` and a
+  `ScaledDecimal` ask the operand that before they dispatch.
+- Compiled and interpreted arithmetic is untouched: all of this runs after the dispatch has failed.

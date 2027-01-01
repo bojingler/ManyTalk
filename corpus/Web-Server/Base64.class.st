@@ -14,6 +14,7 @@ Base64 class >> alphabet [
 { #category : #encoding }
 Base64 class >> encode: aByteArray [
 	| alphabet writer size var index |
+	aByteArray isString ifTrue: [ ^ InvalidArgument signal: 'Base64 encode: takes bytes, not a String: send it utf8Encoded first' ].
 	alphabet := self alphabet.
 	writer := ByteWriter new.
 	size := aByteArray size.

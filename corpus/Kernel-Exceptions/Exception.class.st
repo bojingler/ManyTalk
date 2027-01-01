@@ -353,7 +353,7 @@ Exception >> signalNotActive: aSelector [
 	CannotReturn where it is sent, as a non-local return to a home that has returned does (§5.4),
 	and transfers nothing. The messages that need the signal and no handler — resume: and those
 	about restarts — work in the default action, and come here in the other cases."
-	^ CannotReturn signal: aSelector , ': no handler of the exception is running'
+	^ CannotReturn signal: aSelector , ' found no running handler of the exception'
 ]
 
 { #category : #'handler control' }

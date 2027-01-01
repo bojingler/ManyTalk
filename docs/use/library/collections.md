@@ -191,8 +191,14 @@ A collection doesn't make up an answer. Where there is none, it signals, unless 
 - A `Set` and a `Bag` don't take `nil`.
 - `indexOf:` and `findFirst:` answer 0 when they find nothing, and `keyAtValue:` answers `nil`.
 
-**Don't change what you are walking.** If the block of `do:` removes elements from its own collection, some are left out, and at the end of a list
-the block gets `nil`. Walk a copy, or choose first:
+**Don't change what you are walking.** Nothing tells you if the block of `do:` changes its own collection:
+
+| The block | In an `OrderedCollection` | In a `Set` or a `Dictionary` |
+|---|---|---|
+| removes the element that it was given | the next one is left out each time, and for each of these it gets a `nil` at the end | some are left out |
+| adds elements | they aren't walked | some of them are walked |
+
+A list does the same in Pharo. Walk a copy, or choose first:
 
 ```smalltalk
 | numbers |

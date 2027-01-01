@@ -1,8 +1,8 @@
-"A minimal JSON reader and writer (RFC 8259) for the tool protocol of ADR-008. Reading maps objects to Dictionary with String keys, arrays to Array, strings to String, integers to Integer, other numbers to Float, and true, false and null to true, false and nil. Writing maps those classes back, Symbols as strings, any other Collection and an array literal as an array, and any other object as the JSON string of its printString. Malformed text signals an Error, and so does a text whose arrays and objects stand more than maxDepth deep in each other, where the first one too many opens. Characters are compared by code so the reader is independent of character literal syntax."
+"A minimal JSON reader and writer (RFC 8259) for the tool protocol of ADR-008. Reading maps objects to Dictionary with String keys, arrays to Array, strings to String, integers to Integer, other numbers to Float, and true, false and null to true, false and nil. Writing maps those classes back, Symbols as strings, any other Collection and an array literal as an array, and any other object as the JSON string of its printString. Malformed text signals an Error whose text says at which byte of the text, counted from 1, the first thing is that does not belong there (error:at:), and so does a text whose arrays and objects stand more than maxDepth deep in each other, where the first one too many opens. Characters are compared by code so the reader is independent of character literal syntax."
 Class {
 	#name : #Json,
 	#superclass : #IdentityObject,
-	#instVars : [ 'text', 'position', 'depth', 'maxDigits' ],
+	#instVars : [ 'text', 'position', 'depth', 'maxDigits', 'unread' ],
 	#category : 'Web-Server'
 }
 
@@ -14,11 +14,18 @@ Json class >> parse: aString [
 
 { #category : #reading }
 Json class >> parse: aString maxDigits: anInteger [
-	"The object aString denotes, where a number with more than anInteger digits in a row is not read: an
-	infinite Float of its sign stands for it, which is no Integer and is written as null. For a text
-	from outside in which no number needs so many (RFC 8259, section 6, lets a reader set the limit):
+	"The object aString denotes, where a number with more than anInteger digits in a row is an Error. For a
+	text from outside in which no number needs so many (RFC 8259, section 6, lets a reader set the limit):
 	reading a number takes more than twice as long for twice the digits."
 	^ (self basicNew setText: aString) maxDigits: anInteger; parse
+]
+
+{ #category : #reading }
+Json class >> parse: aString maxDigits: anInteger unread: anObject [
+	"The object aString denotes, where anObject stands for each number with more than anInteger digits in a
+	row, which is not read, and its sign. For a reader that has to answer the rest of the text whatever such
+	a number says. anObject is not nil."
+	^ (self basicNew setText: aString) maxDigits: anInteger; unread: anObject; parse
 ]
 
 { #category : #reading }
@@ -54,11 +61,8 @@ Json class >> render: anObject on: writer [
 { #category : #writing }
 Json class >> renderFloat: aFloat on: writer [
 	"Smalltalk prints floats in a JSON-compatible form; NaN and the infinities have no JSON form and become null."
-	| printed |
-	aFloat = aFloat ifFalse: [ ^ writer nextPutUtf8: 'null' ].
-	printed := aFloat printString.
-	(printed = 'Infinity' or: [ printed = '-Infinity' ]) ifTrue: [ ^ writer nextPutUtf8: 'null' ].
-	writer nextPutUtf8: printed
+	aFloat isFinite ifFalse: [ ^ writer nextPutUtf8: 'null' ].
+	writer nextPutUtf8: aFloat printString
 ]
 
 { #category : #writing }
@@ -144,14 +148,26 @@ Json >> maxDigits: anInteger [
 	maxDigits := anInteger
 ]
 
+{ #category : #initialization }
+Json >> unread: anObject [
+	"What stands for a number that maxDigits leaves unread; without it such a number is an Error."
+	unread := anObject
+]
+
 { #category : #reading }
 Json >> parse [
 	| value |
 	self skipWhitespace.
 	value := self parseValue.
 	self skipWhitespace.
-	self atEnd ifFalse: [ ^ self error: 'JSON text continues after the value' ].
+	self atEnd ifFalse: [ ^ self error: 'JSON text continues after the value' at: position ].
 	^ value
+]
+
+{ #category : #private }
+Json >> error: aString at: anIndex [
+	"Refuse the text for what stands at anIndex of its bytes, or for its end, which is one behind the last."
+	^ self error: aString , ', at byte ' , anIndex printString
 ]
 
 { #category : #private }
@@ -169,20 +185,20 @@ Json >> peekCode [
 Json >> nextCode [
 	| code |
 	code := self peekCode.
-	code isNil ifTrue: [ ^ self error: 'unexpected end of JSON text' ].
+	code isNil ifTrue: [ ^ self error: 'unexpected end of JSON text' at: position ].
 	position := position + 1.
 	^ code
 ]
 
 { #category : #private }
 Json >> expectCode: anInteger [
-	self nextCode = anInteger ifFalse: [ ^ self error: 'unexpected character in JSON text' ]
+	self nextCode = anInteger ifFalse: [ ^ self error: 'unexpected character in JSON text' at: position - 1 ]
 ]
 
 { #category : #private }
 Json >> expectWord: aString [
 	1 to: aString size do: [:index |
-		self nextCode = (aString at: index) asInteger ifFalse: [ ^ self error: 'invalid literal in JSON text' ]]
+		self nextCode = (aString at: index) asInteger ifFalse: [ ^ self error: 'invalid literal in JSON text' at: position - 1 ]]
 ]
 
 { #category : #private }
@@ -204,10 +220,10 @@ Json >> skipWhitespace [
 Json >> parseValue [
 	| code |
 	code := self peekCode.
-	code isNil ifTrue: [ ^ self error: 'unexpected end of JSON text' ].
+	code isNil ifTrue: [ ^ self error: 'unexpected end of JSON text' at: position ].
 	(code = 123 or: [ code = 91 ]) ifTrue: [ | value |
 		depth = self class maxDepth ifTrue: [
-			^ self error: 'JSON text nested more than ', depth printString, ' levels deep, at byte ', position printString ].
+			^ self error: 'JSON text nested more than ', depth printString, ' levels deep' at: position ].
 		depth := depth + 1.
 		value := code = 123 ifTrue: [ self parseObject ] ifFalse: [ self parseArray ].
 		depth := depth - 1.
@@ -217,7 +233,7 @@ Json >> parseValue [
 	code = 102 ifTrue: [ self expectWord: 'false'. ^ false ].
 	code = 110 ifTrue: [ self expectWord: 'null'. ^ nil ].
 	(code = 45 or: [ self isDigitCode: code ]) ifTrue: [ ^ self parseNumber ].
-	^ self error: 'unexpected character in JSON text'
+	^ self error: 'unexpected character in JSON text' at: position
 ]
 
 { #category : #reading }
@@ -230,7 +246,7 @@ Json >> parseObject [
 	separator := 44.
 	[ separator = 44 ] whileTrue: [ | key |
 		self skipWhitespace.
-		self peekCode = 34 ifFalse: [ ^ self error: 'JSON object keys must be strings' ].
+		self peekCode = 34 ifFalse: [ ^ self error: 'JSON object keys must be strings' at: position ].
 		key := self parseString.
 		self skipWhitespace.
 		self expectCode: 58.
@@ -238,7 +254,7 @@ Json >> parseObject [
 		result at: key put: self parseValue.
 		self skipWhitespace.
 		separator := self nextCode ].
-	separator = 125 ifFalse: [ ^ self error: 'expected a comma or closing brace in JSON object' ].
+	separator = 125 ifFalse: [ ^ self error: 'expected a comma or closing brace in JSON object' at: position - 1 ].
 	^ result
 ]
 
@@ -255,7 +271,7 @@ Json >> parseArray [
 		items add: self parseValue.
 		self skipWhitespace.
 		separator := self nextCode ].
-	separator = 93 ifFalse: [ ^ self error: 'expected a comma or closing bracket in JSON array' ].
+	separator = 93 ifFalse: [ ^ self error: 'expected a comma or closing bracket in JSON array' at: position - 1 ].
 	^ items asArray
 ]
 
@@ -269,7 +285,7 @@ Json >> parseString [
 		code = 92
 			ifTrue: [ self parseEscapeOn: writer ]
 			ifFalse: [
-				code < 32 ifTrue: [ ^ self error: 'control character in JSON string' ].
+				code < 32 ifTrue: [ ^ self error: 'control character in JSON string' at: position - 1 ].
 				writer nextPut: code ].
 		code := self nextCode ].
 	^ writer contents utf8Decoded
@@ -288,20 +304,21 @@ Json >> parseEscapeOn: writer [
 	code = 114 ifTrue: [ ^ writer nextPut: 13 ].
 	code = 116 ifTrue: [ ^ writer nextPut: 9 ].
 	code = 117 ifTrue: [ ^ writer nextPutCodePoint: self parseUnicodeEscape ].
-	^ self error: 'unknown escape in JSON string'
+	^ self error: 'unknown escape in JSON string' at: position - 2
 ]
 
 { #category : #reading }
 Json >> parseUnicodeEscape [
 	"The code point of a \u escape whose u has been consumed; a surrogate pair is combined."
-	| unit |
+	| start unit |
+	start := position - 2.
 	unit := self parseHexQuad.
 	(unit >= 16rD800 and: [ unit <= 16rDBFF ]) ifTrue: [ | low |
-		(self nextCode = 92 and: [ self nextCode = 117 ]) ifFalse: [ ^ self error: 'lone high surrogate in JSON string' ].
+		(self nextCode = 92 and: [ self nextCode = 117 ]) ifFalse: [ ^ self error: 'lone high surrogate in JSON string' at: start ].
 		low := self parseHexQuad.
-		(low >= 16rDC00 and: [ low <= 16rDFFF ]) ifFalse: [ ^ self error: 'invalid low surrogate in JSON string' ].
+		(low >= 16rDC00 and: [ low <= 16rDFFF ]) ifFalse: [ ^ self error: 'invalid low surrogate in JSON string' at: start + 6 ].
 		^ 16r10000 + ((unit - 16rD800) bitShift: 10) + (low - 16rDC00) ].
-	(unit >= 16rDC00 and: [ unit <= 16rDFFF ]) ifTrue: [ ^ self error: 'lone low surrogate in JSON string' ].
+	(unit >= 16rDC00 and: [ unit <= 16rDFFF ]) ifTrue: [ ^ self error: 'lone low surrogate in JSON string' at: start ].
 	^ unit
 ]
 
@@ -311,7 +328,7 @@ Json >> parseHexQuad [
 	value := 0.
 	4 timesRepeat: [ | digit |
 		digit := self hexValueOfCode: self nextCode.
-		digit isNil ifTrue: [ ^ self error: 'invalid unicode escape in JSON string' ].
+		digit isNil ifTrue: [ ^ self error: 'invalid unicode escape in JSON string' at: position - 1 ].
 		value := (value bitShift: 4) + digit ].
 	^ value
 ]
@@ -327,40 +344,41 @@ Json >> hexValueOfCode: code [
 { #category : #reading }
 Json >> parseNumber [
 	"RFC 8259 section 6. Without a fraction or exponent the result is an Integer, otherwise a Float. The
-	digits are read when it is clear which: a Float needs no more than the first of them. An infinite
-	Float where one of the three runs of digits is too long (parse:maxDigits:)."
-	| var negative integerStart integerDigits var fractionDigits var exponent var isFloat var isUnread value |
+	digits are read when it is clear which: a Float needs no more than the first of them. Where one of the
+	three runs of digits is too long (parse:maxDigits:), an Error, or what stands for the number (unread:)."
+	| start var negative integerStart integerDigits var fractionDigits var exponent var isFloat var isUnread value |
+	start := position.
 	negative := false.
 	self peekCode = 45 ifTrue: [ negative := true. self nextCode ].
-	(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON number' ].
+	(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON number' at: position ].
 	integerStart := position.
 	self skipDigits.
 	integerDigits := position - integerStart.
 	isUnread := self isTooLongFrom: integerStart.
-	(integerDigits > 1 and: [ (text at: integerStart) asInteger = 48 ]) ifTrue: [ ^ self error: 'leading zero in JSON number' ].
+	(integerDigits > 1 and: [ (text at: integerStart) asInteger = 48 ]) ifTrue: [ ^ self error: 'leading zero in JSON number' at: integerStart ].
 	fractionDigits := 0.
 	exponent := 0.
 	isFloat := false.
-	self peekCode = 46 ifTrue: [ | start |
+	self peekCode = 46 ifTrue: [ | fractionStart |
 		self nextCode.
 		isFloat := true.
-		start := position.
-		(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected after the decimal point' ].
+		fractionStart := position.
+		(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected after the decimal point' at: position ].
 		self skipDigits.
-		fractionDigits := position - start.
-		isUnread := isUnread or: [ self isTooLongFrom: start ] ].
-	(self peekCode = 101 or: [ self peekCode = 69 ]) ifTrue: [ | var exponentNegative start |
+		fractionDigits := position - fractionStart.
+		isUnread := isUnread or: [ self isTooLongFrom: fractionStart ] ].
+	(self peekCode = 101 or: [ self peekCode = 69 ]) ifTrue: [ | var exponentNegative exponentStart |
 		self nextCode.
 		isFloat := true.
 		exponentNegative := false.
 		self peekCode = 43 ifTrue: [ self nextCode ].
 		self peekCode = 45 ifTrue: [ self nextCode. exponentNegative := true ].
-		(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON exponent' ].
-		start := position.
+		(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON exponent' at: position ].
+		exponentStart := position.
 		exponent := self parseExponent.
-		isUnread := isUnread or: [ self isTooLongFrom: start ].
+		isUnread := isUnread or: [ self isTooLongFrom: exponentStart ].
 		exponentNegative ifTrue: [ exponent := exponent negated ] ].
-	isUnread ifTrue: [ ^ negative ifTrue: [ Float infinity negated ] ifFalse: [ Float infinity ] ].
+	isUnread ifTrue: [ ^ unread ifNil: [ self error: 'JSON number with more than ' , maxDigits printString , ' digits in a row' at: start ] ].
 	value := isFloat
 		ifTrue: [
 			"The digits before the point and those after it write one number."

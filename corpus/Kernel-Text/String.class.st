@@ -136,19 +136,28 @@ String >> , aSequence [
 	^ StringBuilder new nextPutAll: self; nextPutAll: aSequence; contents
 ]
 
+{ #category : #private }
+String >> refuseToJoin: anObject [
+	^ InvalidArgument signal: '#, takes a String, not ' , (InvalidArgument kindOf: anObject) , ': send it printString first'
+]
+
 { #category : #comparing }
 String >> compare: aString [
-	"-1, 0 or 1 by code-point order, shorter prefix first."
-	| limit |
-	limit := self size min: aString size.
-	1 to: limit do: [ :index |
+	"-1, 0 or 1 by code-point order, shorter prefix first. aString is a String, a Symbol or another sequence
+	of Characters."
+	| mine others |
+	aString class == String ifFalse: [
+		(aString isString or: [ aString respondsTo: #size ]) ifFalse: [ ^ InvalidArgument signal: 'a String is compared with a String' not: aString ] ].
+	mine := self size.
+	others := aString size.
+	1 to: (mine < others ifTrue: [ mine ] ifFalse: [ others ]) do: [ :index |
 		| a b |
 		a := (self at: index) codePoint.
 		b := (aString at: index) codePoint.
 		a < b ifTrue: [ ^ -1 ].
 		a > b ifTrue: [ ^ 1 ] ].
-	self size < aString size ifTrue: [ ^ -1 ].
-	self size > aString size ifTrue: [ ^ 1 ].
+	mine < others ifTrue: [ ^ -1 ].
+	mine > others ifTrue: [ ^ 1 ].
 	^ 0
 ]
 

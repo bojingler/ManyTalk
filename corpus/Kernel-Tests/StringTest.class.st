@@ -46,3 +46,31 @@ StringTest >> testSearchingALongStringFindsAMarkerAtItsEnd [
 	self assert: 16385 equals: (text indexOfSubstring: 'a marker').
 	self assert: 0 equals: (text indexOfSubstring: 'a markers')
 ]
+
+{ #category : #tests }
+StringTest >> testComparingWithWhatIsNoTextNamesIt [
+	| textOf |
+	textOf := [ :block | block on: InvalidArgument do: [ :e | e return: e messageText ] ].
+	self assert: 'a String is compared with a String, not a SmallInteger' equals: (textOf value: [ 'pen' < 3 ]).
+	self assert: 'a String is compared with a String, not nil' equals: (textOf value: [ #pen >= nil ]).
+	self assert: 'a String is compared with a String, not a SmallInteger' equals: (textOf value: [ #('b' 3) sorted ]).
+	self assert: #(-1 1 0 -1 1 0) asArray equals: {
+		'pen' compare: 'pencil'. 'pencil' compare: 'pen'. 'pen' compare: #pen. '' compare: 'a'. 'b' compare: 'abc'. 'pen' compare: #($p $e $n) }
+]
+
+{ #category : #tests }
+StringTest >> testASurrogateIsACharacterThatNoTextHolds [
+	"A Character is any code point (§1.11), a surrogate too, and UTF-8, in which a text is kept, has no form
+	for one. The text has U+FFFD in its place, as it has for bytes that are no UTF-8."
+	#(16rD800 16rDBFF 16rDC00 16rDFFF) do: [ :code | | character |
+		character := Character value: code.
+		self assert: code equals: character codePoint.
+		self assert: 16rFFFD equals: character asString first codePoint.
+		self assert: 1 equals: character asString size.
+		self assert: '$' , (Character value: 16rFFFD) asString equals: character printString.
+		self assert: 3 equals: ('abc' collect: [ :each | character ]) size.
+		self assert: 'ab' , character asString equals: (String withAll: { $a. $b. character }) ].
+	#(16rD7FF 16rE000 16rFFFD 16r10FFFF) do: [ :code |
+		self assert: code equals: (Character value: code) asString first codePoint ].
+	self should: [ Character value: 16r110000 ] raise: Error
+]

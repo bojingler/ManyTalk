@@ -56,3 +56,13 @@ Base64Test >> testMalformedTextIsRejected [
 	self should: [ Base64 decode: 'Zm9v!g==' ] raise: Error.
 	self should: [ Base64 decode: 'Zm9 ' ] raise: Error
 ]
+
+{ #category : #tests }
+Base64Test >> testTextIsNoBytes [
+	| textOf |
+	textOf := [ :block | block on: InvalidArgument do: [ :e | e return: e messageText ] ].
+	self assert: 'Base64 encode: takes bytes, not a String: send it utf8Encoded first' equals: (textOf value: [ Base64 encode: 'hi' ]).
+	self assert: 'Base64 encode: takes bytes, not a String: send it utf8Encoded first' equals: (textOf value: [ Base64 encode: '' ]).
+	self assert: 'Hex encode: takes bytes, not a String: send it utf8Encoded first' equals: (textOf value: [ Hex encode: 'hi' ]).
+	self assert: '6869' equals: (Hex encode: 'hi' utf8Encoded)
+]

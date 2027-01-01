@@ -186,3 +186,14 @@ TextStreamTest >> testUpToAll [
 TextStreamTest >> testTranscriptEndEntry [
 	self assert: Transcript equals: Transcript endEntry
 ]
+
+{ #category : #tests }
+TextStreamTest >> testAByteArrayIsRefusedAtOnce [
+	"A ByteArray is a value. The stream was made, and failed when it was written."
+	{ [ WriteStream on: ByteArray new ]. [ WriteStream on: #[1 2] ]. [ WriteStream with: #[1 2] ].
+	  [ ReadWriteStream on: ByteArray new ]. [ ReadWriteStream with: #[1 2] ] } do: [ :each | | text |
+		text := each on: InvalidArgument do: [ :e | e return: e messageText ].
+		self assert: (text beginsWith: 'a ByteArray is a value and cannot be written: take ').
+		self assert: (text includesSubstring: 'Stream on: (ByteBuffer new: 0)') ].
+	self assert: #[1 2 3] equals: ((WriteStream on: (ByteBuffer new: 0)) nextPutAll: #[1 2]; nextPut: 3; contents) asByteArray
+]

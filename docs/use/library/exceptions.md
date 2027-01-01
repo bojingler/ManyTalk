@@ -114,7 +114,7 @@ An exception can be kept and asked later, but its signal is over when the handle
 | kept |
 kept := [ Warning signal: 'low' ] on: Warning do: [ :warning | warning ].
 kept return: 3
-"=> CannotReturn: return:: no handler of the exception is running"
+"=> CannotReturn: return: found no running handler of the exception"
 ```
 
 ## Tidying up

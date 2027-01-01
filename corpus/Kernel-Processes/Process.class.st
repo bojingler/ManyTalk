@@ -63,7 +63,9 @@ Process >> isActiveProcess [
 
 { #category : #printing }
 Process >> printOn: aStream [
-	aStream nextPutAll: 'a Process('; nextPutAll: self name; nextPut: $)
+	"With my name, where I have one: most processes never gave themselves any."
+	aStream nextPutAll: 'a Process'.
+	self name ifNotNil: [ :name | aStream nextPut: $(; nextPutAll: name; nextPut: $) ]
 ]
 
 { #category : #copying }

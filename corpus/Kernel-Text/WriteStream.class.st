@@ -20,19 +20,29 @@ WriteStream class >> on: aSequence [
 	"A stream writing on aSequence from its start. Text is written on a StringBuilder (D174 (6),
 	slice WS-L1c): on: a String, which is a value and cannot be written, answers a new, empty
 	builder, and on: a StringBuilder answers that builder, emptied, as a classic stream over a
-	collection forgets what the collection held; contents completes the String."
+	collection forgets what the collection held; contents completes the String. A ByteArray, a value as
+	well, is refused before any effect."
 	aSequence isString ifTrue: [ ^ StringBuilder new ].
 	aSequence class == StringBuilder ifTrue: [ ^ aSequence reset; yourself ].
+	aSequence class == ByteArray ifTrue: [ ^ self refuseByteArray ].
 	^ super on: aSequence
 ]
 
 { #category : #'instance creation' }
 WriteStream class >> with: aSequence [
 	"A stream writing on aSequence after its elements, which its contents keeps (ANSI). A String
-	answers a StringBuilder holding its characters, a StringBuilder itself (D174 (6))."
+	answers a StringBuilder holding its characters, a StringBuilder itself (D174 (6)); a ByteArray is
+	refused."
 	aSequence isString ifTrue: [ ^ StringBuilder new nextPutAll: aSequence; yourself ].
 	aSequence class == StringBuilder ifTrue: [ ^ aSequence ].
+	aSequence class == ByteArray ifTrue: [ ^ self refuseByteArray ].
 	^ self basicNew with: aSequence
+]
+
+{ #category : #private }
+WriteStream class >> refuseByteArray [
+	"The stream was made, and its first nextPut: failed in the middle of growing it."
+	^ InvalidArgument signal: 'a ByteArray is a value and cannot be written: take ' , self name , ' on: (ByteBuffer new: 0), and asByteArray of its contents'
 ]
 
 { #category : #initialization }
