@@ -1772,12 +1772,13 @@ fn a_checkpoint_slower_than_an_election_arrives_and_the_leader_stays() {
 
 /// A follower is away while the group commits, cuts a checkpoint some `cut` after its first commit, and
 /// drops the log that the follower lacks; then it returns over paths of `rate` bytes a second. It must
-/// catch up with one checkpoint, or one more for each that the group cuts meanwhile, and the leader
-/// must stay. Each step waits for what the next one needs and not for a time, and the paths are slow
-/// once a channel is open ([`Relay::slow_once_open`]): at 8,000 bytes a second its opening alone took 8
-/// of its 10 seconds, so that on a busy machine none was ever done in time. Reported: the rate, the checkpoint's size and how often it was sent, the time to catch up,
-/// commits a second and elections. The nodes' inclusion lag bound is scaled to twice `cut`, their ticks
-/// to 6.4 s, and `T_retire` is 60 s (Appendix A).
+/// catch up with one checkpoint, or one more for each that the group cuts meanwhile, and whoever leads
+/// when it returns must stay; who led before is no matter. Each step waits for what the next one needs
+/// and not for a time, and the paths are slow once a channel is open ([`Relay::slow_once_open`]): at
+/// 8,000 bytes a second its opening alone took 8 of its 10 seconds, so that on a busy machine none was
+/// ever done in time. Reported: the rate, the checkpoint's size and how often it was sent, the time to
+/// catch up, commits a second and elections. The nodes' inclusion lag bound is scaled to twice `cut`,
+/// their ticks to 6.4 s, and `T_retire` is 60 s (Appendix A).
 fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
     let Some((corpus, tessera)) = roots() else {
         return;
@@ -1801,9 +1802,8 @@ fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
         let connect = [&clients[..], &[authority, signal]].concat();
         let caller = start_caller(&deployed, dir, &connect, &eval, &group.lines);
         group.processes.0.push(Some(caller));
-        let leader = group.commits(3);
+        let alone = (group.commits(3) + 1) % 3;
         let first = Instant::now();
-        let alone = (leader + 1) % 3;
         kill_node(&mut group.processes, alone + 1);
         // What the voter that is away holds, and where the logs of the others begin.
         let record = |node: usize, name: &str| {
@@ -1824,15 +1824,23 @@ fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
         for relay in around(&group, alone).1 {
             relay.slow_once_open(rate);
         }
-        // The records of the messages that the leader sends it, of which a checkpoint takes several.
-        let sent = Arc::new(Mutex::new(Vec::new()));
-        let its = Arc::clone(&sent);
-        group.peers[leader][alone].rule(move |seen, _| {
-            if seen.stage == Stage::Messages && seen.way == Way::Up {
-                its.lock().unwrap().push(seen.length);
-            }
-            Act::Pass
-        });
+        // The records of the messages that each of the others sends it, of which a checkpoint takes
+        // several.
+        let sent: [Arc<Mutex<Vec<usize>>>; 3] = Default::default();
+        for other in (0..3).filter(|other| *other != alone) {
+            let its = Arc::clone(&sent[other]);
+            group.peers[other][alone].rule(move |seen, _| {
+                if seen.stage == Stage::Messages && seen.way == Way::Up {
+                    its.lock().unwrap().push(seen.length);
+                }
+                Act::Pass
+            });
+        }
+        // The one that must stay leads now. The two others may have elected it while the voter was
+        // away: a machine that stands still for some seconds is enough for that.
+        let leader = group.commits(1);
+        let from = made(&group);
+        let began = Instant::now();
         group.processes.0[alone] = Some(group.again(alone + 1, how));
         let processes = &mut group.processes.0;
         wait_until_ready(
@@ -1842,8 +1850,6 @@ fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
             &[alone + 1],
             dir,
         );
-        let from = made(&group);
-        let began = Instant::now();
         while !group.holds(alone + 1) && began.elapsed() < cut * 8 {
             group.commits(1);
         }
@@ -1852,7 +1858,22 @@ fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
         for relay in around(&group, alone).1 {
             relay.slow(Duration::ZERO, 0);
         }
-        let sent = sent.lock().unwrap().clone();
+        let sent = sent.map(|its| its.lock().unwrap().clone());
+        group.finish();
+        let terms = terms_of_commits(&group);
+        println!("the terms of the commits meanwhile: {:?}", {
+            let mut seen = terms[from - 1..to].to_vec();
+            seen.dedup();
+            seen
+        });
+        assert!(caught, "the replica did not catch up in {took:?}: {sent:?}");
+        assert_eq!(
+            terms[from - 1],
+            terms[to - 1],
+            "node {} led as the voter came back and did not stay; sent to the voter, by node: {sent:?}",
+            leader + 1
+        );
+        let sent = &sent[leader];
         // Heartbeats come before it, and no entries: the voter lacks what they would follow.
         let starts = sent.iter().position(|length| *length == FULL);
         let Some(starts) = starts else {
@@ -1873,15 +1894,6 @@ fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
             sent.iter().sum::<usize>(),
             (to - from) as f64 / took.as_secs_f64()
         );
-        group.finish();
-        let terms = terms_of_commits(&group);
-        println!("the terms of the commits meanwhile: {:?}", {
-            let mut seen = terms[from - 1..to].to_vec();
-            seen.dedup();
-            seen
-        });
-        assert!(caught, "the replica did not catch up in {took:?}");
-        assert_eq!(terms[from - 1], terms[to - 1], "the leader did not stay");
         // One more where the first did not reach it: the leader sent it on a channel of before.
         assert!(copies <= 2, "the checkpoint went {copies} times");
         // Every checkpoint that was sent, this one or a later one: each has records that are full.
