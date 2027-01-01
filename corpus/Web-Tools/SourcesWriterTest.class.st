@@ -851,7 +851,9 @@ SourcesWriterTest >> testAFileIsNeverWrittenBesideAMissingPackageFile [
 		ensure: [
 			(ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ].
 			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :each | nil ] ].
-	self assert: 'noPackage: its folder has no package.st, and no build would read it. Put the package.st back, and save again' equals: (writer reasonOfRefusal: (Error new messageText: 'refused'; yourself) of: 'Web-Tools/Order.class.st').
+	self assert: 'notWritten: its folder has no package.st, and no build would read it. Put the package.st back, and save again' equals: (writer reasonOfRefusal: (Error new messageText: 'refused'; yourself) of: 'Web-Tools/Order.class.st').
+	#('Läden' 'Shop X') do: [ :each |
+		self assert: 'notWritten: the tools write packages whose names have the letters A to Z and a to z, digits, - and _, and no - in front. Give the package such a name, in its package.st, for its folder and behind the star of its categories' equals: (writer reasonOfRefusal: (Error new messageText: 'refused'; yourself) of: each, '/Order.class.st') ].
 	files at: '/sources/Web-Tools/package.st' put: 'Package { #name : #''Web-Tools'' }'.
 	self assert: 'refused' equals: (writer reasonOfRefusal: (Error new messageText: 'refused'; yourself) of: 'Web-Tools/Order.class.st')
 ]

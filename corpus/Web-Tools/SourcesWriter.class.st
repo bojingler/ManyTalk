@@ -532,8 +532,10 @@ SourcesWriter >> reasonOfRefusal: anError of: aRelativePath [
 	answer := [ Json parse: (self host diverged: { aRelativePath } asReadOnlyCopy texts: false) ] on: Error do: [ :error | error return: nil ].
 	((answer isKindOf: Dictionary) and: [ (answer at: 'files' ifAbsent: [ #() ]) notEmpty ])
 		ifTrue: [ ^ 'conflict: ', aRelativePath, ' changed on disk since the image read or wrote it' ].
+	(Package isFolderName: (aRelativePath copyFrom: 1 to: (aRelativePath indexOf: $/) - 1)) ifFalse: [
+		^ 'notWritten: the tools write packages whose names have ', Package wordsOfFolderNames, '. Give the package such a name, in its package.st, for its folder and behind the star of its categories' ].
 	((aRelativePath endsWith: '/package.st') or: [ (self read: (aRelativePath copyFrom: 1 to: (aRelativePath indexOf: $/)), 'package.st') notNil ]) ifFalse: [
-		^ 'noPackage: its folder has no package.st, and no build would read it. Put the package.st back, and save again' ].
+		^ 'notWritten: its folder has no package.st, and no build would read it. Put the package.st back, and save again' ].
 	^ text
 ]
 
@@ -544,8 +546,8 @@ SourcesWriter >> notWritten: aRelativePath [
 		^ aRelativePath, ' was not written: it changed on disk since the image read or wrote it (a hand edit, a checkout, another process) and is never overwritten; the image keeps the change — take the file''s version in first (Load from disk… in the browser, adopt_changes over MCP), then save again' ].
 	(lastRefusal notNil and: [ lastRefusal beginsWith: 'readOnly:' ]) ifTrue: [
 		^ aRelativePath, ' was not written: ', (lastRefusal copyFrom: 11 to: lastRefusal size) ].
-	(lastRefusal notNil and: [ lastRefusal beginsWith: 'noPackage:' ]) ifTrue: [
-		^ aRelativePath, ' was not written, the image alone has the change: ', (lastRefusal copyFrom: 12 to: lastRefusal size) ].
+	(lastRefusal notNil and: [ lastRefusal beginsWith: 'notWritten:' ]) ifTrue: [
+		^ aRelativePath, ' was not written, the image alone has the change: ', (lastRefusal copyFrom: 13 to: lastRefusal size) ].
 	^ aRelativePath, ' was not written: the host refused the write or could not complete it (manytalk serve --sources-dir grants the Tonel files of one directory); the image keeps the change'
 ]
 

@@ -307,14 +307,17 @@ impl Sources {
     ///
     /// A writer doesn't start where a package's directory has another name than the package: the image
     /// writes `<package>/<class>.class.st`, which would lie in a directory without a `package.st`, and the
-    /// next build would pass over it.
+    /// next build would pass over it. A name that the image can't write (`is_package_name`), `Läden` or
+    /// `Shop X`, is no reason: nothing of such a package is written, and each save says so. So a name that
+    /// a file system spells in another way, with its marks apart from their letters, is none either.
     pub fn take(root: &Path, read_only: Option<String>) -> Result<Sources, String> {
         let root = root
             .canonicalize()
             .map_err(|error| format!("cannot use the sources root: {error}"))?;
         if read_only.is_none()
             && let Some((dir, name)) =
-                mt_syntax::tonel::misnamed_package_dir(&root).map_err(|error| error.to_string())?
+                mt_syntax::tonel::misnamed_package_dir(&root, mt_net::sources::is_package_name)
+                    .map_err(|error| error.to_string())?
         {
             return Err(misnamed(&dir, &name));
         }
@@ -866,6 +869,18 @@ mod tests {
         fs::remove_dir_all(scratch.0.join("Shop")).unwrap();
         fs::rename(scratch.0.join("Laden"), scratch.0.join("Shop")).unwrap();
         assert_eq!(writer(), Ok(()));
+        // A name that is not written at all, its mark in one piece with the letter or apart; and a folder
+        // that differs from a written one in the mark alone.
+        record("La\u{308}den", "L\u{e4}den", "");
+        record("Shop X", "Shop X", "");
+        assert_eq!(writer(), Ok(()));
+        record("Laden", "Laden", "");
+        assert_eq!(writer(), Ok(()));
+        fs::remove_dir_all(scratch.0.join("Laden")).unwrap();
+        record("La\u{308}den", "Laden", "");
+        let error = writer().unwrap_err();
+        assert!(error.ends_with("den to Laden, and start again"), "{error}");
+        fs::remove_dir_all(scratch.0.join("La\u{308}den")).unwrap();
         // Capitals alone, on a file system that ignores them too.
         record("circles", "Circles", "");
         let error = writer().unwrap_err();

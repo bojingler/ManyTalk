@@ -1730,6 +1730,8 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 	name := aPackageDefinition name.
 	(packages includesKey: name)
 		ifTrue: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' is already defined' ].
+	(Package isFolderName: name asString) ifFalse: [
+		^ self refused: 'a package can not be called `', name asString, '`: its folder has its name, and the tools write folders whose names have ', Package wordsOfFolderNames properties: #(#name) ].
 	aPackageDefinition requires do: [ :each |
 		(packages includesKey: each)
 			ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' requires the unknown package ', each printString ] ].

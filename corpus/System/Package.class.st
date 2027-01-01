@@ -43,6 +43,18 @@ Package class >> name: aSymbol requires: anArray temporaries: temporariesPolicy 
 		complete
 ]
 
+{ #category : #testing }
+Package class >> isFolderName: aString [
+	"Whether the tools write a package of this name, whose folder has it too: the letters A to Z and a to z, digits, - and _ alone, no - in front, as the host's rule for the folders of a sources root has it (mt_net's is_package_name)."
+	^ (aString size between: 1 and: 255)
+		and: [ aString first ~= $- and: [ aString allSatisfy: [ :each | each codePoint < 128 and: [ each isLetter or: [ each isDigit or: [ each = $- or: [ each = $_ ] ] ] ] ] ] ]
+]
+
+{ #category : #testing }
+Package class >> wordsOfFolderNames [
+	^ 'the letters A to Z and a to z, digits, - and _, and no - in front'
+]
+
 { #category : #'extension categories' }
 Package class >> nameInCategory: aCategoryOrNil known: aBlock [
 	"The package that an extension category names, *Package or *Package-protocol, a Symbol: the longest name for

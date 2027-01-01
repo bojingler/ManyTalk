@@ -145,3 +145,14 @@ PackageCategoryTest >> testAPackageThatWouldTakeMethodsFromAnotherIsRefused [
 		PackageManager apply: (PackageRemoval name: core).
 		self deny: (PackageManager includesPackage: core) ]
 ]
+
+{ #category : #tests }
+PackageCategoryTest >> testAPackageIsDefinedUnderANameThatItsFolderCanHave [
+	"The tools write a package into the folder of its name, and the host takes a few letters alone for that."
+	#('Läden' 'Shop X' '-Shop' 'Shop.Core' 'a/b') do: [ :each |
+		self deny: (Package isFolderName: each).
+		self assert: (self refusalOf: (PackageDefinition name: each)) equals: 'a package can not be called `', each, '`: its folder has its name, and the tools write folders whose names have the letters A to Z and a to z, digits, - and _, and no - in front'.
+		self deny: (PackageManager includesPackage: each asSymbol) ].
+	#('Shop' 'Shop-Core' 'x_1' '1x' 'Kernel-Objects') do: [ :each | self assert: (Package isFolderName: each) ].
+	self deny: (Package isFolderName: '')
+]
