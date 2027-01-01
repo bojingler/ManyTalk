@@ -28,6 +28,10 @@ manytalk --version
 
 If your browser downloaded the archive, macOS may refuse the program: [what to do](../installing.md#gatekeeper).
 
+**Linux**, from 0.12 on: the same lines with `linux-x86_64` in place of `macos-arm64`, `sha256sum -c` in place of
+`shasum -a 256 -c`, and your shell's own file in place of `~/.zshrc`, which is `~/.bashrc` for bash. Some distributions
+have `~/.local/bin` in the path already.
+
 **Windows**, in PowerShell:
 
 ```powershell

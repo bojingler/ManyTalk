@@ -43,7 +43,7 @@ ManyTalk yourself.
 
 ### With the download
 
-For macOS on Apple Silicon and Windows 11 on x86-64. You need no Rust.
+For macOS on Apple Silicon and Windows 11 on x86-64, and from 0.12 on for Linux on x86-64. You need no Rust.
 
 1. Unpack the [download](https://github.com/bojingler/ManyTalk/releases) and go into its folder
    ([Installing](../docs/use/installing.md)).
