@@ -40,6 +40,31 @@ pub mod regs {
 
 use regs::*;
 
+/// A register of a 64-bit Float: `xmm0` to `xmm7`, without a REX prefix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Xmm(pub u8);
+
+/// An operation on two Floats, by its opcode's last byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum FloatOp {
+    Add = 0x58,
+    Mul = 0x59,
+    Sub = 0x5C,
+    Div = 0x5E,
+}
+
+impl FloatOp {
+    fn mnemonic(self) -> &'static str {
+        match self {
+            FloatOp::Add => "addsd",
+            FloatOp::Mul => "mulsd",
+            FloatOp::Sub => "subsd",
+            FloatOp::Div => "divsd",
+        }
+    }
+}
+
 /// An operand size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Size {
@@ -220,6 +245,7 @@ impl Alu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(missing_docs)]
 pub enum Shift {
+    Ror,
     Shl,
     Shr,
     Sar,
@@ -228,6 +254,7 @@ pub enum Shift {
 impl Shift {
     fn digit(self) -> u8 {
         match self {
+            Shift::Ror => 1,
             Shift::Shl => 4,
             Shift::Shr => 5,
             Shift::Sar => 7,
@@ -236,6 +263,7 @@ impl Shift {
 
     fn mnemonic(self) -> &'static str {
         match self {
+            Shift::Ror => "ror",
             Shift::Shl => "shl",
             Shift::Shr => "shr",
             Shift::Sar => "sar",
@@ -656,6 +684,52 @@ impl Asm {
         self.note(start, || {
             format!("{} {}, {}", op.mnemonic(), name(d, Size::Q), n)
         });
+    }
+
+    // ---- Floats ----
+
+    /// `movq d, s`: the bits.
+    pub fn movq_to_xmm(&mut self, d: Xmm, s: Reg) {
+        let start = self.pos();
+        self.code.push(0x66);
+        self.op(true, &[0x0F, 0x6E], d.0, Rm::R(s), &[]);
+        self.note(start, || format!("movq xmm{}, {}", d.0, name(s, Size::Q)));
+    }
+
+    /// `movq d, s`: the bits.
+    pub fn movq_from_xmm(&mut self, d: Reg, s: Xmm) {
+        let start = self.pos();
+        self.code.push(0x66);
+        self.op(true, &[0x0F, 0x7E], s.0, Rm::R(d), &[]);
+        self.note(start, || format!("movq {}, xmm{}", name(d, Size::Q), s.0));
+    }
+
+    /// `cvtsi2sd d, s` (64 bits): the Float nearest to the integer, of two the even one.
+    pub fn cvtsi2sd(&mut self, d: Xmm, s: Reg) {
+        let start = self.pos();
+        self.code.push(0xF2);
+        self.op(true, &[0x0F, 0x2A], d.0, Rm::R(s), &[]);
+        self.note(start, || {
+            format!("cvtsi2sd xmm{}, {}", d.0, name(s, Size::Q))
+        });
+    }
+
+    /// `addsd`, `mulsd`, `subsd` or `divsd d, s`.
+    pub fn float_op(&mut self, op: FloatOp, d: Xmm, s: Xmm) {
+        let start = self.pos();
+        self.code.push(0xF2);
+        self.op(false, &[0x0F, op as u8], d.0, Rm::R(Reg(s.0)), &[]);
+        self.note(start, || {
+            format!("{} xmm{}, xmm{}", op.mnemonic(), d.0, s.0)
+        });
+    }
+
+    /// `ucomisd a, b`: the flags of an unsigned comparison.
+    pub fn ucomisd(&mut self, a: Xmm, b: Xmm) {
+        let start = self.pos();
+        self.code.push(0x66);
+        self.op(false, &[0x0F, 0x2E], a.0, Rm::R(Reg(b.0)), &[]);
+        self.note(start, || format!("ucomisd xmm{}, xmm{}", a.0, b.0));
     }
 
     /// `imul d, s` (64 bits; OF on a signed overflow).
@@ -1172,6 +1246,34 @@ mod tests {
             |a| a.alu_load(Alu::Sub, Size::Q, R9, m(RBX, 488)),
         );
         g("shr r9, 42", "49 c1 e9 2a", |a| a.shift(Shift::Shr, R9, 42));
+        g("ror rax, 1", "48 d1 c8", |a| a.shift(Shift::Ror, RAX, 1));
+        g("ror rax, 63", "48 c1 c8 3f", |a| {
+            a.shift(Shift::Ror, RAX, 63)
+        });
+        g("movq xmm1, rax", "66 48 0f 6e c8", |a| {
+            a.movq_to_xmm(Xmm(1), RAX)
+        });
+        g("movq rax, xmm0", "66 48 0f 7e c0", |a| {
+            a.movq_from_xmm(RAX, Xmm(0))
+        });
+        g("cvtsi2sd xmm1, rax", "f2 48 0f 2a c8", |a| {
+            a.cvtsi2sd(Xmm(1), RAX)
+        });
+        g("addsd xmm0, xmm1", "f2 0f 58 c1", |a| {
+            a.float_op(FloatOp::Add, Xmm(0), Xmm(1))
+        });
+        g("subsd xmm0, xmm1", "f2 0f 5c c1", |a| {
+            a.float_op(FloatOp::Sub, Xmm(0), Xmm(1))
+        });
+        g("mulsd xmm0, xmm1", "f2 0f 59 c1", |a| {
+            a.float_op(FloatOp::Mul, Xmm(0), Xmm(1))
+        });
+        g("divsd xmm0, xmm1", "f2 0f 5e c1", |a| {
+            a.float_op(FloatOp::Div, Xmm(0), Xmm(1))
+        });
+        g("ucomisd xmm0, xmm1", "66 0f 2e c1", |a| {
+            a.ucomisd(Xmm(0), Xmm(1))
+        });
         g(
             "mov r10, qword ptr [rbx + 152]",
             "4c 8b 93 98 00 00 00",

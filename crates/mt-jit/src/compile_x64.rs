@@ -39,13 +39,13 @@ use mt_core::{Header0, Header1, Oop, Tag};
 use mt_process::{Frame, FrameKind};
 
 use crate::compile::{
-    BODY, CACHE_WAYS, CLASS_SHIFT, CLASS_WIDTH, CompileError, FORMAT_SHIFT, FORMAT_WIDTH,
-    FRAME_SIZE, FRAMES_BASE, FRAMES_CAP, FRAMES_GENERATION, FRAMES_LEN, MethodInfo, OFFSET_MASK,
-    OOP_KINDS, Output, Prefix, SIZE_SHIFT, SIZE_WIDTH, SPACE_SHIFT, SPACES_IN_SPAN, STACK_BASE,
-    STACK_CAP, STACK_LEN, analyse, is_site, tables,
+    BODY, CACHE_WAYS, CLASS_SHIFT, CLASS_WIDTH, CompileError, FLOAT_SPECIALS, FORMAT_SHIFT,
+    FORMAT_WIDTH, FRAME_SIZE, FRAMES_BASE, FRAMES_CAP, FRAMES_GENERATION, FRAMES_LEN, MethodInfo,
+    OFFSET_MASK, OOP_KINDS, Output, Prefix, SIZE_SHIFT, SIZE_WIDTH, SPACE_SHIFT, SPACES_IN_SPAN,
+    STACK_BASE, STACK_CAP, STACK_LEN, analyse, float_routine_of, is_site, tables,
 };
 use crate::x64::regs::*;
-use crate::x64::{Alu, Asm, Cond, Label, Mem, Reg, Shift, Size};
+use crate::x64::{Alu, Asm, Cond, FloatOp, Label, Mem, Reg, Shift, Size, Xmm};
 use crate::{
     CodeMode, ContTable, Ctx, EXIT_BUDGET, EXIT_CAUSES, EXIT_FATAL, EXIT_STEP_BOOL,
     EXIT_STEP_INSTR, EXIT_STEP_MISS, EXIT_STEP_POLL, EXIT_STEP_RETURN, EXIT_STRESS, Helpers,
@@ -128,6 +128,90 @@ struct Marks {
     helper_free_end: u32,
 }
 
+/// The Float routine of `s` (`compile.rs`'s `float_routine`): `r8` the receiver, `r9` the argument and
+/// `r11` the return point; the answer in `r10`, or 0. It clobbers `rax`, `rcx`, `rdx`, `xmm0` and `xmm1`
+/// and leaves `rsp` alone, as compiled code does.
+fn float_routine(a: &mut Asm, s: SpecialSelector) {
+    use SpecialSelector as S;
+    let send = a.label();
+    // Two SmallIntegers come here where their own path had no answer.
+    a.mov(RAX, R8);
+    a.alu(Alu::And, Size::Q, RAX, R9);
+    a.test_imm(Size::B, RAX, 1);
+    a.jcc(Cond::Ne, send);
+    a.mov_imm(RDX, Oop::SMALL_FLOAT_OFFSET);
+    for (r, x) in [(R8, Xmm(0)), (R9, Xmm(1))] {
+        let (integer, zero, done) = (a.label(), a.label(), a.label());
+        a.test_imm(Size::B, r, 1);
+        a.jcc(Cond::Ne, integer);
+        a.mov(RAX, r);
+        a.alu_imm(Alu::And, Size::D, RAX, imm(Oop::TAG_MASK));
+        a.alu_imm(Alu::Cmp, Size::D, RAX, imm(Oop::TAG_SMALL_FLOAT));
+        a.jcc(Cond::Ne, send);
+        a.mov(RAX, r);
+        a.shift(Shift::Shr, RAX, 3);
+        a.alu_imm(Alu::Cmp, Size::Q, RAX, 1);
+        a.jcc(Cond::Be, zero);
+        a.alu(Alu::Add, Size::Q, RAX, RDX);
+        a.bind(zero);
+        a.shift(Shift::Ror, RAX, 1);
+        a.movq_to_xmm(x, RAX);
+        a.jmp(done);
+        a.bind(integer);
+        a.mov(RAX, r);
+        a.shift(Shift::Sar, RAX, 1);
+        if crate::compile::compares(s) {
+            a.mov_imm(RCX, 1 << 53);
+            a.alu(Alu::Add, Size::Q, RCX, RAX);
+            a.shift(Shift::Shr, RCX, 54);
+            a.jcc(Cond::Ne, send);
+        }
+        a.cvtsi2sd(x, RAX);
+        a.bind(done);
+    }
+    let arithmetic = |a: &mut Asm, op: FloatOp| {
+        let zero = a.label();
+        a.float_op(op, Xmm(0), Xmm(1));
+        a.movq_from_xmm(RAX, Xmm(0));
+        a.shift(Shift::Ror, RAX, 63);
+        a.alu_imm(Alu::Cmp, Size::Q, RAX, 1);
+        a.jcc(Cond::Be, zero);
+        a.alu(Alu::Sub, Size::Q, RAX, RDX);
+        a.mov(RCX, RAX);
+        a.shift(Shift::Shr, RCX, 61);
+        a.jcc(Cond::Ne, send);
+        a.alu_imm(Alu::Cmp, Size::Q, RAX, 1);
+        a.jcc(Cond::Be, send);
+        a.bind(zero);
+        a.mov(R10, RAX);
+        a.shift(Shift::Shl, R10, 3);
+        a.alu_imm(Alu::Or, Size::Q, R10, imm(Oop::TAG_SMALL_FLOAT));
+        a.jmp_reg(R11);
+    };
+    let comparison = |a: &mut Asm, c: Cond| {
+        a.ucomisd(Xmm(0), Xmm(1));
+        a.load(Size::Q, R10, m(CTX, ctx!(false_object)));
+        a.cmov_load(c, R10, m(CTX, ctx!(true_object)));
+        a.jmp_reg(R11);
+    };
+    match s {
+        S::Plus => arithmetic(a, FloatOp::Add),
+        S::Minus => arithmetic(a, FloatOp::Sub),
+        S::Times => arithmetic(a, FloatOp::Mul),
+        S::Divide => arithmetic(a, FloatOp::Div),
+        S::Less => comparison(a, Cond::B),
+        S::Greater => comparison(a, Cond::A),
+        S::LessOrEqual => comparison(a, Cond::Be),
+        S::GreaterOrEqual => comparison(a, Cond::Ae),
+        S::Equal => comparison(a, Cond::E),
+        S::NotEqual => comparison(a, Cond::Ne),
+        S::IntegerDivide | S::Modulo | S::Identical | S::NotIdentical => {}
+    }
+    a.bind(send);
+    a.alu(Alu::Xor, Size::D, R10, R10);
+    a.jmp_reg(R11);
+}
+
 fn prefix_with(mut a: Asm) -> (Prefix, Asm, Marks) {
     let mut prologue = Vec::new();
     for r in [RBX, RBP, RDI, RSI, R12, R13, R14, R15] {
@@ -147,6 +231,13 @@ fn prefix_with(mut a: Asm) -> (Prefix, Asm, Marks) {
     a.mov(CTX, R10);
     reload(&mut a);
     a.jmp_reg(RBP);
+    // Within the entry's function for Windows' unwinder: a routine runs at the entry's depth, as the
+    // code that calls it.
+    let floats = FLOAT_SPECIALS.map(|s| {
+        let at = a.pos() as usize;
+        float_routine(&mut a, s);
+        at
+    });
     let exit = a.pos() as usize;
     write_back(&mut a);
     let restore = a.label();
@@ -196,6 +287,7 @@ fn prefix_with(mut a: Asm) -> (Prefix, Asm, Marks) {
             bytes: a.bytes(),
             exit,
             helper,
+            floats,
         },
         a,
         Marks {
@@ -1197,6 +1289,20 @@ impl Cx {
         a.jmp_reg(RBP);
     }
 
+    /// What the fast path of `s` left, `r8` and `r9` as it found them (`compile.rs`'s `floats`): the
+    /// answer in `r10`.
+    fn floats(&mut self, s: SpecialSelector, found: Label) {
+        if let Some(routine) = float_routine_of(s) {
+            let back = self.a.label();
+            self.a.lea_label(R11, back);
+            self.a.movabs(RCX, self.helpers.floats[routine] as u64);
+            self.a.jmp_reg(RCX);
+            self.a.bind(back);
+            self.a.test(Size::Q, R10, R10);
+            self.a.jcc(Cond::Ne, found);
+        }
+    }
+
     /// A SmallInteger or identity fast path of `sendSpecial` (A.5) on `r8` (the receiver) and
     /// `r9` (the argument), as the interpreter's `special_fast_path` computes it (`compile.rs`'s
     /// `special_fast`): the result in `r10`, every other case to `slow`; clobbers `rax`, `rdx` and
@@ -1672,15 +1778,18 @@ fn compile_with(
             I::SendSpecial(s) => {
                 cx.poll(pc);
                 let ordinal = ordinal.expect("a site");
-                let slow = cx.a.label();
+                let miss = cx.a.label();
+                let found = cx.a.label();
                 let done = cx.a.label();
                 cx.a.load(Size::Q, R8, m(ST, -16));
                 cx.a.load(Size::Q, R9, m(ST, -8));
-                cx.special_fast(s, slow);
+                cx.special_fast(s, miss);
+                cx.a.bind(found);
                 cx.a.store(Size::Q, m(ST, -16), R10);
                 cx.a.alu_imm(Alu::Sub, Size::Q, ST, 8);
                 cx.a.jmp(done);
-                cx.a.bind(slow);
+                cx.a.bind(miss);
+                cx.floats(s, found);
                 // The case without a fast path sent by the helper, as the interpreter's
                 // instruction sends the special selector (no inline cache).
                 cx.send_frame(next, ordinal);
@@ -1920,6 +2029,7 @@ pub(crate) fn predicate_probe(a: Asm) -> Asm {
             create_block: 0,
             send: 0,
             store: 0,
+            floats: crate::compile::FLOATS,
         },
         exit: 0,
         helper: 0,
@@ -1959,17 +2069,23 @@ pub(crate) fn predicate_probe(a: Asm) -> Asm {
 mod tests {
     use super::*;
     use crate::Ctx;
-    use crate::compile::{SPECIAL_NIL, special_model};
+    use crate::compile::{FloatRoutines, SPECIAL_NIL, special_model};
 
     /// The template of `s` wrapped as `f(a, b, ctx) -> result or 0` (Microsoft's convention:
     /// `rcx`, `rdx`, `r8`; 0, the null word, for the send), `rbx` saved around it.
-    fn template(region: &mut mt_platform::CodeRegion, at: usize, s: SpecialSelector) -> usize {
+    fn template(
+        region: &mut mt_platform::CodeRegion,
+        at: usize,
+        floats: FloatRoutines,
+        s: SpecialSelector,
+    ) -> usize {
         let mut cx = Cx {
             a: Asm::new(),
             helpers: Helpers {
                 create_block: 0,
                 send: 0,
                 store: 0,
+                floats,
             },
             exit: 0,
             helper: 0,
@@ -1991,12 +2107,15 @@ mod tests {
         cx.a.mov(CTX, R8);
         cx.a.mov(R8, RCX);
         cx.a.mov(R9, RDX);
-        let slow = cx.a.label();
+        let miss = cx.a.label();
+        let found = cx.a.label();
         let out = cx.a.label();
-        cx.special_fast(s, slow);
+        cx.special_fast(s, miss);
+        cx.a.bind(found);
         cx.a.mov(RAX, R10);
         cx.a.jmp(out);
-        cx.a.bind(slow);
+        cx.a.bind(miss);
+        cx.floats(s, found);
         cx.a.alu(Alu::Xor, Size::D, RAX, RAX);
         cx.a.bind(out);
         cx.a.pop(CTX);
@@ -2023,13 +2142,17 @@ mod tests {
         ctx.false_object = f.raw();
         ctx.nil = SPECIAL_NIL.raw();
         let values = crate::compile::special_values();
-        let mut at = 0;
+        let prefix = prefix();
+        region.write(0, &prefix.bytes).unwrap();
+        let floats = prefix.floats.map(|at| region.base() + at);
+        let mut at = prefix.bytes.len().next_multiple_of(16);
         for s in SpecialSelector::ALL {
-            let f_at = template(&mut region, at, s);
+            let f_at = template(&mut region, at, floats, s);
             at = region.published().next_multiple_of(16);
             // SAFETY: `f_at` is the code just published, which follows Microsoft's x64
             // convention (three arguments, the answer in `rax`), saves and restores `rbx`, writes
-            // only volatile registers besides and reads only `ctx`'s `true_object`,
+            // only volatile registers besides, jumps only to the routine of the trampolines before it,
+            // which does the same and comes back, and reads only `ctx`'s `true_object`,
             // `false_object` and `nil`.
             let fun = unsafe {
                 std::mem::transmute::<usize, unsafe extern "C" fn(u64, u64, *mut Ctx) -> u64>(f_at)

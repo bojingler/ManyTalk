@@ -42,7 +42,7 @@ use mt_core::layout::{IMAGE_SHARED_TAG, context, global_binding};
 use mt_core::{Format, Header0, Header1, Oop, Stack, Tag};
 use mt_process::{Frame, FrameKind, FrameStack, Marker};
 
-use crate::a64::{Asm, Cond, Label, R, SP, bitmask_imm};
+use crate::a64::{Asm, Cond, D, FloatOp, Label, R, SP, bitmask_imm};
 use crate::{
     CodeMode, ContTable, Ctx, EXIT_BUDGET, EXIT_CAUSES, EXIT_FATAL, EXIT_STEP_BOOL,
     EXIT_STEP_CONTEXT, EXIT_STEP_INSTR, EXIT_STEP_MISS, EXIT_STEP_NONLOCAL, EXIT_STEP_POLL,
@@ -229,6 +229,134 @@ pub(crate) struct Prefix {
     pub(crate) bytes: Vec<u8>,
     pub(crate) exit: usize,
     pub(crate) helper: usize,
+    /// The Float routines, in [`FLOAT_SPECIALS`]' order.
+    pub(crate) floats: FloatRoutines,
+}
+
+/// What a special selector's SmallInteger path leaves, on Floats in the reference itself and on one
+/// beside a SmallInteger (ADR-036's amendment of A.5, slice WS-SP5): a routine for each of these, in
+/// the trampolines, so that a site has its call alone.
+pub(crate) const FLOAT_SPECIALS: [SpecialSelector; 10] = [
+    SpecialSelector::Plus,
+    SpecialSelector::Minus,
+    SpecialSelector::Times,
+    SpecialSelector::Divide,
+    SpecialSelector::Less,
+    SpecialSelector::Greater,
+    SpecialSelector::LessOrEqual,
+    SpecialSelector::GreaterOrEqual,
+    SpecialSelector::Equal,
+    SpecialSelector::NotEqual,
+];
+
+/// A word for each of [`FLOAT_SPECIALS`]: a routine's offset or its address.
+pub(crate) type FloatRoutines = [usize; FLOAT_SPECIALS.len()];
+
+/// Addresses for the tests that read code and don't run it.
+#[cfg(test)]
+pub(crate) const FLOATS: FloatRoutines = [
+    0x7F00_1000_1000,
+    0x7F00_1000_1100,
+    0x7F00_1000_1200,
+    0x7F00_1000_1300,
+    0x7F00_1000_1400,
+    0x7F00_1000_1500,
+    0x7F00_1000_1600,
+    0x7F00_1000_1700,
+    0x7F00_1000_1800,
+    0x7F00_1000_1900,
+];
+
+/// The place of `s` in [`FLOAT_SPECIALS`].
+pub(crate) fn float_routine_of(s: SpecialSelector) -> Option<usize> {
+    FLOAT_SPECIALS.iter().position(|&f| f == s)
+}
+
+/// Whether `s` compares, and so has to see every integer exactly.
+pub(crate) fn compares(s: SpecialSelector) -> bool {
+    use SpecialSelector as S;
+    !matches!(s, S::Plus | S::Minus | S::Times | S::Divide)
+}
+
+/// The Float routine of `s`: `x0` the receiver and `x1` the argument; the answer in `x2`, or 0 where the
+/// send has to find it. It clobbers `x3` to `x6`, `d0` and `d1`.
+///
+/// An immediate Float is never NaN nor an infinity, so the processor's order of two is that of §1.8.4,
+/// with -0.0 equal to 0.0. A SmallInteger in an arithmetic operation becomes the nearest Float, as
+/// `asFloat` makes it. In a comparison it counts exactly: from 2⁵³ on, where not every integer is a Float,
+/// the send compares. A result that no immediate holds is the send's too, NaN and the infinities of a
+/// division by zero among them.
+fn float_routine(a: &mut Asm, s: SpecialSelector) {
+    use SpecialSelector as S;
+    let send = a.label();
+    // Two SmallIntegers come here where their own path had no answer.
+    a.and(R(3), R(0), R(1));
+    a.tbnz(R(3), 0, send);
+    a.mov_imm(R(6), Oop::SMALL_FLOAT_OFFSET);
+    for (r, d) in [(R(0), D(0)), (R(1), D(1))] {
+        let (integer, zero, done) = (a.label(), a.label(), a.label());
+        a.tbnz(r, 0, integer);
+        a.and_imm(R(3), r, Oop::TAG_MASK);
+        a.cmp_imm(R(3), Oop::TAG_SMALL_FLOAT as u32);
+        a.b_cond(Cond::Ne, send);
+        a.lsr_imm(R(3), r, 3);
+        a.cmp_imm(R(3), 1);
+        a.b_cond(Cond::Ls, zero);
+        a.add(R(3), R(3), R(6));
+        a.bind(zero);
+        a.ror_imm(R(3), R(3), 1);
+        a.fmov_to_d(d, R(3));
+        a.b(done);
+        a.bind(integer);
+        a.asr_imm(R(3), r, 1);
+        if compares(s) {
+            a.mov_imm(R(4), 1 << 53);
+            a.add(R(4), R(3), R(4));
+            a.lsr_imm(R(4), R(4), 54);
+            a.cbnz(R(4), send);
+        }
+        a.scvtf(d, R(3));
+        a.bind(done);
+    }
+    let arithmetic = |a: &mut Asm, op: FloatOp| {
+        let zero = a.label();
+        a.float_op(op, D(0), D(0), D(1));
+        a.fmov_from_d(R(3), D(0));
+        a.ror_imm(R(3), R(3), 63);
+        a.cmp_imm(R(3), 1);
+        a.b_cond(Cond::Ls, zero);
+        a.sub(R(3), R(3), R(6));
+        a.lsr_imm(R(4), R(3), 61);
+        a.cbnz(R(4), send);
+        a.cmp_imm(R(3), 1);
+        a.b_cond(Cond::Ls, send);
+        a.bind(zero);
+        a.lsl_imm(R(2), R(3), 3);
+        a.orr_imm(R(2), R(2), Oop::TAG_SMALL_FLOAT);
+        a.ret();
+    };
+    let comparison = |a: &mut Asm, c: Cond| {
+        a.fcmp(D(0), D(1));
+        a.ldp(R(3), R(4), CTX, ctx!(true_object) as i32);
+        a.csel(R(2), R(3), R(4), c);
+        a.ret();
+    };
+    match s {
+        S::Plus => arithmetic(a, FloatOp::Add),
+        S::Minus => arithmetic(a, FloatOp::Sub),
+        S::Times => arithmetic(a, FloatOp::Mul),
+        S::Divide => arithmetic(a, FloatOp::Div),
+        S::Less => comparison(a, Cond::Lo),
+        S::Greater => comparison(a, Cond::Hi),
+        S::LessOrEqual => comparison(a, Cond::Ls),
+        S::GreaterOrEqual => comparison(a, Cond::Hs),
+        S::Equal => comparison(a, Cond::Eq),
+        S::NotEqual => comparison(a, Cond::Ne),
+        S::IntegerDivide | S::Modulo | S::Identical | S::NotIdentical => {}
+    }
+    a.bind(send);
+    a.mov_imm(R(2), 0);
+    a.ret();
 }
 
 /// The trampolines:
@@ -264,6 +392,11 @@ pub(crate) fn prefix() -> Prefix {
     a.isb();
     a.bind(go);
     a.br(R(1));
+    let floats = FLOAT_SPECIALS.map(|s| {
+        let at = a.pos() as usize * 4;
+        float_routine(&mut a, s);
+        at
+    });
     let exit = a.pos() as usize * 4;
     write_back(&mut a);
     let restore = a.label();
@@ -298,6 +431,7 @@ pub(crate) fn prefix() -> Prefix {
         bytes: a.bytes(),
         exit,
         helper,
+        floats,
     }
 }
 
@@ -1239,6 +1373,16 @@ impl Cx {
         a.br(T16);
     }
 
+    /// What the fast path of `s` left, `x0` and `x1` as it found them: to `found` with the answer in `x2`
+    /// where the Float routine has one, and on where the send has to find it.
+    fn floats(&mut self, s: SpecialSelector, found: Label) {
+        if let Some(routine) = float_routine_of(s) {
+            self.a.mov_imm(T16, self.helpers.floats[routine] as u64);
+            self.a.blr(T16);
+            self.a.cbnz(R(2), found);
+        }
+    }
+
     /// A SmallInteger or identity fast path of `sendSpecial` (A.5) on `x0` (the receiver) and
     /// `x1` (the argument), as the interpreter's `special_fast_path` computes it: the result in
     /// `x2`, every other case to `slow`.
@@ -1899,14 +2043,17 @@ pub(crate) fn compile_as(
             I::SendSpecial(s) => {
                 cx.poll(pc);
                 let ordinal = ordinal.expect("a site");
-                let slow = cx.a.label();
+                let miss = cx.a.label();
+                let found = cx.a.label();
                 let done = cx.a.label();
                 cx.a.ldp(R(0), R(1), ST, -16);
-                cx.special_fast(s, slow);
+                cx.special_fast(s, miss);
+                cx.a.bind(found);
                 cx.a.stur(R(2), ST, -16);
                 cx.a.sub_imm(ST, ST, 8);
                 cx.a.b(done);
-                cx.a.bind(slow);
+                cx.a.bind(miss);
+                cx.floats(s, found);
                 // Slice WS-J1b: the case without a fast path sent by the helper, as the
                 // interpreter's instruction sends the special selector (no inline cache).
                 cx.send_frame(next, ordinal);
@@ -2030,6 +2177,28 @@ pub(crate) fn special_model(
             };
             Some(boolean(identical == (s == S::Identical)))
         }
+        _ if a.is_small_float() || b.is_small_float() => {
+            let number = |o: Oop| {
+                o.small_float_value().or_else(|| {
+                    let exact = |v: &i64| !compares(s) || (-(1 << 53)..1 << 53).contains(v);
+                    o.small_integer_value().filter(exact).map(|v| v as f64)
+                })
+            };
+            let (x, y) = (number(a)?, number(b)?);
+            match s {
+                S::Plus => Oop::small_float(x + y),
+                S::Minus => Oop::small_float(x - y),
+                S::Times => Oop::small_float(x * y),
+                S::Divide => Oop::small_float(x / y),
+                S::Less => Some(boolean(x < y)),
+                S::Greater => Some(boolean(x > y)),
+                S::LessOrEqual => Some(boolean(x <= y)),
+                S::GreaterOrEqual => Some(boolean(x >= y)),
+                S::Equal => Some(boolean(x == y)),
+                S::NotEqual => Some(boolean(x != y)),
+                S::IntegerDivide | S::Modulo | S::Identical | S::NotIdentical => None,
+            }
+        }
         _ => {
             let (x, y) = (a.small_integer_value()?, b.small_integer_value()?);
             let int = |v: Option<i64>| v.and_then(Oop::small_integer);
@@ -2115,6 +2284,12 @@ pub(crate) fn special_values() -> Vec<Oop> {
         Oop::SMALL_INTEGER_MIN + 1,
         1 << 61,
         -(1 << 61),
+        (1 << 53) - 1,
+        1 << 53,
+        (1 << 53) + 1,
+        1 - (1 << 53),
+        -(1 << 53),
+        -(1 << 53) - 1,
     ]
     .into_iter()
     .map(int)
@@ -2136,6 +2311,37 @@ pub(crate) fn special_values() -> Vec<Oop> {
         x ^= x << 17;
         values.push(int((x as i64) >> 1 >> (x % 50)));
     }
+    // Floats: the two zeros, those of integers, the ones beside the borders of what fits, some whose
+    // product is a border, and any.
+    let low = 2f64.powi(-127).to_bits();
+    let high = 2f64.powi(129).to_bits();
+    let borders = (1..4).flat_map(|k| [low + k, high - k]);
+    let plain = [
+        0.0,
+        1.0,
+        0.5,
+        3.0,
+        2f64.powi(53),
+        2f64.powi(62),
+        2f64.powi(-64),
+        2f64.powi(-63),
+        2f64.powi(64),
+        2f64.powi(65),
+    ];
+    for bits in borders.chain(plain.map(f64::to_bits)) {
+        for sign in [0, 1 << 63] {
+            values.push(Oop::small_float(f64::from_bits(bits | sign)).expect("it fits"));
+        }
+    }
+    for _ in 0..200 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        values.push(Oop::from_raw(x & !Oop::TAG_MASK | Oop::TAG_SMALL_FLOAT));
+        // Near each other, so that their sums and differences are of every size.
+        let near = f64::from_bits((1023 - x % 4) << 52 | x >> 12);
+        values.push(Oop::small_float(if x & 16 == 0 { near } else { -near }).expect("it fits"));
+    }
     values
 }
 
@@ -2146,13 +2352,19 @@ mod tests {
 
     /// The template of `s` wrapped as `f(a, b, ctx) -> result or 0` (0, the null word, for the
     /// send), `x19` saved around it.
-    fn template(region: &mut mt_platform::CodeRegion, at: usize, s: SpecialSelector) -> usize {
+    fn template(
+        region: &mut mt_platform::CodeRegion,
+        at: usize,
+        floats: FloatRoutines,
+        s: SpecialSelector,
+    ) -> usize {
         let mut cx = Cx {
             a: Asm::new(),
             helpers: Helpers {
                 create_block: 0,
                 send: 0,
                 store: 0,
+                floats,
             },
             exit: 0,
             helper: 0,
@@ -2172,12 +2384,15 @@ mod tests {
         };
         cx.a.stp_pre(CTX, R(30), SP, -16);
         cx.a.mov(CTX, R(2));
-        let slow = cx.a.label();
+        let miss = cx.a.label();
+        let found = cx.a.label();
         let out = cx.a.label();
-        cx.special_fast(s, slow);
+        cx.special_fast(s, miss);
+        cx.a.bind(found);
         cx.a.mov(R(0), R(2));
         cx.a.b(out);
-        cx.a.bind(slow);
+        cx.a.bind(miss);
+        cx.floats(s, found);
         cx.a.movz(R(0), 0, 0);
         cx.a.bind(out);
         cx.a.ldp_post(CTX, R(30), SP, 16);
@@ -2198,14 +2413,17 @@ mod tests {
         ctx.false_object = f.raw();
         ctx.nil = SPECIAL_NIL.raw();
         let values = special_values();
-        let mut at = 0;
+        let prefix = prefix();
+        region.write(0, &prefix.bytes).unwrap();
+        let floats = prefix.floats.map(|at| region.base() + at);
+        let mut at = prefix.bytes.len().next_multiple_of(16);
         for s in SpecialSelector::ALL {
-            let f_at = template(&mut region, at, s);
+            let f_at = template(&mut region, at, floats, s);
             at = region.published().next_multiple_of(16);
             // SAFETY: `f_at` is the code just published, which follows the C calling convention
             // (three arguments, the answer in `x0`), saves and restores `x19` and `x30`, writes
-            // only scratch registers and reads only `ctx`'s `true_object`, `false_object` and
-            // `nil`.
+            // only scratch registers, calls only the routine of the trampolines before it, which does
+            // the same, and reads only `ctx`'s `true_object`, `false_object` and `nil`.
             let fun = unsafe {
                 std::mem::transmute::<usize, unsafe extern "C" fn(u64, u64, *mut Ctx) -> u64>(f_at)
             };
@@ -2235,6 +2453,7 @@ mod tests {
                 create_block: 0,
                 send: 0,
                 store: 0,
+                floats: FLOATS,
             },
             exit: 0,
             helper: 0,

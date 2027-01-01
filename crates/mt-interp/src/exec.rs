@@ -1341,7 +1341,7 @@ fn must_be_boolean<M: Mode>(
     interp.send_in::<M>(heap, process, selector, 0, None)
 }
 
-/// The SmallInteger and identity fast paths of `sendSpecial`; `None` falls back to a send.
+/// The SmallInteger, Float and identity fast paths of `sendSpecial`; `None` falls back to a send.
 fn special_fast_path(interp: &Interpreter, s: SpecialSelector, a: Oop, b: Oop) -> Option<Oop> {
     use SpecialSelector as S;
     match s {
@@ -1350,7 +1350,9 @@ fn special_fast_path(interp: &Interpreter, s: SpecialSelector, a: Oop, b: Oop) -
             Some(interp.boolean(identical == (s == S::Identical)))
         }
         _ => {
-            let (x, y) = (a.small_integer_value()?, b.small_integer_value()?);
+            let (Some(x), Some(y)) = (a.small_integer_value(), b.small_integer_value()) else {
+                return float_fast_path(interp, s, a, b);
+            };
             let int = |v: Option<i64>| v.and_then(Oop::small_integer);
             match s {
                 S::Plus => int(x.checked_add(y)),
@@ -1373,6 +1375,37 @@ fn special_fast_path(interp: &Interpreter, s: SpecialSelector, a: Oop, b: Oop) -
                 S::Identical | S::NotIdentical => None,
             }
         }
+    }
+}
+
+/// `sendSpecial` on two Floats in the reference itself, or on one and a SmallInteger (slice WS-SP5), as
+/// the methods of `Float` and `Integer` answer it: a program that saves one of these anew is not asked,
+/// as it is not for two SmallIntegers. An immediate is never NaN nor an infinity, so the order of two
+/// `f64`s is §1.8.4's. A SmallInteger in an arithmetic operation becomes the nearest Float, as `asFloat`
+/// makes it; in a comparison it counts exactly, and from 2⁵³ on, where not every integer is a Float,
+/// the send compares. A result that no immediate holds is made by the send.
+fn float_fast_path(interp: &Interpreter, s: SpecialSelector, a: Oop, b: Oop) -> Option<Oop> {
+    use SpecialSelector as S;
+    let arithmetic = matches!(s, S::Plus | S::Minus | S::Times | S::Divide);
+    let number = |o: Oop| {
+        o.small_float_value().or_else(|| {
+            let v = o.small_integer_value()?;
+            (arithmetic || (-(1 << 53)..1 << 53).contains(&v)).then_some(v as f64)
+        })
+    };
+    let (x, y) = (number(a)?, number(b)?);
+    match s {
+        S::Plus => Oop::small_float(x + y),
+        S::Minus => Oop::small_float(x - y),
+        S::Times => Oop::small_float(x * y),
+        S::Divide => Oop::small_float(x / y),
+        S::Less => Some(interp.boolean(x < y)),
+        S::Greater => Some(interp.boolean(x > y)),
+        S::LessOrEqual => Some(interp.boolean(x <= y)),
+        S::GreaterOrEqual => Some(interp.boolean(x >= y)),
+        S::Equal => Some(interp.boolean(x == y)),
+        S::NotEqual => Some(interp.boolean(x != y)),
+        S::IntegerDivide | S::Modulo | S::Identical | S::NotIdentical => None,
     }
 }
 

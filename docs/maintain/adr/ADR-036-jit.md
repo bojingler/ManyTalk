@@ -386,7 +386,7 @@ compiles every method of its subset at its first activation.
 | `pushGlobal` | a sealed binding's value read plainly (ADR-015 §1) | a `var` binding (the versioned protocol) |
 | `storeGlobal`, `popStoreGlobal`, `pushThisContext`, `returnNonLocal` | — | always: boundary validation, `materialise`, the unwinder |
 | `send`, `superSend` | the poll (B.3); the inline cache (B.6) and its recorded resolution (B.1): a compiled body's frame pushed and jumped to, a primitive by a helper call, then `yield_requested` tested | a miss, an uncompiled callee, a marker method, an unknown primitive, a primitive that pushes a frame or answers a control step, `doesNotUnderstand:`, a park, a yield |
-| `sendSpecial` | the poll; SmallInteger arithmetic and comparisons with overflow tests, `==` and `~~` | an operand that is no SmallInteger, an overflow |
+| `sendSpecial` | the poll; SmallInteger arithmetic and comparisons with overflow tests, the same on Floats in the reference (the amendment of slice WS-SP5), `==` and `~~` | an operand that is neither, a result that no immediate holds |
 | `jump`, `jumpIfTrue`, `jumpIfFalse` | branches | a non-Boolean (`mustBeBoolean`) |
 | `jumpBackward` | the poll and the quantum's count (B.3) | attention, cancellation, the budget spent |
 | `returnMethod`, `returnBlock` | the frame popped, the value pushed, a jump to the caller's continuation | a caller without compiled code, a marker, a handler list not empty |
@@ -4987,3 +4987,48 @@ Tests: `a_site_keeps_four_classes_and_never_one_of_them_twice`, `a_fifth_class_d
 with the version before, in ten settings: classes made, changed in their layout and let go, methods saved, removed and overridden,
 `perform:`, `super`, `doesNotUnderstand:`, transactions, and two processes at one place. None differed. Five defects put in one at a time
 were all seen.
+
+## Amendment of A.5 (slice WS-SP5: two Floats without a send, 2027-01-01)
+
+Since ADR-001's amendment on SmallFloats most Floats lie in the reference itself. `+`, `-`, `*`, `/`, `<`, `>`, `<=`, `>=`, `=` and `~=` on two of
+them, or on one and a SmallInteger, are now answered where the special selector is executed, in the interpreter and in compiled code,
+as they always were on two SmallIntegers. `//` and `\\` stay sends.
+
+**What is left to the send.** A result that no immediate holds: one too large or too small, an infinity or NaN, and so every division by
+zero. And a comparison with a SmallInteger outside -2⁵³ to 2⁵³ - 1, since from there on not every integer is a Float, while §1.8.4
+compares the exact numbers. An arithmetic operation takes any SmallInteger and rounds it once, as `asFloat` does. An immediate is never NaN,
+so the processor's comparison is §1.8.4's order, with -0.0 = 0.0.
+
+**No method is asked,** neither `Float >> +` nor `Integer >> +`. It is the same rule as for two SmallIntegers, and only an experiment in a
+running image can see it, since no project changes a class of the kernel. No other class has the tag: a Float of a subclass can't exist
+(§1.8), and a stand-in, a deferred reference or any other object sends as before, on either side. `perform:` sends. `sendersOf:` reads the
+bytecodes' selectors and sees no difference.
+
+**In compiled code** the SmallIntegers' path stays at each place, unchanged and first. What it leaves calls one of ten routines that lie
+beside the trampolines (`float_routine`, in `compile.rs` and `compile_x64.rs`), which answers in a register, or 0 for the send. A
+place grows by 20 bytes on arm64 and 31 on x86-64, and the routines take 1.7 and 2.3 KiB, once.
+They touch no stack and allocate nothing, so no collection, poll or unwinding can begin in them. On Windows they lie within the entry's
+function, whose depth is theirs.
+
+*Rejected:* the routine's code at each place, which would spare a call and take some 200 bytes for each `+` of a program, most of which never
+see a Float.
+
+Instructions retired for an iteration of a program of `examples/are-we-fast-yet`, one worker, against the version before both parts:
+
+| | compiled | interpreted | exits of compiled code |
+|---|---|---|---|
+| `Mandelbrot` | 0.05 | 0.40 | 0.003 |
+| `NBody` | 0.21 | 0.63 | 0.12 |
+| `CD` | 0.30 | 0.73 | 0.16 |
+
+The other eleven hardly use a Float. Compiled, they lie between 0.994 and 1.006, ten iterations taken together. `Mandelbrot`
+takes 0.96 of the steps and `CD` 0.99, for an integer beside a Float went through two methods. The other twelve take as many as before.
+
+Tests: both architectures' templates run against a model of the interpreter's path on every pair of 664 operands, those at the borders among
+them (`the_special_selector_templates_compute_as_the_interpreter`); `FloatFormsTest`, which sends each operation from a place and by `perform:`
+and compares.
+
+While this was built, 2.6 million random pairs were sent each of the operations from a place and by `perform:`, with a third of the Floats chosen so that a
+result falls next to 2⁻¹²⁷ or 2¹²⁹ and an eighth of the integers next to the Float, and 5,000 steps of random programs were compared with the
+version before, both in thirteen settings: interpreted, compiled, with an exit at each place, in little room for code, under low latency,
+Level 0, compaction and frequent collections. Nothing differed. Seven defects put in one at a time made a test fall.

@@ -221,6 +221,89 @@ FloatFormsTest >> testAChangedLayoutKeepsThem [
 		floats withIndexDo: [ :float :i | self assert: float == (each instVarAt: i + 1) ] ]
 ]
 
+{ #category : #support }
+FloatFormsTest >> sends [
+	"Each operation whose code looks for two Floats first, sent from a place of its own."
+	^ {
+		#+ -> [ :a :b | a + b ].
+		#- -> [ :a :b | a - b ].
+		#* -> [ :a :b | a * b ].
+		#/ -> [ :a :b | a / b ].
+		#< -> [ :a :b | a < b ].
+		#> -> [ :a :b | a > b ].
+		#<= -> [ :a :b | a <= b ].
+		#>= -> [ :a :b | a >= b ].
+		#= -> [ :a :b | a = b ].
+		#~= -> [ :a :b | a ~= b ] }
+]
+
+{ #category : #tests }
+FloatFormsTest >> testEveryWayToSendAnswersTheSame [
+	"perform: always asks the method. The integers are those around the last of which each is a Float."
+	| numbers |
+	numbers := self signed , { 1.5. -2.25. 0. 1. -3. 1 / 3. 2.5s1. SmallInteger maxVal. SmallInteger minVal. SmallInteger maxVal + 1 }
+		, ((-2 to: 2) collect: [ :i | (2 raisedTo: 53) + i ]) asArray , ((-2 to: 2) collect: [ :i | i - (2 raisedTo: 53) ]) asArray.
+	self sends do: [ :each |
+		numbers do: [ :a |
+			numbers do: [ :b |
+				(a isFloat or: [ b isFloat ]) ifTrue: [
+					| sent asked |
+					sent := each value value: a value: b.
+					asked := a perform: each key with: b.
+					self assert: sent == asked description: a printString , ' ' , each key , ' ' , b printString ] ] ] ]
+]
+
+{ #category : #tests }
+FloatFormsTest >> testAnIntegerIsComparedExactly [
+	"2 ** 53 + 1 is no Float. The one nearest to it is 2 ** 53."
+	| float integer |
+	float := (2 raisedTo: 53) asFloat.
+	integer := (2 raisedTo: 53) + 1.
+	self assert: float equals: integer asFloat.
+	self deny: float = integer.
+	self assert: float ~= integer.
+	self assert: float < integer.
+	self deny: float >= integer.
+	self assert: integer > float.
+	self deny: integer negated >= float negated.
+	self assert: float equals: integer + 0.0
+]
+
+{ #category : #tests }
+FloatFormsTest >> testWhatIsNoNumberIsStillAsked [
+	"A stand-in gets each message that it got before, as the receiver and as the argument."
+	| other |
+	other := RemoteStandIn for: RemoteStandInFixture oid: #[7 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15] timeline: 7.
+	{ 1.5. self class floatOf: 16r4800000000000000 } do: [ :float |
+		(self sends first: 8) do: [ :each |
+			| var told |
+			told := each value value: other value: float.
+			self assert: each key equals: (told at: 1).
+			self assert: (told at: 2) first == float.
+			told := each value value: float value: other.
+			self assert: #adaptToFloat:andSend: equals: (told at: 1).
+			self assert: (told at: 2) first == float.
+			self assert: each key equals: (told at: 2) last ].
+		self deny: float = other.
+		self assert: float ~= other ].
+	self should: [ 1.5 + nil ] raise: MessageNotUnderstood.
+	self should: [ 1.5 < 'a' ] raise: MessageNotUnderstood.
+	self deny: 1.5 = $a
+]
+
+{ #category : #tests }
+FloatFormsTest >> testNoOtherClassHasAFloatsForm [
+	"§1.8: so nothing but the kernel says what two Floats answer."
+	self
+		should: [ Behavior primDefine: {
+			#name -> #FloatOfMyOwn.
+			#superclass -> #Float.
+			#instVars -> #().
+			#category -> #'Float-Forms'.
+			#package -> #'Float-Forms' } ]
+		raise: InvalidDeclaration
+]
+
 { #category : #tests }
 FloatFormsTest >> testALiteralHasTheFormOfItsNumber [
 	self assert: 1.5 == (3 / 2) asFloat.

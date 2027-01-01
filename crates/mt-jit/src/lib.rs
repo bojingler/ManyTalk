@@ -339,6 +339,7 @@ pub struct Region {
     trampoline: usize,
     exit: usize,
     helper: usize,
+    floats: compile::FloatRoutines,
     /// The bytes a flush keeps: the trampolines.
     prefix: usize,
     /// The code budget, the bytes above them: the region's usable size, which grows up to
@@ -755,6 +756,7 @@ impl Region {
             trampoline: base,
             exit: base + prefix.exit,
             helper: base + prefix.helper,
+            floats: prefix.floats.map(|at| base + at),
             prefix: PREFIX,
             size: AtomicUsize::new(budget),
             limit,
@@ -2036,7 +2038,7 @@ impl Jit {
             region.stress,
             region.exit,
             region.helper,
-            helper_addresses(),
+            helper_addresses(region.floats),
             sites,
             mode,
             region.low_latency() && mode == CodeMode::Plain,
@@ -2610,10 +2612,13 @@ pub(crate) struct Helpers {
     pub(crate) create_block: usize,
     pub(crate) send: usize,
     pub(crate) store: usize,
+    /// The region's Float routines (`compile::FLOAT_SPECIALS`), which compiled code calls itself.
+    pub(crate) floats: compile::FloatRoutines,
 }
 
-fn helper_addresses() -> Helpers {
+fn helper_addresses(floats: compile::FloatRoutines) -> Helpers {
     Helpers {
+        floats,
         create_block: helper_create_block as *const () as usize,
         send: helper_send as *const () as usize,
         store: helper_store as *const () as usize,

@@ -58,6 +58,20 @@ impl Cond {
     }
 }
 
+/// A register of a 64-bit Float: `d0` to `d31`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct D(pub u8);
+
+/// An operation on two Floats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum FloatOp {
+    Mul = 0,
+    Div = 1,
+    Add = 2,
+    Sub = 3,
+}
+
 /// A label: a position in the code bound once, branched to before or after.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Label(pub u32);
@@ -509,6 +523,40 @@ impl Asm {
         self.emit(0x9AC0_2400 | (reg(m) << 16) | (reg(n) << 5) | reg(d));
     }
 
+    /// `ror xd, xn, #s` (`extr xd, xn, xn, #s`).
+    pub fn ror_imm(&mut self, d: R, n: R, s: u32) {
+        assert!(s < 64);
+        self.emit(0x93C0_0000 | (reg(n) << 16) | (s << 10) | (reg(n) << 5) | reg(d));
+    }
+
+    // ---- Floats ----
+
+    /// `fmov dd, xn`: the bits.
+    pub fn fmov_to_d(&mut self, d: D, n: R) {
+        self.emit(0x9E67_0000 | (reg(n) << 5) | u32::from(d.0));
+    }
+
+    /// `fmov xd, dn`: the bits.
+    pub fn fmov_from_d(&mut self, d: R, n: D) {
+        self.emit(0x9E66_0000 | (u32::from(n.0) << 5) | reg(d));
+    }
+
+    /// `scvtf dd, xn`: the Float nearest to the integer, of two the even one.
+    pub fn scvtf(&mut self, d: D, n: R) {
+        self.emit(0x9E62_0000 | (reg(n) << 5) | u32::from(d.0));
+    }
+
+    /// `fmul`, `fdiv`, `fadd` or `fsub dd, dn, dm`.
+    pub fn float_op(&mut self, op: FloatOp, d: D, n: D, m: D) {
+        let [d, n, m] = [d, n, m].map(|r| u32::from(r.0));
+        self.emit(0x1E60_0800 | (m << 16) | ((op as u32) << 12) | (n << 5) | d);
+    }
+
+    /// `fcmp dn, dm`.
+    pub fn fcmp(&mut self, n: D, m: D) {
+        self.emit(0x1E60_2000 | (u32::from(m.0) << 16) | (u32::from(n.0) << 5));
+    }
+
     /// `csel xd, xn, xm, cond`.
     pub fn csel(&mut self, d: R, n: R, m: R, c: Cond) {
         self.emit(0x9A80_0000 | (reg(m) << 16) | ((c as u32) << 12) | (reg(n) << 5) | reg(d));
@@ -820,6 +868,25 @@ mod tests {
             a.lsr_imm(x(0), x(1), 42)
         });
         g("asr x0, x1, #1", 0x9341_FC20, |a| a.asr_imm(x(0), x(1), 1));
+        g("ror x3, x4, #63", 0x93C4_FC83, |a| {
+            a.ror_imm(x(3), x(4), 63)
+        });
+        g("fmov d1, x3", 0x9E67_0061, |a| a.fmov_to_d(D(1), x(3)));
+        g("fmov x3, d1", 0x9E66_0023, |a| a.fmov_from_d(x(3), D(1)));
+        g("scvtf d1, x3", 0x9E62_0061, |a| a.scvtf(D(1), x(3)));
+        g("fadd d0, d1, d2", 0x1E62_2820, |a| {
+            a.float_op(FloatOp::Add, D(0), D(1), D(2))
+        });
+        g("fsub d0, d1, d2", 0x1E62_3820, |a| {
+            a.float_op(FloatOp::Sub, D(0), D(1), D(2))
+        });
+        g("fmul d0, d1, d2", 0x1E62_0820, |a| {
+            a.float_op(FloatOp::Mul, D(0), D(1), D(2))
+        });
+        g("fdiv d0, d1, d2", 0x1E62_1820, |a| {
+            a.float_op(FloatOp::Div, D(0), D(1), D(2))
+        });
+        g("fcmp d0, d1", 0x1E61_2000, |a| a.fcmp(D(0), D(1)));
         g("ubfx x1, x4, #16, #24", 0xD350_9C81, |a| {
             a.ubfx(x(1), x(4), 16, 24)
         });

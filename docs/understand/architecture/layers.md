@@ -190,6 +190,10 @@ layout and every change of one are `mt_heap::method_dictionary`'s
    pushed. A send of `=`, `~=`, `==` or `~~` always goes this way, but for the fast paths of the
    special selectors: the runtime decides by its operands before any lookup
    ([part 7](syntax-sources-image.md#protected-selectors-equality-and-hashes)).
+   These fast paths are also the interpreter's (`exec.rs`, `special_fast_path`): `+`, `-`, `*`, `/` and the
+   comparisons on two numbers that are immediates, and `//` and `\\` on two SmallIntegers, are no sends at
+   all, unless no immediate holds the answer. Compiled code has the SmallIntegers' path at each
+   place and ten routines beside the trampolines for Floats (`compile.rs`, `float_routine`).
 4. A return pops its frame and jumps to its caller's continuation, which the worker finds in its
    own table by the send site the caller's record names.
 

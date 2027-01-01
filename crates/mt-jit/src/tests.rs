@@ -36,6 +36,7 @@ fn helpers() -> Helpers {
         create_block: 0,
         send: 0,
         store: 0,
+        floats: compile::FLOATS,
     }
 }
 
@@ -1016,6 +1017,7 @@ fn the_x64_golden_listing_holds() {
         create_block: 0x7F12_3456_7000,
         send: 0x7F12_3456_8000,
         store: 0x7F12_3456_9000,
+        floats: compile::FLOATS,
     };
     let text = compile_x64::listing(&infos, 0x7F00_1000_0040, 0x7F00_1000_0100, helpers);
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/golden/x64.lst");
@@ -1058,6 +1060,7 @@ fn emission_digest(compile: CompileFn) -> u64 {
         create_block: 0x7F12_3456_7000,
         send: 0x7F12_3456_8000,
         store: 0x7F12_3456_9000,
+        floats: compile::FLOATS,
     };
     let mut emit = |info: &MethodInfo<'_>, stress: bool, sites: u32, mode: CodeMode| match compile(
         info, stress, exit, helper, helpers, sites, mode,
@@ -1122,7 +1125,8 @@ fn emission_digest(compile: CompileFn) -> u64 {
 ///
 /// Slice WS-SP1 wrote them anew: a send that isn't to `super` looks through the site's three other
 /// entries before it goes to the helper, and an entry's `extra` has 16 bits. Nothing else in the
-/// x86-64 listing changed.
+/// x86-64 listing changed. Slice WS-SP5 as well: where a special selector's SmallInteger path has no
+/// answer, the site asks the Float routine before it sends.
 #[test]
 fn the_off_emission_is_the_emitters_before_the_switch() {
     if mt_heap::STORE_SITE_OBSERVED {
@@ -1135,9 +1139,9 @@ fn the_off_emission_is_the_emitters_before_the_switch() {
     // pair of digests holds under the mask 0, the one before TESSERA was merged (taken on
     // 2027-01-01 with the mask set to 0 for the run).
     let expected = if mt_core::Header0::SEND_PRELUDE_MASK == 0 {
-        (0x912D_AEF2_CC60_43B9, 0x0309_01F6_7864_9462)
+        (0x4362_C278_CA88_82F1, 0x54F0_BE2F_04CD_F6FA)
     } else {
-        (0xF831_4009_FFAF_A18C, 0x947A_32B5_52F4_475C)
+        (0x1A22_7D20_9847_20D6, 0x45DB_B1FA_CE67_6476)
     };
     assert_eq!(
         (arm64, x64),
@@ -1192,6 +1196,7 @@ fn the_low_latency_emission_tests_every_reference_store() {
         create_block: 0x7F12_3456_7000,
         send: 0x7F12_3456_8000,
         store: 0x7F12_3456_9000,
+        floats: compile::FLOATS,
     };
     let (exit, helper) = (0x7F00_1000_0040, 0x7F00_1000_0100);
     let sub_base = format!("sub r9, qword ptr [rbx + {}]", offset_of!(Ctx, local_base));
@@ -1790,6 +1795,7 @@ fn the_x64_attempt_templates_compare_the_epoch_and_test_the_window() {
         create_block: 0x7F12_3456_7000,
         send: 0x7F12_3456_8000,
         store: 0x7F12_3456_9000,
+        floats: compile::FLOATS,
     };
     let count = |mode: CodeMode| {
         let text = compile_x64::listing(
@@ -4259,7 +4265,7 @@ mod running {
                     stress,
                     region.exit,
                     region.helper,
-                    crate::helper_addresses(),
+                    crate::helper_addresses(region.floats),
                     0,
                     mode,
                 );

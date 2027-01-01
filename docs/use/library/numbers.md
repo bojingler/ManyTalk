@@ -52,6 +52,9 @@ With something that is no number it is an error, a `MessageNotUnderstood`:
 | `sqrt`, `ln`, `log`, `log: 2`, `exp` | a `Float`, from every number |
 | `sin`, `cos`, `tan`, `arcSin`, `arcCos`, `arcTan` | a `Float`, from a `Float` alone: `2 asFloat sin`. Angles are in radians; `degreesToRadians` converts |
 
+ManyTalk calculates with two numbers of the usual size itself, without a send. That holds for `+`, `-`, `*`, `/`, `=`, `~=`, `<`, `<=`, `>` and `>=` on
+`Integer`s and `Float`s. If you change `Integer >> +` or `Float >> +` as an experiment, `3 + 4` and `1.5 + 2` don't ask your method. `3 perform: #+ with: 4` does.
+
 ```smalltalk
 { -7 // 2. -7 \\ 2. -7 quo: 2. -7 rem: 2 }
 "=> #(-4 1 -3 -1)"

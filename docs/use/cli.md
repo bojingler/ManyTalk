@@ -865,7 +865,7 @@ server. Under either Level 0 form nothing is compiled (below).
   method and block, at its first activation, as arm64 code compiled from its bytecodes, on the
   interpreter's own frames, so that every exit leaves an interpreter frame and the interpreter
   takes over there (B.1). Compiled code runs temporaries, instance variables through the access
-  check, literals, sealed globals, the outer temporaries, the special selectors' SmallInteger and
+  check, literals, sealed globals, the outer temporaries, the special selectors' SmallInteger, Float and
   identity cases, jumps and closures' creation (slice J1a), and since slice J1b sends and returns:
   a send goes through its inline cache — a compiled method's frame pushed and its code entered —
   or through the interpreter's own send (a primitive, a marker method such as `ensure:`,

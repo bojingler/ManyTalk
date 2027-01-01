@@ -340,6 +340,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     runtime layout 17. Every command refuses an image of 0.11 and names the remedy, `manytalk build`, and 0.11 refuses an
     image of this version. Most Floats are no objects any more, and no program can tell.
 
+32. **Two Floats don't ask a method `+` that you have saved in `Float`.** *Without an error.* This concerns only experiments in a running
+    image, since no project changes a class of the kernel. Two integers of the usual size never asked `Integer >> +`; now that holds for two
+    Floats, and for an integer and a Float, with `+`, `-`, `*`, `/`, `<`, `<=`, `>`, `>=`, `=` and `~=`. `1.5 perform: #+ with: 2.5` asks your method.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -347,10 +351,11 @@ them now: rename yours.
 
 - **An element of an Array takes one send instead of two** (D276): `Permute`, `Queens` and `Sieve` run 0.93 to 0.94 of the instructions compiled, 0.72 to 0.75 interpreted.
 - **A send that meets objects of several classes remembers four of them** (D276): compiled, `Richards` runs 0.61 and `List` 0.68 of the instructions.
-- **Arithmetic with Floats takes about half the time.** Every Float that a program computes is hashed when it is made, and that hash
-  went through two big integers. It now comes from the Float's 64 bits, with the same result: saved images and dictionaries stay
-  as they are. In first comparisons of the well-known benchmarks, `NBody` and `Mandelbrot` took 0.52 of the time and `CD` 0.74. These are
-  medians of five runs on a machine in use, not measurements by the rule of `RESULTS.md`.
+- **Two Floats are added without an object and without a send** (D276), and so are their other operations and those with an integer beside
+  a Float. A Float from about 1.5e-39 to 6.8e38 lies in the reference itself now. Compiled, `Mandelbrot` runs 0.05, `NBody` 0.21 and `CD` 0.30 of the
+  instructions, interpreted 0.40, 0.63 and 0.73.
+- **A Float's hash comes from its 64 bits,** with the same result. It went through two big integers, and every Float that a program computed
+  was hashed when it was made.
 - **`to:by:do:` with a literal step is a loop in the method**, as `to:do:` is: `n to: 1 by: -1 do: [ :i | … ]`. `Permute` took 0.80 of
   the time. With another step it is a send as before (ADR-004's amendment). For a class with a `to:by:do:` of its own see "What to
   change in a program of 0.11".
