@@ -86,6 +86,8 @@ Most of these are meant to be. Claude knows what to do and tells you.
 
 - **`… names the package Shop … Rename the folder`**: a package's folder has the package's name, with the same capitals. Rename it as the message
   says. If it says that the folder is there already, that one has what was saved before and then was missing.
+- **`… is already defined in …, with the same text`**: a method was saved in another category, and the process ended between its two files. The message
+  names both, with the lines and the categories. Delete the method in the one whose category you don't want.
 - **`… its category has to name Shop`**: a method stands in the wrong [category](../language/packages.md#methods-for-a-class-of-another-package).
   The message says which one to write.
 

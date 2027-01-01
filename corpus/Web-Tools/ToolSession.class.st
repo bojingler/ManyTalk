@@ -6696,12 +6696,14 @@ ToolSession >> loadFromDisk: args id: id [
 	questions isEmpty ifFalse: [ ^ self replyQuestions: questions id: id ].
 	(self refusesNewNames: headers newNames taking: (requested collect: [ :each | each at: 1 ]) except: states id: id) ifTrue: [ ^ self ].
 	check ifTrue: [
+		| judged |
+		judged := self problemsAmong: (toApply reject: [ :pair | self isRemovalKeptBy: moved of: (pair at: 2) in: (pair at: 1) ]) headers: headers.
 		^ self reply: id result: (Dictionary new at: 'plans' put: (headers plans collect: [ :each |
 			Dictionary new at: 'path' put: (each at: 1); at: 'class' put: (each at: 2); at: 'text' put: (each at: 3); at: 'taken' put: (each at: 4);
 				at: 'removed' put: ((each at: 5) collect: [ :pair | Dictionary new at: 'name' put: (pair at: 1) asString; at: 'objects' put: (pair at: 2); yourself ]) asArray;
 				yourself ]) asArray;
-			at: 'refused' put: ((self problemsAmong: (toApply reject: [ :pair | self isRemovalKeptBy: moved of: (pair at: 2) in: (pair at: 1) ]) headers: headers) collect: [ :each |
-				Dictionary new at: 'path' put: (each at: 1); at: 'target' put: (each at: 2); at: 'text' put: (each at: 3); yourself ]) asArray;
+			at: 'refused' put: ((judged at: 1) collect: [ :each | Dictionary new at: 'path' put: (each at: 1); at: 'target' put: (each at: 2); at: 'text' put: (each at: 3); yourself ]) asArray;
+			at: 'open' put: ((judged at: 2) collect: [ :each | Dictionary new at: 'path' put: (each at: 1); at: 'target' put: (each at: 2); yourself ]) asArray;
 			yourself) ].
 	take := [ :pair | | target var text |
 		target := pair at: 2.
@@ -6931,20 +6933,40 @@ ToolSession >> problemOfMethod: aTarget path: aPath among: somePairs [
 
 { #category : #'operations - disk' }
 ToolSession >> problemsAmong: somePairs headers: headers [
-	"{ path. key. sentence } of each target among somePairs, { path. target } each, that code.loadFromDisk would not take in, as far as that shows before anything is taken in: a method's problem (problemOfMethod:path:among:), a class that is the kernel's, a header that is refused by itself, and, where no class and no package comes in too on which it could hang, a method that does not compile. What a header does to objects is headers plans'."
-	| alone found |
-	alone := somePairs noneSatisfy: [ :pair | self isPackageOrHeader: (pair at: 2) ].
+	"What shows already of the targets among somePairs, { path. target } each, before code.loadFromDisk takes anything in: { those that it would not take in. those of which nobody can tell }, { path. key. sentence or nil } each. Not taken in are a method for its problem (problemOfMethod:path:among:), a class that is the kernel's or whose superclass is nowhere, a header that is refused by itself, and a method that does not compile, where no class and no package comes in too on which it could hang. Where one does, whether a method compiles shows only then, and so it is with a class that is new, or one of several. What a header does to objects is headers plans'."
+	| ordered open found |
+	ordered := somePairs select: [ :pair | self isPackageOrHeader: (pair at: 2) ].
 	found := OrderedCollection new.
+	open := OrderedCollection new.
 	somePairs do: [ :pair |
 		| target text |
 		target := pair at: 2.
 		text := (target at: 2) == #method
-			ifTrue: [ (self problemOfMethod: target path: (pair at: 1) among: somePairs) ifNil: [ alone ifTrue: [ self compileProblemOf: target ] ifFalse: [ nil ] ] ]
+			ifTrue: [ (self problemOfMethod: target path: (pair at: 1) among: somePairs) ifNil: [ ordered isEmpty ifTrue: [ self compileProblemOf: target ] ifFalse: [ nil ] ] ]
 			ifFalse: [ (target at: 2) == #class
-				ifTrue: [ (self kernelRefusalOfClassTarget: target path: (pair at: 1)) ifNil: [ (somePairs count: [ :each | self isPackageOrHeader: (each at: 2) ]) = 1 ifTrue: [ headers refusalOfItself: (target at: 3) ] ifFalse: [ nil ] ] ]
+				ifTrue: [ (self problemOfClass: target path: (pair at: 1) among: somePairs) ifNil: [ ordered size = 1 ifTrue: [ headers refusalOfItself: (target at: 3) ] ifFalse: [ nil ] ] ]
 				ifFalse: [ nil ] ].
-		text isNil ifFalse: [ found add: { pair at: 1. target at: 1. text } ] ].
-	^ found asArray
+		text isNil
+			ifTrue: [
+				((target at: 7) notNil and: [
+					(target at: 2) == #method
+						ifTrue: [ ordered notEmpty ]
+						ifFalse: [ (target at: 2) == #class and: [ headers isOpen: (target at: 3) among: ordered size ] ] ]) ifTrue: [ open add: { pair at: 1. target at: 1. nil } ] ]
+			ifFalse: [ found add: { pair at: 1. target at: 1. text } ] ].
+	^ { found asArray. open asArray }
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> problemOfClass: aTarget path: aPath among: somePairs [
+	"Why the class header aTarget of the file aPath is not taken in, or nil: it is the kernel's (kernelRefusalOfClassTarget:path:), or a new class whose superclass is neither in the image nor in one of the files."
+	| definition superclass |
+	(self kernelRefusalOfClassTarget: aTarget path: aPath) ifNotNil: [ :text | ^ text ].
+	((aTarget at: 7) isNil or: [ (self boundClassNamed: (aTarget at: 3)) ~~ nil ]) ifTrue: [ ^ nil ].
+	definition := [ ClassDefinitionReader read: ((SourcesWriter commentAndDefinitionOf: (aTarget at: 7)) at: 2) ] on: Error do: [ :error | ^ self failureText: error ].
+	superclass := definition superclassName.
+	(superclass isNil or: [ (self boundClassNamed: superclass asString) ~~ nil or: [
+		somePairs anySatisfy: [ :pair | ((pair at: 2) at: 2) == #class and: [ ((pair at: 2) at: 3) = superclass asString and: [ ((pair at: 2) at: 7) notNil ] ] ] ] ]) ifTrue: [ ^ nil ].
+	^ 'no class named ', superclass asString, ' to define ', (aTarget at: 3), ' under'
 ]
 
 { #category : #'operations - disk' }

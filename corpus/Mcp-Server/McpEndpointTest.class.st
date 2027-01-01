@@ -6482,3 +6482,35 @@ McpEndpointTest >> testNoToolTakesAMethodUnderAStarThatNamesNoPackage [
 			PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ].
 			PackageManager apply: (PackageRemoval name: package asSymbol) ifRefused: [ :refusal | nil ] ]
 ]
+
+{ #category : #'tests - code' }
+McpEndpointTest >> testTheQuestionSaysWhatNobodyCanTellYet [
+	"Beside a class that comes in, whether a method compiles shows only then; and a class whose superclass is nowhere stays out."
+	| files path package w |
+	files := RecordingFiles new.
+	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
+	package := (self freshName: 'McpOpen') asString.
+	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
+	files takeBases.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	w := self open: 'open'.
+	capabilities := self asking.
+	files at: path put: (files textAt: path), '
+{ #category : #checks }
+McpEndpointFixture >> mcpIn [
+	^ ', package, '
+]
+'.
+	#('New' 'Lost') with: #('IdentityObject' 'Nowhere') do: [ :name :superclass |
+		files at: '/sources/Mcp-Server/', package, name, '.class.st' put: 'Class { #name : #', package, name, ', #superclass : #', superclass, ', #category : ''Mcp-Server'' }
+' ].
+	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	[ | message |
+	message := ((((self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself)) at: 'inputRequests') at: 'approval') at: 'params') at: 'message'.
+	{ '- McpEndpointFixture >> mcpIn: changed on disk; the file''s version is taken, if it compiles'.
+		'- class ', package, 'New: changed on disk; the file''s version is taken, if the image accepts the class'.
+		'- class ', package, 'Lost in Mcp-Server/', package, 'Lost.class.st: no class named Nowhere to define ', package, 'Lost under' }
+		do: [ :each | self assert: (message includesSubstring: each) description: message ] ]
+		ensure: [ capabilities := nil ]
+]

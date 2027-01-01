@@ -10691,3 +10691,17 @@ where a folder has another name than its package, and an evaluation's package ge
 
 `adopt_changes` asks the user what `code.loadFromDisk` with `check` says can come in. The yes is bound to that too: if something that was said to stay
 out can come in by then, the question is asked again.
+
+*Amended the same day, after the second review.* A method that changes its file is written into the new one before it is taken out of the old one
+(`SourcesWriter >> sync:packages:only:header:`). Before, a failed write or an end of the process between the two left it in none. Now an end leaves it in
+both, and the two differ in the category alone, which doesn't tell which one was meant. So the builder names both places and leaves the choice to the user. With a
+journal the recovery puts the files back to the unit. For that the host notes every write before it begins (`build/journal/writes`): the journal names
+a file only after the whole change, and what was written just before the end passed for a hand edit, and was kept. The note is not synced to the device; it holds
+for a process that ends, not for a machine that does.
+
+What could not be written is owed (`owed`, `owedPackages`), in the writer's memory: each later save tries all of it again, or says it again. Until then that was so for
+a variable's new name alone.
+
+The folder's name is asked for only where the package's name is one that the host writes: nothing of a package `Läden` is written, whatever its folder is called, and how a
+file system spells the letter is no matter then. `PackageManager` refuses to define such a package. To write it, the host's rule for folders (`mt_net::sources::is_package_name`)
+would have to take any letter, compare names in one normal form, since a Mac hands out a letter and its mark apart, and keep Windows' names out.

@@ -466,6 +466,7 @@ record passes one seam, `ChangeJournal record:` (ADR-035 J.9; WS-MC1a):
 | File | What it holds |
 |---|---|
 | `journal.jsonl` | a JSON object a line, in the order of `seq`, each with its `kind`, `time`, `session`, `unit`, `epoch`, `workspace`, `writer` and, if the workspace has one, `client` |
+| `writes` | the hash and the path of each source file that the image began to write after the last unit, noted before the write. A process that ends right after it has no line of the file in the journal yet, and the recovery would take it for a hand edit |
 | `units/<n>.json` | the manifest of a closed unit: each Tonel file of the sources root with its SHA-256 and its size |
 | `store/<hash>` | the content of each such file and of every file that was replaced, once |
 

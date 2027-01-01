@@ -54,7 +54,7 @@ Package {
 
 | Key | What it says | If it is missing |
 |---|---|---|
-| `#name` | the package's name, the same as the folder's | an error |
+| `#name` | the package's name, the same as the folder's: the letters A to Z, digits, `-` and `_` | an error |
 | `#requires` | the packages that are loaded before this one: those of the superclasses, and of classes that an `initialize` uses | none |
 | `#temporaries`, `#classVariables` | `#immutable` or `#classic`: see [below](#settings-for-classic-code) | `#immutable` |
 | `#globals` | names of globals: `[ #Till ]` makes one that holds `nil` | none |

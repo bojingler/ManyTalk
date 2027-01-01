@@ -5752,7 +5752,7 @@ Correct the files, and call adopt_changes again', (unread isEmpty ifTrue: [ '' ]
 				arguments: aCall arguments
 				workspace: (aCall argument: 'workspace')
 				targets: { { 'files'. joined. self digestOf: files out: out } }, (losses collect: [ :each | McpApproval targetOfLoss: each ])
-				message: (self messageOfAdopting: files keep: keep plans: ((reply at: 'result') at: 'plans') out: out)
+				message: (self messageOfAdopting: files keep: keep check: (reply at: 'result') out: out)
 				choices: { 'adopt'. 'keep'. 'take the files'' versions into the image'. 'leave the image as it is' }
 				theirs: nil)
 			for: aCall.
@@ -5850,8 +5850,8 @@ McpEndpoint >> textOfUnread: somePaths [
 ]
 
 { #category : #'disk changes' }
-McpEndpoint >> messageOfAdopting: someFiles keep: someKeys plans: somePlans out: someTargets [
-	"The approval dialog's text for adopt_changes: who asks, each file's targets with what is taken — the file's version, with what becomes of the objects where a header gives them other instance variables (somePlans, code.loadFromDisk's check), or the image's kept; since slice WS-K45 a package.st's requirements and comment, (wordsOfAdoptingPackage) — and the difference from the image's version to the disk's, at most the dialog's lines in all. What stays out whatever the answer is, someTargets, comes after them, with the reasons."
+McpEndpoint >> messageOfAdopting: someFiles keep: someKeys check: aResult out: someTargets [
+	"The approval dialog's text for adopt_changes: who asks, each file's targets with what is taken — the file's version, with what becomes of the objects where a header gives them other instance variables (the plans of aResult, code.loadFromDisk's check), and with a condition where the check could not tell, or the image's kept; since slice WS-K45 a package.st's requirements and comment, (wordsOfAdoptingPackage) — and the difference from the image's version to the disk's, at most the dialog's lines in all. What stays out whatever the answer is, someTargets, comes after them, with the reasons."
 	| text var budget |
 	text := StringBuilder new.
 	text nextPutAll: 'Claude asks to take into the image what changed on disk in the project''s files (a hand edit, a checkout, another process). adopt: the image takes the files'' versions below, and writes no file but where it says so; keep: the image stays as it is, and its writes of these targets stay refused until the files are taken in or are the image''s again.'.
@@ -5862,7 +5862,7 @@ McpEndpoint >> messageOfAdopting: someFiles keep: someKeys plans: somePlans out:
 		taken isEmpty ifFalse: [ text lf; lf; nextPutAll: (file at: 'path'), ':' ].
 		taken do: [ :target | | kept var lines plan |
 			kept := someKeys includes: (target at: 'key').
-			plan := (target at: 'kind') = 'class' ifTrue: [ somePlans detect: [ :each | (each at: 'path') = (file at: 'path') and: [ (each at: 'class') = (target at: 'class') ] ] ifNone: [ nil ] ] ifFalse: [ nil ].
+			plan := (target at: 'kind') = 'class' ifTrue: [ (aResult at: 'plans') detect: [ :each | (each at: 'path') = (file at: 'path') and: [ (each at: 'class') = (target at: 'class') ] ] ifNone: [ nil ] ] ifFalse: [ nil ].
 			text lf; nextPutAll: '- '; nextPutAll: (target at: 'key'); nextPutAll: ': '.
 			text nextPutAll: ((target at: 'state') = 'both' ifTrue: [ 'changed on disk and in the image; ' ] ifFalse: [ 'changed on disk; ' ]).
 			text nextPutAll: (kept
@@ -5870,7 +5870,7 @@ McpEndpoint >> messageOfAdopting: someFiles keep: someKeys plans: somePlans out:
 				ifFalse: [ (target at: 'kind') = 'package'
 					ifTrue: [ self wordsOfAdoptingPackage ]
 					ifFalse: [ (target at: 'disk') isNil ifTrue: [ 'removed from the image, as on disk' ] ifFalse: [
-						plan isNil ifTrue: [ 'the file''s version is taken' ] ifFalse: [ 'the file''s version is taken: ', (plan at: 'text') ] ] ] ]).
+						'the file''s version is taken', (self conditionOf: target in: file check: aResult), (plan isNil ifTrue: [ '' ] ifFalse: [ ': ', (plan at: 'text') ]) ] ] ]).
 			(kept or: [ budget <= 0 ]) ifFalse: [
 				lines := McpApproval diffFrom: (target at: 'image') to: (target at: 'disk') limit: (budget max: 1).
 				budget := budget - lines size.
@@ -5878,6 +5878,13 @@ McpEndpoint >> messageOfAdopting: someFiles keep: someKeys plans: somePlans out:
 	someTargets isEmpty ifFalse: [
 		text lf; lf; nextPutAll: 'Not taken in, whatever you answer:'; nextPutAll: (self textOfOut: someTargets limit: 20) ].
 	^ text contents
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> conditionOf: aTarget in: aFile check: aResult [
+	"The words for a target of which the check aResult could not tell whether it comes in, or an empty text."
+	((aResult at: 'open') anySatisfy: [ :each | (each at: 'path') = (aFile at: 'path') and: [ (each at: 'target') = (aTarget at: 'key') ] ]) ifFalse: [ ^ '' ].
+	^ (aTarget at: 'kind') = 'class' ifTrue: [ ', if the image accepts the class' ] ifFalse: [ ', if it compiles' ]
 ]
 
 { #category : #'disk changes' }

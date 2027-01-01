@@ -1654,13 +1654,13 @@ PackageManager >> priorStateOfClass: aClassOrNil [
 
 { #category : #applying }
 PackageManager >> applyMethodSave: aMethodSave [
-	"ADR-021 C.2's sequence: the category (categoryRefusalFor:), compile, the staleness check, install (the protected selectors
+	"ADR-021 C.2's sequence: the category (categoryRefusalFor:in:), compile, the staleness check, install (the protected selectors
 	refused by the primitive), the notification (addSelector:withMethod:'s), the selector index
 	(one name entered: the install advances the epoch once), the reply."
 	| behavior method selector kind before epoch |
 	behavior := self behaviorNamed: aMethodSave className side: aMethodSave side.
 	behavior == nil ifTrue: [ ^ self noClassNamed: aMethodSave className ].
-	(self categoryRefusalFor: aMethodSave) ifNotNil: [ :refusal | ^ refusal ].
+	(self categoryRefusalFor: aMethodSave in: (Behavior packageOf: behavior)) ifNotNil: [ :refusal | ^ refusal ].
 	method := Compiler compile: aMethodSave source in: behavior classified: (self categorySymbolOf: aMethodSave category).
 	Checkpoint reach: #packageManagerCompiled.
 	selector := method selector.
@@ -1851,7 +1851,7 @@ PackageManager >> applyClassSave: aClassSave [
 	aClassSave methods do: [ :each |
 		(each size = 3 or: [ (each at: 4) == definition name asSymbol ]) ifFalse: [
 			^ self refused: 'a method of ', (each at: 4) asString, ' comes with the definition of ', definition name asString, ', whose own methods alone do: save any other by itself (save_method)' properties: #(#methods) ] ].
-	(self categoryRefusalOfMethods: aClassSave methods forClassNamed: definition name) ifNotNil: [ :refusal | ^ refusal ].
+	(self categoryRefusalOfMethods: aClassSave methods forClassNamed: definition name in: aClassSave package) ifNotNil: [ :refusal | ^ refusal ].
 	^ aClassSave newVersion
 		ifTrue: [ self applyNewVersion: aClassSave definition: definition ]
 		ifFalse: [ self applyNewClass: aClassSave definition: definition ]
@@ -1870,7 +1870,7 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	class == nil ifTrue: [ ^ self noClassNamed: aClassUpdate className ].
 	definition := ClassDefinitionReader read: aClassUpdate definition.
 	definition isExtension ifTrue: [ ^ CodeChangeRefusal tag: #refused text: 'an Extension header changes no class header: a ClassUpdate takes a Class { ... } header' ].
-	(self categoryRefusalOfMethods: aClassUpdate methods forClassNamed: definition name) ifNotNil: [ :refusal | ^ refusal ].
+	(self categoryRefusalOfMethods: aClassUpdate methods forClassNamed: definition name in: (Behavior packageOf: class)) ifNotNil: [ :refusal | ^ refusal ].
 	"Read before the class's variables are: a layout that changes after this refuses the change, which is made up again."
 	epoch := RuntimeDiagnostics layoutEpoch.
 	classification := self classificationOf: definition package: nil comment: aClassUpdate comment renamed: aClassUpdate renamed against: class.
@@ -3140,15 +3140,15 @@ PackageManager >> packageOfCategory: aCategoryOrNil [
 ]
 
 { #category : #private }
-PackageManager >> categoryRefusalFor: aMethodSave [
-	"The refusal of a method filed under a star that names no package, or nil: the category alone says to which package a method belongs, and the sources' writer puts one with a star into the files of the package it names, so this one would get into none. Refused before anything is compiled."
+PackageManager >> categoryRefusalFor: aMethodSave in: aPackageNameOrNil [
+	"The refusal of a method filed under a star that names no package, or nil, aPackageNameOrNil being its class's: the category alone says to which package a method belongs, and the sources' writer puts one with a star into the files of the package it names, so this one would get into none. Refused before anything is compiled."
 	^ (self namesNoPackage: aMethodSave category)
-		ifTrue: [ CodeChangeRefusal tag: #refused text: '`' , aMethodSave category asString , '` names no package that the image has (capitals count), and the method would get into no file: ' , self wordsOfWritingAStar ]
+		ifTrue: [ CodeChangeRefusal tag: #refused text: '`' , aMethodSave category asString , '` names no package that the image has (capitals count), and the method would get into no file: ' , (self wordsInsteadOf: aMethodSave category in: aPackageNameOrNil) ]
 		ifFalse: [ nil ]
 ]
 
 { #category : #private }
-PackageManager >> categoryRefusalOfMethods: someTriples forClassNamed: aName [
+PackageManager >> categoryRefusalOfMethods: someTriples forClassNamed: aName in: aPackageNameOrNil [
 	"The same of the methods that come with a class's definition, its new version or a change of its header, CodeChange class >> methodTriples:'s: all of them are named, and nothing of the change is made."
 	| wrong |
 	wrong := someTriples select: [ :each | self namesNoPackage: (each at: 3) ].
@@ -3157,7 +3157,7 @@ PackageManager >> categoryRefusalOfMethods: someTriples forClassNamed: aName [
 		refused: (self listOf: (wrong collect: [ :each |
 			(self describe: each selector: nil inClassNamed: (each size = 3 ifTrue: [ aName ] ifFalse: [ each at: 4 ]) asString) , ' in `' , (each at: 3) asString , '`' ]))
 			, (wrong size = 1 ifTrue: [ ': the category names' ] ifFalse: [ ': these categories name' ]) , ' no package that the image has (capitals count), and the '
-			, (wrong size = 1 ifTrue: [ 'method' ] ifFalse: [ 'methods' ]) , ' would get into no file: ' , self wordsOfWritingAStar
+			, (wrong size = 1 ifTrue: [ 'method' ] ifFalse: [ 'methods' ]) , ' would get into no file: ' , (self wordsInsteadOf: (wrong first at: 3) in: aPackageNameOrNil)
 		properties: #(#methods)
 ]
 
@@ -3168,8 +3168,17 @@ PackageManager >> namesNoPackage: aCategoryOrNil [
 ]
 
 { #category : #private }
-PackageManager >> wordsOfWritingAStar [
-	^ 'write *Package or *Package-protocol for a method that another package adds to the class, and a protocol without a star for one of its own'
+PackageManager >> wordsInsteadOf: aCategory in: aPackageNameOrNil [
+	"What to write for aCategory, whose star names no package, on a class of aPackageNameOrNil: the same with the package that there is in other capitals, or else the two ways there are."
+	| candidate var package star |
+	candidate := Package nameInCategory: aCategory known: [ :name | packages keys anySatisfy: [ :each | each asString sameAs: name ] ].
+	candidate isNil ifFalse: [
+		package := (packages keys detect: [ :each | each asString sameAs: candidate asString ]) asString.
+		^ 'write `' , (Package categoryOf: package insteadOf: aCategory asString known: [ :name | packages includesKey: name asSymbol ]) , '`' ].
+	star := 'a star and the name of the package that adds the method, which has to be defined first'.
+	^ 'write ' , ((aPackageNameOrNil isNil or: [ self class isKernelPackage: aPackageNameOrNil ])
+		ifTrue: [ star ]
+		ifFalse: [ 'a protocol without a star for a method of ' , aPackageNameOrNil asString , '''s own, or ' , star ])
 ]
 
 { #category : #private }

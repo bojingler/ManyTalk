@@ -253,6 +253,15 @@ DiskHeaders >> problemAlong: aHeader [
 	^ nil
 ]
 
+{ #category : #testing }
+DiskHeaders >> isOpen: aName among: aNumber [
+	"Whether nobody can tell yet that the header of the class aName is taken in, one of aNumber headers and package records: the class is new, methods come along with the header, or PackageManager would refuse it, unless another one clears the way."
+	| header |
+	header := headers at: aName ifAbsent: [ ^ true ].
+	(header at: 4) isNil ifFalse: [ ^ (header at: 5) notEmpty ].
+	^ aNumber > 1 and: [ ((header at: 3) isNoChange or: [ (header at: 3) isOrdinary ]) not ]
+]
+
 { #category : #accessing }
 DiskHeaders >> refusalOfItself: aName [
 	"Why PackageManager refuses the header of the class aName whatever its methods are, in the words that it answers then, or nil; for the only header that is taken in, since another one may clear the way."

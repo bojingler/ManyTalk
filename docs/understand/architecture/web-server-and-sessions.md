@@ -343,7 +343,7 @@ turn renders what the image holds at that moment:
 
 | After | It writes |
 |---|---|
-| a method saved or removed | that method's place in the class's file, or in the `<Class>.extension.st` of the package whose extension protocol `*Package` the method has. A method that moves leaves the one file and joins the other |
+| a method saved or removed | that method's place in the class's file, or in the `<Class>.extension.st` of the package whose extension protocol `*Package` the method has. A method that moves joins the one file before it leaves the other |
 | a class defined, changed or made anew | the class's files, the header rendered afresh |
 | a package defined or changed | its `package.st` |
 | a class moved to another package | its file there. The old one stays, and a warning names it: delete it by hand, or the next build finds the class twice |
@@ -354,13 +354,19 @@ or removes one chunk. Every other byte stays: the comment, the header's forms, t
 a diff as that method alone, a new one after the last. A file that does not exist yet is rendered whole. Before it writes, it
 reads the new text back, so that it never writes what the next build could not read.
 
-**Failures.** A file that can't be written becomes a sentence in the reply's `warnings`, and the image keeps its change.
-Saving again, or an export, closes the gap. A method of the class that no file holds, because its category names no package, or
+**A method that moves** is written into its new file first, and taken out of the old one only once it is there. If the new
+file can't be written, it stays in the old one as it was. A process that ends between the two leaves it in both: with a
+[journal](web-tools-and-mcp.md#the-change-journal-and-recovery) the next start puts the files back, and without one the build refuses, and names both
+places and what to delete.
+
+**Failures.** A file that can't be written becomes a sentence in the reply's `warnings`, and the image keeps its change. What
+the file lacks is owed: each later save, of whatever class or package, writes it, or says it again. So does a file that is taken in from the disk. A method of the class that no file holds, because its category names no package, or
 one of the kernel, is such a sentence too, by whatever way it came into the image.
 
-**The folder of a package** is the one of its name, and it has a `package.st`, for a build passes over a folder without one.
+**The folder of a package** is the one of its name, and it has a `package.st`, for a build passes over a folder without one. The host takes the
+letters A to Z, digits, `-` and `_` for it, and `PackageManager` refuses to define a package with another name.
 A process that writes does not start where a `package.st` names another package than its folder (`Sources::take`), the
-host writes no class's file beside a missing `package.st`, and the writer makes the one of a package that an evaluation has defined.
+host writes no class's file beside a missing `package.st`, and the writer makes the one of a package that an evaluation has defined, after those of the packages that it requires.
 
 **What is not written:** a method that an evaluation compiles and installs changes the image alone. Under a project, no file
 of the kernel's packages is written, and [no change of the kernel's code is accepted](web-protocol.md#under-a-project).

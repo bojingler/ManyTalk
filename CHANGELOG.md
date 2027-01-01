@@ -399,6 +399,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 36. **`serve` and `mcp` start only where each package's folder has the package's name.** *With an error,* which says which folder to rename to
     what, capitals included: `src/Laden/package.st` names the package Shop. What the tools save goes into `src/Shop`, and no build read that.
     `build`, `run`, `test` and `lint` take such a folder as before, and so do `serve` and `mcp` where another process writes the project.
+    *In the browser and for Claude,* a new package has a name that its folder can have: the letters A to Z, digits, `-` and `_`. Others were
+    never written, and the warning named a wrong reason. A project that has a package `Läden` starts as before.
 
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
@@ -804,8 +806,8 @@ them now: rename yours.
 - **A reference into a region that you have handed over may be sent to its new owner,** if that is an actor (§15.11.4): in a message of its
   own, in a value, or in another unit. To you it is no use any more, and the actor can use it like everything that it owns. Until now
   the message was refused with `BoundaryViolation`. Any other actor still gets none.
-- **Three ways in which saved code was gone after the next start are closed.** Nothing had said so. Seen with 0.8.1 and 0.11.0; as its source
-  reads, 0.1.0 had them too, for the browser.
+- **Five ways in which saved code was gone after the next start are closed.** The first three were seen with 0.8.1 and 0.11.0; as its source reads,
+  0.1.0 had all of them, for the browser. Nothing had said so, but for a warning at the save itself in the last two.
   - A method that came with its class, in a category whose star names no package (`define_class` with `methods`, `*Nowhere-x`), or
     under a project a package of the kernel. It got into no file. It is refused now, and whatever way a method comes, a class's file that is
     written without it says so in a warning. *To find what was lost:* under `mcp --project` and `serve --project --mcp` the project's
@@ -813,7 +815,13 @@ them now: rename yours.
   - Everything that was saved in a package whose folder has another name than the package. *It is still there:* in `src/Shop`, a folder
     without a `package.st`, if the package is Shop.
   - Everything that was saved in a package which an evaluation had defined: its folder got no `package.st`. It gets one now. *It is still
-    there:* define the package again with the browser or `define_package`, and the next start reads the folder.
+    there:* define the package again with the browser or `define_package`, and the next start reads the folder. The packages that it
+    requires are written with it.
+  - A method that was saved in another category, and so went to another file, if the new file couldn't be written or the process ended between
+    the two: it had been taken out of the old one already. It stays there now until the new file is written. A process that ends
+    between the two leaves it in both, and the next start says where, and what to delete; with a journal it puts the files back by itself.
+  - Whatever could not be written, in a read-only folder for instance. The next save of the class succeeded without it. Every save writes now what
+    is still missing, or says it again.
 - **`adopt_changes` asks you only about what it will take in.** The question said that a method's version in the file is taken, and then it was
   refused. What stays out stands apart now, with the reason, and if nothing would come in, you are not asked.
 - **Packages whose names begin alike no longer take each other's methods.** With Shop and Shop-Core, a method in `*Shop-Core-accessing` went

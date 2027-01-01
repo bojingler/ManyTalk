@@ -58,7 +58,8 @@ PackageCategoryTest >> testAStarThatNoFileWouldHoldIsRefused [
 	refusal := save value: '*kernel-actors-probe'.
 	self assert: refusal isRefusal.
 	self assert: #refused equals: refusal tag.
-	self assert: (refusal text beginsWith: '`*kernel-actors-probe` names no package that the image has (capitals count), and the method would get into no file').
+	self assert: (refusal text beginsWith: '`*kernel-actors-probe` names no package that the image has (capitals count), and the method would get into no file: write `*Kernel-Actors-probe`').
+	self assert: ((save value: '*Nowhere') text endsWith: 'and the method would get into no file: write a star and the name of the package that adds the method, which has to be defined first').
 	self deny: (SystemChangeFixture includesSelector: #categoryProbe).
 	#('*Kernel-Actors-probe' '*Kernel-Actors' '*Kernel-Tests-probe' 'probes') do: [ :each |
 		self deny: (save value: each) isRefusal.
@@ -106,7 +107,7 @@ PackageCategoryTest >> testMethodsThatComeWithAClassAreRefusedUnderAStarThatName
 		fresh := (base, 'Fresh') asSymbol.
 		methods := { { #instance. 'lost ^ 1'. #'*Nowhere-x' }. { #instance. 'kept ^ 1'. #accessing }. { #class. 'lostToo ^ 1'. #'*nowhere' } }.
 		text := self refusalOf: (ClassSave package: package definition: (self headerOf: fresh under: #IdentityObject variables: '' in: package) comment: nil newVersion: false methods: methods).
-		self assert: fresh, '>>lost in `*Nowhere-x`, ', fresh, ' class>>lostToo in `*nowhere`: these categories name no package that the image has (capitals count), and the methods would get into no file: write *Package or *Package-protocol for a method that another package adds to the class, and a protocol without a star for one of its own' equals: text.
+		self assert: fresh, '>>lost in `*Nowhere-x`, ', fresh, ' class>>lostToo in `*nowhere`: these categories name no package that the image has (capitals count), and the methods would get into no file: write a protocol without a star for a method of ', package, '''s own, or a star and the name of the package that adds the method, which has to be defined first' equals: text.
 		self deny: (Smalltalk includesKey: fresh).
 		old := Smalltalk at: sub.
 		text := self refusalOf: (ClassSave package: package definition: (self headerOf: sub under: base variables: '''more''' in: package) comment: nil newVersion: true methods: { { #instance. 'lost ^ 1'. #'*Nowhere-x' } }).

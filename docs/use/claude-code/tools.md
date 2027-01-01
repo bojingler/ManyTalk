@@ -415,7 +415,7 @@ Removes a class. Its file stays, and a warning names it.
 ### `define_package`
 
 Makes a package, or changes its comment and what it requires. A new one is refused if methods of another package stand in a category
-that would be its own. The answer says what to save first.
+that would be its own. The answer says what to save first. Its name has the letters A to Z, digits, `-` and `_`, as its folder does.
 
 <!-- tool: define_package -->
 *destructive*
@@ -617,7 +617,7 @@ which objects have a value, or has a new name in the place of an old one, Claude
 `renamed` what you want. As long as it doesn't, nothing is taken in. The dialog then tells you the number too.
 
 What can't be taken in stands apart in the question, with the reason: a method whose category names another package, for instance, or one that
-doesn't compile. If nothing can, you are not asked.
+doesn't compile. If nothing can, you are not asked. Where a class comes in too, nobody knows yet whether a method compiles. It is taken "if it compiles".
 
 <!-- tool: adopt_changes -->
 *destructive*
