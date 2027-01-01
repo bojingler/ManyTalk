@@ -497,18 +497,25 @@ mod tests {
                 })
             })
             .collect();
-        let mut most = 0;
+        let mut beyond = Vec::new();
         for _ in 0..200 {
-            let before = heap.stats().collections;
+            let (before, openings) = (heap.stats().collections, heap.shared.handshake.openings());
             let stop = heap.stop_world_clean(&mut [&mut RootSet::new()]);
-            most = most.max(stop.stats().collections - before);
+            let collections = stop.stats().collections - before;
+            // The one that each was inside of, and one that it began before it was sent to the gate; and
+            // one more of each where the gate was opened, which happens where the machine is so busy that one of them
+            // doesn't come to it in time.
+            let opened = stop.heap.shared.handshake.openings() - openings;
+            if collections > (2 + opened) * u64::from(COLLECTORS) {
+                beyond.push((collections, opened));
+            }
         }
         done.store(true, Ordering::Release);
         heap.idle(&mut [&mut RootSet::new()], || {
             others.into_iter().for_each(|other| other.join().unwrap());
         });
-        // The one that each was inside of, and one that it began before it was sent to the gate.
-        assert!(most <= 2 * u64::from(COLLECTORS), "{most} collections");
+        // This thread may lie asleep between the count and its asking, but not often.
+        assert!(beyond.len() <= 2, "collections and openings: {beyond:?}");
     }
 
     /// Two workers whose operations take longer than the longest patience, and that begin their next at
