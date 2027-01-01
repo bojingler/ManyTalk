@@ -53,13 +53,19 @@ ClassDefinitionTest >> freshName: aString [
 ClassDefinitionTest >> defineIdentityClassNamed: aSymbol [
 	"An identity class with two instance variables, a constant, a var cell and a local binding,
 	defined, not sealed, not bound."
+	^ self defineIdentityClassNamed: aSymbol package: #'Kernel-Tests'
+]
+
+{ #category : #support }
+ClassDefinitionTest >> defineIdentityClassNamed: aSymbol package: aPackageName [
+	"The same, of another package: a class of one of the kernel's stays there."
 	^ Behavior primDefine: {
 		#name -> aSymbol.
 		#superclass -> #IdentityObject.
 		#instVars -> #(#alpha #beta).
 		#classVars -> { #Limit. 'var Hits'. { #Cache. #local. '7' } }.
 		#category -> #'Kernel-Tests'.
-		#package -> #'Kernel-Tests'.
+		#package -> aPackageName.
 		#comment -> 'a class defined at run time' }
 ]
 
@@ -437,7 +443,7 @@ ClassDefinitionTest >> testClassUpdateChangesTheHeaderInPlaceAndAddsClassVariabl
 	variable, a visible name and an unknown key are refused before effect."
 	| name class before plain |
 	name := self freshName: 'A11Update'.
-	class := self defineIdentityClassNamed: name.
+	class := self defineIdentityClassNamed: name package: #'Definition-Tests'.
 	class privateSealDefined.
 	class primBind.
 	before := RuntimeDiagnostics codeModificationEpoch.

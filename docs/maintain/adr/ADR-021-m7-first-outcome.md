@@ -9768,6 +9768,9 @@ A program reaches it by `Behavior class >> primReshape:`, the tools by `PackageM
   meanwhile, and in a system at work it might never get through. The layout epoch moves with layouts alone.
 - **Code that changes while the event waits for its stop** makes it begin anew only where it matters. The plan is made again
   inside the stop, by reads alone, and compared.
+- **A class of the kernel's packages stays there.** The protection goes by the package's name, so a class that `privateIn:update:` moved to another one
+  had lost it. The primitives refuse the move now, as `PackageManager` did before. A mark on the class itself was rejected: it
+  would be another field of the class object, for a rule that the name tells as well.
 - **Every class of the kernel's packages is refused**, by `PackageManager`'s rule for these packages. §28.3 would have the ordinary
   identity classes among them changed too. The runtime, the servers and the tools rely on their layouts, and some are read by slot number.
   The refusal comes before any effect, and says so.

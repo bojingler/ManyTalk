@@ -211,7 +211,7 @@ fn is_variable_name(name: &str) -> bool {
 /// Whether a class of the package `name` is the kernel's, whose layouts the runtime and the running
 /// services rely on: `PackageManager class >> isKernelPackage:`'s rule. Stricter than §28.3's table,
 /// which performs the change of every ordinary identity class.
-fn is_kernel_package(name: &str) -> bool {
+pub(crate) fn is_kernel_package(name: &str) -> bool {
     name.starts_with("Kernel-") || name == "System" || name == "SUnit"
 }
 

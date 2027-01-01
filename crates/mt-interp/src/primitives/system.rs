@@ -2919,6 +2919,20 @@ impl PreparedUpdate {
     }
 }
 
+/// The package of `class`, if it is one of the kernel's.
+fn kernel_package_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    class: Oop,
+) -> Result<Option<String>, VmError> {
+    let package = rt_slot(heap, class, class_object::PACKAGE)?;
+    if !package.is_reference() || package == interp.nil {
+        return Ok(None);
+    }
+    let package = String::from_utf8_lossy(crate::runtime::rt_bytes(heap, package)?).into_owned();
+    Ok(crate::reshaping::is_kernel_package(&package).then_some(package))
+}
+
 /// How many entries an Array of a class object has: none where there is no Array yet.
 fn entries(interp: &Interpreter, heap: &Heap, array: Oop) -> usize {
     if array.is_reference() && array != interp.nil {
@@ -2954,6 +2968,16 @@ pub(super) fn prepare_update(
                 "classVars: {name} {taken}"
             ))));
         }
+    }
+    if let Some(package) = &parsed.package
+        && let Some(stays) = kernel_package_of(interp, heap, class)?
+        && package.as_ref() != Some(&stays)
+    {
+        // What the kernel's package protects, its layout for one, would be open to any change
+        // afterwards (`reshaping::is_kernel_package`).
+        return Ok(Err(UpdateRefusal::Invalid(format!(
+            "package: a class of the package {stays} is the kernel's and stays there"
+        ))));
     }
     let values = parsed.additions.iter().map(|addition| addition.value);
     for value in values.chain(parsed.comment) {

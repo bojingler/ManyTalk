@@ -593,3 +593,21 @@ LayoutChangeTest >> testAProjectionKeepsItsVariables [
 	self assert: #changed equals: (try value: #(#more #label) value: #()) ]
 		ensure: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | refusal ] ]
 ]
+
+{ #category : #tests }
+LayoutChangeTest >> testAClassOfTheKernelStaysInItsPackage [
+	"What a package of the kernel protects, the layout of its classes for one, would be open to
+	any change once a class has left it: no update takes one out, by whatever way."
+	| package |
+	package := StringBuilder package.
+	{
+		[ StringBuilder primUpdate: { #package -> #'Layout-Changes' } ].
+		[ Behavior primReshape: {
+			#layoutEpoch -> RuntimeDiagnostics layoutEpoch.
+			#classes -> #().
+			#update -> { { StringBuilder. { #package -> #'Layout-Changes' } } } } ]
+	} do: [ :each | | text |
+		text := [ each value. 'moved' ] on: InvalidDeclaration do: [ :e | e return: e messageText ].
+		self assert: (text includesSubstring: 'is the kernel''s and stays there') description: text ].
+	self assert: package equals: StringBuilder package
+]
