@@ -4329,7 +4329,9 @@ the byte; the checks and gates run one job this round.
   testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime`, `ParserTest>>
   testLongLiteralsParseInTimeLinearInTheirLength` and `BorrowTest>>
   testTenThousandRangeRegistrationsAreQuick` — the three `scripts/check.sh` and the release gate
-  already single out. The two classes that serve in real time (`HttpServerTest`, `ToolSessionTest`)
+  already single out. *Since 2027-01-01 two:* the third compared two times of one run and failed once on a
+  loaded machine; the authority tables' tests count instead what a registration looks at, and
+  `testElevenThousandRangesOfOneRegion` keeps the rest without a clock. The two classes that serve in real time (`HttpServerTest`, `ToolSessionTest`)
   and `McpEndpointTest`'s helpers wait up to ten seconds of the monotonic clock for an event, not
   for a bound, and kept their outcomes beside 15 other sessions under the parallel executor on a
   loaded machine: they run beside.

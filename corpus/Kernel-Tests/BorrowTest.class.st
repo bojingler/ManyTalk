@@ -212,38 +212,18 @@ BorrowTest >> testLeaseHandlesAreMadeByAcceptanceOnly [
 	self should: [ AllocationLease new ] raise: Error
 ]
 
-{ #category : #support }
-BorrowTest >> millisecondsWithoutPausesToRun: aBlock [
-	"The wall-clock milliseconds aBlock takes, less the collections' pauses inside it (ADR-021
-	E.1's counters: a GC-stress run collects inside the block)."
-	| started pausesBefore |
-	started := SystemClock monotonicMillis.
-	pausesBefore := RuntimeDiagnostics collections at: 2.
-	aBlock value.
-	^ SystemClock monotonicMillis - started - (RuntimeDiagnostics collections at: 2) + pausesBefore
-]
-
 { #category : #tests }
-BorrowTest >> testTenThousandRangeRegistrationsAreQuick [
-	<runsAlone>
-	"ADR-021 E.4 (e), slice WS-A11.1: registering a range costs O(log n) over the region's sorted
-	index of valid ranges — M4 walked every registration of the region, 3.5 s for 2 000 and over
-	80 s for 10 000 registrations —, so 10 000 registrations of one object take about ten times
-	what 1 000 of another object of the same region took before them, never the hundred times of
-	the quadratic walk: the bound is twenty times, with a floor of half a second that is the
-	generous bound of a release build, the collections' pauses subtracted so that a GC-stress run
-	of a debug build measures the registrations and not the collector. §4.13.4's disjointness
-	test still refuses an overlap."
-	| region small large thousand tenThousand |
+BorrowTest >> testElevenThousandRangesOfOneRegion [
+	"§4.13.4: with ten thousand ranges of one object registered, and a thousand of another one of the same region, the
+	next one is still told from them: an overlap is refused, at any place and with any number of them. That a registration
+	looks at its neighbours alone is counted in the authority tables' own tests (ADR-021 E.4 (e))."
+	| region small large |
 	region := OwnedRegion create.
 	small := region allocateDuring: [ Array new: 1000 ].
 	large := region allocateDuring: [ Array new: 10000 ].
-	thousand := self millisecondsWithoutPausesToRun: [ 1 to: 1000 do: [ :i | region registerRangeOf: small from: i length: 1 ] ].
-	tenThousand := self millisecondsWithoutPausesToRun: [ 1 to: 10000 do: [ :i | region registerRangeOf: large from: i length: 1 ] ].
+	1 to: 1000 do: [ :i | region registerRangeOf: small from: i length: 1 ].
+	1 to: 10000 do: [ :i | region registerRangeOf: large from: i length: 1 ].
 	self assert: 11000 equals: region registeredFootprints size.
-	self
-		assert: tenThousand < ((20 * thousand) max: 500)
-		description: '10 000 range registrations took ' , tenThousand printString , ' ms after 1 000 took ' , thousand printString , ' ms'.
 	self should: [ region registerRangeOf: large from: 5000 length: 2 ] raise: InvalidFootprint.
 	self should: [ region registerRangeOf: large from: 1 length: 10000 ] raise: InvalidFootprint.
 	self should: [ region registerRangeOf: small from: 1000 length: 1 ] raise: InvalidFootprint.

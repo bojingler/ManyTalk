@@ -133,7 +133,7 @@ ParserTest class >> keysSourceOf: aSize [
 { #category : #'synthetic sources' }
 ParserTest class >> millisecondsWithoutPausesToRun: aBlock [
 	"The wall-clock milliseconds aBlock takes, less the collections' pauses inside it (ADR-021
-	E.1's counters, as BorrowTest subtracts them: a GC-stress run collects inside the block)."
+	E.1's counters: a GC-stress run collects inside the block)."
 	| started pausesBefore |
 	started := SystemClock monotonicMillis.
 	pausesBefore := RuntimeDiagnostics collections at: 2.

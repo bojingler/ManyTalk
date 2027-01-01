@@ -4031,11 +4031,10 @@ programs are the fixpoint over the corpus and the image suite at seed 1 **less t
 allocation depends on time or on the run's own settings**: with those that read the time the
 oracle's two runs and the counts' parted from run to run at collections 501 and 957 of about 1 150
 on the release machine — where slices WS-R1P.1 and WS-R1P.2 compared up to the parting —, and two
-runs of the oracle could agree by chance where a count's did not. Left out (`--exclude`): the three
+runs of the oracle could agree by chance where a count's did not. Left out (`--exclude`): the two
 tests that time themselves by the wall clock less the collections' pauses —
-`MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime`,
-`ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength` and
-`BorrowTest>>testTenThousandRangeRegistrationsAreQuick` — and the classes `HttpServerTest` and
+`MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime` and
+`ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength` — and the classes `HttpServerTest` and
 `ToolSessionTest`, which serve over sockets and drive the web tools' sessions in real time. Since
 slice WS-K26 also the one test whose allocation depends on the run's own settings,
 `InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange` (slice

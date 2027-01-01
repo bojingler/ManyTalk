@@ -376,7 +376,7 @@ gc_soak_filters=(
 # The aligned comparison's suite leaves out the tests whose allocation depends on time, so that the
 # oracle repeats every collection and every count is compared with all of them (slice WS-H6.2:
 # with them the oracle's runs and the counts' parted at collections 501 and 957 of about 1 150 on
-# the release machine, where slices WS-R1P.1 and WS-R1P.2 compared up to the parting): three tests
+# the release machine, where slices WS-R1P.1 and WS-R1P.2 compared up to the parting): two tests
 # that time themselves by the wall clock less the collections' pauses (bestOf:large:small: and
 # millisecondsWithoutPausesToRun:), and two classes that serve over sockets and drive the web
 # tools' sessions in real time. Since slice WS-K26 also the test whose allocation depends on the
@@ -406,7 +406,6 @@ gc_soak_filters=(
 gc_aligned_excluded=(
     --exclude 'Kernel-Compiler-Tests.MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime'
     --exclude 'Kernel-Compiler-Tests.ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength'
-    --exclude 'Kernel-Tests.BorrowTest>>testTenThousandRangeRegistrationsAreQuick'
     --exclude Web-Server.HttpServerTest --exclude Web-Tools.ToolSessionTest
     --exclude Mcp-Server.McpEndpointTest --exclude Mcp-Server.McpHttpTest
     --exclude 'Kernel-Tests.InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange'

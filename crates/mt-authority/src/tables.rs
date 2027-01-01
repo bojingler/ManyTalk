@@ -4449,24 +4449,36 @@ mod range_index_tests {
     }
 
     #[test]
-    fn ten_thousand_registrations_of_one_object_cost_well_under_a_hundred_milliseconds() {
-        // ADR-021 E.4 (e): the test the fix is measured by, at the tables' level — the
-        // primitive adds a descriptor allocation and one binary search per registration.
-        let (mut t, region) = region();
-        let n = 10_000u32;
-        let started = std::time::Instant::now();
-        for i in 0..n {
-            assert_eq!(conflict(&t, region, i, 1), None);
-            t.register_range(1, region, HASH, n, i, 1).unwrap();
+    fn a_registration_asks_about_one_neighbour_however_many_there_are() {
+        // ADR-021 E.4 (e): the disjointness test reads the neighbours of the new range and not the
+        // others. It asks `same_object` about every range with a length that it comes past, but for
+        // the successor that ends it, so the questions count its steps, on any machine alike. The
+        // ranges come in order, in reverse and scattered.
+        for n in [1_000u32, 10_000] {
+            let orders: [fn(u32, u32) -> u32; 3] =
+                [|i, _| i, |i, n| n - 1 - i, |i, n| i * 7_919 % n];
+            for (order, slot) in orders.iter().enumerate() {
+                let (mut t, region) = region();
+                for i in 0..n {
+                    let first = slot(i, n);
+                    let mut asked = 0;
+                    let found = t.range_conflict(region, HASH, first, 1, &mut |_| {
+                        asked += 1;
+                        true
+                    });
+                    assert_eq!(found, None, "order {order}: slot {first} is free");
+                    assert!(asked <= 1, "order {order}: {asked} of {i} ranges for one");
+                    t.register_range(1, region, HASH, n, first, 1).unwrap();
+                }
+                assert_eq!(t.ranges_of_object(region, HASH).len(), n as usize);
+                let mut asked = 0;
+                let found = t.range_conflict(region, HASH, n / 2, 1, &mut |_| {
+                    asked += 1;
+                    true
+                });
+                assert!(found.is_some() && asked <= 2, "an overlap after {asked}");
+            }
         }
-        let elapsed = started.elapsed();
-        eprintln!("range index: {n} registrations with their disjointness tests in {elapsed:?}");
-        assert_eq!(t.ranges_of_object(region, HASH).len(), n as usize);
-        assert_eq!(conflict(&t, region, 5_000, 1).map(|f| f.0 > 0), Some(true));
-        assert!(
-            elapsed < std::time::Duration::from_millis(100),
-            "10 000 registrations took {elapsed:?}"
-        );
     }
 }
 

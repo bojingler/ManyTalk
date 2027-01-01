@@ -853,7 +853,7 @@ without_low_space() {
     return "$status"
 }
 
-# b. The whole image suite under the reference executor, alone: its three tests that time
+# b. The whole image suite under the reference executor, alone: its two tests that time
 # themselves and two classes that serve in real time. Since slice WS-J1c with its results file, the
 # oracle of the JIT's differential below. Since slice WS-LS1 under the low-space guard.
 if on suite verify jit; then

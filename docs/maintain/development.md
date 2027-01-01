@@ -255,7 +255,7 @@ and pass criteria as when they ran one after another.
   run alone in the tail.
 - **check.sh's tail** (since slice WS-K85; the profiling round's A1, D187): (a) the binaries run
   alone (`--select solo`) and lane F's heap runs, each alone; (b) the image suite under the
-  reference executor, alone (its three tests that time themselves and two classes that serve in
+  reference executor, alone (its two tests that time themselves and two classes that serve in
   real time), whose results file is the JIT's oracle; (c) side by side, each into a log of its own
   printed whole in a fixed order with its verdict, every run going whatever another answered: the
   legs under the parallel executor, the image suite under the parallel executor (`--jit off`), the
