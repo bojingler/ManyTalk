@@ -3520,7 +3520,7 @@ McpEndpoint >> argumentsOfChange: aChange [
 	kind = 'classUpdate' ifTrue: [ | class |
 		class := Smalltalk at: (aChange at: 'className') asSymbol ifAbsent: [ nil ].
 		(class ~~ nil and: [ (Behavior isClass: class) and: [ (Behavior packageOf: class) notNil ] ]) ifFalse: [ ^ nil ].
-		args at: 'package' put: (Behavior packageOf: class) asString; at: 'definition' put: (aChange at: 'definition'); at: 'comment' put: (aChange at: 'comment' ifAbsent: [ nil ]).
+		args at: 'package' put: (Behavior packageOf: class) asString; at: 'definition' put: (aChange at: 'definition'); at: 'comment' put: (aChange at: 'comment' ifAbsent: [ nil ]); at: 'methods' put: (aChange at: 'methods' ifAbsent: [ #() ]).
 		^ { 'code.defineClass'. args } ].
 	kind = 'classRemoval' ifTrue: [ args at: 'name' put: (aChange at: 'className'). ^ { 'code.removeClass'. args } ].
 	kind = 'packageDefinition' ifTrue: [

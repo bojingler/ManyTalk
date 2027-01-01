@@ -61,6 +61,18 @@ RemoteObject class >> describesRemoteObjects [
 	^ true
 ]
 
+{ #category : #'class definition' }
+RemoteObject class >> layoutAdvice [
+	"Why the objects of my subclasses keep the variables they have, and what to do instead: the end of
+	a sentence that begins with 'the objects of Crate'. PackageManager reads it from the pragma when a
+	change of a subclass's header asks for other variables or for a new version, and never runs it, as
+	it runs no method of a program's class side. An extension that keeps such objects says its own by
+	defining this message on the class side of its class, with a pragma of its own; the nearest class
+	up the line counts, and a pragma without a String counts as none."
+	<layoutAdvice: 'may be known to other nodes, or kept by a home, with the variables they have now: define a class of another name with the variables you want and move the contents over with a message'>
+	^ self
+]
+
 { #category : #copying }
 RemoteObject class >> remoteCopyOf: aStandIn mode: aSymbol in: copies [
 	"A copy of the remote object aStandIn names, a stand-in of an instance of the receiver (ADR-T01

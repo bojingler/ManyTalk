@@ -119,6 +119,26 @@ McpJournalTest >> testAPackagesRedefinitionIsALineThatSaysSo [
 ]
 
 { #category : #tests }
+McpJournalTest >> testAHeaderChangesLineHasTheMethodsThatCameWithIt [
+	"§28.3, D274: the line of new instance variables has the header after them and the methods that came
+	along, and its replay makes the whole change again; a header change without methods has the
+	line that it had."
+	| journal endpoint plain grown arguments |
+	journal := self journalFrom: 1 unit: 1 cap: 1000000.
+	self assert: (journal record: (ChangeJournalEntry change: (ClassUpdate className: #TestCase definition: 'Class { #name : #TestCase }' comment: 'c') prior: #absent sequence: 1 epoch: 5 workspace: nil writer: 'mcp' filesFollow: false)).
+	self assert: (journal record: (ChangeJournalEntry change: (ClassUpdate className: #TestCase definition: 'Class { #name : #TestCase, #instVars : [ ''more'' ] }' comment: nil methods: { { #instance. 'more ^ more'. #accessing }. { #class. 'one ^ 1'. nil } }) prior: #absent sequence: 2 epoch: 6 workspace: nil writer: 'mcp' filesFollow: false)).
+	plain := (self line: 1) at: 'change'.
+	grown := (self line: 2) at: 'change'.
+	self assert: #('className' 'comment' 'definition' 'kind') asArray equals: plain keys asArray sorted.
+	self assert: 'classUpdate' equals: (grown at: 'kind').
+	self assert: { 'instance'. 'more ^ more'. 'accessing' } equals: (#('side' 'source' 'category') collect: [ :key | (grown at: 'methods') first at: key ]).
+	endpoint := McpEndpoint on: McpRecordingTransport new.
+	arguments := endpoint argumentsOfChange: grown.
+	self assert: { 'code.defineClass'. 'SUnit'. 2 } equals: { arguments at: 1. (arguments at: 2) at: 'package'. ((arguments at: 2) at: 'methods') size }.
+	self assert: 0 equals: (((endpoint argumentsOfChange: plain) at: 2) at: 'methods') size
+]
+
+{ #category : #tests }
 McpJournalTest >> testAReplayedRedefinitionExpectsTheRecordsComment [
 	"The review of slice WS-K42, n1: a package's prior state carries its requirements and its comment, so that a replayed redefinition — expecting the state its entry recorded — is refused as stale once the comment changed since, the record kept, and applied while the record is as the entry found it."
 	| name |

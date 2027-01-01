@@ -628,6 +628,21 @@ fn allowed_keys(value: &Value, keys: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// The methods that came with a class's definition or change: `{ side, source, category }` each.
+fn methods_field(value: &Value) -> Result<(), String> {
+    let methods = value.as_array().ok_or("methods is no array")?;
+    if methods.len() > 4096 {
+        return Err("too many methods".to_string());
+    }
+    for method in methods {
+        allowed_keys(method, &["side", "source", "category"])?;
+        side_field(method)?;
+        text_field(method, "source", MAX_TEXT)?;
+        optional_text(method, "category", MAX_NAME)?;
+    }
+    Ok(())
+}
+
 /// A code change's request (`MethodSave` and its kin, ADR-021 C.1) as the journal writes it.
 fn check_change(change: &Value) -> Result<(), String> {
     let kind = text_field(change, "kind", 32)?;
@@ -663,25 +678,18 @@ fn check_change(change: &Value) -> Result<(), String> {
             if !matches!(change.get("newVersion"), Some(Value::Bool(_))) {
                 return Err("newVersion is true or false".to_string());
             }
-            let methods = field(change, "methods")?
-                .as_array()
-                .ok_or("methods is no array")?;
-            if methods.len() > 4096 {
-                return Err("too many methods".to_string());
-            }
-            for method in methods {
-                allowed_keys(method, &["side", "source", "category"])?;
-                side_field(method)?;
-                text_field(method, "source", MAX_TEXT)?;
-                optional_text(method, "category", MAX_NAME)?;
-            }
-            Ok(())
+            methods_field(field(change, "methods")?)
         }
         "classUpdate" => {
-            allowed_keys(change, &["kind", "className", "definition", "comment"])?;
+            // `methods`: those that came with new instance variables, absent for any other change.
+            allowed_keys(
+                change,
+                &["kind", "className", "definition", "comment", "methods"],
+            )?;
             class_field(change, "className")?;
             text_field(change, "definition", MAX_TEXT)?;
-            optional_text(change, "comment", MAX_TEXT)
+            optional_text(change, "comment", MAX_TEXT)?;
+            change.get("methods").map_or(Ok(()), methods_field)
         }
         "classRemoval" => {
             allowed_keys(change, &["kind", "className"])?;
@@ -1025,6 +1033,12 @@ fn key_of(change: &Value) -> Option<MethodKey> {
     Some((class, side, selector))
 }
 
+/// The side and the selector of a method that came with a class's change.
+fn side_and_selector(method: &Value) -> Option<(String, String)> {
+    let side = method.get("side")?.as_str()?.to_string();
+    Some((side, selector_of(method.get("source")?.as_str()?)?))
+}
+
 /// The class a class change names: its `className`, or the name in a `ClassSave`'s header.
 fn class_of_change(change: &Value) -> Option<String> {
     if let Some(name) = change.get("className").and_then(Value::as_str) {
@@ -1053,6 +1067,23 @@ impl State {
                 Some("classRemoval") => {
                     if let Some(class) = class_of_change(change) {
                         self.forget_class(&class);
+                    }
+                }
+                // Methods that came with new instance variables: in the files, as a method's own save
+                // is, whatever an evaluation had installed under their selectors before.
+                Some("classUpdate") => {
+                    let class = class_of_change(change);
+                    for method in change
+                        .get("methods")
+                        .and_then(Value::as_array)
+                        .unwrap_or(&[])
+                    {
+                        if let (Some(class), Some((side, selector))) =
+                            (&class, side_and_selector(method))
+                        {
+                            self.methods
+                                .insert((class.clone(), side, selector), MethodState::Tools);
+                        }
                     }
                 }
                 _ => {}
@@ -1717,6 +1748,65 @@ pub(crate) mod tests {
             let reading = read(&text(&lines));
             assert_eq!(reading.lines.len(), 1, "{bad}");
             assert!(reading.stopped.is_some(), "{bad}");
+        }
+    }
+
+    /// The methods that came with new instance variables (§28.3) are read with the header change, and
+    /// are the tools' from then on: a recovery does not install an evaluation's earlier version
+    /// again. A method of another shape stops the reading.
+    #[test]
+    fn the_methods_of_a_header_change_are_the_tools() {
+        let update = |seq: u64, methods: &str| {
+            line(
+                seq,
+                1,
+                "codeChange",
+                &format!(
+                    r#""change":{{"kind":"classUpdate","className":"Shape","definition":"Class {{ #name : #Shape }}","comment":null{methods}}},"prior":"absent","sequence":{seq},"files":[],"writer":"workspace {H}""#
+                ),
+            )
+        };
+        let installed = |seq: u64, selector: &str| {
+            line(
+                seq,
+                1,
+                "installed",
+                &format!(
+                    r#""change":{{"kind":"methodAdded","className":"Shape","side":"instance","selector":"{selector}","source":"{selector} ^ 1","category":null}}"#
+                ),
+            )
+        };
+        let lines = vec![
+            closed(1, 0),
+            installed(2, "area"),
+            installed(3, "other"),
+            update(
+                4,
+                r#","methods":[{"side":"instance","source":"area ^ width","category":null}]"#,
+            ),
+            update(5, ""),
+            closed(6, 1),
+        ];
+        let reading = read(&text(&lines));
+        assert_eq!(reading.lines.len(), 6, "{:?}", reading.stopped);
+        let state = walk(&reading, 1).expect("the unit is closed").state;
+        let of = |selector: &str| {
+            let key = (
+                "Shape".to_string(),
+                "instance".to_string(),
+                selector.to_string(),
+            );
+            state.methods.get(&key)
+        };
+        assert!(matches!(of("area"), Some(MethodState::Tools)));
+        assert!(matches!(of("other"), Some(MethodState::Installed { .. })));
+        for bad in [
+            r#","methods":{}"#,
+            r#","methods":[{"side":"both","source":"x ^ 1"}]"#,
+            r#","methods":[{"side":"class","source":"x ^ 1","base":"b"}]"#,
+        ] {
+            let reading = read(&text(&[closed(1, 0), update(2, bad)]));
+            assert_eq!(reading.lines.len(), 1, "{bad}");
         }
     }
 

@@ -1002,6 +1002,78 @@ McpEndpointTest >> testIdentityIsNeitherDefinedNorSubclassedOverMcp [
 ]
 
 { #category : #'tests - code' }
+McpEndpointTest >> testANewVariableReachesTheObjectsWithItsMethods [
+	"§28.3, D274 over MCP: classify_class says that a header's new variable reaches the objects that exist,
+	and changes nothing; define_class makes the change with the methods that come along, a method that
+	exists on its own base, and answers the variables, how many objects have them now and the
+	class's new base. Another workspace that had read a method hears of its change, and of the
+	class's with the new header. Methods with a header that brings no variable are refused, and so
+	is a method that changed after its base was checked."
+	| a b name package header define |
+	a := self open: 'writer'.
+	b := self open: 'reader'.
+	package := self freshName: 'McpLayoutPackage'.
+	name := self freshName: 'McpLayout'.
+	header := [ :variables | 'Class { #name : #', name, ', #superclass : #IdentityObject, #instVars : [ ', variables, ' ], #category : ''', package, ''' }' ].
+	define := [ :variables :base :methods |
+		self call: 'define_class' arguments: (Dictionary new
+			at: 'workspace' put: a;
+			at: 'package' put: package asString;
+			at: 'definition' put: (header value: variables);
+			at: 'base' put: base;
+			at: 'methods' put: methods;
+			yourself) ].
+	[ | var reply var base objects classified notices expected refusal methodBase |
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
+	reply := define value: '''owner''' value: 'absent' value: { self method: 'owner ^ owner' base: nil. self method: 'text ^ 1' base: nil }.
+	self deny: (reply at: 'isError') description: (self text: reply).
+	base := (self structured: reply) at: 'base'.
+	objects := (1 to: 5) collect: [ :each | (Smalltalk at: name) new ].
+	methodBase := (self structured: (self call: 'method_source' arguments: (Dictionary new at: 'workspace' put: b; at: 'class' put: name asString; at: 'side' put: 'instance'; at: 'selector' put: 'text'; yourself))) at: 'base'.
+	self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: b; at: 'class' put: name asString; yourself).
+	classified := self structured: (self call: 'classify_class' arguments: (Dictionary new at: 'definition' put: (header value: '''owner'', ''currency'''); yourself)).
+	self assert: { 'layoutChanging'. #('instanceVariables') asArray } equals: { classified at: 'kind'. classified at: 'properties' }.
+	RuntimeDiagnostics localSpace first ifFalse: [ self assert: (classified at: 'objects') >= 5 ].
+	self assert: 1 equals: (Smalltalk at: name) instSize.
+	reply := define value: '''owner''' value: base value: { self method: 'more ^ 2' base: nil }.
+	self assert: 'refused' equals: (self tagOf: reply).
+	reply := define value: '''owner'', ''currency''' value: base value: { self method: 'text ^ currency' base: nil }.
+	self assert: (reply at: 'isError') description: 'a method that exists is replaced on its base alone'.
+	self assert: 1 equals: (Smalltalk at: name) instSize.
+	reply := define value: '''owner'', ''currency''' value: base value: { self method: 'text ^ currency' base: methodBase. self method: 'currency: aSymbol currency := aSymbol' base: nil }.
+	self deny: (reply at: 'isError') description: (self text: reply).
+	self assert: { 'classChanged'. #('currency') asArray. 5. 1 } equals: (#('change' 'variables' 'objects' 'version') collect: [ :key | (self structured: reply) at: key ]).
+	self deny: base = ((self structured: reply) at: 'base').
+	objects first perform: #currency: with: #chf.
+	self assert: #(#chf nil) asArray equals: ((objects copyFrom: 1 to: 2) collect: [ :each | each text ]).
+	SystemChangeNotifier flush.
+	notices := (self structured: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself))) at: 'notices'.
+	self assert: (notices anySatisfy: [ :each | (each at: 'change') = 'classChanged' and: [ (each at: 'definition') includesSubstring: '''currency''' ] ]).
+	self assert: (notices anySatisfy: [ :each | (each at: 'change') = 'methodChanged' and: [ (each at: 'source') = 'text ^ currency' ] ]).
+	"In the manager's turn: a method saved after the endpoint checked its base."
+	expected := { PackageManager expectationOf: 'class ', name. PackageManager expectationOf: 'method ', name, ' instance text' } asReadOnlyCopy.
+	PackageManager apply: (MethodSave className: name side: #instance source: 'text ^ #theirs' category: nil epoch: nil).
+	refusal := PackageManager
+		apply: (ClassUpdate className: name definition: (header value: '''owner'', ''currency'', ''limit''') comment: nil methods: { { #instance. 'text ^ limit'. nil } })
+		origin: nil writer: 'mcp' filesFollow: false expecting: expected ifRefused: [ :each | each ].
+	self assert: #stale equals: refusal tag.
+	self assert: #theirs equals: objects first text.
+	self assert: 2 equals: (Smalltalk at: name) instSize ]
+		ensure: [
+			PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #support }
+McpEndpointTest >> method: aSource base: aBaseOrNil [
+	"An instance method as an item of define_class's methods."
+	| item |
+	item := Dictionary new at: 'side' put: 'instance'; at: 'source' put: aSource; at: 'category' put: 'accessing'; yourself.
+	aBaseOrNil isNil ifFalse: [ item at: 'base' put: aBaseOrNil ].
+	^ item
+]
+
+{ #category : #'tests - code' }
 McpEndpointTest >> testTheMethodsARemovalAsksAboutAreInTheOrderOfTheirNames [
 	"The approval of remove_class lists the methods other writers changed last: the instance side
 	first, each side by selector, as the browser's lists are and as SystemChangeNotifier's
@@ -3416,14 +3488,15 @@ McpEndpointTest >> testAnEvaluationDoesNotReplaceAnotherWritersClassOrGlobal [
 
 { #category : #'tests - writers' }
 McpEndpointTest >> testAnEvaluationsApplyDoesNotReplaceAnotherWritersClass [
-	"Slice WS-MV3b (WS-MV3's follow-up 1; ADR-035 K.4 item 6): B's evaluation's own PackageManager apply: of a class change over a class another writer changed last — a ClassUpdate, a ClassRemoval, a ClassSave of a new version whose methods the manager installs by its private sequence — is refused with CodeChangeConflict before its request, nothing changed; B's own class B's evaluation may change through the manager."
-	| a b package theirs own |
+	"Slice WS-MV3b (WS-MV3's follow-up 1; ADR-035 K.4 item 6): B's evaluation's own PackageManager apply: of a class change over a class another writer changed last — a ClassUpdate, a ClassRemoval, a ClassSave of a new version whose methods the manager installs by its private sequence — is refused with CodeChangeConflict before its request, nothing changed; B's own class B's evaluation may change through the manager, and with new variables and methods too (section 28.3), or by Behavior primReshape:."
+	| a b package theirs own fresh |
 	a := self open: 'theirs'.
 	b := self open: 'mine'.
+	fresh := self freshName: 'McpReshapedByAnEvaluation'.
 	package := self freshName: 'McpContestedPackage'.
 	theirs := self freshName: 'McpContestedManaged'.
 	own := self freshName: 'McpOwnManaged'.
-	[ | header refusals ownAnswer |
+	[ | header var refusals var ownAnswer |
 	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
 	header := [ :aName :someVariables | 'Class { #name : #', aName, ', #superclass : #IdentityObject, #instVars : [ ', someVariables, ' ], #category : ''', package, ''' }' ].
 	PackageManager apply: (ClassSave package: package definition: (header value: theirs value: '''a''') comment: 'theirs') origin: nil writer: 'browser session 99' filesFollow: false expecting: nil ifRefused: [ :refusal | self fail: refusal printString ].
@@ -3439,10 +3512,25 @@ McpEndpointTest >> testAnEvaluationsApplyDoesNotReplaceAnotherWritersClass [
 	self assert: 'theirs' equals: (Smalltalk at: theirs) comment.
 	self assert: #(#a) asArray equals: (Smalltalk at: theirs) instanceVariableNames asArray.
 	ownAnswer := self evaluate: 'PackageManager apply: (ClassSave package: #', package, ' definition: ', (self literal: (header value: own value: '''a''')), ' comment: ''first''). PackageManager apply: (ClassUpdate className: #', own, ' definition: ', (self literal: (header value: own value: '''a''')), ' comment: ''second''). (Smalltalk at: #', own, ') comment' in: b.
-	self assert: false equals: (ownAnswer at: 'isError').
-	self assert: ((self text: ownAnswer) includesSubstring: 'second') ]
+	self deny: (ownAnswer at: 'isError') description: ((self text: ownAnswer) substrings: String lf) printString.
+	self assert: ((self text: ownAnswer) includesSubstring: 'second').
+	"New variables with a method that comes along, by B's evaluation: into its own class, and not over another writer's method."
+	ownAnswer := self evaluate: 'PackageManager apply: (ClassUpdate className: #', own, ' definition: ', (self literal: (header value: own value: '''a'', ''b''')), ' comment: ''second'' methods: { { #instance. ''b ^ b''. #accessing } }). ((Smalltalk at: #', own, ') comment), (((Smalltalk at: #', own, ') new perform: #b) printString)' in: b.
+	self deny: (ownAnswer at: 'isError') description: ((self text: ownAnswer) substrings: String lf) printString.
+	self assert: ((self text: ownAnswer) includesSubstring: 'secondnil') description: ((self text: ownAnswer) substrings: String lf) printString.
+	PackageManager apply: (MethodSave className: own side: #instance source: 'b ^ 1' category: nil epoch: nil) origin: nil writer: 'browser session 99' filesFollow: false expecting: nil ifRefused: [ :refusal | self fail: refusal printString ].
+	SystemChangeNotifier flush.
+	refusals := { self evaluate: 'PackageManager apply: (ClassUpdate className: #', own, ' definition: ', (self literal: (header value: own value: '''a'', ''b'', ''c''')), ' comment: ''third'' methods: { { #instance. ''b ^ c''. #accessing } }). 0' in: b }.
+	self assert: ((self text: refusals first) includesSubstring: 'CodeChangeConflict') description: ((self text: refusals first) substrings: String lf) printString.
+	self assert: 2 equals: (Smalltalk at: own) instSize.
+	refusals := { self evaluate: 'Behavior primReshape: { #classes -> { { Smalltalk at: #', own, '. #(#a #b #d) } }. #layoutEpoch -> RuntimeDiagnostics layoutEpoch }' in: a }.
+	self assert: ((self text: refusals first) includesSubstring: 'CodeChangeConflict') description: ((self text: refusals first) substrings: String lf) printString.
+	self assert: 2 equals: (Smalltalk at: own) instSize.
+	ownAnswer := self evaluate: 'PackageManager apply: (ClassSave package: #', package, ' definition: ', (self literal: (header value: fresh value: '''a''')), ' comment: nil). Behavior primReshape: { #classes -> { { Smalltalk at: #', fresh, '. #(#a #b) } }. #layoutEpoch -> RuntimeDiagnostics layoutEpoch }. 0' in: a.
+	self deny: (ownAnswer at: 'isError') description: ((self text: ownAnswer) substrings: String lf) printString.
+	self assert: 2 equals: (Smalltalk at: fresh) instSize ]
 		ensure: [
-			{ theirs. own } do: [ :each | PackageManager apply: (ClassRemoval className: each) ifRefused: [ :refusal | nil ] ].
+			{ theirs. own. fresh } do: [ :each | PackageManager apply: (ClassRemoval className: each) ifRefused: [ :refusal | nil ] ].
 			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
 ]
 

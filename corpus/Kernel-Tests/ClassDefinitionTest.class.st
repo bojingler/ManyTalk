@@ -22,8 +22,9 @@ soak defines new classes at every seed.
 
 The corpus legs, through PackageManager (ADR-021 C.3-C.5, C.8; spec §28.6.1-28.6.6, §1.10,
 §19.11.12; slice WS-C8.2): the classifier's table row by row, each row's property named — the
-ordinary rows (comment, category, package with equal policies, a class variable added), the
-descriptor-changing rows (instance variables, type, fields, equality key, constraints, kind,
+ordinary rows (comment, category, package with equal policies, a class variable added), new
+instance variables, which the objects that exist get too (§28.3, D274), the
+descriptor-changing rows (any other change of the instance variables, type, fields, equality key, constraints, kind,
 superclass, escape schema, export projection, a class variable removed or its form or rule
 changed, a class-side instance variable added, the package with other policies) and the refused
 rows (Object as the superclass, a kernel class beyond its comment and category, #domain, a
@@ -865,8 +866,8 @@ ClassDefinitionTest >> testTheClassifiersOrdinaryRows [
 
 { #category : #'tests - classifier' }
 ClassDefinitionTest >> testTheClassifiersDescriptorChangingRows [
-	"ADR-021 C.4's descriptor-changing rows, each named: instance variables added, removed or
-	reordered; a class variable removed, its form or its rule changed; a class-side instance
+	"ADR-021 C.4's descriptor-changing rows, each named: instance variables added before another,
+	removed or reordered; a class variable removed, its form or its rule changed; a class-side instance
 	variable added (a departure: the class object's layout cannot grow in place); the superclass;
 	the type; the kind; a value class's fields, equality key and constraints; an exception's escape
 	schema (§19.11.12); the export projection (ADR-016 §3) — a new version possible for each."
@@ -876,7 +877,7 @@ ClassDefinitionTest >> testTheClassifiersDescriptorChangingRows [
 	name := self freshName: 'C82Changing'.
 	rest := ', #classVars : [ ''Limit'', ''local Cache := [ 3 ]'' ], #classInstVars : [ ''count'' ]'.
 	class := self define: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]' , rest) in: package.
-	#( '''alpha'', ''beta'', ''gamma''' '''alpha''' '''beta'', ''alpha''' ) do: [ :ivars |
+	#( '''alpha'', ''gamma'', ''beta''' '''alpha''' '''beta'', ''alpha''' ) do: [ :ivars |
 		self assert: (self classify: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ' , ivars , ' ]' , rest) against: class) is: #descriptorChanging deciding: #(#instanceVariables) ].
 	#( '''local Cache := [ 3 ]''' '''var Limit'', ''local Cache := [ 3 ]''' '''Limit'', ''local Cache := [ 4 ]''' '''Limit'', ''dynamic Cache := 3''' ) do: [ :cvars |
 		self assert: (self classify: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ], #classVars : [ ' , cvars , ' ], #classInstVars : [ ''count'' ]') against: class) is: #descriptorChanging deciding: #(#classVariables) ].
@@ -1342,7 +1343,7 @@ ClassDefinitionTest >> testANewVersionOfAnExceptionClassRetainsTheOldSchema [
 ClassDefinitionTest >> testANewVersionOfAClassWithSubclassesIsRefusedNamingThem [
 	"C.5, the owner's decision D37 question 12: a new version of a class whose subclasses are bound
 	is refused before effect — they would stay under the retired class —, the refusal naming them;
-	nothing changes."
+	nothing changes. The same header without newVersion reaches them (§28.3)."
 	| package baseName subName base epoch refusal |
 	package := self scratchPackage.
 	baseName := self freshName: 'C82Parent'.
@@ -1356,10 +1357,12 @@ ClassDefinitionTest >> testANewVersionOfAClassWithSubclassesIsRefusedNamingThem 
 	self assert: #refused equals: refusal tag.
 	self assert: { subName } equals: refusal properties asArray.
 	self assert: (refusal text includesSubstring: subName).
-	self assert: refusal classification isDescriptorChanging.
+	self assert: refusal classification isLayoutChanging.
 	self deny: refusal classification newVersionPossible.
 	self assert: (Smalltalk at: baseName) == base.
-	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch.
+	PackageManager apply: (ClassUpdate className: baseName definition: (self header: baseName keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]') comment: nil).
+	self assert: 2 equals: (Smalltalk at: subName) instSize
 ]
 
 { #category : #'tests - versions' }
@@ -1418,7 +1421,7 @@ ClassDefinitionTest >> testRefusedHeaderChangesLeaveTheClassAsItWas [
 		self assert: refusal classification isRefused ].
 	refusal := self refusalOf: (ClassUpdate className: name definition: (self header: (self freshName: 'C82Other') keys: ', #superclass : #IdentityObject' , keys) comment: nil).
 	self assert: #(#name) asArray equals: refusal properties asArray.
-	refusal := self refusalOf: (ClassUpdate className: name definition: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]') comment: nil).
+	refusal := self refusalOf: (ClassUpdate className: name definition: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''beta'', ''alpha'' ]') comment: nil).
 	self assert: #refused equals: refusal tag.
 	self assert: #(#instanceVariables) asArray equals: refusal properties asArray.
 	self assert: refusal classification isDescriptorChanging.
@@ -1486,4 +1489,226 @@ ClassDefinitionTest >> testAnAbandonedDefinitionAnswersTheRunTimeClassSideText [
 		in: package
 		methods: { { #class. 'initialize Table := #(1 2 3)'. #'class initialization' }. { #class. 'table ^ Table'. #accessing } })) kind.
 	self assert: #(1 2 3) equals: (Smalltalk at: name) table
+]
+
+{ #category : #'support - manager' }
+ClassDefinitionTest >> recordsDuring: aBlock [
+	"The change records published while aBlock runs, in their order, other tests' of this image among
+	them."
+	| queue records |
+	SystemChangeNotifier flush.
+	queue := SharedQueue new: 64.
+	SystemChangeNotifier subscribe: queue reference.
+	[ aBlock value. SystemChangeNotifier flush ] ensure: [ SystemChangeNotifier unsubscribe: queue reference ].
+	records := OrderedCollection new.
+	[ queue isEmpty ] whileFalse: [ records add: queue next ].
+	^ records
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testNewInstanceVariablesReachTheObjectsThatExist [
+	"§28.3, D274: one save adds an instance variable, a class variable and the comment and brings methods
+	of both sides, one of them new. The class and the objects that exist, one of a class below it
+	among them, have all of it from one advance of the epoch on: the variable holds nil, the other
+	contents stay, the class keeps its version. The records: one for the class, which names the
+	properties, and one for each method, which advance nothing. The selector index stays exact
+	without a walk."
+	| package name below class objects epoch builds var result var records methods |
+	package := self scratchPackage.
+	name := self freshName: 'LyAccount'.
+	PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''owner'' ]')
+		in: package
+		methods: {
+			{ #instance. 'owner ^ owner'. #accessing }.
+			{ #instance. 'owner: anObject owner := anObject'. #accessing }.
+			{ #instance. 'text ^ owner printString'. #printing } }).
+	class := Smalltalk at: name.
+	below := self define: (self header: (self freshName: 'LySavings') keys: ', #superclass : #' , name) in: package.
+	objects := { class new owner: 1; yourself. class new owner: 2; yourself. below new owner: 3; yourself }.
+	PackageManager implementorsOf: #text.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	builds := PackageManager selectorIndexBuilds.
+	records := self recordsDuring: [
+		result := PackageManager apply: (ClassUpdate
+			className: name
+			definition: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''owner'', ''currency'' ], #classVars : [ ''local Rate := [ 7 ]'' ]')
+			comment: 'an account with a currency'
+			methods: {
+				{ #instance. 'currency ^ currency'. #accessing }.
+				{ #instance. 'currency: aSymbol currency := aSymbol'. #accessing }.
+				{ #instance. 'text ^ owner printString , currency printString'. #printing }.
+				{ #class. 'rate ^ Rate'. #constants } }) ].
+	self assert: { #classChanged. 1. #(#currency) asArray. 3 } equals: { result kind. result version. result variables asArray. result objects }.
+	self assert: result warnings isEmpty.
+	self assert: class == (Smalltalk at: name).
+	self assert: epoch + 1 equals: RuntimeDiagnostics codeModificationEpoch.
+	self assert: 'an account with a currency' equals: class comment.
+	self assert: 7 equals: (class perform: #rate).
+	self assert: #(1 2 3) asArray equals: (objects collect: [ :each | each perform: #owner ]).
+	self assert: (objects allSatisfy: [ :each | (each perform: #currency) isNil ]).
+	(objects at: 3) perform: #currency: with: #chf.
+	self assert: '3#chf' equals: (objects at: 3) text.
+	self assert: #(#owner #currency) asArray equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: 2 equals: below instSize.
+	self assertReachesTheFixpoint: class.
+	self assert: { { name. #instance } } equals: ((PackageManager implementorsOf: #currency:) select: [ :each | (each at: 1) == name ]) asArray.
+	self assert: builds equals: PackageManager selectorIndexBuilds.
+	records := records select: [ :each | each className == name ].
+	self assert: #(#classChanged #methodAdded #methodAdded #methodChanged #methodAdded) asArray equals: (records collect: [ :each | each kind ]) asArray.
+	self assert: #(#instanceVariables #classVariables #comment) asArray equals: records first properties asArray.
+	self assert: #(1 0 0 0 0) asArray equals: (records collect: [ :each | each advances ]) asArray.
+	methods := records select: [ :each | each isMethodChange ].
+	self assert: 'text ^ owner printString' equals: (methods detect: [ :each | each selector == #text ]) previousSourceText.
+	self assert: (self classify: ((ToolSession on: nil) definitionOf: class) against: class) is: #noChange deciding: #()
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testALayoutChangeIsMadeWholeOrNotAtAll [
+	"§28.3, D274: a method that does not compile, a selector that a class may not have and a class variable
+	declared above refuse the whole save, and nothing of it is there. A header that changes no
+	variable takes no methods."
+	| package base name class epoch keys var refusal update |
+	package := self scratchPackage.
+	base := self define: (self header: (self freshName: 'LyBase') keys: ', #superclass : #IdentityObject, #classVars : [ ''Shared'' ]') in: package.
+	name := self freshName: 'LyWhole'.
+	keys := ', #superclass : #' , base name , ', #instVars : [ ''alpha'''.
+	class := self define: (self header: name keys: keys , ' ]') in: package.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	update := [ :classVariables :methods |
+		self refusalOf: (ClassUpdate className: name definition: (self header: name keys: keys , ', ''beta'' ]' , classVariables) comment: 'changed' methods: methods) ].
+	refusal := update value: '' value: { { #instance. 'beta ^ beta'. nil }. { #instance. 'gamma ^ gamma'. nil } }.
+	self assert: #compileFailed equals: refusal tag.
+	self assert: (refusal text includesSubstring: name , '>>gamma').
+	refusal := update value: '' value: { { #instance. 'beta ^ beta'. nil }. { #instance. 'identityHash ^ 3'. nil } }.
+	self assert: #compileFailed equals: refusal tag.
+	refusal := update value: ', #classVars : [ ''Shared'' ]' value: #().
+	self assert: #refused equals: refusal tag.
+	self assert: (refusal text includesSubstring: 'Shared') description: refusal text.
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch.
+	self assert: #(#alpha) asArray equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: class selectors isEmpty.
+	self assert: 'defined by ClassDefinitionTest' equals: class comment.
+	refusal := self refusalOf: (ClassUpdate className: name definition: (self header: name keys: keys , ' ]') comment: 'changed' methods: { { #instance. 'alpha ^ alpha'. nil } }).
+	self assert: { #refused. #(#methods) asArray } equals: { refusal tag. refusal properties asArray }.
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testAMethodThatUsedTheNameOfANewVariableMeansTheVariable [
+	"§28.3, D274: a method of the class or of one below it that uses a class variable or a global by the
+	name of a new instance variable is compiled anew with the change, as it would mean the variable
+	if it were saved again; the answer names it. A method that the save brings is compiled once."
+	| package name below class object result texts |
+	package := self scratchPackage.
+	name := self freshName: 'LyRated'.
+	PackageManager apply: (self
+		save: (self header: name keys: ', #superclass : #IdentityObject, #classVars : [ ''Rate'' ]')
+		in: package
+		methods: {
+			{ #class. 'initialize Rate := 7'. nil }.
+			{ #class. 'rate ^ Rate'. nil }.
+			{ #instance. 'rate ^ [ Rate ] value'. nil }.
+			{ #instance. 'twice ^ Rate * 2'. nil } }).
+	class := Smalltalk at: name.
+	below := Smalltalk at: (PackageManager apply: (self
+		save: (self header: (self freshName: 'LyRatedBelow') keys: ', #superclass : #' , name)
+		in: package
+		methods: { { #instance. 'isRated ^ Rate notNil'. nil } })) className.
+	object := below new.
+	self assert: { 7. 14. true } equals: { object rate. object twice. object isRated }.
+	result := PackageManager apply: (ClassUpdate
+		className: name
+		definition: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''Rate'' ], #classVars : [ ''Rate'' ]')
+		comment: nil
+		methods: { { #instance. 'twice ^ Rate'. nil } }).
+	self assert: { nil. nil. false. 7 } equals: { object rate. object twice. object isRated. class rate }.
+	texts := result warnings asArray sorted.
+	self assert: 2 equals: texts size.
+	self assert: (texts anySatisfy: [ :each | each beginsWith: name , '>>rate used the class variable Rate' ]).
+	self assert: (texts anySatisfy: [ :each | each beginsWith: below name , '>>isRated used the class variable Rate' ]).
+	self assert: '[ Rate ]' equals: ((class >> #rate) sourceCode copyFrom: 8 to: 15)
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testTheClassifierSaysWhatToWriteInstead [
+	"D274, §28.3: each header whose new variables the objects that exist can't take is classified with
+	a reason that says what to do, and with a new version where one is possible."
+	| package name sub class below check keys failure byteClass removed |
+	package := self scratchPackage.
+	name := self freshName: 'LyReason'.
+	keys := ', #superclass : #IdentityObject, #instVars : [ '.
+	class := self define: (self header: name keys: keys , '''owner'', ''limit'' ]') in: package.
+	check := [ :variables :kind :text :offered |
+		| classification |
+		classification := self classify: (self header: name keys: keys , variables , ' ]') against: class.
+		self assert: classification is: kind deciding: #(#instanceVariables).
+		self assert: offered equals: classification newVersionPossible.
+		self assert: ((classification reason ifNil: [ classification text ]) includesSubstring: text) description: classification text ].
+	check value: '''owner'', ''limit'', ''currency''' value: #layoutChanging value: 'holding nil' value: true.
+	check value: '''currency'', ''owner'', ''limit''' value: #descriptorChanging value: 'write currency after limit' value: true.
+	check value: '''limit'', ''owner''' value: #descriptorChanging value: 'in their order, owner and limit' value: true.
+	check value: '''owner''' value: #descriptorChanging value: 'leave limit in the header' value: true.
+	check value: '''owner'', ''currency''' value: #descriptorChanging value: 'leave limit in the header' value: true.
+	sub := self freshName: 'LyReasonBelow'.
+	below := self define: (self header: sub keys: ', #superclass : #' , name , ', #instVars : [ ''rate'' ]') in: package.
+	check value: '''owner'', ''limit'', ''rate''' value: #refused value: sub , ' below ' , name , ' has a variable rate' value: false.
+	check value: '''owner'', ''limit'', ''currency''' value: #descriptorChanging value: 'write currency into the classes below' value: false.
+	self assert: (self classify: (self header: sub keys: ', #superclass : #' , name , ', #instVars : [ ''rate'', ''owner'' ]') against: below) is: #refused deciding: #(#instanceVariables).
+	PackageManager apply: (ClassRemoval className: sub).
+	check value: '''owner'', ''limit'', ''currency''' value: #descriptorChanging value: 'removed or replaced since' value: true.
+	failure := self define: (self header: (self freshName: 'LyFailure') keys: ', #superclass : #Error, #instVars : [ ''code'' ], #escapeSchema : { #tag : #LyFailure, #delivery : #typed, #fields : { #messageText : #immutableText, #code : #completedValue }, #omitting : { #signalContext : nil } }') in: package.
+	removed := self classify: (self header: failure name keys: ', #superclass : #Error, #instVars : [ ''code'', ''line'' ], #escapeSchema : { #tag : #LyFailure, #delivery : #typed, #fields : { #messageText : #immutableText, #code : #completedValue }, #omitting : { #signalContext : nil } }') against: failure.
+	self assert: removed is: #descriptorChanging deciding: #(#instanceVariables).
+	self assert: (removed reason includesSubstring: 'name line in its #fields or #omitting too') description: removed text.
+	byteClass := self define: (self header: (self freshName: 'LyBytes') keys: ', #superclass : #IdentityObject, #type : #variableByte') in: package.
+	self assert: (self classify: (self header: byteClass name keys: ', #superclass : #IdentityObject, #type : #variableByte, #instVars : [ ''size'' ]') against: byteClass) is: #refused deciding: #(#instanceVariables)
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testWhatTheRuntimeRefusesIsToldByTheDryRun [
+	"§28.3: the dry run asks the runtime too (Behavior class >> privateReshape: with #check), so that
+	what it alone knows, here that a kind of Process is protected (§28.2), is said before the save;
+	the save itself is refused the same way."
+	| package name header class epoch classification refusal |
+	package := self scratchPackage.
+	name := self freshName: 'LyProtected'.
+	class := self define: (self header: name keys: ', #superclass : #Process') in: package.
+	header := self header: name keys: ', #superclass : #Process, #instVars : [ ''more'' ]'.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	classification := self classify: header against: class.
+	self assert: classification is: #refused deciding: #(#instanceVariables).
+	self deny: classification newVersionPossible.
+	refusal := self refusalOf: (ClassUpdate className: name definition: header comment: nil).
+	self assert: { #refused. #InvalidDeclaration. classification text } equals: { refusal tag. refusal reason. refusal text }.
+	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch
+]
+
+{ #category : #'tests - layout' }
+ClassDefinitionTest >> testTheObjectsOfARemoteClassKeepTheirVariables [
+	"D274: a subclass of RemoteObject gets no new variable in place, and no new version is offered: other
+	nodes and homes know its objects as they are. The reason is the text that the nearest class up the line
+	declares in a pragma of its class side, read and never run; a pragma without a text counts as none.
+	Whoever asks for a new version gets one, with a warning."
+	| package name class header reason advised result |
+	package := self scratchPackage.
+	name := self freshName: 'LyCrate'.
+	class := self define: (self header: name keys: ', #superclass : #RemoteObject') in: package.
+	header := [ :aName :aSuperclassName | self header: aName keys: ', #superclass : #' , aSuperclassName , ', #instVars : [ ''label'' ]' ].
+	reason := [ :aClass | | classification |
+		classification := self classify: (header value: aClass name value: aClass superclass name) against: aClass.
+		self assert: classification is: #descriptorChanging deciding: #(#instanceVariables).
+		self deny: classification newVersionPossible.
+		classification reason ].
+	self assert: ((reason value: class) beginsWith: 'the objects of ' , name , ' may be known to other nodes').
+	advised := self define: (self header: (self freshName: 'LyAdvised') keys: ', #superclass : #' , name) in: package.
+	PackageManager apply: (MethodSave behavior: class class source: 'layoutAdvice <layoutAdvice: ''stay as they are: ask the keeper''> ^ self error: ''run''' category: nil).
+	self assert: 'the objects of ' , advised name , ' stay as they are: ask the keeper' equals: (reason value: advised).
+	PackageManager apply: (MethodSave behavior: advised class source: 'layoutAdvice <layoutAdvice: 7> ^ self error: ''run''' category: nil).
+	self assert: 'the objects of ' , advised name , ' stay as they are: ask the keeper' equals: (reason value: advised).
+	self assert: #refused equals: (self refusalOf: (ClassUpdate className: advised name definition: (header value: advised name value: name) comment: nil)) tag.
+	result := PackageManager apply: (self version: (header value: advised name value: name) in: package methods: #()).
+	self assert: { #classVersioned. 2 } equals: { result kind. result version }.
+	self assert: (result warnings first includesSubstring: 'A home looks its classes up by name once').
+	self deny: (self classify: (self header: name keys: ', #superclass : #RemoteObject, #category : ''Other''') against: class) isDescriptorChanging
 ]

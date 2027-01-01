@@ -2099,8 +2099,8 @@ ToolSessionTest >> errorOf: aReply [
 
 { #category : #'tests - class editing' }
 ToolSessionTest >> testClassifiesAHeaderWithoutEffect [
-	"code.classify (ADR-021 D.1, C.4; section 28.6.1; slice WS-E8.2): the dry run of a header edit answers { kind, properties, newVersionPossible, subclasses, text } and changes nothing — the class's own header as code.class renders it is no change, a category of its own ordinary, an instance variable added descriptor-changing with a new version possible, and a header naming another class, sent as an edit of this one, the rename it is: refused (#name) —; a header that does not read is compileFailed at its line and column, a name bound to no class notFound (a new class: code.defineClass defines it), an Extension header refused, a missing definition badRequest."
-	| session package name keys definition var result changing renamed broken |
+	"code.classify (ADR-021 D.1, C.4; section 28.6.1; slice WS-E8.2): the dry run of a header edit answers { kind, properties, newVersionPossible, subclasses, text, reason, objects } and changes nothing — the class's own header as code.class renders it is no change, a category of its own ordinary, an instance variable added a change of the layout with the number of objects that it would reach (section 28.3), one written before another descriptor-changing with a reason and a new version possible, and a header naming another class, sent as an edit of this one, the rename it is: refused (#name) —; a header that does not read is compileFailed at its line and column, a name bound to no class notFound (a new class: code.defineClass defines it), an Extension header refused, a missing definition badRequest."
+	| session package name keys definition var result var changing renamed broken kept |
 	session := ToolSession on: connection.
 	package := self scratchPackageIn: session.
 	name := (self freshName: 'E82Classified') asString.
@@ -2108,12 +2108,18 @@ ToolSessionTest >> testClassifiesAHeaderWithoutEffect [
 	self define: (self header: name keys: keys , ', #category : ''E82''') in: package through: session.
 	definition := ((self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result') at: 'definition'.
 	result := (self ask: session op: 'code.classify' args: (self args: { 'definition'. definition. 'package'. package })) at: 'result'.
-	self assert: #('kind' 'newVersionPossible' 'properties' 'subclasses' 'text') asArray equals: (self keysOf: result).
+	self assert: #('kind' 'newVersionPossible' 'objects' 'properties' 'reason' 'subclasses' 'text') asArray equals: (self keysOf: result).
 	self assert: { 'noChange'. #() asArray. #() asArray } equals: { result at: 'kind'. result at: 'properties'. result at: 'subclasses' }.
 	result := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: name keys: keys , ', #category : ''E82-Other'''. 'package'. package })) at: 'result'.
 	self assert: { 'ordinary'. #('category') asArray } equals: { result at: 'kind'. result at: 'properties' }.
+	self assert: { nil. nil } equals: { result at: 'reason'. result at: 'objects' }.
+	kept := { (Smalltalk at: name asSymbol) new. (Smalltalk at: name asSymbol) new }.
 	changing := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ], #category : ''E82''' })) at: 'result'.
-	self assert: { 'descriptorChanging'. #('instanceVariables') asArray. true. #() asArray } equals: { changing at: 'kind'. changing at: 'properties'. changing at: 'newVersionPossible'. changing at: 'subclasses' }.
+	self assert: { 'layoutChanging'. #('instanceVariables') asArray. true. #() asArray. nil } equals: { changing at: 'kind'. changing at: 'properties'. changing at: 'newVersionPossible'. changing at: 'subclasses'. changing at: 'reason' }.
+	RuntimeDiagnostics localSpace first ifFalse: [ self assert: (changing at: 'objects') >= kept size ].
+	changing := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''beta'', ''alpha'' ], #category : ''E82''' })) at: 'result'.
+	self assert: { 'descriptorChanging'. #('instanceVariables') asArray. true. nil } equals: { changing at: 'kind'. changing at: 'properties'. changing at: 'newVersionPossible'. changing at: 'objects' }.
+	self assert: ((changing at: 'reason') beginsWith: 'write beta after alpha').
 	self assert: ((changing at: 'text') includesSubstring: 'a new version').
 	renamed := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: (self freshName: 'E82Renamed') asString keys: keys. 'class'. name })) at: 'result'.
 	self assert: { 'refused'. #('name') asArray. false } equals: { renamed at: 'kind'. renamed at: 'properties'. renamed at: 'newVersionPossible' }.
@@ -2167,8 +2173,8 @@ ToolSessionTest >> testDefinesAPackageAndAValueClassWithItsMethods [
 
 { #category : #'tests - class editing' }
 ToolSessionTest >> testChangesAHeaderInPlaceOrRefusesItWithItsClassification [
-	"code.defineClass of a bound name without newVersion is the header change in place (ADR-021 C.4; a ClassUpdate; slice WS-E8.2): a category and a comment change apply — change classChanged, the version kept —, the same header answers noChange, and an instance variable added is refused before effect with the classification that decided it ({ kind: descriptorChanging, properties: [instanceVariables], newVersionPossible: true }), the class unchanged; a header change with methods, or naming another package than the class's while its header does not, is a badRequest."
-	| session package name keys var result refusal classification class |
+	"code.defineClass of a bound name without newVersion is the header change in place (ADR-021 C.4; a ClassUpdate; slice WS-E8.2): a category and a comment change apply — change classChanged, the version kept —, the same header answers noChange, and an instance variable written before another is refused before effect with the classification that decided it ({ kind: descriptorChanging, properties: [instanceVariables], newVersionPossible: true }), the class unchanged; a header change of no variables is refused with methods, and one naming another package than the class's while its header does not is a badRequest."
+	| session package name keys var result var refusal classification class |
 	session := ToolSession on: connection.
 	package := self scratchPackageIn: session.
 	name := (self freshName: 'E82Header') asString.
@@ -2182,16 +2188,17 @@ ToolSessionTest >> testChangesAHeaderInPlaceOrRefusesItWithItsClassification [
 	self assert: 'Edited by ToolSessionTest.' equals: class comment.
 	result := (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: keys , ', #category : ''E82-Edited''' })) at: 'result'.
 	self assert: 'noChange' equals: (result at: 'change').
-	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ], #category : ''E82-Edited''' })).
+	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''beta'', ''alpha'' ], #category : ''E82-Edited''' })).
 	self assert: 'refused' equals: (refusal at: 'tag').
 	self assert: #('instanceVariables') asArray equals: (refusal at: 'properties').
 	classification := refusal at: 'classification'.
 	self assert: { 'descriptorChanging'. #('instanceVariables') asArray. true. #() asArray } equals: { classification at: 'kind'. classification at: 'properties'. classification at: 'newVersionPossible'. classification at: 'subclasses' }.
 	self assert: #(#alpha) asArray equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
 	self assert: class == (Smalltalk at: name asSymbol).
-	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: {
+	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: {
 		'package'. package. 'definition'. self header: name keys: keys , ', #category : ''E82-Edited'''.
-		'methods'. { self args: { 'side'. 'instance'. 'source'. 'alpha ^ alpha'. 'category'. 'accessing' } } }))) at: 'tag').
+		'methods'. { self args: { 'side'. 'instance'. 'source'. 'alpha ^ alpha'. 'category'. 'accessing' } } })).
+	self assert: { 'refused'. #('methods') asArray } equals: { refusal at: 'tag'. refusal at: 'properties' }.
 	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. 'Web-Tools'. 'definition'. self header: name keys: keys , ', #category : ''E82-Edited''' }))) at: 'tag')
 ]
 
@@ -2365,7 +2372,7 @@ ToolSessionTest >> classes: someClasses are: otherClasses [
 
 { #category : #'tests - class editing' }
 ToolSessionTest >> testRefusesANewVersionOfAClassWithSubclassesNamingThem [
-	"D37 question 12 (ADR-021 C.5; slice WS-E8.2): a class with subclasses gets no new version — code.classify says so (descriptorChanging, newVersionPossible false, the subclasses named), code.defineClass with newVersion is refused naming them as its properties, with the classification —, and code.removeClass refuses the class while a subclass is bound, naming it; nothing changes."
+	"D37 question 12 (ADR-021 C.5; slice WS-E8.2): a class with subclasses gets no new version — code.classify says so (newVersionPossible false, the subclasses named), code.defineClass with newVersion is refused naming them as its properties, with the classification —, and code.removeClass refuses the class while a subclass is bound, naming it; nothing changes."
 	| session package parent child classification refusal removal class |
 	session := ToolSession on: connection.
 	package := self scratchPackageIn: session.
@@ -2374,7 +2381,7 @@ ToolSessionTest >> testRefusesANewVersionOfAClassWithSubclassesNamingThem [
 	self define: (self header: parent keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ]') in: package through: session.
 	self define: (self header: child keys: ', #superclass : #' , parent) in: package through: session.
 	class := Smalltalk at: parent asSymbol.
-	classification := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: parent keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]' })) at: 'result'.
+	classification := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: parent keys: ', #superclass : #IdentityObject, #instVars : [ ''beta'', ''alpha'' ]' })) at: 'result'.
 	self assert: { 'descriptorChanging'. false. { child } } equals: { classification at: 'kind'. classification at: 'newVersionPossible'. classification at: 'subclasses' }.
 	self assert: ((classification at: 'text') includesSubstring: child).
 	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: parent keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]'. 'newVersion'. true })).

@@ -116,14 +116,29 @@ definition, refused with C.8's text.
 - **The classifier.** `PackageManager classify:against:`, a request that changes nothing, compares a
   header with the class's reflective state row by row (§28.6.1; ADR-021 C.4; the comparison B.4's
   headers leg makes, the type through WS-E8.4's `Behavior >> instanceShape`). It answers a
-  `Classification`: `#noChange`, `#ordinary`, `#descriptorChanging` or `#refused`, the properties
-  that decide it, `newVersionPossible`, and the subclasses that prevent one. Of a value class it
+  `Classification`: `#noChange`, `#ordinary`, `#layoutChanging`, `#descriptorChanging` or `#refused`, the
+  properties that decide it, `newVersionPossible`, and the subclasses that prevent one. Of a value class it
   compares the fields and constraints the class declares, and the whole key, the default filled in
   (`equalityKeyOfDefinition:superclass:`); a key's entry that is no field, own or inherited, and a
   constraint outside the vocabulary are refused (`valueProblemsOf:superclass:`; ADR-004's amendment of
   2026-12-25). An abstract value class with fields gets no new version (ADR-021 C.3).
 - **`ClassUpdate`** applies an ordinary header change in place through `Class >> primUpdate:`
-  (`#classChanged`) and refuses any other with its classification.
+  (`#classChanged`) and refuses any other with its classification, but for new instance variables.
+- **New instance variables** (§28.3; D274; ADR-021's amendment "New variables by the tools") are
+  `#layoutChanging` where they stand behind all others and nothing else beside them is more than
+  ordinary. `PackageManager >> reshape:by:to:from:` compiles what the change brings, and one event
+  ([part 8](bootstrap-and-corpus.md#a-changed-class-layout)) makes all of it: the class and the
+  objects that exist, the ordinary changes of the header, the `ClassUpdate`'s methods, and the methods
+  that meant a class variable or a global by the new name. The layout epoch is read before the
+  class's variables are, so a layout that changed meanwhile makes the turn begin again.
+  `layoutChangeOf:to:` says what stands in the way otherwise, as a sentence with what to write
+  instead (`Classification >> reason`); the dry run asks the primitive besides (`#check`), which also
+  counts the objects. One `#classChanged` record names the `properties`; each method has a record
+  of its own, which advances nothing.
+- **The objects of a remote class** keep their variables, and the browser offers no new version of it.
+  The sentence comes from the class side of the nearest class up the line, whose `layoutAdvice`
+  declares it in a pragma. The manager reads it and runs nothing: a program's class side never
+  runs in its turn.
 - **A new version.** A `ClassSave` with `newVersion` recompiles every method of the class bound to
   the name from its source against the new definition, defines the new class under that name and
   rebinds it (`#classVersioned`). The old class is retired: unbound, still linked, its descriptor,
@@ -160,9 +175,11 @@ The tools reach the manager's class changes through `ToolSession`, one `apply:` 
 - **`code.packages`** lists the registry's packages, a run-time one without a class included,
   counted from the same index (`packageCensus`).
 - **`<mt-browser>`** edits a class's header and comment in its source pane and classifies before it
-  saves. It offers Create new version for a descriptor-changing header and says why there is none
-  otherwise (the subclasses named), lists retired classes marked and shows them read-only, and
-  shows the generated `initializeDeclaredBindings` derived.
+  saves. After new instance variables it says how many objects have them. It offers Create new version
+  for a descriptor-changing header and says why there is none otherwise (the subclasses named), lists
+  retired classes marked and shows them read-only, and shows the generated
+  `initializeDeclaredBindings` derived. `<mt-inspector>` asks for the object it shows again when the
+  stream tells of other instance variables.
 - **Sources.** Under `--sources-dir` every class and package change asks the `SourcesWriter` for
   its files ([below](#the-sources)).
 

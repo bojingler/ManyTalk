@@ -300,19 +300,16 @@ McpJournal >> changeOf: aCodeChange [
 			at: 'definition' put: aCodeChange definition;
 			at: 'comment' put: aCodeChange comment;
 			at: 'newVersion' put: aCodeChange newVersion == true;
-			at: 'methods' put: (aCodeChange methods collect: [ :triple |
-				Dictionary new
-					at: 'side' put: (triple at: 1) asString;
-					at: 'source' put: (triple at: 2);
-					at: 'category' put: ((triple at: 3) ifNotNil: [ :each | each asString ]);
-					yourself ]) asArray;
+			at: 'methods' put: (self methodsOf: aCodeChange);
 			yourself ].
 	kind == #classUpdate ifTrue: [
-		^ change
+		change
 			at: 'className' put: aCodeChange className asString;
 			at: 'definition' put: aCodeChange definition;
-			at: 'comment' put: aCodeChange comment;
-			yourself ].
+			at: 'comment' put: aCodeChange comment.
+		"The methods that came with new instance variables; any other header change has none and its line is as before."
+		aCodeChange methods isEmpty ifFalse: [ change at: 'methods' put: (self methodsOf: aCodeChange) ].
+		^ change ].
 	kind == #classRemoval ifTrue: [ ^ change at: 'className' put: aCodeChange className asString; yourself ].
 	kind == #packageDefinition ifTrue: [
 		change
@@ -324,6 +321,17 @@ McpJournal >> changeOf: aCodeChange [
 		^ change ].
 	kind == #packageRemoval ifTrue: [ ^ change at: 'name' put: aCodeChange name asString; yourself ].
 	^ change
+]
+
+{ #category : #rendering }
+McpJournal >> methodsOf: aClassChange [
+	"The methods that came with a class's definition or change, each { side, source, category }."
+	^ (aClassChange methods collect: [ :triple |
+		Dictionary new
+			at: 'side' put: (triple at: 1) asString;
+			at: 'source' put: (triple at: 2);
+			at: 'category' put: ((triple at: 3) ifNotNil: [ :each | each asString ]);
+			yourself ]) asArray
 ]
 
 { #category : #rendering }

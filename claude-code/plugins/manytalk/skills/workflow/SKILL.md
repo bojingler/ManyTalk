@@ -197,7 +197,9 @@ Which tool for what:
   selector of your own, or file it under `*<YourPackage>`.
 - **Headers and new versions.** `classify_class` tells whether a new header changes the class in
   place or changes its descriptor (fields, equality key, constraints), which needs a new version:
-  `define_class` with `newVersion: true`. The old version stays alive for the objects that have
+  `define_class` with `newVersion: true`. Instance variables added behind the others are made in
+  place (`layoutChanging`) and reach every object that exists, holding `nil`: send the methods that
+  use them in the same `define_class` (`methods`), and tell the user how many `objects` have them. The old version stays alive for the objects that have
   it (`manytalk:language`). Tonel arrays separate their elements with commas:
   `#fields : [ #side, #colour ]`.
 - **Removals delete no file.** The image's writer replaces files and deletes none: `remove_class`

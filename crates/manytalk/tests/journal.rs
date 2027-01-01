@@ -1138,6 +1138,70 @@ fn a_packages_redefinition_is_replayed_only_while_its_record_is_as_it_was() {
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// §28.3, D274: a header change that gives a class a new variable, with the methods that came along,
+/// is one journal line. `rewind_image` undoes it, for it rebuilds the image from the files of the
+/// unit, whose header has no such variable, and `replay_entry` makes the whole change again: the
+/// objects that exist then have the variable, and the files have it and the methods.
+#[test]
+fn a_new_variable_is_undone_by_a_rewind_and_replayed_with_its_methods() {
+    const SESSION: &str = "5b4f3c2d-1e0a-4f9b-8c8d-7e6f5a4b3c21";
+    let Some(project) = shapes("variable") else {
+        return;
+    };
+    let file = project.join("src/Shapes/Tag.class.st");
+    let header = |variables: &str| {
+        format!(
+            "Class {{\n\t#name : #Tag,\n\t#superclass : #IdentityObject,\n\t#instVars : [ {variables} ],\n\t#category : 'Shapes'\n}}"
+        )
+    };
+    let define = |mcp: &mut Mcp, workspace: &str, variables: &str, base: &str, methods: &str| {
+        mcp.call(
+            "define_class",
+            &format!(
+                r#"{{"workspace":"{workspace}","package":"Shapes","definition":{},"base":"{base}","methods":[{methods}]}}"#,
+                quoted(&header(variables))
+            ),
+        )
+    };
+    let size = r#"{"side":"instance","source":"size ^ size","category":"accessing"}"#;
+    let colour = r#"{"side":"instance","source":"colour ^ colour","category":"accessing"}"#;
+    let mut mcp = Mcp::start(&project);
+    let workspace = open_for(&mut mcp, Some(SESSION));
+    let defined = define(&mut mcp, &workspace, "'size'", "absent", size);
+    assert!(defined.contains(r#""isError":false"#), "{defined}");
+    mcp.checkpoint();
+    let at_unit = read(&file);
+    let base = base_in(&defined).expect("the class's base");
+    let grown = define(&mut mcp, &workspace, "'size', 'colour'", &base, colour);
+    assert!(grown.contains(r#""isError":false"#), "{grown}");
+    assert!(grown.contains(r#""variables":["colour"]"#), "{grown}");
+    let with_colour = read(&file);
+    assert!(with_colour.contains("'colour'"), "{with_colour}");
+    assert!(with_colour.contains("Tag >> colour ["), "{with_colour}");
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    let line = journal
+        .lines()
+        .rfind(|l| l.contains(r#""kind":"classUpdate""#))
+        .expect("the change's line");
+    // The header after it, and what the class was before, its variables among them.
+    assert!(line.contains(r#""methods":[{"#), "{line}");
+    assert!(line.contains("colour ^ colour"), "{line}");
+    assert!(line.contains(r#""prior":""#), "{line}");
+    let seq = number(line, "seq").expect("the line's seq");
+
+    let rewound = mcp.call("rewind_image", "{}");
+    assert!(rewound.contains(r#""isError":false"#), "{rewound}");
+    assert_eq!(read(&file), at_unit);
+    let replayed = mcp.call("replay_entry", &format!(r#"{{"seq":{seq}}}"#));
+    assert!(replayed.contains(r#""outcome":"applied""#), "{replayed}");
+    assert!(replayed.contains(r#""variables":["colour"]"#), "{replayed}");
+    assert_eq!(read(&file), with_colour);
+    let again = mcp.call("replay_entry", &format!(r#"{{"seq":{seq}}}"#));
+    assert!(again.contains(r#""outcome":"skipped""#), "{again}");
+    mcp.stop();
+    let _ = std::fs::remove_dir_all(&project);
+}
+
 #[test]
 fn a_class_whose_class_side_overrides_name_is_written_recovered_and_replayed_by_its_defined_name() {
     // Slice WS-K43 (ADR-021 C.5, C.6; §28.6.6; D6): a class-side `name` override is legal, and the

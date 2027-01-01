@@ -69,7 +69,7 @@ the tool's reply text. A tool error is a text that begins with its tag (`evaluat
   `list_classes` answers `{"classes":[{"name":"Square","superclass":"Shape","superclassPackage":"Shapes","kind":"value","version":1,"category":"Shapes","retired":false}, …]}`.
   `implementors` and `senders` answer `{"selector":…,"from":1,"limit":100,"total":n,"methods":[{"package":…,"class":…,"side":"instance","protocol":…,"selector":…}]}`.
 - `classify_class` with a changed `#fields`, `#equalityKey` or `#constraints` of a value class
-  answers `{"kind":"descriptorChanging","properties":["fields"],"newVersionPossible":true,"subclasses":[],"text":"a descriptor-changing change of Square (fields): never applied to the existing class (§28.6.1); a new version applies it (§28.6.2)"}`;
+  answers `{"kind":"descriptorChanging","properties":["fields"],"newVersionPossible":true,"subclasses":[],"reason":null,"objects":null,"text":"a descriptor-changing change of Square (fields): never applied to the existing class (§28.6.1); a new version applies it (§28.6.2)"}`;
   a changed comment or category alone `{"kind":"compatible",…}`.
 - `evaluate` evaluates the Smalltalk doit in the image (`3 + 4` → `7`, a line break, `(a
   SmallInteger)`); an object with state gets a handle: `a Square`, a line break,

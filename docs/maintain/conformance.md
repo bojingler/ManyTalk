@@ -3719,8 +3719,7 @@ not by a test of each: a row that turns out to be met gets its test and stage 1.
 
 - **layout change of existing instances** (§28.3): 2 rows — a removed variable leaves the instances that
   exist, and old code that goes to it signals `FieldRemoved`. An added variable reaches them since slice WS-LY3, where it
-  stands behind the class's others and no class below has its own. No layout of a class of the kernel's packages
-  changes: §28.3 would have that of an ordinary identity class among them changed too
+  stands behind the class's others and no class below has its own.
 - **contexts of live activations only** (§28.1): 6 rows — a context is an instrument for an activation
   that still runs; it dies with it, changes nothing in it and shows another process nothing of it
 - **protected runtime objects** (§28.2): 4 rows — no reflective copy, instantiation or store makes a
@@ -3737,6 +3736,19 @@ not by a test of each: a row that turns out to be met gets its test and stage 1.
   over
 - **region control of a new owner** (§4.17.5): 6 rows — the owner of a transferred unit obtains the
   control of its region
+
+### Stricter than §28.3's table
+
+Declared beside `F-34.3-596`, and meant to stay: the table performs a layout modification of every
+ordinary identity class. ManyTalk refuses two kinds of them before any effect, and says so and what
+to do instead:
+
+- **the ordinary identity classes of the kernel's packages** (`Kernel-*`, `System`, `SUnit`). The
+  runtime, the servers and the tools rely on their layouts, and some are read by slot number. Of these
+  classes only the comment and the category change in a running image (ADR-021 C.4);
+- **the subclasses of `RemoteObject`**. A class is the same at two nodes only by its name, so a home and
+  its replicas would hold different layouts of one object. The sentence of the refusal is the class's or its
+  extension's own (`RemoteObject class >> layoutAdvice`).
 
 ### The withdrawn rows
 

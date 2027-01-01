@@ -124,7 +124,7 @@ does not make that object immutable or shareable.
 ## The classifier
 
 `classify_class` takes a proposed header (and the class it edits) and answers, changing nothing,
-`{ kind, properties, text, newVersionPossible, subclasses }`:
+`{ kind, properties, text, newVersionPossible, subclasses, reason, objects }`:
 
 | Property changed | Kind |
 |---|---|
@@ -134,7 +134,10 @@ does not make that object immutable or shareable.
 | the package, when both packages have the same policies | `ordinary` |
 | a class variable removed, or its form or rule changed | `descriptorChanging` |
 | any class-side instance variable | `descriptorChanging` |
-| the instance variables (added, removed, reordered), `#type` | `descriptorChanging` |
+| instance variables added behind all others, of an identity class | `layoutChanging` |
+| instance variables added before another, removed, reordered; `#type` | `descriptorChanging` |
+| instance variables added above a class that has some of its own, or to an exception class with an escape schema | `descriptorChanging` |
+| an instance variable that a class above or below has already | `refused` |
 | a value's `#fields`, `#equalityKey`, `#constraints` | `descriptorChanging` |
 | `#kind`, the superclass | `descriptorChanging` |
 | the package, to one with other policies | `descriptorChanging` |
@@ -148,6 +151,60 @@ does not make that object immutable or shareable.
 descriptor-changing change of Square (fields, equalityKey): never applied to the existing class
 (§28.6.1); a new version applies it (§28.6.2)". An in-place change given without a comment keeps
 the class's comment.
+
+`reason` (null where there is none) says why the instances that exist can't take the variables, and
+what to write instead: "write currency after owner, for the objects that exist get a new variable
+behind those that they have". `objects`, for `layoutChanging`, is about how many instances there are
+(garbage may be counted): the dry run counts them in a short stop.
+
+## New instance variables
+
+`define_class` of a `layoutChanging` header answers `classChanged`, the version unchanged, with
+`variables` (the names added) and `objects` (how many instances that existed have them now, those of
+the subclasses included):
+
+- each instance has the variables at once, wherever it lies (a process's region, an actor's, a shared
+  one, lent or in transfer), holding `nil`; contents, identity and hash stay; no method of an
+  instance runs. A transaction that runs begins again with the new layout;
+- `methods` come along, each that exists with its `base`: compiled for the new layout first, a
+  failure refuses everything (`compileFailed`, each listed). The comment, the category and a class
+  variable may change in the same call. Any other header change takes no methods (`save_method`);
+- a method of the class or of one below it that used a class variable or a global by a new
+  variable's name is compiled anew and means the variable; `warnings` names it;
+- the image stops once, as long as a collection of its whole memory. It needs room for a copy of what
+  is alive: `refused` with reason `ResourceExhausted` says how much is missing under a
+  `--heap-limit` that was given (the default limit may be passed for the moment of the change);
+- the class keeps its identity and version: nothing is retired.
+
+From Smalltalk code: `PackageManager apply: (ClassUpdate className: aSymbol definition: aHeader
+comment: aStringOrNil methods: { { #instance. source. category } })`.
+
+```smalltalk run
+| old |
+PackageManager apply: (PackageDefinition name: #Bank).
+PackageManager apply: (ClassSave
+    package: #Bank
+    definition: 'Class { #name : #Giro, #superclass : #IdentityObject, #instVars : [ ''owner'' ] }'
+    comment: 'An account.'
+    newVersion: false
+    methods: { { #instance. 'owner: aString owner := aString'. 'accessing' } }).
+old := (Smalltalk at: #Giro) new owner: 'Ada'; yourself.
+PackageManager apply: (ClassUpdate
+    className: #Giro
+    definition: 'Class { #name : #Giro, #superclass : #IdentityObject, ',
+        '#instVars : [ ''owner'', ''currency'' ] }'
+    comment: nil
+    methods: {
+        { #instance. 'currency ^ currency ifNil: [ #chf ]'. 'accessing' }.
+        { #instance. 'text ^ owner, '' '', self currency'. 'printing' } }).
+old text
+"=> 'Ada chf'"
+```
+
+**Subclasses of `RemoteObject`** keep the variables they have: other nodes, and the homes that keep
+such objects, know them as they are. The change is `descriptorChanging` with `newVersionPossible`
+false, and `reason` says what to do instead (define a class of another name and move the contents
+over). `newVersion: true` is carried out if you insist, with a warning: two classes of one name.
 
 ## New versions
 

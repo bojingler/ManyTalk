@@ -66,6 +66,7 @@ SystemChangeNotifier class >> announcingMethods [
 		{ Behavior class. #in:addSelector:withMethod: }.
 		{ Behavior class. #in:removeSelector: }.
 		{ Behavior class. #primDefine: }.
+		{ Behavior class. #primReshape: }.
 		{ Class. #primBind }.
 		{ Class. #primUpdate: }.
 		{ ValueClass class. #primNamed:fields:equalityKey:constraints: }.
@@ -75,6 +76,7 @@ SystemChangeNotifier class >> announcingMethods [
 		{ PackageManager. #abandoned:by:since:advances: }.
 		{ PackageManager. #publish:for: }.
 		{ PackageManager. #publishClass:of:replacing:since:advances: }.
+		{ PackageManager. #publishChangeOf:properties:lists:since:warnings:variables:objects:methods: }.
 		{ #SourcesWriter. #announce:in: } }
 ]
 

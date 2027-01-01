@@ -800,7 +800,9 @@ The workflow skill teaches it; this is its outline (ADR-035 F).
 2. **Change in the image** through the code tools — `save_method`, `define_class`,
    `define_package`, `remove_method`, `remove_protocol`, `remove_class`, `remove_package` —, never
    by evaluation. Each reply names the files `written` and its `warnings`; a write that failed
-   never undoes the image's change, and saving again closes the gap.
+   never undoes the image's change, and saving again closes the gap. A new instance variable reaches
+   the objects that exist, together with the methods that use it, in one `define_class`; the
+   reply says how many `objects` have it.
 3. **Try**: `open_workspace`, then `evaluate` and `inspect` in it; `run_tests` runs the
    application's tests in the image; `close_workspace` at the end.
 4. **Review** the files: `git status` and `git diff` of the sources root, from Claude Code's

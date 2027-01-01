@@ -432,7 +432,8 @@ the saved image.
 
 - **The requests.** `CodeChange` is a value hierarchy: `MethodSave`, `MethodRemoval`,
   `PackageDefinition`, `PackageRemoval`, `ClassSave`, `ClassUpdate` and `ClassRemoval` (the class
-  changes WS-C8.2's).
+  changes WS-C8.2's). A `ClassUpdate` that adds instance variables reaches the objects that exist, and
+  brings methods along ([part 10](web-tools-and-mcp.md#classes-definition-the-classifier-and-new-versions)).
 - **One writer.** The manager's turn is ADR-011's structured-op lock: one writer, non-reentrant
   turns in acceptance order, so two tools' changes never interleave.
 - **Inside a transaction** the request is refused before effect (ADR-019 H.4).
@@ -510,6 +511,8 @@ The back end mirrors `mt_compiler` and `mt_bytecode::verifier`:
   variables with their declaring classes; Smalltalk's globals; the primitive table's effects. It
   reads every class-side name's form from its declaring class's declarations record
   (`Class >> classSideDeclarations`, an immutable read of the metaclass's `{ name. form }` pairs).
+  `for:changing:to:` is the context that a class will have once a class above it, or it itself, has
+  other instance variables (§28.3): the methods of such a change are compiled before it is made.
   Its receiver kind is `mt_compiler::boundaries`' (`ReceiverKind::of_chain`): for TESSERA
   a method below the third root `RemoteObject` has an owned receiver, a resident of its
   home's region, and one below `RemoteStandIn` a shareable one, a stand-in, which crosses every

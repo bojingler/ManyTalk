@@ -248,20 +248,55 @@ Save a method, and every object of the class has it at once. With the header it 
 | In the header | What happens |
 |---|---|
 | the category, the comment, one more class variable | it is changed in place |
-| everything else: the superclass, the kind, the type, instance variables, fields, constraints, a class variable removed or with another form | a **new version** of the class |
+| one more instance variable, behind the others | it is changed in place, and every object that exists has the variable at once |
+| everything else: the superclass, the kind, the type, any other change of the instance variables, fields, constraints, a class variable removed or with another form | a **new version** of the class |
 | the name | refused. Define the class under its new name, and remove the old one |
 
-ManyTalk never makes a new version by itself. Saving such a header is refused, and the browser offers **Create new version**:
+### One more instance variable
+
+Write it into the header, behind the others, and save. A program does the same with a `ClassUpdate`:
+
+```smalltalk
+| basket |
+basket := Basket new.
+PackageManager apply: (ClassUpdate
+	className: #Basket
+	definition: 'Class {
+		#name : #Basket,
+		#superclass : #IdentityObject,
+		#instVars : [ ''items'', ''owner'' ],
+		#category : ''Shop'' }'
+	comment: nil).
+basket instVarNamed: 'owner'
+"=> nil"
+```
+
+- **The variable holds `nil` in every object that existed.** What the objects had stays, and so does their identity. No method of theirs
+  runs, `initialize` neither. So let a method that reads the variable expect `nil`, or go through the objects and fill it.
+- The change is made as a whole or not at all. With `className:definition:comment:methods:` the methods that use the variable come along.
+- Everything waits while it is made, about as long as one garbage collection of the whole memory takes.
+- It needs room for a copy of what is alive. If that is missing below a limit that you have set yourself (`--heap-limit`), the change is
+  refused, and the sentence says how much is missing.
+- A method that used a class variable or a global of the same name means the new variable from now on. The answer names each of them.
+
+A new variable has to stand behind the others, also behind those of the classes below. So these headers get a new version, or the sentence
+says what to write instead:
 
 ```smalltalk
 Class {
 	#name : #Basket,
 	#superclass : #IdentityObject,
-	#instVars : [ 'items', 'owner' ],
+	#instVars : [ 'owner', 'items' ],
 	#category : 'Shop'
 }
-"=> a descriptor-changing change of Basket (instanceVariables): never applied to the existing class …"
+"=> the existing class can't take this change: write owner after items, for the objects that exist get a new variable behind those that they have; a new version applies it …"
 ```
+
+An exception class with an [escape schema](#exceptions-that-cross) names all its variables there: change both, and make a new version.
+
+### A new version
+
+ManyTalk never makes a new version by itself. Saving a header that needs one is refused, and the browser offers **Create new version**.
 
 A new version is a new class under the old name. It gets the methods of the old one, compiled anew, and its `initialize` on the class side
 runs. If one method doesn't compile, nothing happens. Afterwards:
@@ -271,8 +306,9 @@ runs. If one method doesn't compile, nothing happens. Afterwards:
   Nothing carries its objects over: make new ones from them, or start the program again from its files.
 - A value of the old version never equals one of the new: [an example](../../understand/programming-model/07-value-versions.md).
 
-In other Smalltalks the objects that exist would get the new variable, and the [specification](../../../spec/foundation_specification.md) asks for
-that too: it is among the [known deviations](../../maintain/conformance.md#the-known-deviations-stage-10).
+In other Smalltalks the objects that exist would also lose a variable, or get one in any place, and the
+[specification](../../../spec/foundation_specification.md) asks for that too: it is among the
+[known deviations](../../maintain/conformance.md#the-known-deviations-stage-10).
 
 A class with subclasses gets no new version in a running image. Change its file, and build again. Of the kernel's classes only the comment and
 the category can be changed.

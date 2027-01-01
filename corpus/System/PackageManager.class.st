@@ -43,8 +43,10 @@ my turn and changing nothing (the dry run of the browser's code.classify) — co
 Kernel-Compiler's ClassDefinition as ClassDefinitionReader reads it, with the class's reflective
 state, row by row as C.4's table reads, the comparison B.4's headers leg makes: the comment, the
 category, the package when the new one's #temporaries and #classVariables policies equal the old
-one's, class variables added with their forms are ordinary; the superclass, the kind, the type
-(Behavior >> instanceShape, slice WS-E8.4), the instance variables, a value class's fields, equality key and
+one's, class variables added with their forms are ordinary; instance variables added behind those
+of an ordinary identity class, and nothing else beside what is ordinary, change the layout
+(#layoutChanging; §28.3, D274); the superclass, the kind, the type
+(Behavior >> instanceShape, slice WS-E8.4), any other change of the instance variables, a value class's fields, equality key and
 constraints, an exception's escape schema, the export projection, a class variable removed or its
 form or rule changed (local N and local N := nil being one declaration), the class-side instance
 variables (any change: the class object's layout) and the package with other policies are
@@ -85,9 +87,24 @@ category, the package, the added class variables — and #classChanged, and #des
 #refused is answered as refused with the classification (its properties and newVersionPossible),
 nothing changed.
 
+New instance variables (#layoutChanging; §28.3, Layout modification of identity classes; D274). The
+class and every object of it, and of the classes below it, that exists get them in one event
+(reshape:by:to:from:, over Behavior class >> privateReshape:), with the rest of the header change
+and with the methods that the ClassUpdate brings: all of it is compiled and checked first, and a
+refusal leaves everything as it was. The new variable holds nil in each object; identity, hash and
+the other contents stay, and no method of an object runs. The class keeps its version. Until the
+runtime moves slot numbers, a new variable goes behind all others: one that is removed, moved or
+written before another, and one above a class with variables of its own, is #descriptorChanging, and
+the Classification's reason says what to write instead (layoutChangeOf:to:). A method that used a
+class variable or a global by the new variable's name is compiled anew in the same event and means
+the variable, as if it were saved again; the result's warnings name it (methodsThatMean:in:but:).
+The objects of a subclass of RemoteObject keep the variables they have, and no new version of such a
+class is offered: layoutAdviceOf: says why, and what to do instead, in the words of the nearest class
+up the line whose class side declares them in a pragma.
+
 New versions (C.5; §28.6.2-28.6.6; F-34.3-186's layout-change leg). A ClassSave with newVersion
-true replaces the class bound to the header's name: refused when the classification refuses the
-header, for a class with subclasses (D37 question 12, the refusal naming them) or of the kernel,
+true replaces the class bound to the header's name, also where the change could be made in place:
+refused when the classification refuses the header, for a class with subclasses (D37 question 12, the refusal naming them) or of the kernel,
 and in an image without sources; otherwise every method of the old class and metaclass is
 recompiled from its sourceCode against the new definition (the generated initializeDeclaredBindings
 skipped, the save's methods replacing the old ones of their selectors), every failure listed
@@ -382,7 +399,7 @@ PackageManager class >> refuseToolsFormInEvaluation [
 
 { #category : #private }
 PackageManager class >> classConflictOfEvaluation: aCodeChange [
-	"conflictOfEvaluation: for a class change or a package's removal (slice WS-MV3b): its class's name — a ClassSave's from its header —, the methods counting for a definition, a new version and a removal of a bound class, the header alone for a ClassUpdate; for a PackageRemoval each class bound in the package."
+	"conflictOfEvaluation: for a class change or a package's removal (slice WS-MV3b): its class's name — a ClassSave's from its header —, the methods counting for a definition, a new version and a removal of a bound class and for a ClassUpdate that brings methods, the header alone for any other ClassUpdate; for a PackageRemoval each class bound in the package."
 	| kind name bound |
 	ChangeJournal isWorkspaceEvaluation ifFalse: [ ^ nil ].
 	kind := aCodeChange kind.
@@ -397,7 +414,7 @@ PackageManager class >> classConflictOfEvaluation: aCodeChange [
 	bound := Smalltalk at: name asSymbol ifAbsent: [ nil ].
 	^ SystemChangeNotifier
 		conflictOfEvaluationForName: name asSymbol
-		methods: (kind ~~ #classUpdate and: [ bound ~~ nil and: [ (Behavior isClass: bound) ] ])
+		methods: ((kind ~~ #classUpdate or: [ aCodeChange methods notEmpty ]) and: [ bound ~~ nil and: [ (Behavior isClass: bound) ] ])
 ]
 
 { #category : #private }
@@ -780,6 +797,120 @@ PackageManager class >> equalityKeyOf: aClass [
 ]
 
 { #category : #classifying }
+PackageManager class >> layoutAdviceOf: aClass [
+	"Why the objects of aClass keep the variables they have, whatever a header says, and what to do
+	instead, or nil where they take a change (§28.3, D274): a subclass of RemoteObject does not, since
+	other nodes and homes hold its objects, or records of them, with the variables they have now. The
+	text stands in the pragma of the class-side method layoutAdvice of the nearest class up the line,
+	RemoteObject's own where no extension says another. The method is read and never run: a class side
+	is a program's, and I run nothing of it in my turn."
+	| line texts |
+	line := Behavior withAllSuperclassesOf: aClass.
+	(line anySatisfy: [ :each | each == RemoteObject ]) ifFalse: [ ^ nil ].
+	texts := (line collect: [ :each | self layoutAdviceIn: (Behavior methodOf: (Behavior classOf: each) at: #layoutAdvice) ]) reject: [ :each | each isNil ].
+	^ 'the objects of ', (Behavior nameOf: aClass) asString, ' ', texts first
+]
+
+{ #category : #classifying }
+PackageManager class >> layoutAdviceIn: aMethodOrNil [
+	"The String of aMethodOrNil's pragma layoutAdvice:, or nil."
+	aMethodOrNil isNil ifTrue: [ ^ nil ].
+	aMethodOrNil pragmas do: [ :each |
+		(each key == #layoutAdvice: and: [ (SystemChange isPlainText: each value first) and: [ each value first notEmpty ] ])
+			ifTrue: [ ^ each value first asString ] ].
+	^ nil
+]
+
+{ #category : #classifying }
+PackageManager class >> layoutChangeOf: aClass to: someNames [
+	"What becomes of a header that gives aClass, an ordinary class of no kernel package, the own instance
+	variables someNames and changes nothing else that its descriptor depends on (§28.3, D274): { kind.
+	reason }. #layoutChanging, nil: they are added behind those that it has, and the class and the
+	objects that exist get them together. Otherwise the reason says what stands in the way and what
+	to write instead, with #refused where no version of the class could have them, and
+	#descriptorChanging where a new version may. Behavior class >> privateReshape: has the last word:
+	it knows the classes too that no list of subclasses names."
+	| old new |
+	(Behavior isValueClass: aClass) ifTrue: [ ^ { #descriptorChanging. nil } ].
+	(#(#pointers #ephemeron) includes: (Behavior instanceShapeOf: aClass)) ifFalse: [
+		^ { #refused. 'the objects of ', (Behavior nameOf: aClass) asString, ' have indexed contents alone, by its #type, and no named variables' } ].
+	old := self instanceVariablesOf: aClass.
+	new := (someNames collect: [ :each | each asSymbol ]) asArray.
+	(self clashIn: aClass of: (new reject: [ :each | old includes: each ])) ifNotNil: [ :text | ^ { #refused. text } ].
+	^ (self obstacleIn: aClass from: old to: new)
+		ifNil: [ { #layoutChanging. nil } ]
+		ifNotNil: [ :text | { #descriptorChanging. text } ]
+]
+
+{ #category : #classifying }
+PackageManager class >> clashIn: aClass of: someNames [
+	"Which class above or below aClass has an instance variable of someNames already, as a sentence, or
+	nil. Below it only the classes count that are bound to their names: nobody can edit another."
+	| name |
+	name := (Behavior nameOf: aClass) asString.
+	someNames do: [ :each |
+		(Behavior withAllSuperclassesOf: (Behavior superclassOf: aClass)) do: [ :class |
+			(self class: class declares: each) ifTrue: [
+				^ name, ' has the variable ', each asString, ' already, from ', (Behavior nameOf: class) asString, ' above it' ] ].
+		(Behavior allSubclassesOf: aClass) do: [ :class |
+			((self class: class declares: each) and: [ self isBound: class ]) ifTrue: [
+				^ 'the class ', (Behavior nameOf: class) asString, ' below ', name, ' has a variable ', each asString, ' of its own: give the new one another name' ] ] ].
+	^ nil
+]
+
+{ #category : #classifying }
+PackageManager class >> obstacleIn: aClass from: old to: new [
+	"Why the objects of aClass that exist can't take the instance variables new for old, as a sentence
+	that says what to write instead where something helps, or nil: new ones go behind all others, and
+	none goes or moves."
+	| name gone added |
+	name := (Behavior nameOf: aClass) asString.
+	gone := old reject: [ :each | new includes: each ].
+	added := new reject: [ :each | old includes: each ].
+	gone isEmpty ifFalse: [
+		^ 'leave ', (self textOfNames: gone), ' in the header, for the objects that exist get new variables and lose none' ].
+	(new copyFrom: 1 to: old size) = old ifFalse: [
+		^ (new select: [ :each | old includes: each ]) = old
+			ifTrue: [ 'write ', (self textOfNames: added), ' after ', old last asString, ', for the objects that exist get a new variable behind those that they have' ]
+			ifFalse: [ 'keep the variables that ', name, ' has in their order, ', (self textOfNames: old) ] ].
+	(Behavior allSubclassesOf: aClass) do: [ :class |
+		(Behavior instanceVariableNamesOf: class) isEmpty ifFalse: [
+			^ (self isBound: class)
+				ifTrue: [ 'the class ', (Behavior nameOf: class) asString, ' below ', name, ' has variables of its own (', (self textOfNames: (Behavior instanceVariableNamesOf: class)), '), and a new one goes behind all others: write ', (self textOfNames: added), ' into the classes below that need it' ]
+				ifFalse: [ 'a class ', (Behavior nameOf: class) asString, ' below ', name, ', removed or replaced since, has variables of its own (', (self textOfNames: (Behavior instanceVariableNamesOf: class)), '), and objects of it may still exist (not so in an image that is built from the files again)' ] ] ].
+	(Behavior withAllSubclassesOf: aClass) do: [ :class |
+		((ExceptionEscapeSchema for: class) notNil and: [ self isBound: class ]) ifTrue: [
+			^ class == aClass
+				ifTrue: [ 'the escape schema of ', name, ' accounts for every variable it has: name ', (self textOfNames: added), ' in its #fields or #omitting too' ]
+				ifFalse: [ 'the escape schema of ', (Behavior nameOf: class) asString, ', a class below ', name, ', accounts for every variable it has' ] ] ].
+	^ nil
+]
+
+{ #category : #classifying }
+PackageManager class >> class: aClass declares: aSymbol [
+	"Whether aSymbol names an instance variable that aClass itself declares."
+	^ (Behavior instanceVariableNamesOf: aClass) anySatisfy: [ :each | each asSymbol == aSymbol ]
+]
+
+{ #category : #classifying }
+PackageManager class >> isBound: aClass [
+	"Whether the name of aClass is bound to it: a class somebody can edit, none that was removed, replaced or never bound. Asked of the globals, so that my own turn may ask it."
+	^ (Smalltalk at: (Behavior nameOf: aClass) asSymbol ifAbsent: [ nil ]) == aClass
+]
+
+{ #category : #classifying }
+PackageManager class >> textOfNames: someNames [
+	"alpha; alpha and beta; alpha, beta and gamma."
+	| names |
+	names := (someNames collect: [ :each | each asString ]) asArray.
+	^ [ :builder |
+		names doWithIndex: [ :each :index |
+			index = 1 ifFalse: [ builder nextPutAll: (index = names size ifTrue: [ ' and ' ] ifFalse: [ ', ' ]) ].
+			builder nextPutAll: each ].
+		builder contents ] value: StringBuilder new
+]
+
+{ #category : #classifying }
 PackageManager class >> equalityKeyOfDefinition: aDefinition superclass: aClassOrNil [
 	"The key fields a class of aDefinition under aClassOrNil has (§1.7.1): the header's
 	#equalityKey, else every representation field in declaration order, the inherited ones first;
@@ -1081,6 +1212,7 @@ PackageManager >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil 
 		now := ChangeJournal textOfState: prior.
 		(self expectation: expected metBy: now for: aCodeChange) ifFalse: [
 			^ CodeChangeRefusal tag: #stale text: (self staleTextOf: aCodeChange expected: expected now: now) ] ].
+	(self staleMethodOf: aCodeChange in: aPriorStateTextOrNil) ifNotNil: [ :text | ^ CodeChangeRefusal tag: #stale text: text ].
 	writer := aWriterOrNil ifNil: [ ChangeJournal writerFor: anOriginOrNil throughTools: aToolBoolean ].
 	result := ChangeJournal origin: anOriginOrNil writer: writer throughTools: aToolBoolean during: [
 		[ aCodeChange applyIn: self ]
@@ -1135,6 +1267,18 @@ PackageManager >> expectationOf: aCodeChange in: anExpectationOrNil [
 	key := self keyOfChange: aCodeChange.
 	key isNil ifTrue: [ ^ nil ].
 	^ anExpectationOrNil detect: [ :each | (each at: 1) = key ] ifNone: [ nil ]
+]
+
+{ #category : #journal }
+PackageManager >> staleMethodOf: aCodeChange in: anExpectationOrNil [
+	"Which method that comes with aCodeChange, a class definition or a header change, is no longer as an
+	expectation list has it, as the refusal's text, or nil: a method that another writer saved after
+	its base was checked is never replaced unseen."
+	(anExpectationOrNil isNil or: [ (anExpectationOrNil isKindOf: String) or: [ (#(#classSave #classUpdate) includes: aCodeChange kind) not ] ]) ifTrue: [ ^ nil ].
+	anExpectationOrNil do: [ :entry |
+		(((entry at: 1) beginsWith: 'method ') and: [ (ChangeJournal state: (self stateTextOf: (entry at: 1)) matches: (entry at: 2)) not ]) ifTrue: [
+			^ 'the ', (entry at: 1), ' changed after its base was checked: read it again' ] ].
+	^ nil
 ]
 
 { #category : #journal }
@@ -1459,16 +1603,23 @@ PackageManager >> applyClassSave: aClassSave [
 { #category : #applying }
 PackageManager >> applyClassUpdate: aClassUpdate [
 	"ADR-021 C.4: classify first — #noChange answers without a change record, #ordinary is applied
-	in place through Class >> privateUpdate: and published as #classChanged, a descriptor-changing or
-	refused header is answered as refused with the classification and nothing changes. The update
-	advances the epoch once and may regenerate the class side's initializeDeclaredBindings (a class
-	variable added with a form), so the selector index enters the class's own selectors again."
-	| class definition classification update before |
+	in place through Class >> privateUpdate: and published as #classChanged, #layoutChanging with the
+	objects that exist (reshape:by:to:), and a descriptor-changing or refused header is answered as
+	refused with the classification and nothing changes. The update advances the epoch once and may
+	regenerate the class side's initializeDeclaredBindings (a class variable added with a form), so the
+	selector index enters the class's own selectors again."
+	| class definition epoch classification update before |
 	class := self boundClassNamed: aClassUpdate className.
 	class == nil ifTrue: [ ^ self noClassNamed: aClassUpdate className ].
 	definition := ClassDefinitionReader read: aClassUpdate definition.
 	definition isExtension ifTrue: [ ^ CodeChangeRefusal tag: #refused text: 'an Extension header changes no class header: a ClassUpdate takes a Class { ... } header' ].
+	"Read before the class's variables are: a layout that changes after this refuses the change, which is made up again."
+	epoch := RuntimeDiagnostics layoutEpoch.
 	classification := self classificationOf: definition package: nil comment: aClassUpdate comment against: class.
+	classification isLayoutChanging ifTrue: [
+		^ (self reshape: class by: aClassUpdate to: definition from: epoch) ifNil: [ self applyClassUpdate: aClassUpdate ] ].
+	(aClassUpdate methods notEmpty and: [ classification isNoChange or: [ classification isOrdinary ] ]) ifTrue: [
+		^ self refused: 'methods come with a new class, a new version or new instance variables: this header brings none of ', (Behavior nameOf: class) asString, ', so save the methods one by one (save_method)' properties: #(#methods) ].
 	classification isNoChange ifTrue: [
 		^ CodeChangeResult kind: #noChange className: (Behavior nameOf: class) asSymbol classKind: (self class kindOf: class) version: (self versionOf: class) package: (Behavior packageOf: class) epoch: RuntimeDiagnostics codeModificationEpoch ].
 	classification isOrdinary ifFalse: [ ^ CodeChangeRefusal refusedBy: classification ].
@@ -1477,7 +1628,129 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	Behavior privateIn: class update: update.
 	self index: [ self enterClass: class ] retiring: nil afterAdvancing: 1 from: before.
 	applied := applied + 1.
-	^ self publishClass: #classChanged of: class replacing: nil since: before advances: 1
+	^ self publishChangeOf: class properties: (self propertiesOfUpdate: update) lists: #() since: before warnings: #() variables: nil objects: nil methods: #()
+]
+
+{ #category : #applying }
+PackageManager >> reshape: aClass by: aClassUpdate to: aDefinition from: aLayoutEpoch [
+	"New instance variables for aClass and for the objects of it, and of the classes below it, that exist
+	(§28.3, D274), with what else the header changes and the methods that come along: everything is
+	compiled first, then one event (Behavior class >> privateReshape:) makes the whole change or
+	none of it. A method of the class or of one below it that used a class variable or a global by
+	the name of a new variable means the variable now, as it would if it were saved again: it is
+	compiled anew in the same event, and the answer warns of it. Answers nil where another change of
+	a layout came between, for which the caller begins again."
+	| package saved triples others methods update change before answer added var installed |
+	package := self packageOf: aDefinition explicit: nil for: aClass.
+	triples := aClassUpdate methods.
+	saved := self compiled: triples for: aDefinition superclass: (Behavior superclassOf: aClass) package: package.
+	(saved isKindOf: CodeChangeRefusal) ifTrue: [ ^ saved ].
+	installed := OrderedCollection new.
+	saved with: triples do: [ :model :triple |
+		| behavior |
+		behavior := (triple at: 1) == #class ifTrue: [ Behavior classOf: aClass ] ifFalse: [ aClass ].
+		installed add: { behavior. model. triple at: 2. self categorySymbolOf: (triple at: 3) } ].
+	added := aDefinition instanceVariables reject: [ :each | self class class: aClass declares: each asSymbol ].
+	others := self methodsThatMean: aDefinition instanceVariables in: aClass but: installed.
+	(others isKindOf: CodeChangeRefusal) ifTrue: [ ^ others ].
+	methods := installed asArray, (others collect: [ :each | each first ]) asArray.
+	update := self updateOf: aClass to: aDefinition comment: aClassUpdate comment.
+	change := OrderedCollection new.
+	change add: #classes -> { { aClass. aDefinition instanceVariables asArray } }; add: #layoutEpoch -> aLayoutEpoch.
+	methods isEmpty ifFalse: [ change add: #methods -> methods ].
+	update isEmpty ifFalse: [ change add: #update -> { { aClass. update } } ].
+	Checkpoint reach: #packageManagerCompiled.
+	installed := installed collect: [ :each | { each at: 1. (each at: 2) selector. Behavior methodOf: (each at: 1) at: (each at: 2) selector } ].
+	before := RuntimeDiagnostics codeModificationEpoch.
+	answer := [ Behavior privateReshape: change asArray ]
+		on: InvalidDeclaration, ResourceExhausted do: [ :error |
+			error return: (CodeChangeRefusal
+				tag: #refused
+				text: error messageText asString
+				reason: (Behavior nameOf: error class) asSymbol
+				properties: #(#instanceVariables)) ]
+		on: CodeChangeConflict do: [ :error | error return: nil ].
+	(answer isNil or: [ answer isKindOf: CodeChangeRefusal ]) ifTrue: [ ^ answer ].
+	self index: [ self enterClass: aClass ] retiring: nil afterAdvancing: 1 from: before.
+	applied := applied + 1.
+	^ self
+		publishChangeOf: aClass
+		properties: (self ordered: #(#instanceVariables), (self propertiesOfUpdate: update))
+		lists: (others collect: [ :each | CodeAspect referencesTo: (each at: 2) ]) asSet
+		since: before
+		warnings: (others collect: [ :each | each at: 3 ])
+		variables: added
+		objects: (self objectsIn: answer)
+		methods: installed
+]
+
+{ #category : #applying }
+PackageManager >> methodsThatMean: someNames in: aClass but: installed [
+	"The methods of aClass and of the classes below it that use a class variable or a global of one of
+	someNames, the class's instance variables from now on, but those that installed replaces: each {
+	{ class. model. source. category }. name. warning }, compiled for the variables after the
+	change. Only the methods of classes bound to their names: nobody saves another's. Or the
+	refusal of the change where one doesn't compile, or has no source here."
+	| found failures |
+	found := OrderedCollection new.
+	failures := OrderedCollection new.
+	(someNames reject: [ :name | self class class: aClass declares: name ]) do: [ :name |
+		| held |
+		held := Behavior methodsHoldingBindingsNamed: name.
+		1 to: held size by: 3 do: [ :index |
+			| class selector |
+			class := held at: index.
+			selector := held at: index + 1.
+			((self is: class atOrBelow: aClass)
+				and: [ (self class isBound: class)
+				and: [ (installed anySatisfy: [ :each | (each at: 1) == class and: [ (each at: 2) selector == selector ] ]) not
+				and: [ (found anySatisfy: [ :each | (each first at: 1) == class and: [ (each first at: 2) selector == selector ] ]) not ] ] ]) ifTrue: [
+				| method text model |
+				method := Behavior methodOf: class at: selector.
+				text := (Behavior nameOf: class) asString, '>>', selector asString.
+				model := self model: method sourceCode of: class changing: aClass to: someNames.
+				(model isKindOf: MethodModel)
+					ifTrue: [ found add: {
+						{ class. model. method sourceCode. method category isNil ifTrue: [ nil ] ifFalse: [ method category asSymbol ] }.
+						name.
+						text, ' used ', (self whatIs: name in: class), ' ', name asString, ', and means the new instance variable now' } ]
+					ifFalse: [ failures add: text, ': ', model ] ] ] ].
+	failures isEmpty ifTrue: [ ^ found ].
+	^ CodeChangeRefusal
+		tag: #compileFailed
+		text: failures size printString, ' method(s) would mean the new instance variable instead of what they use by its name, and do not compile so: ', (self listOf: failures)
+]
+
+{ #category : #applying }
+PackageManager >> is: aBehavior atOrBelow: aClass [
+	"Whether aBehavior is aClass or a class below it, never a metaclass."
+	^ (Behavior isMeta: aBehavior) not and: [ (Behavior withAllSuperclassesOf: aBehavior) anySatisfy: [ :each | each == aClass ] ]
+]
+
+{ #category : #applying }
+PackageManager >> whatIs: aSymbol in: aClass [
+	"What aSymbol named in a method of aClass: 'the class variable' or 'the global'."
+	^ ((Behavior withAllSuperclassesOf: aClass) anySatisfy: [ :each | (Behavior classVariableNamesOf: each) anySatisfy: [ :name | name asSymbol == aSymbol ] ])
+		ifTrue: [ 'the class variable' ]
+		ifFalse: [ 'the global' ]
+]
+
+{ #category : #applying }
+PackageManager >> model: aSourceOrNil of: aClass changing: aChangedClass to: someNames [
+	"aSourceOrNil compiled for aClass as it will be with the instance variables someNames in
+	aChangedClass, itself or a class above it: the MethodModel, or the failure's text."
+	aSourceOrNil isNil ifTrue: [ ^ 'this image keeps no source of it (manytalk build --no-sources)' ].
+	^ [ (CodeGenerator
+			context: (ScopeAnalyser for: aClass changing: aChangedClass to: someNames)
+			policy: (ScopeAnalyser temporariesPolicyOf: aClass)) compileMethod: (Parser parseMethod: aSourceOrNil) ]
+		on: Error
+		do: [ :error | error return: error messageText asString ]
+]
+
+{ #category : #applying }
+PackageManager >> propertiesOfUpdate: someAssociations [
+	"The header properties (classifiedProperties) that updateOf:to:comment:'s pairs change."
+	^ self ordered: (someAssociations collect: [ :each | each key == #classVars ifTrue: [ #classVariables ] ifFalse: [ each key ] ])
 ]
 
 { #category : #applying }
@@ -1549,7 +1822,8 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	old := self boundClassNamed: aDefinition name.
 	old == nil ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: 'no class named ', aDefinition name printString, ' to make a new version of' ].
 	classification := self classificationOf: aDefinition package: aClassSave package comment: aClassSave comment against: old.
-	classification newVersionPossible ifFalse: [ ^ self newVersionRefusalFor: classification definition: aDefinition of: old ].
+	(classification isRefused or: [ (self whyNoNewVersionOf: old definition: aDefinition subclasses: classification subclasses kernel: (self class isKernelPackage: (Behavior packageOf: old))) notNil ])
+		ifTrue: [ ^ self newVersionRefusalFor: classification definition: aDefinition of: old ].
 	superclass := self boundClassNamed: aDefinition superclassName.
 	superclass == nil ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: 'no class named ', aDefinition superclassName printString, ' to define the new version of ', aDefinition name printString, ' under' ].
 	triples := self methodsOfNewVersionOf: old save: aClassSave.
@@ -1558,7 +1832,25 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	Checkpoint reach: #packageManagerCompiled.
 	before := RuntimeDiagnostics codeModificationEpoch.
 	class := Behavior privateDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
-	^ self complete: class with: models sources: triples kind: #classVersioned version: (self versionOf: old) + 1 from: before replacing: old
+	^ self warning: (self class layoutAdviceOf: old) notNil of: (self complete: class with: models sources: triples kind: #classVersioned version: (self versionOf: old) + 1 from: before replacing: old)
+]
+
+{ #category : #defining }
+PackageManager >> warning: aBoolean of: aResult [
+	"aResult, the answer to a new version, or with aBoolean, where the class's objects are kept beside the image (layoutAdviceOf:), the same with a warning of what a second class of the name means there."
+	| name |
+	(aBoolean and: [ aResult isRefusal not ]) ifFalse: [ ^ aResult ].
+	name := aResult className asString.
+	^ CodeChangeResult
+		kind: aResult kind
+		className: aResult className
+		classKind: aResult classKind
+		version: aResult version
+		package: aResult package
+		epoch: aResult epoch
+		warnings: { 'there are two classes named ', name, ' now, and the objects that exist keep the old one. A home looks its classes up by name once, as it starts: one that runs goes on with the old ', name }
+		variables: nil
+		objects: nil
 ]
 
 { #category : #defining }
@@ -1763,10 +2055,16 @@ PackageManager >> classify: aDefinition package: aPackageNameOrNil against: aCla
 	"A request (ADR-021 C.4): the Classification of aDefinition against aClass, read in my turn —
 	a dry run, nothing changes. Since slice WS-MV6 of plain data alone (isPlainDefinition:, a
 	class told without a message to it): InvalidArgument otherwise."
+	| epoch |
 	(self class isPlainDefinition: aDefinition) ifFalse: [ ^ InvalidArgument signal: 'classify:package:against: takes a ClassDefinition of plain data' ].
 	(aPackageNameOrNil == nil or: [ self isPlainName: aPackageNameOrNil ]) ifFalse: [ ^ InvalidArgument signal: 'classify:package:against: takes a package name or nil' ].
 	(Behavior isClass: aClass) ifFalse: [ ^ InvalidArgument signal: 'classify:package:against: takes a class' ].
-	^ self classificationOf: aDefinition package: aPackageNameOrNil comment: nil against: aClass
+	epoch := RuntimeDiagnostics layoutEpoch.
+	^ self
+		counted: (self classificationOf: aDefinition package: aPackageNameOrNil comment: nil against: aClass)
+		of: aClass
+		to: aDefinition
+		from: epoch
 ]
 
 { #category : #classifying }
@@ -1775,7 +2073,7 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 	headers leg makes —: what is refused, what is descriptor-changing, what is ordinary; the
 	kernel's packages beyond their comment and category refused; then the kind, the deciding
 	properties, newVersionPossible, the subclasses and the text."
-	| refused changing ordinary reasons superclass oldPackage newPackage comment kernel subclasses kind properties noVersion |
+	| refused changing ordinary reasons superclass oldPackage newPackage comment kernel subclasses kind properties noVersion advice layout |
 	refused := OrderedCollection new.
 	changing := OrderedCollection new.
 	ordinary := OrderedCollection new.
@@ -1824,22 +2122,71 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 		beyond isEmpty ifFalse: [
 			refused addAll: beyond.
 			reasons add: (Behavior nameOf: aClass), ' belongs to the kernel package ', (oldPackage isNil ifTrue: [ newPackage ] ifFalse: [ oldPackage ]) printString, ': only the comment and the category of a class of Kernel-*, System or SUnit can be changed' ] ].
+	"Objects that are kept beside the image get neither other variables nor a second class of their
+	name unasked; an ordinary class that gets new variables and nothing else may take them in place."
+	advice := (kernel or: [ changing isEmpty ]) ifTrue: [ nil ] ifFalse: [ self class layoutAdviceOf: aClass ].
+	layout := (refused isEmpty and: [ kernel not and: [ advice isNil and: [ changing size = 1 and: [ changing first == #instanceVariables ] ] ] ])
+		ifTrue: [ self class layoutChangeOf: aClass to: aDefinition instanceVariables ]
+		ifFalse: [ { #descriptorChanging. advice } ].
+	(layout at: 1) == #refused ifTrue: [
+		refused add: #instanceVariables.
+		reasons add: (layout at: 2) ].
 	kind := refused isEmpty
 		ifTrue: [ changing isEmpty
 			ifTrue: [ ordinary isEmpty ifTrue: [ #noChange ] ifFalse: [ #ordinary ] ]
-			ifFalse: [ #descriptorChanging ] ]
+			ifFalse: [ layout at: 1 ] ]
 		ifFalse: [ #refused ].
 	properties := self ordered: (kind == #refused
 		ifTrue: [ refused ]
-		ifFalse: [ kind == #descriptorChanging ifTrue: [ changing ] ifFalse: [ ordinary ] ]).
+		ifFalse: [ changing isEmpty ifTrue: [ ordinary ] ifFalse: [ changing ] ]).
 	subclasses := self class liveSubclassNamesOf: aClass.
 	noVersion := kind == #refused ifTrue: [ nil ] ifFalse: [ self whyNoNewVersionOf: aClass definition: aDefinition subclasses: subclasses kernel: kernel ].
 	^ Classification
 		kind: kind
 		properties: properties
-		newVersionPossible: (kind ~~ #refused and: [ noVersion isNil ])
+		newVersionPossible: (kind ~~ #refused and: [ noVersion isNil and: [ advice isNil ] ])
 		subclasses: subclasses
-		text: (self textOf: kind properties: properties reasons: reasons noVersion: noVersion for: aClass)
+		text: (self textOf: kind properties: properties reasons: reasons reason: (layout at: 2) noVersion: noVersion for: aClass)
+		reason: (kind == #descriptorChanging ifTrue: [ layout at: 2 ] ifFalse: [ nil ])
+		objects: nil
+]
+
+{ #category : #classifying }
+PackageManager >> counted: aClassification of: aClass to: aDefinition from: aLayoutEpoch [
+	"aClassification, a dry run's, with the number of objects that the change would reach. Only one that
+	adds variables is asked further: the runtime carries it as far as the last point at which it can
+	be refused, and changes nothing (Behavior class >> privateReshape: with #check). What refuses it
+	there refuses the header."
+	| answer |
+	aClassification isLayoutChanging ifFalse: [ ^ aClassification ].
+	answer := [ Behavior privateReshape: {
+			#classes -> { { aClass. aDefinition instanceVariables asArray } }.
+			#layoutEpoch -> aLayoutEpoch.
+			#check -> true } ]
+		on: InvalidDeclaration, ResourceExhausted do: [ :error | error return: error messageText asString ]
+		on: CodeChangeConflict do: [ :error | error return: nil ].
+	answer isNil ifTrue: [ ^ aClassification ].
+	answer isString ifTrue: [
+		^ Classification
+			kind: #refused
+			properties: aClassification properties
+			newVersionPossible: false
+			subclasses: aClassification subclasses
+			text: answer ].
+	^ Classification
+		kind: aClassification kind
+		properties: aClassification properties
+		newVersionPossible: aClassification newVersionPossible
+		subclasses: aClassification subclasses
+		text: aClassification text
+		reason: nil
+		objects: (self objectsIn: answer)
+]
+
+{ #category : #classifying }
+PackageManager >> objectsIn: anArray [
+	"How many objects privateReshape:'s answer, an entry for each class at or below the changed one, tells of."
+	^ anArray inject: 0 into: [ :sum :each | sum + (each at: 2) ]
 ]
 
 { #category : #classifying }
@@ -1923,12 +2270,18 @@ PackageManager >> ordered: aCollection [
 ]
 
 { #category : #classifying }
-PackageManager >> textOf: aKind properties: properties reasons: reasons noVersion: aStringOrNil for: aClass [
+PackageManager >> textOf: aKind properties: properties reasons: reasons reason: aReasonOrNil noVersion: aStringOrNil for: aClass [
 	"The classification's sentence for the browser; aStringOrNil says why no new version is possible
-	(whyNoNewVersionOf:definition:subclasses:kernel:), nil when one is."
+	(whyNoNewVersionOf:definition:subclasses:kernel:), nil when one is, and aReasonOrNil what keeps
+	the change from being made in place."
 	aKind == #noChange ifTrue: [ ^ 'the header of ', (Behavior nameOf: aClass), ' changes nothing' ].
 	aKind == #ordinary ifTrue: [ ^ 'an ordinary change of ', (Behavior nameOf: aClass), ' (', (self listOf: properties), '): applied in place' ].
 	aKind == #refused ifTrue: [ ^ self listOf: reasons ].
+	aKind == #layoutChanging ifTrue: [
+		^ 'new variables of ', (Behavior nameOf: aClass), ': applied in place, and every object of it that exists has them at once, holding nil (§28.3)' ].
+	(self class layoutAdviceOf: aClass) isNil ifFalse: [ ^ 'the existing class can''t take this change: ', aReasonOrNil ].
+	aReasonOrNil isNil ifFalse: [
+		^ 'the existing class can''t take this change: ', aReasonOrNil, '; ', (aStringOrNil ifNil: [ 'a new version applies it (§28.6.2)' ]) ].
 	^ 'a descriptor-changing change of ', (Behavior nameOf: aClass), ' (', (self listOf: properties), '): never applied to the existing class (§28.6.1); '
 		, (aStringOrNil ifNil: [ 'a new version applies it (§28.6.2)' ])
 ]
@@ -2126,6 +2479,34 @@ PackageManager >> publishClass: aKind of: aClass replacing: anOldClassOrNil sinc
 	| change |
 	change := SystemChangeNotifier notify: (SystemChange kind: aKind ofClass: aClass replacing: anOldClassOrNil since: anEpoch advances: anInteger).
 	^ CodeChangeResult kind: aKind className: (Behavior nameOf: aClass) asSymbol classKind: (self class kindOf: aClass) version: (self versionOf: aClass) package: (Behavior packageOf: aClass) epoch: change epoch
+]
+
+{ #category : #private }
+PackageManager >> publishChangeOf: aClass properties: someSymbols lists: someAspects since: anEpoch warnings: someStrings variables: someNamesOrNil objects: anIntegerOrNil methods: installed [
+	"Publish a change of aClass in place, one advance of the epoch from anEpoch, and answer its result.
+	The methods that came along, each { behavior. selector. the method it replaced or nil }, have a
+	record of their own, which advances nothing, so that whoever shows, lists or wrote such a method
+	hears of it as of any other save."
+	| change |
+	change := SystemChangeNotifier notify: (SystemChange changeOfClass: aClass properties: someSymbols lists: someAspects since: anEpoch advances: 1).
+	installed do: [ :each |
+		SystemChangeNotifier notify: (SystemChange
+			installed: (Behavior methodOf: (each at: 1) at: (each at: 2))
+			in: (each at: 1)
+			selector: (each at: 2)
+			replacing: (each at: 3)
+			since: anEpoch + 1
+			advances: 0) ].
+	^ CodeChangeResult
+		kind: #classChanged
+		className: (Behavior nameOf: aClass) asSymbol
+		classKind: (self class kindOf: aClass)
+		version: (self versionOf: aClass)
+		package: (Behavior packageOf: aClass)
+		epoch: change epoch
+		warnings: someStrings
+		variables: someNamesOrNil
+		objects: anIntegerOrNil
 ]
 
 { #category : #'selector index' }

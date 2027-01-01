@@ -5,7 +5,7 @@ turn as data and is applied there, by the one writer, in one non-reentrant turn.
 subclasses are MethodSave and MethodRemoval (C.2, applied since slice WS-C8.1), PackageDefinition
 and PackageRemoval (C.6, the manager's registry, WS-C8.1), and ClassSave, ClassUpdate and
 ClassRemoval (C.3-C.6, declared by WS-C8.1 and applied since slice WS-C8.2: a class definition or
-new version, an ordinary header change after the classifier, a removal).
+new version, a header change in place after the classifier, a removal).
 
 A change is immutable and holds Symbols, Strings, Integers, Booleans and read-only Arrays of
 them only, so it crosses every boundary as data (the method changes without an Array are
@@ -24,6 +24,19 @@ Class {
 	#kind : #abstract,
 	#category : 'System'
 }
+
+{ #category : #private }
+CodeChange class >> methodTriples: aCollection [
+	"aCollection, the methods that come with a change of a class (ClassSave, ClassUpdate), as a
+	read-only Array of { side. source. category } Arrays; InvalidArgument for anything else."
+	aCollection do: [ :each |
+		(each size = 3
+			and: [ (#(#instance #class) includes: (each at: 1))
+			and: [ (each at: 2) isString
+			and: [ (each at: 3) isNil or: [ (each at: 3) isString ] ] ] ])
+			ifFalse: [ ^ InvalidArgument signal: 'a method of a class definition is { side. source. category }: the side #instance or #class, the source a String, the category a Symbol or nil' ] ].
+	^ (aCollection asArray collect: [ :each | each asArray asReadOnlyCopy ]) asReadOnlyCopy
+]
 
 { #category : #accessing }
 CodeChange >> kind [

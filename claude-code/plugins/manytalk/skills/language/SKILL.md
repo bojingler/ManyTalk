@@ -43,7 +43,7 @@ The detail, with more examples:
 | `#(1 2) = { 1. 2 }`, `(x collect: […]) = #(1 2)` are true | false, without an error: `#( )` is a value, never equal to a mutable Array | `… = { 1. 2 }`, `… = #(1 2) asArray`, or `… asLiteralArray = #(1 2)` |
 | class variables assignable anywhere, lazy `ifNil:` | constants, sealed after the class-side `initialize` | compute in `initialize`, or declare `var`, `local`, `dynamic`, `once` |
 | `Smalltalk at: #Foo put: x`, assignable globals | every global is sealed | a constant, a `var` class variable, or a service (an actor) |
-| redefining a class changes it in place | a layout change is a new version; old instances keep the old class | `classify_class`, then `define_class` with `newVersion` |
+| redefining a class changes it in place | an instance variable added last reaches the instances that exist (it holds `nil`); any other layout change is a new version, and old instances keep the old class | `classify_class`, then `define_class`, with `newVersion` where it is one |
 
 ## 1. The roots: IdentityObject, ValueObject and RemoteObject
 
@@ -354,9 +354,17 @@ Before changing a header, ask `classify_class` (a dry run) what the change is:
 
 - `noChange`; `ordinary`: the comment, the category, class variables added with their forms. Then
   `define_class` applies it in place and keeps the class, its instances and its methods.
-- `descriptorChanging`: the superclass, the kind, the instance variables or the type, a value's
-  fields, key or constraints, a class variable removed or its form or rule changed, any change of
-  the class-side instance variables. `define_class` refuses it unless `newVersion` is true.
+- `layoutChanging`: instance variables added behind those the class has, and nothing else beside
+  what is ordinary. `define_class` applies it in place, **to the class and to every instance that
+  exists**, those of its subclasses included: the variable holds `nil` there, the other contents and
+  the identity stay, and no method of an instance runs (no `initialize`). Send the methods that use
+  the variable with it (`methods`): header and methods take effect together or not at all, in one
+  stop of the image as long as a collection of its whole memory. Code that reads the variable has
+  to expect `nil` in old instances, or fill them in an `evaluate`.
+- `descriptorChanging`: the superclass, the kind, the type, the instance variables in any other way,
+  a value's fields, key or constraints, a class variable removed or its form or rule changed, any
+  change of the class-side instance variables. `define_class` refuses it unless `newVersion` is true;
+  `reason` says what to write instead, where that helps (a new variable goes last).
 - `refused`: a rename (define the new class, remove the old), `Object` as the superclass, a class
   of the kernel's packages beyond its comment and category.
 
@@ -364,7 +372,7 @@ A **new version** is a fresh class under the same name: every method of the old 
 recompiled from its source against the new header (all of them must compile, or nothing
 changes), its class-side `initialize` runs afresh, and the name is rebound. The old class stays,
 retired (`list_classes` marks it), with its instances, which keep their class and layout; nothing
-is migrated. A value class's new version is a new equality domain, so its values never equal the
+is migrated. Don't ask for one where `layoutChanging` does: it would cut the old instances off. A value class's new version is a new equality domain, so its values never equal the
 old ones. A class with subclasses gets no new version (the refusal names them). Details:
 [references/classes.md](references/classes.md).
 

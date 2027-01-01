@@ -196,8 +196,16 @@ understand from the kernel, … Choose a selector of your own
 
 ```json
 {"kind": "descriptorChanging", "properties": ["fields", "equalityKey", "constraints"],
- "newVersionPossible": true, "subclasses": [],
+ "newVersionPossible": true, "subclasses": [], "reason": null, "objects": null,
  "text": "a descriptor-changing change of Square (fields, equalityKey, constraints): never applied to the existing class (§28.6.1); a new version applies it (§28.6.2)"}
+```
+
+`define_class` of a class that exists, with a new instance variable and the methods that use it:
+
+```json
+{"package": "Bank", "name": "Account", "kind": "identity", "version": 1, "epoch": 31,
+ "change": "classChanged", "variables": ["currency"], "objects": 12408,
+ "written": ["Bank/Account.class.st"], "warnings": []}
 ```
 
 `remove_class` deletes no file, and counts the methods that still refer to the removed class

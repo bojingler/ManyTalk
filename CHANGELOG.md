@@ -218,6 +218,24 @@ one that has the same image format and runtime layout.
   The new variable stands behind the class's other ones, and no class below may have variables of its own. Anything else is
   refused before it begins, as are value classes, exception classes with an escape schema, subclasses of `RemoteObject` and the
   classes of the packages `Kernel-…`, `System` and `SUnit`. The browser and `PackageManager` still make a new version of such a class.
+- **A new instance variable reaches the objects that exist** (§28.3; D274; ADR-021's amendments of 2027-01-01). Write it
+  into the class's header behind the others and press Save: the browser says "Saved Account: 12,408 objects have the new
+  variable", and each of them holds `nil` in it. What the objects had stays, no method of theirs runs, and the class stays
+  the one that it was. Until now such a header was refused, and a new version of the class left the objects as they were.
+  - Claude does the same with `define_class`, which takes the `methods` that use the variable along, and a program with
+    `PackageManager apply: (ClassUpdate className:definition:comment:methods:)`. Header and methods take effect together or not
+    at all. Several classes change in one event with `Behavior primReshape:`.
+  - An object gets the variable wherever it is, also if it is lent, in a sealed unit, in an actor or in a shared region.
+    A transaction that is open at that moment begins again. Everything waits while the change is made, about as long as one
+    garbage collection of the whole memory takes.
+  - A method that used a class variable or a global of the same name means the variable from then on, and a warning names it.
+  - Where a variable is removed, moved or written before another, or where a class below has variables of its own, the class
+    still needs a new version, and the sentence says what to write instead. So it is with an exception class that has an
+    escape schema. The classes of the packages `Kernel-…`, `System` and `SUnit` get no variable, nor does a
+    subclass of `RemoteObject`, whose sentence says what to do.
+  - `classify_class` answers `layoutChanging` and about how many objects there are. The journal keeps the methods with the
+    change, so that `replay_entry` makes the whole of it again. `RuntimeDiagnostics collections` counts these collections as
+    `byLayoutChange`.
 - **`manytalk lint --loop-variables`** lists the `var` temporaries that all rounds of a loop shared before this version. See "What
   to change in a program of 0.11", item 11.
 - **`manytalk new <path>` makes the folder of a new project** (ADR-035 B.2). `manytalk new bank` makes `bank` with

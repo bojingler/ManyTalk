@@ -9,8 +9,11 @@ shows what a save would do before it is sent. kind is one of Classification kind
   new package's temporaries and class-variables policies equal the old one's, class variables
   added with their forms — and the edit applies in place (ClassUpdate, Class >> primUpdate:,
   #classChanged);
+- #layoutChanging: instance variables are added behind those the class has, and nothing else that
+  its descriptor depends on changes — the edit applies in place, to the class and to every object
+  of it and of the classes below it that exists (ClassUpdate; §28.3, D274);
 - #descriptorChanging: a property the class's descriptor, layout, schema or compiled methods
-  depend on changes — the superclass, the kind, the type, the instance variables, a value class's
+  depend on changes — the superclass, the kind, the type, the instance variables in any other way, a value class's
   fields, equality key or constraints, an exception's escape schema, the export projection, a class
   variable removed or its form or rule changed, the class-side instance variables, the package
   when its policies differ —, which is never applied to the existing class (§28.6.1): a new
@@ -29,24 +32,35 @@ class is no class of the kernel's packages, it has no subclasses (D37 question 1
 would stay under the retired class) and its methods' sources are in the image (the workflow
 recompiles them). subclasses are the names of the subclasses that make a new version impossible,
 sorted (a former version or a removed class does not count), and text says why, for the
-browser. A value of Symbols, a Boolean, a String and read-only Arrays of Symbols, so I cross every
-boundary as data (D.1's code.classify answers { kind, properties, newVersionPossible, subclasses })."
+browser. newVersionPossible is false too where the objects of the class are kept beside the image (a
+subclass of RemoteObject): a new version is offered to nobody there, and whoever asks for one in so
+many words (ClassSave newVersion: true) gets it with a warning. reason is what keeps a change of the
+variables, or of such a class, from being made in place, as a sentence that says what to do, nil
+where nothing of the kind does. objects is how many objects a #layoutChanging edit reaches, nil
+where nobody counted them (the dry run does; some of them may be garbage). A value of Symbols, a
+Boolean, Strings, an Integer and read-only Arrays of Symbols, so I cross every boundary as data."
 Class {
 	#name : #Classification,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #kind, #properties, #newVersionPossible, #subclasses, #text ],
+	#fields : [ #kind, #properties, #newVersionPossible, #subclasses, #text, #reason, #objects ],
 	#category : 'System'
 }
 
 { #category : #constants }
 Classification class >> kinds [
 	"Every kind a classification may have (ADR-021 C.4), from the least to the most consequential."
-	^ #(#noChange #ordinary #descriptorChanging #refused)
+	^ #(#noChange #ordinary #layoutChanging #descriptorChanging #refused)
 ]
 
 { #category : #'instance creation' }
 Classification class >> kind: aKind properties: aCollection newVersionPossible: aBoolean subclasses: names text: aString [
+	"The classification without a reason and a number of objects."
+	^ self kind: aKind properties: aCollection newVersionPossible: aBoolean subclasses: names text: aString reason: nil objects: nil
+]
+
+{ #category : #'instance creation' }
+Classification class >> kind: aKind properties: aCollection newVersionPossible: aBoolean subclasses: names text: aString reason: aStringOrNil objects: anIntegerOrNil [
 	"The classification with every field given; the collections are copied into read-only Arrays
 	of Symbols. InvalidArgument for a kind outside kinds."
 	(self kinds includes: aKind) ifFalse: [ ^ InvalidArgument signal: 'a classification kind is one of ', self kinds printString ].
@@ -55,22 +69,26 @@ Classification class >> kind: aKind properties: aCollection newVersionPossible: 
 			properties: (aCollection asArray collect: [ :each | each asSymbol ]) asReadOnlyCopy
 			newVersionPossible: aBoolean == true
 			subclasses: (names asArray collect: [ :each | each asSymbol ]) asReadOnlyCopy
-			text: aString asString;
+			text: aString asString
+			reason: aStringOrNil
+			objects: anIntegerOrNil;
 		complete
 ]
 
 { #category : #initialization }
-Classification >> setKind: aKind properties: anArray newVersionPossible: aBoolean subclasses: names text: aString [
+Classification >> setKind: aKind properties: anArray newVersionPossible: aBoolean subclasses: names text: aString reason: aStringOrNil objects: anIntegerOrNil [
 	kind := aKind.
 	properties := anArray.
 	newVersionPossible := aBoolean.
 	subclasses := names.
-	text := aString
+	text := aString.
+	reason := aStringOrNil.
+	objects := anIntegerOrNil
 ]
 
 { #category : #accessing }
 Classification >> kind [
-	"#noChange, #ordinary, #descriptorChanging or #refused."
+	"One of Classification kinds."
 	^ kind
 ]
 
@@ -82,7 +100,8 @@ Classification >> properties [
 
 { #category : #accessing }
 Classification >> newVersionPossible [
-	"Whether the new-version workflow may apply the header (ClassSave newVersion: true)."
+	"Whether a new version may apply the header and is offered (ClassSave newVersion: true; the
+	class comment says where one is made and not offered)."
 	^ newVersionPossible
 ]
 
@@ -98,6 +117,18 @@ Classification >> text [
 	^ text
 ]
 
+{ #category : #accessing }
+Classification >> reason [
+	"What keeps the change from being made in place and what to do instead, or nil (the class comment)."
+	^ reason
+]
+
+{ #category : #accessing }
+Classification >> objects [
+	"How many objects a #layoutChanging edit reaches, or nil where nobody counted them."
+	^ objects
+]
+
 { #category : #testing }
 Classification >> isNoChange [
 	^ kind == #noChange
@@ -106,6 +137,12 @@ Classification >> isNoChange [
 { #category : #testing }
 Classification >> isOrdinary [
 	^ kind == #ordinary
+]
+
+{ #category : #testing }
+Classification >> isLayoutChanging [
+	"Whether the edit adds instance variables to the class and to the objects that exist."
+	^ kind == #layoutChanging
 ]
 
 { #category : #testing }

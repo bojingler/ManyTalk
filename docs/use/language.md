@@ -36,7 +36,7 @@ there for the rest of its page. If `=>` stands behind one, ManyTalk refuses to s
 | a string can be changed, and two equal ones are two objects | a `String` is a value; a `StringBuilder` builds one | [Text](language/source-text.md#text) |
 | any method may assign a class variable | it is a constant, unless a word in the header says otherwise | [Class-side state](language/class-side.md) |
 | a global can be assigned | `Smalltalk at:put:` is the one way | [Globals](language/class-side.md#globals) |
-| a changed class changes its objects | a change of their variables makes a new version; the objects that exist stay as they are | [Changing a class](language/classes.md#changing-a-class) |
+| a changed class changes its objects | one more instance variable reaches the objects that exist; any other change of their variables makes a new version, and they stay as they are | [Changing a class](language/classes.md#changing-a-class) |
 | an unknown name, or a statement after `^`, is a warning | it is an error, and nothing runs | [What the compiler refuses](language/source-text.md#what-the-compiler-refuses) |
 | a class takes any method from any package | a class of the kernel takes only messages that it doesn't understand yet | [Extensions](language/packages.md#methods-for-a-class-of-another-package) |
 | `fork`, `Semaphore`, `Delay` | futures, task scopes, transactions and actors | [the library](library/futures.md) |

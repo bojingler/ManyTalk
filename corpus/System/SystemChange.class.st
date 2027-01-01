@@ -19,6 +19,7 @@ Since slice WS-MV1 (ADR-035 K.2, K.3; the administrator's decision D140) the str
 
 Since the review of slice WS-MV1 (m2, m3):
 - lists: for a class's definition, declaration, new version or removal the implementors, senders and references lists (CodeAspects) of the methods it added, replaced or removed — the new class's, a new version's replaced one's, a removal's removed one's —, read as the record is built (CodeAspect class >> listsOfMethodsOf:do:), never the classes themselves; nil otherwise, which lists answers as an empty Array (the review of slice WS-MV1, m2);
+- properties: for #classChanged the header properties that changed, in PackageManager classifiedProperties' words (#instanceVariables where the variables of the objects that exist changed with the class, §28.3; #comment; ...), a read-only Array, nil where the maker did not say;
 - time: when the change was made, the wall clock's milliseconds read as the record is built (SystemChange clockMillis, the clockWallMillis primitive SystemClock wraps in Web-Server), nil where the host serves no clock — K.4's when. It is no part of my equality (#equalityKey), nor of any output the reference executor's runs compare.
 
 Since slice WS-MV5 (ADR-035 K.8; the administrator's decision D140, K7 (a)) a record may tell of a file on disk instead: #methodOnDisk, #classOnDisk and #packageOnDisk (SystemChange diskKinds; onDisk:className:side:selector:package:source:category:imageSource:) — a method's chunk, a class's header or a package's record in the sources root differs from the image and from what the image last read or wrote there (a hand edit, a checkout, Claude Code's own Edit of a Tonel file, another process). The image did not change: the writer is 'disk', the epoch now's, no advance, source and category the disk's version (nil for a target removed on disk) and previousSource the image's. SourcesWriter's poll publishes one per version, so that the dependency registry notifies every workspace and view that registered the target (isOnDisk; no method change: the notifier keeps no method epoch or writer for it, and the change journal records nothing). Since slice WS-K45b such a record may carry a mark (mark, diskMarks; onDisk:…mark:): #returned — the file is back at its base, what the image last read or wrote there, and the change on disk announced before is gone (isReturned) —, or #unread — the poll could not read the file, whose change nothing takes in (isUnread).
@@ -30,8 +31,8 @@ Class {
 	#name : #SystemChange,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #since, #advances, #lists, #time, #source, #category, #previousSource, #previousCategory, #previousNames, #touched, #mark ],
-	#equalityKey : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #since, #advances, #lists, #source, #category, #previousSource, #previousCategory, #previousNames, #touched, #mark ],
+	#fields : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #since, #advances, #lists, #time, #source, #category, #previousSource, #previousCategory, #previousNames, #touched, #mark, #properties ],
+	#equalityKey : [ #kind, #className, #side, #selector, #epoch, #method, #origin, #tools, #seq, #package, #writer, #since, #advances, #lists, #source, #category, #previousSource, #previousCategory, #previousNames, #touched, #mark, #properties ],
 	#category : 'System'
 }
 
@@ -196,6 +197,12 @@ SystemChange class >> clockMillis [
 { #category : #'instance creation' }
 SystemChange class >> installed: aCompiledMethod in: aBehavior selector: aSymbol replacing: aPreviousOrNil since: anEpoch [
 	"An installation (Behavior >> primAddSelector:withMethod:; slice WS-MV1): #methodChanged when it replaced aPreviousOrNil, #methodAdded otherwise, naming both methods, its class's package (the notifier refines an extension method's), the epoch before and after, one advance."
+	^ self installed: aCompiledMethod in: aBehavior selector: aSymbol replacing: aPreviousOrNil since: anEpoch advances: 1
+]
+
+{ #category : #'instance creation' }
+SystemChange class >> installed: aCompiledMethod in: aBehavior selector: aSymbol replacing: aPreviousOrNil since: anEpoch advances: anInteger [
+	"The same of an installation that advanced the epoch anInteger times: 0 for a method that came with a change of its class, whose record covers the advance."
 	^ self
 		kind: (aPreviousOrNil isNil ifTrue: [ #methodAdded ] ifFalse: [ #methodChanged ])
 		className: (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asSymbol
@@ -206,7 +213,7 @@ SystemChange class >> installed: aCompiledMethod in: aBehavior selector: aSymbol
 		replacing: aPreviousOrNil
 		package: (Behavior packageOf: aBehavior)
 		since: anEpoch
-		advances: 1
+		advances: anInteger
 ]
 
 { #category : #'instance creation' }
@@ -229,6 +236,14 @@ SystemChange class >> removed: aPreviousOrNil from: aBehavior selector: aSymbol 
 SystemChange class >> kind: aKind ofClass: aClass since: anEpochOrNil advances: anInteger [
 	"A change of the whole class aClass — #classDeclared, #classDefined, #classChanged, #classVersioned — named after it, its package the class's (slice WS-MV1); the epoch is read now."
 	^ self kind: aKind ofClass: aClass named: (Behavior nameOf: aClass) asSymbol replacing: nil since: anEpochOrNil advances: anInteger
+]
+
+{ #category : #'instance creation' }
+SystemChange class >> changeOfClass: aClass properties: someSymbols lists: someAspects since: anEpochOrNil advances: anInteger [
+	"A change of aClass in place, #classChanged, naming the header properties that changed and the query lists (CodeAspects) that it touched besides the class's own aspects."
+	^ (self kind: #classChanged ofClass: aClass since: anEpochOrNil advances: anInteger)
+		withProperties: someSymbols asArray asReadOnlyCopy
+		lists: someAspects asArray asReadOnlyCopy
 ]
 
 { #category : #'instance creation' }
@@ -364,6 +379,7 @@ SystemChange >> published: aSeq package: aPackageOrNil [
 		setLists: lists time: time;
 		setSource: source category: category previousSource: previousSource previousCategory: previousCategory previousNames: previousNames touched: touched;
 		setMark: mark;
+		setProperties: properties;
 		complete
 ]
 
@@ -383,7 +399,7 @@ SystemChange >> lightened: someTouchedAspects [
 		previousCategory: previousCategory
 		previousNames: previousNames
 		touched: someTouchedAspects asArray asReadOnlyCopy.
-	light setMark: mark.
+	light setMark: mark; setProperties: properties.
 	^ light complete
 ]
 
@@ -547,6 +563,7 @@ SystemChange >> plainCopyWriter: aWriterOrNil origin: anOriginOrNil tools: aBool
 		setLists: (plain value: lists) time: (plain value: time);
 		setSource: (plain value: source) category: (plain value: category) previousSource: (plain value: previousSource) previousCategory: (plain value: previousCategory) previousNames: (plain value: previousNames) touched: (plain value: touched);
 		setMark: (SystemChange diskMarkOf: mark);
+		setProperties: (plain value: properties);
 		complete
 ]
 
@@ -560,6 +577,17 @@ SystemChange class >> freshText: aStringOrNil [
 	^ builder contents
 ]
 
+{ #category : #initialization }
+SystemChange >> setProperties: anArrayOrNil [
+	properties := anArrayOrNil
+]
+
+{ #category : #accessing }
+SystemChange >> properties [
+	"For #classChanged the header properties that changed, a read-only Array of Symbols, or nil (the class comment)."
+	^ properties
+]
+
 { #category : #copying }
 SystemChange >> withLists: someAspects [
 	"A copy of me naming someAspects, the query lists of the methods I added, replaced or removed."
@@ -570,6 +598,21 @@ SystemChange >> withLists: someAspects [
 		setLists: someAspects time: time;
 		setSource: source category: category previousSource: previousSource previousCategory: previousCategory previousNames: previousNames touched: touched;
 		setMark: mark;
+		setProperties: properties;
+		complete
+]
+
+{ #category : #copying }
+SystemChange >> withProperties: someSymbols lists: someAspects [
+	"A copy of me, a class's change, naming someSymbols, the header properties that changed, and someAspects."
+	^ SystemChange basicNew
+		setKind: kind className: className side: side selector: selector epoch: epoch;
+		setMethod: method origin: origin tools: tools;
+		setSeq: seq package: package writer: writer since: since advances: advances;
+		setLists: someAspects time: time;
+		setSource: source category: category previousSource: previousSource previousCategory: previousCategory previousNames: previousNames touched: touched;
+		setMark: mark;
+		setProperties: someSymbols;
 		complete
 ]
 

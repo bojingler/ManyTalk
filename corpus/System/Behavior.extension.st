@@ -116,9 +116,12 @@ Behavior class >> primReshape: aLayoutChange [
 	answer := self privateReshape: aLayoutChange.
 	RuntimeDiagnostics codeModificationEpoch = before ifTrue: [ ^ answer ].
 	classes doWithIndex: [ :each :index |
-		SystemChangeNotifier notify: (index = 1
-			ifTrue: [ SystemChange kind: #classChanged ofClass: each since: before advances: 1 ]
-			ifFalse: [ SystemChange kind: #classChanged ofClass: each since: before + 1 advances: 0 ]) ].
+		SystemChangeNotifier notify: (SystemChange
+			changeOfClass: each
+			properties: #(#instanceVariables)
+			lists: #()
+			since: (index = 1 ifTrue: [ before ] ifFalse: [ before + 1 ])
+			advances: (index = 1 ifTrue: [ 1 ] ifFalse: [ 0 ])) ].
 	^ answer
 ]
 

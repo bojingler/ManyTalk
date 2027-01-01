@@ -44,7 +44,7 @@ builder := StringBuilder new.
 | `become:` | refused ("This message is not appropriate for this object") | build new objects and replace references explicitly |
 | `addDependent:`, `changed:`, `update:` | no dependents mechanism | explicit subscribers, an actor that publishes |
 | `finalize`, weak registries that run code when an object dies | no finalization; `whenUnreachableDo:` signals `CapabilityUnavailable` | close resources explicitly (`ensure:`, a `close` method) |
-| redefining a class changes it in place | an incompatible change is a new version; old instances keep the old class | `classify_class`, `define_class` with `newVersion` (`manytalk:language`) |
+| redefining a class changes it in place | an instance variable added last reaches the instances that exist, holding `nil`; any other change of the layout is a new version, and old instances keep the old class | `classify_class`, `define_class`, with `newVersion` where it is one (`manytalk:language`) |
 
 ```smalltalk refused
 | lock |

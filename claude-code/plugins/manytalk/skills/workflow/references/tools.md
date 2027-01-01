@@ -189,7 +189,7 @@ The Tonel text of a class or of a package, as its files hold it.
 
 ### `classify_class`
 
-The dry run of a class header edit: whether it changes nothing, is ordinary, changes the descriptor (a new version) or is refused, with the deciding properties. Changes nothing.
+The dry run of a class header edit: whether it changes nothing (noChange), is ordinary, gives the class and the objects that exist new instance variables (layoutChanging, with objects, about how many), changes the descriptor (a new version) or is refused, with the deciding properties and, as reason, what to write instead. Changes nothing. A layoutChanging one counts the objects in a short stop of the image.
 
 - `definition` (string; required): The Tonel class header.
 - `class` (string; optional): Optional: the class the header edits.
@@ -229,15 +229,15 @@ Remove every method of a protocol and rewrite the files. bases names each method
 
 ### `define_class`
 
-Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. base is the class's base describe_class answered, or the string "absent" for a new class (never left out); a method of methods that exists carries the base method_source answered, a new one none. Answers the class's new base.
+Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. New instance variables behind those that the class has reach every object that exists at once, holding nil, together with the methods that come along: all of it or nothing, in one stop as long as a collection of the whole memory; objects in the answer says how many. base is the class's base describe_class answered, or the string "absent" for a new class (never left out); a method of methods that exists carries the base method_source answered, a new one none. Answers the class's new base.
 
 - `workspace` (string; required): The workspace handle: a write is held while the workspace has notices not yet delivered, and its notices head the reply.
 - `package` (string; required): The package.
 - `definition` (string; required): The Tonel class header.
 - `base` (string; required): The base describe_class answered, or the string "absent" for a new class.
 - `comment` (string; optional): Optional: the class comment.
-- `methods` (array of object; optional): Optional: the methods, each { side, source, category, base }, base for a method that exists.
-- `newVersion` (boolean; optional): Optional: true for a new version of an existing class.
+- `methods` (array of object; optional): Optional: the methods of a new class, a new version or new instance variables (any other header change takes none: save_method), each { side, source, category, base }, base for a method that exists.
+- `newVersion` (boolean; optional): Optional: true for a new version of an existing class, whose objects keep the old one.
 
 ### `remove_class`
 

@@ -108,7 +108,7 @@ and, as file:line, the checks of the sources:
   code-modification-primitive  a <primitive:> declaration of a code-modification primitive
                                (behaviorInstallMethod, behaviorModifyOf,
                                behaviorRemoveSelector, bindingsSeal, classBind, classDefine,
-                               classSeal, classUpdate, globalAtPut, globalRemove,
+                               classReshape, classSeal, classUpdate, globalAtPut, globalRemove,
                                valueClassDeclare) outside the class definitions of
                                Behavior, Class, ValueClass and SystemDictionary: the change would
                                be made without its change record (file:line:column); no fix
@@ -163,13 +163,14 @@ const MAX_PASSES: usize = 8;
 /// runs the install, removal, seal, bind and update rows on a class passed as an argument
 /// (`Behavior class >> privateIn:addSelector:withMethod:` and kin), so that the tools change a
 /// class's code without a message the class could override.
-pub const CODE_MODIFICATION_PRIMITIVES: [&str; 11] = [
+pub const CODE_MODIFICATION_PRIMITIVES: [&str; 12] = [
     "behaviorInstallMethod",
     "behaviorModifyOf",
     "behaviorRemoveSelector",
     "bindingsSeal",
     "classBind",
     "classDefine",
+    "classReshape",
     "classSeal",
     "classUpdate",
     "globalAtPut",

@@ -163,7 +163,9 @@ stand-in ([part 2](object-header.md#formats)), made by `standInNew` alone
 (`RemoteStandIn class >> for:oid:timeline:`, which hands it to its class's `objectOfStandIn:`: in a
 turn at the object's home TESSERA answers the object) and read by `standInOid` and `standInTimeline`.
 A home makes a resident with `privateNewWithOid:` (`residentNew`), so that its identity hash is its
-OID's from the start, as its stand-ins' is. A
+OID's from the start, as its stand-ins' is. Its variables stay as they are while the image runs: the
+class side's `layoutAdvice` says why in a pragma, for `PackageManager` to show, and an extension declares its own (ADR-021's
+amendment "New variables by the tools"). A
 message the protocol does not define goes to the class side's `remoteForward:arguments:to:`, and a
 copy to its `remoteCopyOf:mode:in:`; by default both signal `RemoteRouteMissing`, and TESSERA's
 packages route them to the home. A deep copy that meets a stand-in (each begins with `LocalDeepCopies`, which

@@ -627,6 +627,11 @@ form. `ClassDefinitionTest >> testTheClassifiersDescriptorChangingRows` checks b
 classifier answers `#descriptorChanging` deciding `#classInstanceVariables` or `#classVariables`,
 and `code.classify` says so before a save. The table stays as decided.
 
+*Amendment (§28.3, D274, 2027-01-01): instance variables added.* The row "instance variables added,
+removed or reordered" holds for an identity class whose variables are removed, moved or added before
+another. Added behind all others they are **layout-changing**: applied in place, to the class and to the
+objects that exist. See the amendment "New variables by the tools" at the end.
+
 A class-side `initialize` of a run-time class that allocates a fresh identity object is not a
 header property: it fails under ADR-011 E.3 when it runs, and `code.defineClass` answers
 `refused` with the text C.8 gives. "Ordinary" edits apply in place through `classUpdate` (and the
@@ -9746,8 +9751,8 @@ checkout, and refuses what names one of them. A build by hand is as before.
 
 C.5 makes a new version of a class whose layout changes, and its instances stay with the old one. §28.3 says since
 2026-12-24 what the change of an ordinary identity class is: one event, after which every instance has the new layout. Slice
-WS-LY3 builds the event for changes that move no slot number. Removing, moving and inserting variables follow with WS-LY5,
-`PackageManager` and the browser with WS-LY4; until then a program reaches it by `Behavior class >> primReshape:` alone.
+WS-LY3 builds the event for changes that move no slot number. Removing, moving and inserting variables follow with WS-LY5.
+A program reaches it by `Behavior class >> primReshape:`, the tools by `PackageManager` (the amendment after this one).
 
 - **One primitive, one event.** `classReshape` takes all that belongs to one change: the classes with their own
   variables, the methods as models, `classUpdate`'s header changes, and stated renamings. Two primitives in a row would show a class
@@ -9773,3 +9778,52 @@ Rejected: a hook by which each class is asked. It would run code of a program in
 
 Tests: `ConformanceLayoutChangeTest` (F-34.3-591, F-34.3-592, F-34.3-593, F-34.3-596, F-34.3-248, and changes beside busy
 processes), `Example59ChangedClass` (E-33.6-59), `LayoutChangeTest`.
+
+## Amendment (C.1, C.4, C.5: new variables by the tools, 2027-01-01)
+
+The event of the amendment before this one is a primitive. This one says how a person, a coding agent and an evaluation reach
+it (§28.3; D274): by the header change that they make anyway.
+
+- **A kind of its own.** The classifier answers `#layoutChanging`, between `#ordinary` and `#descriptorChanging`, where
+  instance variables are added behind those of an ordinary identity class and nothing else beside them is more than ordinary.
+  Save applies it without a question, for nothing is lost and it can be told afterwards how many objects have the variable. A
+  variable that is removed, moved or written before another stays `#descriptorChanging`, and so does one above a class with
+  variables of its own, as long as the event moves no slot numbers.
+- **A refusal says what to write instead.** `Classification >> reason` is a sentence for a person: "write currency after owner, for
+  the objects that exist get a new variable behind those that they have". `PackageManager class >> layoutChangeOf:to:` decides it
+  from the classes that have a name or had one. The primitive has the last word, since it knows classes that no list names
+  (one whose definition was given up), the protected ones and the memory: the dry run asks it (`#check`), and shows what
+  it says.
+- **One event for the whole save.** `ClassUpdate` has `methods`. They are compiled against the header's definition, as those of a new
+  class are, and go into the event with the variables and with the ordinary changes of the same header (`#methods`, `#update`). Only
+  a change of the variables takes methods. For any other header change `save_method` exists, with a base for each
+  method, and a second way to do the same would need the same checks.
+- **Methods that meant something else.** Smalltalk finds an instance variable before a class variable and a global. A method that used
+  one by the new variable's name would go on with it until somebody saves the method, and then silently mean the variable. So it is compiled
+  anew in the same event, in the class and in the classes below it that have a name, and the answer names it. Such a method is found
+  by the bindings that it holds (`methodsHoldingBindingsNamed:`), not by parsing sources.
+- **The layout epoch is read first**, before the variables of the class. Where another change of a layout came between, the manager's
+  turn begins again; no tool sees that.
+- **The record.** One `#classChanged` for the one advance of the epoch, with `properties`, the header properties that changed. Each
+  method has a record of its own that advances nothing, so that its writer, its notices and its lists are kept as for any save.
+  What a workspace wrote in a method is its own only so: the writers are remembered by method.
+- **The journal.** The line of the header change has the methods. Its `prior` has the variables before, its `definition` those
+  after. A rewind goes back to the files of a unit and so undoes the change; a replay makes it again with its methods, if the class
+  is as the line found it.
+- **A base of each method.** An expectation list may name methods beside the class. The manager compares them in its turn too, for a class
+  definition as for a header change: a method that somebody saved after the endpoint had checked its base is not replaced unseen.
+- **Create new version** is offered only where the change can't be made in place. `newVersion: true` is carried out all the same.
+- **Remote objects.** A subclass of `RemoteObject` gets neither new variables in place nor the offer of a new version, whatever the
+  header changes: a home looks its classes up by name once, as it starts, and a second class of the name beside it would be
+  another one. `RemoteObject class >> layoutAdvice` has the sentence in a pragma, and an extension declares its own on the class
+  side of its class. The manager reads the pragma of the nearest class and never runs the method, for no method of a program runs
+  in its turn. Whoever asks for a version in so many words gets it with a warning.
+
+Rejected: a question before every save that reaches objects (it would be answered without reading, and the number tells the same
+afterwards); counting the objects while a header is typed (each count stops the image); a message to the class that
+decides about its change (see above).
+
+Tests: `ClassDefinitionTest` (the protocol `tests - layout`), `ToolSessionTest`, `McpEndpointTest >>
+testANewVariableReachesTheObjectsWithItsMethods`, `McpJournalTest >> testAHeaderChangesLineHasTheMethodsThatCameWithIt`,
+`a_new_variable_is_undone_by_a_rewind_and_replayed_with_its_methods` in `manytalk`'s `tests/journal.rs`, and the browser
+check's leg `--edit`.
