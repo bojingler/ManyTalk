@@ -13,7 +13,8 @@
 // Classes and packages (slice WS-E8.2): while a class is selected without a selector the pane shows
 // its header and its comment, both editable; Save classifies the header first (code.classify, a dry
 // run): an ordinary change — the comment, the category, the package under equal policies, a class
-// variable added — applies in place, a descriptor-changing one is never applied to the class
+// variable added — applies in place, and so do new instance variables, which the objects that exist
+// get at once (§28.3); a descriptor-changing one is never applied to the class
 // (§28.6.1) and shows the property that decides it with Create new version (code.defineClass
 // newVersion: a new class under the name, the old one retired, §28.6.2) or says why there is none,
 // naming the subclasses (D37 question 12), and a refused one says why. The packages' tool bar has
@@ -88,8 +89,10 @@
 //   code.save         { class, side, source, category, epoch? } → { selector, category, epoch, warnings }
 //                     errors compileFailed { line, column, text }, stale { epoch }, refused { reason, properties }
 //   code.removeMethod { class, side, selector }               → { epoch }
-//   code.classify     { definition, package?, class? }        → { kind, properties, newVersionPossible, subclasses, text }
-//   code.defineClass  { package, definition, comment, newVersion?, methods? } → { name, kind, version, epoch, change, package }
+//   code.classify     { definition, package?, class? }        → { kind, properties, newVersionPossible, subclasses, text,
+//                                                                 reason, objects }
+//   code.defineClass  { package, definition, comment, newVersion?, methods? } → { name, kind, version, epoch, change, package,
+//                                                                 variables?, objects? }
 //                     a refused header change carries its classification
 //   code.removeClass  { name }                                → { epoch }
 //   code.package      { name }                                → { name, requires, comment, temporaries, classVariables, classes, kernel, kernelText?, state }
@@ -489,11 +492,12 @@ export function compileErrorMarker(source, line, column, text) {
 /**
  * What the class pane shows for a classification (code.classify's answer; ADR-021 C.4, C.5, D.1)
  * and what Save does with it: { kind, apply, offer, properties, label } — apply for an ordinary
- * change (the comment, edited apart from the header, counts as one: C.4's comment row), which Save
+ * change (the comment, edited apart from the header, counts as one: C.4's comment row) and for new
+ * instance variables, which the objects that exist get too (layoutChanging; §28.3, D274), which Save
  * sends as the header change in place; offer for a descriptor-changing change a new version may
  * apply (Create new version); neither for no change, a descriptor-changing change without a new
  * version — the subclasses named (D37 question 12) — or a refused one; label the sentence the pane
- * shows. Pure: mirrored and tested by tools/tests/test_browser_check.py for every kind.
+ * shows, with the classification's reason where it has one: what to write instead. Pure: mirrored and tested by tools/tests/test_browser_check.py for every kind.
  */
 export function classificationView(classification, commentChanged = false) {
   const kind = String(classification?.kind ?? '');
@@ -501,6 +505,11 @@ export function classificationView(classification, commentChanged = false) {
   const subclasses = Array.isArray(classification?.subclasses) ? classification.subclasses.map(String) : [];
   const possible = classification?.newVersionPossible === true;
   const text = String(classification?.text ?? '');
+  const reason = typeof classification?.reason === 'string' ? classification.reason : null;
+  if (kind === 'layoutChanging') {
+    return { kind, apply: true, offer: false, properties,
+      label: 'A new variable holds nil in every object that existed, until something is stored there.' };
+  }
   if (kind === 'noChange' || kind === 'ordinary') {
     const changed = commentChanged && !properties.includes('comment') ? [...properties, 'comment'] : properties;
     if (changed.length === 0) {
@@ -511,10 +520,16 @@ export function classificationView(classification, commentChanged = false) {
       label: `An ordinary change (${changed.join(', ')}): applied in place.` };
   }
   if (kind === 'descriptorChanging') {
-    const head = `The existing class can't take this change (${properties.join(', ')})`;
+    const head = reason === null
+      ? `The existing class can't take this change (${properties.join(', ')})`
+      : `The existing class can't take this change: ${reason}`;
     if (possible) {
       return { kind, apply: false, offer: true, properties,
         label: `${head}. Create new version makes a new class of this name with this header; the old one is retired, and its objects keep it.` };
+    }
+    if (reason !== null) {
+      // The image's sentence says the reason, and after it why there is no new version, if that helps.
+      return { kind, apply: false, offer: false, properties, label: `${text.slice(0, 1).toUpperCase()}${text.slice(1)}.` };
     }
     const why = subclasses.length > 0
       ? `a new version of a class with subclasses is refused — ${subclasses.join(', ')} would stay under the retired class`
@@ -1529,7 +1544,8 @@ class MtBrowser extends HTMLElement {
 
   /**
    * Saves the class pane (Ctrl/Cmd-S there): a new class is defined (code.defineClass); an existing
-   * class's header is classified first (code.classify), an ordinary change applied in place, a
+   * class's header is classified first (code.classify), an ordinary change applied in place, new
+   * instance variables given to the class and to the objects that exist (the status line says how many), a
    * descriptor-changing one offered as a new version or refused with its reason (classificationView).
    */
   async saveClass() {
@@ -5161,9 +5177,26 @@ function classNotes(info) {
   return lines.join('\n');
 }
 
+/**
+ * What new instance variables did, for the status line (§28.3, D274): "12,408 objects have the new
+ * variable", with the names where there are several, or that no object existed.
+ */
+export function reachedObjects(result) {
+  const names = (Array.isArray(result.variables) ? result.variables : []).map(String);
+  const last = names.length - 1;
+  const what = names.length > 1 ? `the new variables ${names.slice(0, last).join(', ')} and ${names[last]}` : 'the new variable';
+  if (result.objects === 0) {
+    return `it has ${what}; no object of it exists yet`;
+  }
+  return `${result.objects.toLocaleString('en-US')} ${result.objects === 1 ? 'object has' : 'objects have'} ${what}`;
+}
+
 /** The status line of a class change: defined, changed in place, versioned or unchanged, with the classification's sentence and the files written. */
-function defineStatus(result, view) {
+export function defineStatus(result, view) {
   const written = writtenNote(result);
+  if (Number.isInteger(result.objects)) {
+    return `Saved ${result.name}: ${reachedObjects(result)}${written}`;
+  }
   if (result.change === 'classDefined') {
     return `Defined ${result.name} in ${result.package}${written}`;
   }
@@ -5181,6 +5214,9 @@ function classificationStatus(view) {
   const properties = view.properties.join(', ');
   if (view.kind === 'noChange') {
     return view.label;
+  }
+  if (view.kind === 'descriptorChanging' && view.label.startsWith("The existing class can't take this change: ")) {
+    return "Not saved: the existing class can't take this change. What to do is above.";
   }
   if (view.kind === 'descriptorChanging') {
     return view.offer

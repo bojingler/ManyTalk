@@ -131,12 +131,18 @@ Choose the class, change its definition or its comment, and press **Save**. Many
 |---|---|
 | *No change* | the definition is as it was |
 | *An ordinary change …: applied in place* | done. The comment, the category, the package and a further class variable are such changes |
-| *The existing class can't take this change …* | the objects that exist already have another shape. So it is with instance variables, the superclass, the fields of a value class, and a class variable that goes. Press **Create new version** if you want it |
+| *Saved Account: 12,408 objects have the new variable* | done. You have written a further instance variable behind the others: the class has it, and so has every object that was there, with `nil` in it. A warning names the methods that used something else of that name |
+| *The existing class can't take this change: …* | the sentence goes on with the reason and what to write instead, for example *write currency after owner*: a new variable goes behind the others |
+| *The existing class can't take this change (…)* | the objects that exist already have another shape. So it is with the superclass, the fields of a value class, and a class variable that goes |
 | *… and there is no new version* | the class has subclasses, which would stay behind under the old one. The sentence names them |
 | *Refused …* | for example a new name: define a class with the new name and remove the old one |
 
-**Create new version** makes a new class of the same name, with your definition and all its methods. Objects made before keep
-the old class, which is now [retired](#retired-classes). Whatever the image makes from now on is of the new one.
+Where the objects that exist can't have the change, the button **Create new version** appears. It makes a new class of the same
+name, with your definition and all its methods. Objects made before keep the old class, which is now
+[retired](#retired-classes). Whatever the image makes from now on is of the new one.
+
+What a further variable does to running code, and how a program makes the same change, is in [Changing a
+class](../language/classes.md#one-more-instance-variable).
 
 To move a class to another package, write `#package : #OtherPackage` into its definition. The old file stays and has to be deleted
 by hand. A warning names it.

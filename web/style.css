@@ -1006,7 +1006,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
   font-size: 13px;
 }
 
-.mt-browser-classification[data-kind="ordinary"] {
+.mt-browser-classification[data-kind="ordinary"],
+.mt-browser-classification[data-kind="layoutChanging"] {
   color: var(--mt-ok);
 }
 

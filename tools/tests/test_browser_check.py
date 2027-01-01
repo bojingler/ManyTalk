@@ -321,9 +321,9 @@ class EditRefreshPlanTest(unittest.TestCase):
             self.assertIn(source, BROWSER_JS)
 
 
-def classification(kind, properties=(), possible=True, subclasses=(), text="the classifier's sentence"):
+def classification(kind, properties=(), possible=True, subclasses=(), text="the classifier's sentence", reason=None):
     return {"kind": kind, "properties": list(properties), "newVersionPossible": possible,
-            "subclasses": list(subclasses), "text": text}
+            "subclasses": list(subclasses), "text": text, "reason": reason}
 
 
 class ClassificationViewTest(unittest.TestCase):
@@ -346,6 +346,22 @@ class ClassificationViewTest(unittest.TestCase):
         self.assertEqual(bc.classification_view(classification("ordinary", ["category"]), True)["properties"],
                          ["category", "comment"])
         self.assertEqual(bc.classification_view(classification("ordinary", ["comment"]), True)["properties"], ["comment"])
+
+    def test_new_instance_variables_apply_in_place(self):
+        view = bc.classification_view(classification("layoutChanging", ["instanceVariables"]))
+        self.assertEqual((view["apply"], view["offer"]), (True, False))
+        self.assertIn("holds nil in every object that existed", view["label"])
+
+    def test_a_reason_says_what_to_write_instead(self):
+        view = bc.classification_view(classification("descriptorChanging", ["instanceVariables"], reason="write b after a"))
+        self.assertEqual((view["apply"], view["offer"]), (False, True))
+        self.assertTrue(view["label"].startswith("The existing class can't take this change: write b after a. Create new version makes"))
+        view = bc.classification_view(classification(
+            "descriptorChanging", ["instanceVariables"], False, ["Child"], reason="write b after a",
+            text="the existing class can't take this change: write b after a; a new version of a class with subclasses is refused (Child)"))
+        self.assertEqual((view["apply"], view["offer"]), (False, False))
+        self.assertEqual(view["label"], "The existing class can't take this change: write b after a; "
+                                        "a new version of a class with subclasses is refused (Child).")
 
     def test_a_descriptor_changing_change_offers_a_new_version_when_one_is_possible(self):
         view = bc.classification_view(classification("descriptorChanging", ["fields"]))
@@ -376,13 +392,14 @@ class ClassificationViewTest(unittest.TestCase):
 
     def test_the_synthetic_classifications_cover_every_kind(self):
         kinds = {bc.classification_view(answer, comment)["kind"] for _, answer, comment in bc.SYNTHETIC_CLASSIFICATIONS}
-        self.assertEqual(kinds, {"noChange", "ordinary", "descriptorChanging", "refused"})
+        self.assertEqual(kinds, {"noChange", "ordinary", "layoutChanging", "descriptorChanging", "refused"})
         offers = [bc.classification_view(answer, comment)["offer"] for _, answer, comment in bc.SYNTHETIC_CLASSIFICATIONS]
         self.assertEqual(offers.count(True), 1)
 
     def test_the_mirror_words_the_labels_as_the_page_does(self):
         for fragment in ("No change: the header reads as the class is.", "): applied in place.",
-                         "The existing class can't take this change (",
+                         "The existing class can't take this change (", "The existing class can't take this change: ",
+                         "A new variable holds nil in every object that existed, until something is stored there.",
                          "Create new version makes a new class of this name with this header; the old one is retired, and its objects keep it.",
                          "a new version of a class with subclasses is refused — ", " would stay under the retired class",
                          ", and there is no new version: ", "Refused (", "Not classified (", "'no kind'"):

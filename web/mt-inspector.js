@@ -38,6 +38,7 @@
 // tools/browser_check.py mirrors them to check the rendering of synthetic answers.
 
 import { client } from './app.js';
+import { changeLog } from './mt-changes.js';
 import { formatValue } from './mt-regions.js';
 
 const KIND_LABELS = {
@@ -170,6 +171,7 @@ class MtInspector extends HTMLElement {
       client.events.on('session.attached', (session) => this.#onAttached(session ?? {})),
       client.events.on('client.evaluating', (on) => this.#setBusy(on)),
       client.events.on('client.waiting', () => this.#setBusy(client.evaluating)),
+      changeLog.events.on('change', (data) => this.#onCodeChange(data)),
     );
     document.addEventListener('mt-inspect', this.#onInspect);
     this.#setBusy(client.evaluating);
@@ -209,6 +211,18 @@ class MtInspector extends HTMLElement {
     }
     this.#reopen = keptInspection();
     this.#reopenWhenIdle();
+  }
+
+  /**
+   * A class got new instance variables, and so did its objects (§28.3, D274): the object shown, which
+   * may be one, is asked for again. While an evaluation of the session holds the objects, the shown
+   * fields stay as they are; Refresh asks for them.
+   */
+  #onCodeChange(data) {
+    const properties = Array.isArray(data?.properties) ? data.properties : [];
+    if (data?.kind === 'classChanged' && properties.includes('instanceVariables') && this.#state === 'shown' && !this.busy) {
+      this.refresh();
+    }
   }
 
   /** Reopens the handle a reloaded page kept, once no evaluation of the session runs. */

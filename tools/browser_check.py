@@ -291,7 +291,12 @@ Create new version makes version 2 (code.defineClass newVersion): the list shows
 the name and version 1 marked retired (class_detail; <name>-version.png). (9) The retired version
 opens read-only; Inspect it makes an instance of version 2, and inspect.object shows the two
 descriptor versions — the old instance retired with the field x, the new one not with x and y, two
-nominal domains — and the Inspector's lead names the retired version. (10) Export as Tonel of the
+nominal domains — and the Inspector's lead names the retired version. Then a class with 1,205
+objects, one of them open in the Inspector, gets a new instance variable (variable_leg; §28.3,
+D274): Save says "Saved …: 1,205 objects have the new variable" (<name>-variable.png), the Inspector
+shows the field without being asked, and the class keeps its version; a variable written before the
+others is not saved, and the class pane says what to write instead and offers Create new version
+(<name>-variable-refused.png). (10) Export as Tonel of the
 class and of the package: one file, the bound version's (<name>-export.png). (11) Remove class… the
 class (confirmed): unbound, both versions listed retired; Remove package…: gone from both tabs.
 `edit.ok` summarises the checks and `edit.complete` is true: D.9's leg is whole. What the leg made is
@@ -2894,7 +2899,7 @@ def edit_refresh_plan(selection, event, own=False, dirty=False):
 def classification_view(classification, comment_changed=False):
     """What the class pane shows for a code.classify answer and what Save does with it
     (mt-browser.js's classificationView; ADR-021 C.4, C.5): apply for an ordinary change — the
-    comment, edited apart from the header, counting as one —, offer for a descriptor-changing one a
+    comment, edited apart from the header, counting as one — and for new instance variables, offer for a descriptor-changing one a
     new version may apply, neither otherwise; the label the pane shows."""
     classification = classification or {}
     kind = str(classification.get("kind") or "")
@@ -2902,6 +2907,10 @@ def classification_view(classification, comment_changed=False):
     subclasses = [str(each) for each in classification.get("subclasses") or []]
     possible = classification.get("newVersionPossible") is True
     text = str(classification.get("text") or "")
+    reason = classification.get("reason") if isinstance(classification.get("reason"), str) else None
+    if kind == "layoutChanging":
+        return {"kind": kind, "apply": True, "offer": False, "properties": properties,
+                "label": "A new variable holds nil in every object that existed, until something is stored there."}
     if kind in ("noChange", "ordinary"):
         changed = properties + ["comment"] if comment_changed and "comment" not in properties else properties
         if not changed:
@@ -2910,11 +2919,14 @@ def classification_view(classification, comment_changed=False):
         return {"kind": "ordinary", "apply": True, "offer": False, "properties": changed,
                 "label": f"An ordinary change ({', '.join(changed)}): applied in place."}
     if kind == "descriptorChanging":
-        head = f"The existing class can't take this change ({', '.join(properties)})"
+        head = (f"The existing class can't take this change ({', '.join(properties)})" if reason is None
+                else f"The existing class can't take this change: {reason}")
         if possible:
             return {"kind": kind, "apply": False, "offer": True, "properties": properties,
                     "label": f"{head}. Create new version makes a new class of this name with this header; "
                              "the old one is retired, and its objects keep it."}
+        if reason is not None:
+            return {"kind": kind, "apply": False, "offer": False, "properties": properties, "label": f"{text[:1].upper()}{text[1:]}."}
         if subclasses:
             why = (f"a new version of a class with subclasses is refused — {', '.join(subclasses)} "
                    "would stay under the retired class")
@@ -2957,6 +2969,12 @@ SYNTHETIC_CLASSIFICATIONS = [
                  "text": "the header of SyntheticPoint changes nothing"}, True),
     ("ordinary", {"kind": "ordinary", "properties": ["category"], "newVersionPossible": True, "subclasses": [],
                   "text": "an ordinary change of SyntheticPoint (category): applied in place"}, False),
+    ("layout", {"kind": "layoutChanging", "properties": ["instanceVariables"], "newVersionPossible": True, "subclasses": [],
+                "text": "new variables of SyntheticPoint: applied in place", "reason": None, "objects": 12408}, False),
+    ("behind", {"kind": "descriptorChanging", "properties": ["instanceVariables"], "newVersionPossible": False, "subclasses": ["SyntheticChild"],
+                "reason": "write colour after radius, for the objects that exist get a new variable behind those that they have", "objects": None,
+                "text": "the existing class can't take this change: write colour after radius, for the objects that exist get a new variable behind "
+                        "those that they have; a new version of a class with subclasses is refused (SyntheticChild)"}, False),
     ("offer", {"kind": "descriptorChanging", "properties": ["fields"], "newVersionPossible": True, "subclasses": [],
                "text": "a descriptor-changing change of SyntheticPoint (fields): never applied to the existing class (§28.6.1); a new version applies it (§28.6.2)"}, False),
     ("subclasses", {"kind": "descriptorChanging", "properties": ["instanceVariables"], "newVersionPossible": False,
@@ -4254,6 +4272,70 @@ def save_warnings_steps(cdp, klass, selector, suffix):
                  and out["listed"]["source"] == warned and out["gone"]["warnings"] == [])
     return out
 
+VARIABLE_OBJECTS = 1204  # how many objects the new variable of variable_leg reaches, but for the one in the Inspector
+
+def variable_leg(cdp, package, suffix, saved_shot, refused_shot):
+    """--edit's new instance variable (§28.3, D274): a class with objects, one of them open in the
+    Inspector, gets a variable in the class pane. Save says how many objects have it, the Inspector
+    shows it without being asked, and the class keeps its version. Then a header that writes one
+    before the others: not saved, with the sentence that says what to write instead, and with Create
+    new version. The class goes afterwards."""
+    klass = f"BrowserAccount{suffix}"
+    out = {"class_name": klass}
+    header = lambda names: "\n".join(["Class {", f"\t#name : #{klass},", "\t#superclass : #IdentityObject,",
+                                      f"\t#instVars : [ {', '.join(repr(name) for name in names)} ],", f"\t#category : '{package}'", "}"])
+    try:
+        defined = request_through_client(cdp, "code.defineClass", {
+            "package": package, "definition": header(["owner"]), "comment": "An account the browser check defines.",
+            "methods": [{"side": "instance", "source": "owner ^ owner", "category": "accessing"}]})
+        out["defined"] = (defined.get("result") or {}).get("change")
+        # the session keeps what the Inspector shows: an Array with the objects' Array in it, which
+        # a page of elements with a handle each would push out of the 64 things that it keeps
+        inspect_it(cdp, f"{{ (1 to: {VARIABLE_OBJECTS}) collect: [ :i | {klass} new ] }}")
+        status, view = inspect_it(cdp, f"{klass} new")
+        ref = view.get("ref")
+        before = [row["name"] for row in view.get("fieldRows") or []]
+        show_browser(cdp)
+        cdp.evaluate("document.querySelector('mt-browser').refresh(); 'asked'")
+        select_in_browser(cdp, "packages", package)
+        select_in_browser(cdp, "classes", klass)
+        wait_until(cdp, f"{SHOWN_HEADER}.includes('#name : #{klass}')", 10.0)
+        hear_gaps(cdp)
+        state = class_state(cdp)
+        set_class_pane(cdp, state["header"].replace("#instVars : [ 'owner' ]", "#instVars : [ 'owner', 'currency' ]"))
+        click_element(cdp, pane_button("classpane", "Save"))
+        browser_idle(cdp, heard_status(f"Saved {klass}: "), 20.0)
+        state = class_state(cdp)
+        screenshot(cdp, saved_shot)
+        heard = heard_gaps(cdp)
+        said = f"Saved {klass}: {VARIABLE_OBJECTS + 1:,} objects have the new variable"
+        wait_until(cdp, "(document.querySelector('mt-inspector').fields ?? []).some((each) => each.name === 'currency')", 15.0)
+        after = [row["name"] for row in inspect_view(cdp).get("fieldRows") or []]
+        entry = next((item for item in state["classes"] if item["name"] == klass), {})
+        out["saved"] = {"status": state["status"], "classification": state["classification"], "kind": state["classificationKind"],
+                        "gaps": heard["gaps"], "inspector": {"ref": ref, "before": before, "after": after},
+                        "screenshot": saved_shot,
+                        "ok": own_status(state["status"], heard, said) and state["classificationKind"] == "layoutChanging"
+                              and not state["newVersionShown"] and "version 1" in state["heading"] and entry.get("retired") == "false"
+                              and before == ["owner"] and after == ["owner", "currency"]}
+        set_class_pane(cdp, state["header"].replace("'owner', 'currency'", "'limit', 'owner', 'currency'"))
+        click_element(cdp, pane_button("classpane", "Save"))
+        browser_idle(cdp, "document.querySelector('mt-browser .mt-browser-classification').dataset.kind === 'descriptorChanging'", 20.0)
+        state = class_state(cdp)
+        screenshot(cdp, refused_shot)
+        out["refused"] = {"status": state["status"], "classification": state["classification"], "offer": state["newVersionShown"],
+                          "screenshot": refused_shot,
+                          "ok": state["status"].startswith("Not saved: ") and state["newVersionShown"]
+                                and "write limit after currency" in (state["classification"] or "")
+                                and "Create new version makes a new class" in (state["classification"] or "")}
+        click_element(cdp, pane_button("classpane", "Revert"))
+        browser_idle(cdp, f"!{SHOWN_HEADER}.includes('limit')", 10.0)
+        out["ok"] = defined.get("error") is None and out["saved"]["ok"] and out["refused"]["ok"]
+    finally:
+        request_through_client(cdp, "code.removeClass", {"name": klass})
+        cdp.evaluate("document.querySelector('mt-browser').refresh(); 'asked'")
+    return out
+
 def edit(page_url, shot_path):
     """--edit (ADR-021 D.1, D.4, D.9; slices WS-E8.1 and WS-E8.2): the editing half from the browser —
     see the module documentation."""
@@ -4516,6 +4598,10 @@ def edit(page_url, shot_path):
                                        and "retired version" in (old_view.get("lead") or "")}
         show_browser(first)
 
+        # 9b. a new instance variable reaches the objects that exist, and a refusal that says what to write
+        result["variable"] = variable_leg(first, package, suffix, f"{stem}-variable{ext or '.png'}", f"{stem}-variable-refused{ext or '.png'}")
+        select_in_browser(first, "packages", package)
+
         # 10. Export as Tonel: the bound class's file, then the package's one file
         select_in_browser(first, "classes", klass)
         choose_menu(first, "classes", "Export as Tonel")
@@ -4560,6 +4646,9 @@ def edit(page_url, shot_path):
             "package", "edit_package", "edit_package_more", "define_class", "panes", "template", "inspect_it", "compile_error", "save", "save_warnings", "other_tab",
             "changed_elsewhere", "references", "writers", "remove_method", "derived", "reason", "classified", "classification_rendering",
             "new_version", "retired_view", "descriptors", "export_class", "export_package", "remove_class",
+            "package", "edit_package", "edit_package_more", "define_class", "panes", "template", "inspect_it", "compile_error", "save", "other_tab",
+            "changed_elsewhere", "references", "writers", "remove_method", "derived", "classified", "classification_rendering",
+            "new_version", "retired_view", "descriptors", "variable", "export_class", "export_package", "remove_class",
             "remove_package")))
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)
