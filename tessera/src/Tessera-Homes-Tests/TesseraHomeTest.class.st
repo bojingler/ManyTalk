@@ -276,6 +276,28 @@ TesseraHomeTest >> testWhateverATurnLeavesTheHomeGoesOn [
 ]
 
 { #category : #tests }
+TesseraHomeTest >> testASurrogateIsKeptAsTheCharacterItIs [
+	"A Character is any code point (Foundation §1.11; edition 18, R2, kind 1: 0 to 0x10FFFF), a surrogate too: a home keeps it, as a key, an argument and a result, beside U+FFFD. A text has U+FFFD in its place before a home sees it, so two texts of surrogates are one key. A replica rebuilt from the log holds and answers the same, to the byte."
+	| replica kept half text arguments committed |
+	half := Character value: 16rD800.
+	text := String with: half.
+	self assert: (self submit: #oddState: with: { #surrogates } token: 't1') isCommitted.
+	kept := { 16rD800. 16rDFFF. 16rFFFD. 4. 16rFFFD }.
+	self assert: (self query: #surrogates with: #()) result asArray equals: kept.
+	arguments := { { half }. { text } }.
+	committed := (1 to: 2) collect: [ :i | self submit: #returning: with: (arguments at: i) token: 'r' , i printString ].
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
+	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest).
+	(1 to: 2) do: [ :i |
+		self assert: (committed at: i) isCommitted.
+		self assert: (committed at: i) result equals: (arguments at: i) first.
+		self assert: (self ask: replica to: #submit: with: (self attempt: #returning: with: (arguments at: i) token: 'r' , i printString)) receipt equals: (committed at: i) receipt ].
+	home := replica.
+	self assert: (self query: #surrogates with: #()) result asArray equals: kept
+]
+
+{ #category : #tests }
 TesseraHomeTest >> testAHomeWhoseRootClassIsNotNamedDoesNotOpen [
 	"As a turn's: the genesis of a root whose class the configuration does not name is refused before anything is committed."
 	| fresh other opened |

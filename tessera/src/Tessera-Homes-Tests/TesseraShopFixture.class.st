@@ -587,8 +587,15 @@ TesseraShopFixture >> oddState: aSymbol [
 	aSymbol = #anArray ifTrue: [ large := Array new: 3 ].
 	aSymbol = #anArrayResized ifTrue: [ large basicResize: 5 ].
 	aSymbol = #halfACharacter ifTrue: [ large := String with: (Character value: 16rD800) ].
+	aSymbol = #surrogates ifTrue: [ large := Dictionary new. #(16rD800 16rDFFF 16rFFFD) do: [ :code | large at: (Character value: code) put: code; at: (String with: (Character value: code)) put: code ] ].
 	aSymbol = #anotherTimeline ifTrue: [ large := RemoteStandIn for: TesseraItemFixture oid: (ByteArray new: 16) timeline: 99 ].
 	^ true
+]
+
+{ #category : #values }
+TesseraShopFixture >> surrogates [
+	"What oddState: #surrogates left: of each of the three code points what its Character names, then how many keys there are and what the text of a surrogate names."
+	^ { large at: (Character value: 16rD800). large at: (Character value: 16rDFFF). large at: (Character value: 16rFFFD). large size. large at: (String with: (Character value: 16rFFFD)) }
 ]
 
 { #category : #staging }
