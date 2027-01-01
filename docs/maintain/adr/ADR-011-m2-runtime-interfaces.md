@@ -5706,6 +5706,10 @@ like one that has had no other owner. All others stand still for that, so it is 
 through ten times as many objects as the question took last time. Then each message took 1.2 to 1.4 ms, with one stop
 in 40 messages. A region that somebody does have something of counts half as much after each such answer.
 
+No decision depends on when everybody is asked. But a transfer for which everybody has been asked about the unit clears more weak references
+than it has to (`clear_doubted`), and one that needs no such question leaves them alone. Nobody holds what they designate, so a
+program that reads one finds its object or nil, as with a collection. Of 3,000 random programs that read them, one went another way.
+
 The tables find these regions by their owner, through lists that the records themselves link (`AuthorityTables::held_outside`). A
 region gets another owner where a process settles, too, and nothing may be allocated there (§27.6.8). The first version had a set for each owner.
 

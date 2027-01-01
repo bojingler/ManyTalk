@@ -232,7 +232,7 @@ impl Interpreter {
     ) {
         let asked = self.world.transfer_stops.asked.load(Relaxed);
         let pays = self.authority.read().gone_through(regions) >= PAYS * (STOP + asked);
-        // No answer depends on when this is. So the build that compares every decision asks one time in four, in no order.
+        // No decision depends on when this is. So the build that compares every decision asks one time in four, in no order.
         #[cfg(feature = "heap-verify")]
         let pays = {
             let count = self.world.transfer_stops.turns.fetch_add(1, Relaxed);
