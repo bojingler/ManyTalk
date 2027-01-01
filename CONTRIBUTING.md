@@ -265,7 +265,7 @@ twenty-first, ManyTalk 0.11.1, version `0.11.1`, as the administrator's decision
    `./manytalk verify corpus kernel.mtimage`, the notice beside `LICENSE`; G.1, J.1 step 9;
    `docs/maintain/development.md`). The binary is built with the flags of `scripts/release-flags.sh`, as the gate
    builds it, and the script refuses a binary or an image that names a directory of the machine that built
-   it (G.1's amendment of 2026-12-28). On Linux it builds in an older system, and needs Docker or bubblewrap for that
+   it (G.1's amendment of 2026-12-28). On Linux it builds in a container of an older system, and needs Docker for that
    (G.1's amendment of 2027-01-01; [the package for Linux](docs/maintain/development.md#the-package-for-linux)); before a
    release the workflow `package` at GitHub makes the archive too and tries it in four distributions. The archive is unsigned and not notarised (D37, question 15): the
    Gatekeeper note of `docs/use/installing.md` tells its user what to do.

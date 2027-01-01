@@ -1,7 +1,7 @@
 """Tests for tools/elf_needs.py, what a Linux executable needs of its system: over ELF files built
 here — a dynamic section with its libraries and the versions asked of each, strong and weak — and for
-scripts/linux-build.sh, which links the program in an older system: the container or the directory
-it enters, with what of this system in it."""
+scripts/linux-build.sh, which links the program in an older system: the container it enters, with
+what of this system in it."""
 
 from __future__ import annotations
 
@@ -134,7 +134,7 @@ class BuildScriptTests(unittest.TestCase):
         self.write("bin/uname", '#!/bin/sh\ncase $1 in -s) echo "${UNAME_S:-Linux}" ;; -m) echo x86_64 ;; esac\n')
         self.write("bin/rustc", "#!/bin/sh\ncase $1 in --print) echo /opt/toolchain ;; "
                                 "*) echo 'host: x86_64-unknown-linux-gnu' ;; esac\n")
-        for name in ("cargo", "docker", "bwrap", "python3"):
+        for name in ("cargo", "docker", "python3"):
             self.write(f"bin/{name}", f'#!/bin/sh\necho "{name} $*" >> "$CALLS"\n')
 
     def write(self, name: str, text: str) -> Path:
@@ -165,33 +165,15 @@ class BuildScriptTests(unittest.TestCase):
                      "--volume /opt/toolchain:/opt/toolchain:ro ", f"--remap-path-prefix={cargo}=/cargo",
                      "cargo build --release --locked -p manytalk", "CARGO_NET_OFFLINE=true"):
             self.assertIn(word, text)
-        self.assertNotIn("bwrap", text)
+        self.assertNotIn("--privileged", text)
         self.assertIn("python3 -I tools/elf_needs.py --check target/release/manytalk", calls)
-
-    def test_in_the_files_of_an_older_system(self):
-        for by_option in (True, False):
-            with self.subTest(by_option=by_option):
-                system = self.root / "system"
-                arguments = ("--root", str(system)) if by_option else ()
-                variables = {} if by_option else {"MT_LINUX_ROOT": str(system)}
-                if not (system / "usr").exists():
-                    self.assertIn("has no usr/bin/gcc", self.build(*arguments, **variables)[0].stderr)
-                    self.write("system/usr/bin/gcc", "")
-                    self.write("system/etc/os-release", 'PRETTY_NAME="AlmaLinux 8.10"\n')
-                done, calls = self.build(*arguments, **variables)
-                self.assertEqual(done.returncode, 0, done.stderr)
-                self.assertIn("in AlmaLinux 8.10", done.stdout)
-                text = "\n".join(calls)
-                self.assertIn(f"--ro-bind {system}/usr /usr ", text)
-                self.assertIn("--unshare-net", text)
-                self.assertIn("cargo build --release --locked -p manytalk", text)
-                self.assertNotIn("docker", text)
 
     def test_elsewhere_it_says_so(self):
         done, calls = self.build(UNAME_S="Darwin")
         self.assertEqual((done.returncode, calls), (1, []))
         self.assertIn("on Linux on x86-64 alone", done.stderr)
-        self.assertEqual(self.build("--frobnicate")[0].returncode, 2)
+        done, calls = self.build("--root", "/somewhere")
+        self.assertEqual((done.returncode, calls), (2, []))
 
 
 if __name__ == "__main__":
