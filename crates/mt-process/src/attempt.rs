@@ -1991,6 +1991,16 @@ impl Attempt {
         self.layers.last().map_or(self.id, |layer| layer.label)
     }
 
+    /// How many undo entries, the first ones, are of released segments of a chain (ADR-028 D.3): what those have
+    /// written is established, and their old contents are nobody's any more.
+    pub fn released_entries(&self) -> usize {
+        match usize::from(self.chain.released) {
+            0 => 0,
+            released => (self.layers.get(released))
+                .map_or(self.undo.entries().len(), |layer| layer.marks.undo as usize),
+        }
+    }
+
     /// The marks a layer entered now would take (ADR-020 A.2, B.2): the current lengths of the
     /// undo log, the redo buffer (`RedoBuffer::mark`), the read set, the `afterCommit:`
     /// registrations, the transaction-local grants and the quota charges.
@@ -3435,6 +3445,32 @@ mod tests {
         assert!(attempt.pop_layer().is_none());
         heap.end_attempt(w, outer).unwrap();
         heap.discard_attempt(outer).unwrap();
+    }
+
+    #[test]
+    fn the_entries_of_released_segments_are_the_first_ones() {
+        // ADR-028 D.3: a chain's segments are released in order, and their entries stay in the log. What they have
+        // written is established, so their old contents count for nobody who asks what the process holds.
+        let mut attempt = Attempt::new(
+            AttemptId(30),
+            boundary(),
+            30,
+            0,
+            0,
+            EntryCheckpoint::default(),
+        );
+        for (segment, writes) in [(31, 2), (32, 0), (33, 3)] {
+            attempt.push_layer(layer(AttemptId(segment), attempt.entry_marks()));
+            for slot in 0..writes {
+                let object = int(segment as i64);
+                let unit = Location::Slot { object, slot };
+                assert!(attempt.undo.log(unit, Undone::Oop(int(1)), hash));
+            }
+        }
+        for (released, entries) in [(0, 0), (1, 2), (2, 2), (3, 5)] {
+            attempt.chain.released = released;
+            assert_eq!(attempt.released_entries(), entries, "{released} released");
+        }
     }
 
     #[test]

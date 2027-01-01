@@ -37,6 +37,8 @@ pub struct Stretches {
     chunk: AtomicUsize,
     /// The stretches before it.
     before: Mutex<Vec<(usize, usize)>>,
+    /// Something else of the owner's lies there too, which nobody gets to any more ([`Heap::note_all`]).
+    left_behind: AtomicBool,
 }
 
 impl Default for Stretches {
@@ -48,6 +50,7 @@ impl Default for Stretches {
             to: AtomicUsize::new(0),
             chunk: AtomicUsize::new(0),
             before: Mutex::new(Vec::new()),
+            left_behind: AtomicBool::new(false),
         }
     }
 }
@@ -67,6 +70,12 @@ impl Stretches {
         }
         self.collections.store(NOTHING, Relaxed);
         self.lost.store(false, Relaxed);
+        self.left_behind.store(false, Relaxed);
+    }
+
+    /// Whether the heap may have objects of the owner's that the stretches leave out, since nobody gets to them.
+    pub fn leave_out(&self) -> bool {
+        self.left_behind.load(Relaxed)
     }
 
     #[inline]
@@ -179,6 +188,33 @@ impl Heap {
             }
         };
         stretches.note(self.collections_seen, place);
+    }
+}
+
+/// A number that is no chunk's end, for the stretches of [`Heap::note_all`].
+const ROW: usize = usize::MAX - 1;
+
+impl Heap {
+    /// Notes `objects` in `stretches`, and nothing else from before: nobody gets to what the owner has there besides. Each
+    /// stretch is a row of neighbours, so that none of that gets in between. Nobody allocates for the owner in
+    /// the meantime. Without an answer if an object lies in a process's own young space.
+    pub fn note_all(&self, stretches: &Stretches, objects: &mut [Oop]) {
+        objects.sort_unstable_by_key(|oop| oop.raw());
+        stretches.begin_anew();
+        stretches.left_behind.store(true, Relaxed);
+        let (mut end, mut row) = (0, ROW);
+        for &oop in &*objects {
+            let from = self.index(oop);
+            if self.shared.active_space().address(from) != oop {
+                stretches.give_up();
+                return;
+            }
+            if from != end {
+                row = if row == ROW { ROW + 1 } else { ROW };
+            }
+            end = from + self.object_words(oop);
+            stretches.note(self.collections(), (from, end, row));
+        }
     }
 }
 
@@ -343,6 +379,29 @@ mod tests {
             all.sort_unstable_by_key(|oop| oop.raw());
             assert_eq!(all, mine);
         }
+    }
+
+    #[test]
+    fn what_is_left_behind_lies_in_no_stretch() {
+        let (mut heap, stretches) = (heap(), Stretches::default());
+        // In one chunk side by side, so that a gap between two that stay is smaller than what one stretch allows.
+        let mut all: Vec<Oop> = (0..60).map(|i| allocate(&mut heap, i % 5, 20)).collect();
+        if heap.gc_stress_every() > 0 {
+            return;
+        }
+        let mut stay: Vec<Oop> = (0..60).filter(|i| i % 7 > 2).map(|i| all[i]).collect();
+        stay.reverse();
+        heap.note_all(&stretches, &mut stay);
+        assert_eq!(found(&heap, &stretches, 20), Some(stay.clone()));
+        assert!(stretches.leave_out());
+        // The next owner goes on there.
+        all = vec![allocate(&mut heap, 3, 20)];
+        note(&heap, &stretches, all[0]);
+        stay.extend(all);
+        assert_eq!(found(&heap, &stretches, 20), Some(stay));
+        // None at all is an answer too.
+        heap.note_all(&stretches, &mut []);
+        assert_eq!(found(&heap, &stretches, 20), Some(vec![]));
     }
 
     #[test]

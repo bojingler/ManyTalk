@@ -56,7 +56,8 @@ with its domains, local allocation, escapes and local collections (WS-Y3;
   has allocated, so that they are found again without a walk from a root. An object is noted right after its allocation
   (`Heap::note_in`), and lengthens the last stretch if it lies close behind the one before in the same chunk. After a
   collection the stretches know nothing, until one walk through the heap in a stop finds all objects of the asked owners again
-  (`WorldStop::find_again`). The regions of a program use them ([part 3](ownership-and-authority.md)).
+  (`WorldStop::find_again`), or until a transfer knows what somebody still holds there
+  (`Heap::note_all`). The regions of a program use them ([part 3](ownership-and-authority.md)).
 - **Checked reads in one locate** (WS-PF6; round PF's C1). `slot_checked`, `slot_checked_unless`
   (the ownership tag handed to a predicate before the load: a shared location is read through its
   mode instead), `byte_checked`, `word_checked` and `bytes_checked` answer an element, or `None`,

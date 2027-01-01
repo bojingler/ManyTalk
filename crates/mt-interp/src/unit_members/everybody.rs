@@ -226,6 +226,10 @@ impl Interpreter {
             self.held_by_actor(stop, record, held);
             let messages = record.queue.iter().map(|queued| queued.message);
             held.extend(messages.chain(record.active.as_ref().map(|active| active.message)));
+            // A message that waits holds its target, and a turn can ask for its actor.
+            if record.active.is_some() || !record.queue.is_empty() {
+                held.push(record.reference);
+            }
         });
         held.retain(|oop| oop.is_reference());
         activations.retain(|oop| oop.is_reference());

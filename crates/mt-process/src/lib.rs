@@ -2577,7 +2577,8 @@ impl Process {
                 }
             }
         }
-        for entry in attempt.iter().flat_map(|attempt| attempt.undo.entries()) {
+        let entries = attempt.map(|a| &a.undo.entries()[a.released_entries()..]);
+        for entry in entries.unwrap_or_default() {
             if let (Location::Slot { object, slot }, Undone::Oop(old)) = (entry.location, entry.old)
             {
                 let attempt = attempt.map_or(0, |attempt| attempt.id.0);

@@ -5654,7 +5654,8 @@ reference, where it lies.
    spaces that only their processes can go through, and the third way follows at once.
 3. *Everybody is asked* (`mt_interp::unit_members::everybody`), where something in the region may not go along. The world
    stops, and the walk of `unit_members` goes through what every process and every actor holds. It follows their storage
-   alone: no store puts a reference to owned storage into shared storage.
+   alone: no store puts a reference to owned storage into shared storage. The same where another region of the owner had
+   another owner before: the unit, or a weak reference in it, can hang on an object there that only the earlier owner holds.
 
 **What somebody holds** he says himself: `Roots` has a second question beside the collector's, `held`, with the answers of
 `mt_heap::Held`. So a kind of holder can't be added for the collector and forgotten here: who doesn't answer counts as
@@ -5665,12 +5666,25 @@ embedder and by what an operation under way keeps; the ledger and the world by t
   checkpoint. What its attempt has written in place counts by the old contents in the undo log (`Held::Displaced`); of nested
   attempts the outer one's count, whose id is the lower. A member of a transaction's family holds nothing, since it began inside.
 - **Ahead of an answer** (Level 0) a process hands both what it has now and what it would go back to. The first is too much: a transfer can
-  be refused for what a process has only ahead. It can be tried again once the answer is there.
-- **An idle actor** that nobody can reach holds its state until a collection ends it, as §4.12.4 has it.
+  be refused for what a process has only ahead. It can be tried again once the answer is there. Of a chain only the segments that
+  haven't been released count as displaced: what the others have written is established (`Attempt::released_entries`).
+- **An idle actor** that nobody can reach holds its state until a collection ends it, as §4.12.4 has it. Its reference is held
+  while it has a turn, which can ask for `Actor current`, or a message that waits, whose target it is.
+- **A weak slot in shared storage** counts as an ordinary one, for no collection clears it there (ADR-023 C.2).
 
 **What nobody holds is left out in the same stop.** At the acceptance, a moment later, somebody could have read it from a weak
 reference. So in this third case weak references are cleared before the acceptance, and stay so if the transfer is refused
 after all, for another unit of the same message, say. To a program that is what a collection does at any time.
+
+**Clearing is final** (§28.4). If the unit's weak reference to an object outside it is cleared, nothing yields that object any more,
+and nothing from which it can be reached. So the weak references of the owner, or of everybody who was asked, are cleared with
+it (`UnitWalk::gone`), as one collection would clear them together.
+
+**Only once.** What is left behind lies in the region until a collection comes. But nobody gets to it, so the region's stretches
+are noted anew from the members alone (`Heap::note_all`), and the next transfer needs no more than a look. Counted for a unit of 1,100
+objects that goes 1,000 times between two actors, beside 4,000 idle ones: no stop if it stays as it is, one if something is left behind once,
+1,000 if something is left behind each time, and one after each collection (36 in a program that makes much garbage). Under `--low-latency` the
+same, but that the one after a collection asks everybody.
 
 **No collection decides.** Whether somebody holds an object is told by a walk from the holders of §4.12.4 alone. The reason: the
 collector follows more than they hold, registrations and the variables of ended activations for example, and "a collection
@@ -5696,9 +5710,9 @@ would be to ask the earlier owners alone; but they can have handed the reference
 region would have to know them all. Tried once, on a machine in use and with a process that holds 100,000 objects: an actor passes a
 unit of 50 objects on in 20 µs by the look, in 0.4 ms with the walk through the heap first, and in 3.5 ms where everybody is asked.
 
-The walk through shared storage is the longest, and the world stands still for it. Tried in the same way, with the key of an
-ephemeron that one of many shared objects holds, or nobody: 0.03 to 0.06 s with a million shared objects, and 0.12 to 0.16 s with four
-millions, about five times as long as a collection. It is taken only if an ephemeron of the unit, or of a holder, has a key that all
+The walk through shared storage is the longest, and the world stands still for it. Indications, on a quiet arm64 machine with 32
+cores, 4 workers, with the key of an ephemeron that one of many shared objects holds, or nobody: 32 and 60 ms with a million shared
+objects, 129 and 177 ms with four millions, 325 and 417 ms with ten, three to five times as long as a collection. It is taken only if an ephemeron of the unit, or of a holder, has a key that all
 may share, and the unit would be refused on account of the value. *Not chosen*:
 
 - *steps* between which the others go on: they could hand what is asked for from a place that the walk hasn't seen to one that it
@@ -5707,11 +5721,19 @@ may share, and the unit would be refused on account of the value. *Not chosen*:
   that nobody holds, which §4.17.4 forbids, and only in programs with much shared storage.
 
 What a walk has seen is a bit for each word of the heap, in pages (`unit_members::addresses`). With a hash table this walk took twice
-as long. With 10,000 processes that wait and 4,000 idle actors, all with a few objects, a message for which everybody is asked
-takes 11 ms. `RuntimeDiagnostics transferStops` counts these stops and tells the longest.
+as long. On the same machine a message for which everybody is asked takes 0.2 ms beside 100 processes and 100 actors, and 9 ms beside
+10,000 processes that wait and 4,000 idle actors, all with a few objects. `RuntimeDiagnostics transferStops` counts these stops and
+tells the longest.
+
+*Left for later:* a program that tries again and again what is refused after a walk through shared storage takes most of the time from
+all others. Whoever has caused such a stop could wait before its next one, ten times as long as the last has taken. That changes no
+answer. But a send that waits begins anew, and it already does so for a place in the mailbox (ADR-017 B); the two waits have
+to be told apart.
 
 **The proof.** The build that verifies the heap asks everybody after each decision that the owner's storage or the region alone
 has made, and compares (`assert_everybody_agrees`), without an exception. 15,000 random programs of a review, which send a unit to and
 fro, have the same outcomes with a collection before each message as without one. 200 random units go on from one
 actor to another, with nodes that this process, the actor or nobody holds, and with a rule written down a second time. The rows
-F-34.3-279 to -281, -330 and -862 have a test each (`ConformanceUnitHeldOutsideTest`).
+F-34.3-279 to -281, -330 and -862 have a test each (`ConformanceUnitHeldOutsideTest`). A second review found the released segments,
+the actor's reference, the weak references of others that still yielded what was cleared, and that one object left behind made every
+later transfer ask everybody; each has its test.

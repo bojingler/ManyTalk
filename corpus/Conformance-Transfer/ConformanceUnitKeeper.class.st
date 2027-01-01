@@ -166,3 +166,26 @@ ConformanceUnitKeeper >> designateAndAnswer: anEnvelope [
 	(root at: 1) at: 1 put: anEnvelope root.
 	^ TransferResult root: anEnvelope root unit: anEnvelope unit
 ]
+
+{ #category : #producing }
+ConformanceUnitKeeper >> sendWithMyselfAsKeyTo: anActorReference [
+	"The name of the exception that refuses a unit with an ephemeron for my own reference, which I can ask for as long as
+	the turn goes on."
+	| region |
+	region := OwnedRegion create.
+	^ [ anActorReference send: #receive: with: (TransferResult
+			root: (ConformanceUnitHoldersTest rootIn: region withEphemeronKey: Actor current)
+			unit: (TransferUnit define: region)).
+		#accepted ]
+			on: BoundaryViolation
+			do: [ :e | e return: #BoundaryViolation ]
+]
+
+{ #category : #producing }
+ConformanceUnitKeeper >> resultThatIKeep [
+	"The result of a request by transfer. I keep a reference to its root."
+	| region |
+	region := OwnedRegion create.
+	member := region allocateDuring: [ Array with: #produced ].
+	^ TransferResult root: member unit: (TransferUnit define: region)
+]

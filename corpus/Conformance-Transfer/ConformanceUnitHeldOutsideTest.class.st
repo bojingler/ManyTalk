@@ -210,6 +210,35 @@ ConformanceUnitHeldOutsideTest >> testTheStopsAreCounted [
 	self assert: (after at: 3) <= (after at: 2)
 ]
 
+{ #category : #'tests - variables' }
+ConformanceUnitHeldOutsideTest >> testAVariableOfAProcessThatRuns [
+	"The process that had the unit before computes meanwhile, on another worker where there is one."
+	| cells keeper busy outcomes |
+	cells := SharedStorage size: 2 initial: false.
+	keeper := self actor.
+	busy := [ ConformanceUnitHeldOutsideTest keepWhileComputing: cells sendingTo: keeper ] future.
+	[ (cells at: 1) == true ] whileFalse: [ Processor yield ].
+	(keeper request: #spoil) value.
+	outcomes := OrderedCollection with: (keeper request: #passOnTo: with: self actor) value.
+	cells at: 2 put: true.
+	self assert: #Array equals: busy value.
+	outcomes add: (keeper request: #passOnTo: with: self actor) value.
+	self assert: #(#BoundaryViolation #accepted) asArray equals: outcomes asArray
+]
+
+{ #category : #support }
+ConformanceUnitHeldOutsideTest class >> keepWhileComputing: cells sendingTo: anActorReference [
+	| region member root var n |
+	region := OwnedRegion create.
+	member := region allocateDuring: [ Array new: 1 ].
+	root := region allocateDuring: [ Array with: member ].
+	(anActorReference request: #receive: with: (TransferResult root: root unit: (TransferUnit define: region))) value.
+	cells at: 1 put: true.
+	n := 0.
+	[ (cells at: 2) == true ] whileFalse: [ n := n + 1 \\ 1000 ].
+	^ member class name asSymbol
+]
+
 { #category : #support }
 ConformanceUnitHeldOutsideTest >> envelope: aBlock [
 	"A unit of its own with what aBlock answers."

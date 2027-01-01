@@ -168,9 +168,10 @@ collection of garbage, without a word to anybody: if an object owns a file or a 
   every entry is kept.
 - In a unit that you send to an actor, a weak reference can make all processes stand still for a moment. That happens if it leads to
   something that may not go along, by way of an object that others can hold too: a read-only copy, or the shared key of an
-  `Ephemeron`. Then the runtime looks for everybody who holds that object. For a shared key it took one to two tenths of a second
+  `Ephemeron`. Then the runtime looks for everybody who holds that object. For a shared key it takes one to two tenths of a second
   with four million objects in shared storage, and for a copy much less. Take the weak reference out of the unit before the message,
-  or use an ordinary one: then the unit is refused at once. `RuntimeDiagnostics transferStops` tells how long it was.
+  or use an ordinary one: then the unit is refused at once. `RuntimeDiagnostics transferStops` tells how long it was. A program
+  that sends such a unit again and again, though it is refused each time, slows all others down.
 
 `ExampleForgettingRegistry` in `corpus/` forgets the open documents that nobody holds:
 

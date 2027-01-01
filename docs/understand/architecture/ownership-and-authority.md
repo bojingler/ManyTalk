@@ -401,8 +401,9 @@ weak references, registered footprints and the variables of activations that hav
 steps, between which they answer a stop. A region remembers whether an earlier owner may have kept a reference
 (`Region::held_outside`). Then, if something lies there that may not go along, the world stops and everybody is asked what he
 holds (`unit_members::everybody`, `mt_heap::Held`): every process, in a transaction by its state at the entry, and every actor.
-The same happens where a weak reference leaves open whether its object is held, if need be through shared storage too. No
-collection decides, for the collector follows more than what somebody holds. An open transaction that has read
+The same happens where a weak reference leaves open whether its object is held, if need be through shared storage too. No collection
+decides, for the collector follows more than what somebody holds. What is cleared in the unit is cleared everywhere (§28.4), and the
+region's stretches are noted anew from what is still held, so that what was left behind is looked at once. An open transaction that has read
 an object that is left out runs again. After a collection, one walk through the heap finds the objects of all sealed regions
 again.
 

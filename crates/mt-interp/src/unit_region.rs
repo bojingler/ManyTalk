@@ -201,6 +201,10 @@ impl Interpreter {
         let Some(mut lying) = stretches.and_then(|stretches| stretches.walk(&stop)) else {
             return;
         };
+        if stretches.is_some_and(|stretches| stretches.leave_out()) {
+            // Whether what was left behind is held by nobody is what `assert_everybody_agrees` finds out.
+            return;
+        }
         while let Some(oop) = lying.next(&stop) {
             seen.insert(oop);
         }

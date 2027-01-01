@@ -341,29 +341,30 @@ ConformanceUnitHoldersTest class >> rootIn: aRegion withEphemeronFor: aSymbol ho
 		key := aSymbol == #global
 			ifTrue: [ ConformanceUnitKeeper ]
 			ifFalse: [ SharedRegion create allocateDuring: [ Array with: #key ] ].
-		aSymbol == #sharedObject ifTrue: [ anObject at: 1 put: key ].
+		(aSymbol == #sharedObject or: [ aSymbol == #sharedWeakArray ]) ifTrue: [ anObject at: 1 put: key ].
 		aSymbol == #actor ifTrue: [ (anObject request: #hold: with: key) value ].
 		aRegion allocateDuring: [ Array with: #root with: (Ephemeron key: key value: own) ] ]
 ]
 
 { #category : #tests }
 ConformanceUnitHoldersTest >> testTheKeyThatSomebodyElseMayHold [
-	"§4.12.4: the ephemeron yields its value as long as somebody holds the key: a shared object, an actor, or a global
-	variable. Shared storage has such a key as well, so what single processes hold does not tell."
-	#(#nobody #sharedObject #actor #global) do: [ :way |
+	"§4.12.4: the ephemeron yields its value as long as somebody holds the key: a shared object, a weak array in a shared
+	region, which keeps what it has, an actor, or a global variable. Shared storage has such a key as well, so what single processes hold does not tell."
+	#(#nobody #sharedObject #sharedWeakArray #actor #global) do: [ :way |
 		self times do: [ :time |
 			| region root holder |
 			region := OwnedRegion create.
 			holder := way == #actor
 				ifTrue: [ self actor ]
-				ifFalse: [ SharedRegion create allocateDuring: [ Array new: 1 ] ].
+				ifFalse: [ SharedRegion create allocateDuring: [
+					way == #sharedWeakArray ifTrue: [ WeakArray new: 1 ] ifFalse: [ Array new: 1 ] ] ].
 			root := self class rootIn: region withEphemeronFor: way holder: holder.
 			self
 				assert: { way. time. way == #nobody ifTrue: [ #accepted ] ifFalse: [ #BoundaryViolation ] }
 				equals: { way. time. self send: root of: region collecting: time }.
-			way == #sharedObject ifTrue: [ holder at: 1 put: nil ].
+			(way == #sharedObject or: [ way == #sharedWeakArray ]) ifTrue: [ holder at: 1 put: nil ].
 			way == #actor ifTrue: [ (holder request: #letGo) value ].
-			(#(#sharedObject #actor) includes: way) ifTrue: [
+			(#(#sharedObject #sharedWeakArray #actor) includes: way) ifTrue: [
 				self assert: { way. time. #accepted } equals: { way. time. self send: root of: region collecting: time } ] ] ]
 ]
 
@@ -1041,4 +1042,89 @@ ConformanceUnitHoldersTest >> sendTheGraphOf: seed [
 		held: held
 		seed: seed.
 	^ 1
+]
+
+{ #category : #support }
+ConformanceUnitHoldersTest class >> rootIn: aRegion withEphemeronKey: anObject [
+	"The value is storage of the current process."
+	| own |
+	own := Array with: #own.
+	^ aRegion allocateDuring: [ Array with: #root with: (Ephemeron key: anObject value: own) ]
+]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testTheReferenceOfAnActorAtWork [
+	"§4.12.4: a turn can ask for its actor, and a message that waits holds its target. So the reference is held, though no
+	variable has it. Once the actor is idle and nobody has its reference, the ephemeron is cleared."
+	| region root |
+	self assert: #BoundaryViolation equals: (self actor request: #sendWithMyselfAsKeyTo: with: self actor) value.
+	region := OwnedRegion create.
+	root := self class rootIn: region withEphemeronKeyOfABusyActorUntil: #goOnWithTheTarget.
+	self assert: #BoundaryViolation equals: (self send: root of: region).
+	Checkpoint reach: #goOnWithTheTarget
+]
+
+{ #category : #support }
+ConformanceUnitHoldersTest class >> rootIn: aRegion withEphemeronKeyOfABusyActorUntil: aSymbol [
+	^ RuntimeDiagnostics withoutLevelZeroDo: [
+		| busy |
+		busy := (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'unitKeeper')) reference.
+		busy send: #waitFor: with: aSymbol.
+		busy send: #letGo.
+		self rootIn: aRegion withEphemeronKey: busy ]
+]
+
+{ #category : #support }
+ConformanceUnitHoldersTest class >> designate: aSymbol in: aRegion [
+	"{ The root of aRegion, whose weak slot or ephemeron yields something of the current process that may not go along. A weak
+	array of the process for the same. One for an object that leads to it. }"
+	^ RuntimeDiagnostics withoutLevelZeroDo: [
+		| thing before root |
+		thing := aSymbol == #ownObject
+			ifTrue: [ Array with: #own ]
+			ifFalse: [ aSymbol == #copy
+				ifTrue: [ { Array with: #own } asReadOnlyCopy ]
+				ifFalse: [ aSymbol == #readOnlyKey
+					ifTrue: [ { #a. #key } asReadOnlyCopy ]
+					ifFalse: [ SharedRegion create allocateDuring: [ Array with: #key ] ] ] ].
+		before := Array with: thing.
+		root := (aSymbol == #readOnlyKey or: [ aSymbol == #sharedKey ])
+			ifTrue: [ self rootIn: aRegion withEphemeronKey: thing ]
+			ifFalse: [ aRegion allocateDuring: [ Array with: #root with: (WeakArray with: thing) ] ].
+		{ root. WeakArray with: thing. WeakArray with: before } ]
+]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testNothingYieldsWhatWasCleared [
+	"§28.4, 'Clearing is final': the unit goes, since nobody holds what its weak reference designates, and that is cleared.
+	So the weak references of this process to the same object, and to one from which it can be reached, are cleared too."
+	#(#ownObject #copy #readOnlyKey #sharedKey) do: [ :way |
+		| region made |
+		region := OwnedRegion create.
+		made := self class designate: way in: region.
+		self assert: { way. #accepted } equals: { way. self send: (made at: 1) of: region }.
+		self assert: { way. nil. nil } equals: { way. (made at: 2) at: 1. (made at: 3) at: 1 } ]
+]
+
+{ #category : #tests }
+ConformanceUnitHoldersTest >> testAnObjectOfAnotherRegionThatHadAnotherOwner [
+	"The weak reference of the unit designates an object of another region of this process. An actor had that region
+	before and has kept the object, which the storage of this process doesn't tell."
+	| keeper receiver var second first root |
+	keeper := self actor.
+	receiver := TransferReceiver new.
+	keeper request: #resultThatIKeep withArguments: #() transferTo: receiver.
+	second := receiver claim.
+	first := OwnedRegion create.
+	root := self class rootIn: first designating: second.
+	second := nil.
+	self assert: #BoundaryViolation equals: (self send: root of: first).
+	self deny: ((root at: 2) at: 1) isNil.
+	(keeper request: #letGo) value.
+	self assert: #accepted equals: (self send: root of: first)
+]
+
+{ #category : #support }
+ConformanceUnitHoldersTest class >> rootIn: aRegion designating: anObject [
+	^ aRegion allocateDuring: [ Array with: #root with: (WeakArray with: anObject) ]
 ]

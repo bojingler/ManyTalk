@@ -202,8 +202,11 @@ pub(crate) struct UnitWalk {
     ended: Found,
     /// What only slots that hold nothing designate, of the owner's, and what that leads to.
     doubts: Found,
-    /// Whether one of them leads to an object that is left out.
+    /// Whether one of them leads to an object that is left out, or to one of `gone`.
     doubted: bool,
+    /// What a cleared slot of the unit has designated outside it. Nothing yields that any more, and nothing from which
+    /// it can be reached (§28.4, "Clearing is final").
+    gone: Found,
     /// Slots that hold nothing, and that designate an object of the unit or of the owner.
     weak: Vec<Weak>,
     /// The registered ranges of the owner's other regions, by their descriptors.
@@ -264,6 +267,7 @@ impl Roots for UnitWalk {
             &mut self.storage,
             &mut self.ended,
             &mut self.doubts,
+            &mut self.gone,
         ] {
             found.order.iter_mut().for_each(&mut *visitor);
         }
@@ -313,6 +317,7 @@ impl UnitWalk {
             ended: Found::default(),
             doubts: Found::default(),
             doubted: false,
+            gone: Found::default(),
             weak: Vec::new(),
             ranges: Vec::new(),
             ephemerons: Vec::new(),
@@ -353,6 +358,7 @@ impl UnitWalk {
             &mut self.storage,
             &mut self.ended,
             &mut self.doubts,
+            &mut self.gone,
         ] {
             found.rebuild();
             self.step = self.step.max(found.order.len());
@@ -565,10 +571,8 @@ impl UnitWalk {
                 self.take_along(at, referent)?;
             } else if !referent.is_reference() || referent == at.heap.nil() {
                 continue;
-            } else if self.is_told(at, referent) {
-                self.weak.push((oop, i));
             } else {
-                self.untold.push((oop, i));
+                self.sort_weak(at, (oop, i), referent);
             }
         }
         Ok(())
@@ -584,6 +588,17 @@ impl UnitWalk {
             || (self.holders == Holders::Everybody
                 && holding == Holding::Value
                 && self.is_bound(at, oop))
+    }
+
+    /// Puts `slot`, a weak one that designates `referent`, where it is decided.
+    fn sort_weak(&mut self, at: &At, slot: Weak, referent: Oop) {
+        if self.is_told(at, referent) {
+            self.weak.push(slot);
+        } else if self.holders != Holders::Everybody || self.holding(at, referent) != Holding::Value
+        {
+            self.untold.push(slot);
+        }
+        // Otherwise it is a value that shared storage can have. It may go along, and it leads to nothing that may not.
     }
 
     /// Whether the value or read-only object `oop` leads to what somebody owns, or to what can't cross a boundary. No
@@ -652,12 +667,8 @@ impl UnitWalk {
         } else {
             self.hold(at, referent)
         };
-        // A shared object, which is what such a reference designates most of the time, leads to nothing. Neither does
-        // a value that shared storage can have, where that is known.
-        let harmless = self.holders == Holders::Everybody
-            && at.heap.format(holder) != Format::Ephemeron
-            && self.holding(at, referent) == Holding::Value;
-        self.uncertain |= !certain && !harmless && (followed.is_err() || found(self) > before);
+        // A shared object, which is what such a reference designates most of the time, leads to nothing.
+        self.uncertain |= !certain && (followed.is_err() || found(self) > before);
         followed
     }
 
@@ -691,7 +702,13 @@ impl UnitWalk {
         from: usize,
         budget: &mut usize,
     ) -> Result<(), Refused> {
-        let (heap, format) = (at.heap, at.heap.format(oop));
+        let heap = at.heap;
+        let shared = self.holding(at, oop) == Holding::Foreign && at.heap.tag(oop) != Tag::RUNTIME;
+        // In shared storage a weak slot keeps its object: a collection never clears one there.
+        let format = match heap.format(oop) {
+            Format::Weak | Format::Ephemeron if shared => Format::Pointers,
+            format => format,
+        };
         if !format.holds_oops() {
             self.storage.looked(0, 0);
             return Ok(());
@@ -718,12 +735,11 @@ impl UnitWalk {
             let referent = self.contents(heap, oop, i);
             if format == Format::Weak && referent.is_reference() {
                 let holding = self.holding(at, referent);
-                // A shared object leads to nothing that is left out.
-                if !self.note(holding, (oop, i)) && holding != Holding::Foreign {
-                    match self.is_told(at, referent) {
-                        true => self.weak.push((oop, i)),
-                        false => self.untold.push((oop, i)),
-                    }
+                // A shared object leads to nothing that is left out, but can be the key of a cleared ephemeron.
+                let matters = holding != Holding::Foreign
+                    || (self.shared_too && !heap.is_reference_free(referent));
+                if !self.note(holding, (oop, i)) && matters {
+                    self.sort_weak(at, (oop, i), referent);
                 }
                 continue;
             }
@@ -839,6 +855,9 @@ impl UnitWalk {
             return Ok(true);
         }
         let left_out = of_unit || self.in_unit(at, referent);
+        if of_unit && !self.in_unit(at, referent) {
+            self.gone.add(referent)?;
+        }
         match (slot, left_out) {
             (Some(i), true) => self.clear.push((holder, i)),
             (None, true) => self.clear_whole.push(holder),
@@ -862,7 +881,7 @@ impl UnitWalk {
             return;
         }
         match self.holding(at, oop) {
-            Holding::Foreign => {}
+            Holding::Foreign if !self.shared_too || at.heap.is_reference_free(oop) => {}
             Holding::Member => self.doubted = true,
             // Without room for the walk the references are cleared, as a collection could do at any time.
             _ => self.doubted |= self.doubts.add(oop).is_err(),
@@ -870,6 +889,7 @@ impl UnitWalk {
     }
 
     fn look_into_doubt(&mut self, at: &At, oop: Oop, from: usize, budget: &mut usize) {
+        self.doubted |= self.gone.contains(oop);
         if !at.heap.format(oop).holds_oops() {
             self.doubts.looked(0, 0);
             return;
@@ -967,7 +987,7 @@ impl Interpreter {
         recipient: Domain,
         after: Afterwards,
     ) -> Result<(), String> {
-        let others = self.others_can_hold(process, region, after);
+        let mut others = self.others_can_hold(process, region, after);
         // A process that ends holds nothing, and if nobody else does, what the root reaches decides.
         if others || after == Afterwards::GoesOn {
             let mut look = self.whole_region_may_go(heap, process, root, region, recipient);
@@ -982,6 +1002,9 @@ impl Interpreter {
                 return Ok(());
             }
         }
+        // Nor does the owner alone tell of its other regions, if one of them had another owner before.
+        let owner = Principal::of(&process.authority).domain();
+        others = others || self.authority.read().has_region_held_outside(owner);
         if !others {
             match self.walk_unit(heap, process, root, region, recipient, after) {
                 // It hangs on something that others may hold, or nobody.
@@ -1157,6 +1180,21 @@ impl Interpreter {
         self.clear_left_out(heap, walk);
     }
 
+    /// Nothing else than the members is in the region from now on, as far as anybody can tell. So the next transfer needs
+    /// no more than a look at them, though what was left behind still lies there.
+    fn note_members(&self, heap: &Heap, walk: &mut UnitWalk) {
+        walk.refresh(heap);
+        let tables = self.authority.read();
+        let Some((_, Some(stretches))) = tables.region_to_allocate_in(walk.region) else {
+            return;
+        };
+        let lies_there = |&oop: &Oop| tables.region_of_tag(heap.tag(oop)) == Some(walk.region);
+        let mut members: Vec<Oop> = (walk.members.order.iter().copied())
+            .filter(lies_there)
+            .collect();
+        heap.note_all(stretches, &mut members);
+    }
+
     /// Clears what yields an object that `walk` has found nobody to hold.
     fn clear_left_out(&mut self, heap: &Heap, mut walk: UnitWalk) {
         if walk.doubted {
@@ -1166,6 +1204,7 @@ impl Interpreter {
                 end_range(self, heap, range);
             }
         }
+        self.note_members(heap, &mut walk);
         let nil = heap.nil();
         let ephemerons = (walk.clear_whole.iter())
             .flat_map(|&ephemeron| (0..heap.len(ephemeron)).map(move |i| (ephemeron, i)));

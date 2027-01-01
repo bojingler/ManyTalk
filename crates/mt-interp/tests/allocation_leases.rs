@@ -1400,6 +1400,31 @@ fn a_look_lets_others_go_on_within_a_long_object() {
 }
 
 #[test]
+fn what_was_left_behind_is_looked_at_once() {
+    // The second actor leaves a member behind that may not go along, and everybody is asked. The third and the fourth
+    // have nothing to do with that any more, though it still lies in the region.
+    let mut s = Session::open(None);
+    if s.heap.gc_stress_every() > 0 {
+        return;
+    }
+    let source = "| var make actors region var root stops | \
+         actors := (1 to: 5) collect: [ :i | (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'keeper')) reference ]. \
+         region := OwnedRegion create. \
+         root := region allocateDuring: [ (1 to: 50) asArray collect: [ :i | Array with: i ] ]. \
+         stops := [ (RuntimeDiagnostics transferStops) at: 1 ]. \
+         ((actors at: 1) request: #receive: with: (TransferResult root: root unit: (TransferUnit define: region))) value. \
+         ((actors at: 1) request: #passOnTo: with: (actors at: 2)) value. \
+         ((actors at: 2) request: #spoil) value. \
+         make := stops value. \
+         ((actors at: 2) request: #passOnTo: with: (actors at: 3)) value. \
+         make := stops value - make * 10. \
+         ((actors at: 3) request: #passOnTo: with: (actors at: 4)) value == #accepted ifFalse: [ make := 1000 ]. \
+         ((actors at: 4) request: #passOnTo: with: (actors at: 5)) value == #accepted ifFalse: [ make := 2000 ]. \
+         make + stops value";
+    assert_eq!(s.int(source), 11, "one stop, and none after it");
+}
+
+#[test]
 fn after_a_collection_one_walk_through_the_heap_finds_the_regions_again() {
     // The units have had another owner, so that the walk through one owner's storage would not do.
     let mut s = Session::open(None);
