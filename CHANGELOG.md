@@ -627,6 +627,11 @@ with the version that has built it, or with a later one that has the same image 
 - **`adopt_changes` no longer says that the files differ** when it has just taken them in.
 - **`cancel_evaluation` of a process that runs no evaluation** answers `notFound` and where the right number stands, over standard input and output as
   over HTTP. It spoke of a listener that the session lacked.
+- **`adopt_changes` takes nothing into the image without your yes.** The tool asks you before it takes in files that were changed
+  outside ManyTalk. When Claude called it a second time with the same arguments while the question was still open, it took them in
+  all the same, and the question stayed open. This was so in every version from 0.6.0 to 0.11.1. It wrote nothing to your files: what the image
+  got was what stood in them, before you had agreed to it. Now a second call asks again. The other tools that ask you, and
+  `checkpoint` with `accept`, did that already; each of them has a test of it now.
 - **Claude needs your approval again for some methods that it didn't write.** When Claude changed the header of a class that came with the image,
   the class's methods counted as nobody's afterwards, and it could replace them without asking you. So could it after a `rewind_image`, with a
   method that one of your evaluations had installed, and after `replay_entry` of such an entry. A method that you had corrected together with a

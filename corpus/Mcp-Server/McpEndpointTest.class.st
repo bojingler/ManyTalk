@@ -2799,6 +2799,223 @@ McpEndpointTest >> testReplacingAnotherWritersVersionAsksTheUserByRetry [
 			self removeFixtureSelector: #mcpAsked ]
 ]
 
+{ #category : #'support - approval' }
+McpEndpointTest >> assert: aTool asksBefore: aStateBlock arguments: anArgumentsBlock others: aBlock touch: aTouchBlock saying: aWord [
+	"ADR-035 K.4 item 6: aTool changes nothing — aStateBlock's value stays — without the user's yes to exactly this call
+	about exactly what they saw. Called, called again while nobody has answered, and called with other arguments (aBlock makes
+	them of the first ones) it asks or is refused. Answered no it is declined, and asks anew. Answered yes, aWord, after
+	aTouchBlock has changed what was shown, it writes nothing. And a yes to what is there applies it."
+	| var arguments var asked var state var reply var again |
+	capabilities := self asking.
+	arguments := anArgumentsBlock value.
+	state := aStateBlock value.
+	asked := self call: aTool arguments: arguments.
+	self assert: 'input_required' equals: (asked at: 'resultType' ifAbsent: [ self text: asked ]).
+	2 timesRepeat: [
+		again := self call: aTool arguments: arguments.
+		self assert: { 'input_required'. asked at: 'requestState' } equals: { again at: 'resultType' ifAbsent: [ self text: again ]. again at: 'requestState' ifAbsent: [ nil ] } ].
+	again := self call: aTool arguments: (aBlock value: arguments copy).
+	self assert: ((again includesKey: 'requestState') or: [ (again at: 'isError') == true ]) description: 'other arguments were taken'.
+	self assert: state equals: aStateBlock value.
+	self assert: 'declined' equals: (self tagOf: (self retryTool: aTool arguments: arguments state: (asked at: 'requestState') decision: 'keep')).
+	self assert: state equals: aStateBlock value.
+	again := self call: aTool arguments: arguments.
+	self assert: 'input_required' equals: (again at: 'resultType' ifAbsent: [ self text: again ]).
+	self deny: (again at: 'requestState') = (asked at: 'requestState').
+	self assert: state equals: aStateBlock value.
+	aTouchBlock value.
+	SystemChangeNotifier flush.
+	state := aStateBlock value.
+	reply := self retryTool: aTool arguments: arguments state: (again at: 'requestState') decision: aWord.
+	self assert: ((reply includesKey: 'requestState') or: [ (reply at: 'isError') == true ]) description: 'a yes to something else was taken'.
+	self assert: state equals: aStateBlock value.
+	arguments := anArgumentsBlock value.
+	asked := self call: aTool arguments: arguments.
+	self assert: 'input_required' equals: (asked at: 'resultType' ifAbsent: [ self text: asked ]).
+	reply := self retryTool: aTool arguments: arguments state: (asked at: 'requestState') decision: aWord.
+	self assert: false equals: (reply at: 'isError' ifAbsent: [ 'asked again' ]).
+	self deny: state = aStateBlock value
+]
+
+{ #category : #'support - approval' }
+McpEndpointTest >> userApplies: aCodeChange [
+	"A change that the user makes in a browser tab; settled."
+	PackageManager apply: aCodeChange origin: nil writer: 'browser session 99' filesFollow: false expecting: nil ifRefused: [ :refusal | self fail: refusal text ].
+	SystemChangeNotifier flush
+]
+
+{ #category : #'support - approval' }
+McpEndpointTest >> withUsersClassDo: aBlock [
+	"aBlock with a package and a class in it that the user has made, and a workspace; they are gone afterwards."
+	| package name |
+	package := self freshName: 'McpUsersPackage'.
+	name := self freshName: 'McpUsers'.
+	[ self userApplies: (PackageDefinition name: package requires: #() comment: 'The user''s.').
+	self userApplies: (ClassSave package: package definition: (self usersHeaderOf: name in: package) comment: 'The user''s.').
+	aBlock value: package value: name value: (self open: 'asks') ]
+		ensure: [
+			capabilities := nil.
+			PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'support - approval' }
+McpEndpointTest >> usersHeaderOf: aName in: aPackage [
+	^ 'Class { #name : #', aName, ', #superclass : #IdentityObject, #category : ''', aPackage, ''' }'
+]
+
+{ #category : #'support - approval' }
+McpEndpointTest >> baseOfClass: aName in: aHandle [
+	^ (self structured: (self call: 'describe_class' arguments: (Dictionary new at: 'workspace' put: aHandle; at: 'class' put: aName asString; yourself))) at: 'base'
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testSaveMethodWritesNothingWithoutAYes [
+	"assert:asksBefore:arguments:others:touch:saying: of save_method over a method that the user wrote."
+	| w |
+	w := self open: 'asks'.
+	[ self browserChange: 'mcpYes ^ 1'.
+	self
+		assert: 'save_method'
+		asksBefore: [ (McpEndpointFixture >> #mcpYes) sourceCode ]
+		arguments: [ self saveArguments: 'mcpYes ^ 2' in: w base: (self baseOf: #mcpYes in: w) ]
+		others: [ :arguments | arguments at: 'source' put: 'mcpYes ^ 3'; yourself ]
+		touch: [ self browserChange: 'mcpYes ^ 4' ]
+		saying: 'replace' ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpYes ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testRemoveMethodRemovesNothingWithoutAYes [
+	"The same of remove_method; the other arguments name another method of the user's."
+	| w arguments |
+	w := self open: 'asks'.
+	arguments := [ :selector | Dictionary new at: 'workspace' put: w; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: selector; at: 'base' put: (self baseOf: selector in: w); yourself ].
+	[ self browserChange: 'mcpYes ^ 1'.
+	self browserChange: 'mcpYesToo ^ 1'.
+	self
+		assert: 'remove_method'
+		asksBefore: [ #(#mcpYes #mcpYesToo) collect: [ :each | (Behavior methodOf: McpEndpointFixture at: each) ifNotNil: [ :method | method sourceCode ] ] ]
+		arguments: [ arguments value: 'mcpYes' ]
+		others: [ :ignored | arguments value: 'mcpYesToo' ]
+		touch: [ self browserChange: 'mcpYes ^ 4' ]
+		saying: 'replace' ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpYes.
+			self removeFixtureSelector: #mcpYesToo ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testRemoveProtocolRemovesNothingWithoutAYes [
+	"The same of remove_protocol."
+	self withUsersClassDo: [ :package :name :w |
+		| save protocol |
+		save := [ :source :category | self userApplies: (MethodSave className: name side: #instance source: source category: category epoch: nil) ].
+		protocol := [ :category :selector | Dictionary new
+			at: 'workspace' put: w; at: 'class' put: name asString; at: 'side' put: 'instance'; at: 'protocol' put: category;
+			at: 'bases' put: (Dictionary new
+				at: selector put: ((self structured: (self call: 'method_source' arguments: (Dictionary new at: 'workspace' put: w; at: 'class' put: name asString; at: 'side' put: 'instance'; at: 'selector' put: selector; yourself))) at: 'base');
+				yourself);
+			yourself ].
+		save value: 'one ^ 1' value: #first.
+		save value: 'two ^ 2' value: #second.
+		self
+			assert: 'remove_protocol'
+			asksBefore: [ #(#one #two) collect: [ :each | (Behavior methodOf: (Smalltalk at: name) at: each) ifNotNil: [ :method | method sourceCode ] ] ]
+			arguments: [ protocol value: 'first' value: 'one' ]
+			others: [ :ignored | protocol value: 'second' value: 'two' ]
+			touch: [ save value: 'one ^ 11' value: #first ]
+			saying: 'replace' ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testDefineClassChangesNothingWithoutAYes [
+	"The same of define_class over a class that the user made."
+	self withUsersClassDo: [ :package :name :w |
+		self
+			assert: 'define_class'
+			asksBefore: [ (Smalltalk at: name) comment ]
+			arguments: [ Dictionary new
+				at: 'workspace' put: w; at: 'package' put: package asString; at: 'definition' put: (self usersHeaderOf: name in: package);
+				at: 'comment' put: 'Claude''s.'; at: 'base' put: (self baseOfClass: name in: w); yourself ]
+			others: [ :arguments | arguments at: 'comment' put: 'Claude''s other.'; yourself ]
+			touch: [ self userApplies: (ClassUpdate className: name definition: (self usersHeaderOf: name in: package) comment: 'The user''s again.') ]
+			saying: 'replace' ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testRemoveClassRemovesNothingWithoutAYes [
+	"The same of remove_class; the other arguments have another base."
+	self withUsersClassDo: [ :package :name :w |
+		self
+			assert: 'remove_class'
+			asksBefore: [ (Smalltalk at: name ifAbsent: [ nil ]) ifNotNil: [ :class | class comment ] ]
+			arguments: [ Dictionary new at: 'workspace' put: w; at: 'class' put: name asString; at: 'base' put: (self baseOfClass: name in: w); yourself ]
+			others: [ :arguments | arguments at: 'base' put: 'c1.1'; yourself ]
+			touch: [ self userApplies: (ClassUpdate className: name definition: (self usersHeaderOf: name in: package) comment: 'The user''s again.') ]
+			saying: 'replace' ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testDefinePackageChangesNothingWithoutAYes [
+	"The same of define_package over a package that the user made."
+	self withUsersClassDo: [ :package :name :w |
+		self
+			assert: 'define_package'
+			asksBefore: [ (PackageManager packageNamed: package) comment ]
+			arguments: [ self packageArguments: package asString in: w base: (self packageBaseOf: package asString in: w) with: #(#('comment' 'Claude.')) ]
+			others: [ :arguments | arguments at: 'comment' put: 'Claude again.'; yourself ]
+			touch: [ self userApplies: (PackageDefinition redefining: package requires: #() comment: 'The user''s again.') ]
+			saying: 'replace' ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testRemovePackageRemovesNothingWithoutAYes [
+	"The same of remove_package, whose package is empty."
+	self withUsersClassDo: [ :package :name :w |
+		self userApplies: (ClassRemoval className: name).
+		self
+			assert: 'remove_package'
+			asksBefore: [ (PackageManager packageNamed: package) ifNotNil: [ :record | record comment ] ]
+			arguments: [ self packageArguments: package asString in: w base: (self packageBaseOf: package asString in: w) with: #() ]
+			others: [ :arguments | arguments at: 'base' put: 'p1.1'; yourself ]
+			touch: [ self userApplies: (PackageDefinition redefining: package requires: #() comment: 'The user''s again.') ]
+			saying: 'replace' ]
+]
+
+{ #category : #'tests - approval' }
+McpEndpointTest >> testAdoptChangesTakesNothingInWithoutAYes [
+	"The same of adopt_changes. Called a second time before the user had answered it took the files in, from 0.6.0 to 0.11.1."
+	| files path var w write |
+	files := RecordingFiles new.
+	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
+	write := [ :old :new | files at: path put: (self replace: old with: new in: (files textAt: path)) ].
+	[ McpEndpointFixture addSelector: #mcpYes withMethod: (Compiler compile: 'mcpYes
+	^ #yes0' in: McpEndpointFixture classified: #checks).
+	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
+	files takeBases.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	w := self open: 'asks'.
+	write value: '#yes0' value: '#yes1'.
+	self
+		assert: 'adopt_changes'
+		asksBefore: [ McpEndpointFixture new mcpYes ]
+		arguments: [
+			self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+			Dictionary new at: 'workspace' put: w; yourself ]
+		others: [ :arguments | arguments at: 'paths' put: #('Mcp-Server/McpEndpointFixture.class.st'); yourself ]
+		touch: [ write value: '#yes1' value: '#yes2' ]
+		saying: 'adopt'.
+	self assert: #yes2 equals: McpEndpointFixture new mcpYes ]
+		ensure: [
+			capabilities := nil.
+			self removeFixtureSelector: #mcpYes ]
+]
+
 { #category : #'tests - writers' }
 McpEndpointTest >> testTheImagesOwnCodeIsAnotherWritersToAnEvaluation [
 	"The administrator's decision D143 (slice WS-MV3b's second review; its phase X): the image's own code — what the build loaded, here every package the image was built with, since the test names no application — is another writer's to a workspace's evaluation. An evaluation that would replace a method of it — the endpoint's own gate, McpEndpoint >> othersOf:for: (here with its own source, so that nothing would change if it were not refused), and McpEndpointFixture >> fixed —, remove it, or rebind a class's name is refused with CodeChangeConflict naming the image's own code, nothing changed; a new method on such a class is not refused (the control); and save_method of the fixture's method asks the user, the dialog naming the build."
