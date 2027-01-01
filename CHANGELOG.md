@@ -7,6 +7,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.11.2] - 2027-01-01
+
+ManyTalk 0.11.2, the 0.11 series' second patch release (decision D280): 0.11.1 with four repairs: two for whoever works
+with Claude Code, one of a rare fault of the runtime, and one of TESSERA. Programs run as they did, and no option and no default is another.
+
+**Build your image again** with `manytalk build`, from the `corpus/` that comes with 0.11.2: two of the repairs are in the
+kernel's classes, which an image carries. With a project, every start of the plugin's server does that by itself. The image format stays 4 and the
+runtime layout 16. It keeps 0.11.0's baseline (D280).
+
 ### Fixed
 
 - **`adopt_changes` takes nothing into the image without your yes.** The tool asks you before it takes in files that were changed
