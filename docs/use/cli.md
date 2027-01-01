@@ -2095,6 +2095,8 @@ What a session runs with, read from inside it (`corpus/System/RuntimeDiagnostics
   ([the count-up](../understand/architecture/heap-and-collector.md#the-count-up), with a reading explained);
 - `RuntimeDiagnostics compactions` — the compactions and the `--gc-compact` setting in force;
 - `RuntimeDiagnostics collections` — the collections' count and pauses;
+- `RuntimeDiagnostics transferStops` — how often a transfer has made everything stand still to find out who holds something of its
+  unit, and the longest time it took, in microseconds ([weak references](language.md#weak-references));
 - `RuntimeDiagnostics lowSpace` (slice WS-LS1) — the heap's low-space level (`#normal`, `#low`,
   `#critical`), its signals, episodes and entries into critical, the last collection's live words,
   bound and room, the episode's least room and age, the critical row's length, the processes

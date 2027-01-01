@@ -1520,6 +1520,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("copyThreadStats", E::Diagnostics, system::copy_thread_stats),
     // ADR-034 B.4 (slice WS-RC2): the sliding compaction's readings.
     entry("compactionStats", E::Diagnostics, system::compaction_stats),
+    // ADR-011's amendment "who else holds an object of a unit": the stops that transfers have taken.
+    entry(
+        "transferStopStats",
+        E::Diagnostics,
+        system::transfer_stop_stats,
+    ),
     // Slice WS-E10.2 (the System reporter): the heap now and the scheduler's seed, read-only, and
     // the collector's two settings at run time (ADR-032 B, D.4; ADR-034 B.1 as amended).
     entry("heapStats", E::Diagnostics, system::heap_stats),
@@ -2993,6 +2999,9 @@ mod tests {
         const CLOCK_ROWS: usize = 1;
         const TRUST_ROWS: usize = 10;
         const CARRIER_ROWS: usize = 7;
+        // `transferStopStats`, the stops that transfers have taken (ADR-011's amendment "who else holds an object of a
+        // unit").
+        const TRANSFER_ROWS: usize = 1;
         assert_eq!(
             PRIMITIVES.len(),
             MAIN_ROWS
@@ -3007,6 +3016,7 @@ mod tests {
                 + CLOCK_ROWS
                 + TRUST_ROWS
                 + CARRIER_ROWS
+                + TRANSFER_ROWS
                 + 2
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());

@@ -592,6 +592,8 @@ pub struct World {
     /// The code epoch that the last change of a class's layout made (§28.3; slice WS-LY3), 0 before
     /// the first: an attempt that began under an older one runs no further instruction.
     layout_epoch: AtomicU64,
+    /// The stops that transfers have taken to find out who holds something of their unit.
+    pub(crate) transfer_stops: unit_members::TransferStops,
     /// The layout stress (a test build).
     #[cfg(feature = "reshape-stress")]
     stress: Arc<reshape_stress::Stress>,
@@ -776,6 +778,7 @@ impl World {
         let world = World {
             code_epoch: AtomicU64::new(0),
             layout_epoch: AtomicU64::new(0),
+            transfer_stops: unit_members::TransferStops::default(),
             #[cfg(feature = "reshape-stress")]
             stress: Arc::new(reshape_stress::Stress::new()),
             methods: AtomicUsize::new(methods),

@@ -727,6 +727,19 @@ RuntimeDiagnostics class >> copyThreads [
 ]
 
 { #category : #memory }
+RuntimeDiagnostics class >> transferStops [
+	"The stops in which a transfer has asked who holds something of its unit, as a read-only record
+	{ count. totalMicros. maxMicros } (§4.17.4; §29.1, §31): how many there were, what they took together
+	and the longest, in microseconds. Meanwhile all processes stand still. Most transfers take none. One
+	does if something in the unit may not go along and others can hold it: a unit that had another
+	owner before, or a weak reference in it to a read-only or a shared object. Then the runtime looks
+	through what all processes and actors hold, and for a shared object through shared storage too, and
+	after a collection through the heap. collections counts none of them."
+	<primitive: #transferStopStats>
+	self primitiveFailed
+]
+
+{ #category : #memory }
 RuntimeDiagnostics class >> compactions [
 	"The sliding compaction's readings, a read-only record { compactions. lastMillis. maxMillis.
 	lastLiveWords. lastMovedWords. densePrefixWords. lastThreads. setting. switches.

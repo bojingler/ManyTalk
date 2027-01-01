@@ -20,6 +20,8 @@
 //! all. An open attempt that has read such an object runs again.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::time::Instant;
 
 use mt_heap::Stretches;
 
@@ -27,6 +29,30 @@ use super::*;
 
 /// How many slots a step of a walk in a stop looks at: there is nobody to let go on.
 const ALL: usize = usize::MAX / 2;
+
+/// The stops in which a transfer has looked through the heap or through what everybody holds
+/// (`RuntimeDiagnostics transferStops`). A program that meets a long one finds its reason here.
+#[derive(Debug, Default)]
+pub(crate) struct TransferStops {
+    count: AtomicU64,
+    total_micros: AtomicU64,
+    longest_micros: AtomicU64,
+}
+
+impl TransferStops {
+    /// One that has begun then, and ends now.
+    fn note(&self, begun: Instant) {
+        let micros = u64::try_from(begun.elapsed().as_micros()).unwrap_or(u64::MAX);
+        self.count.fetch_add(1, Relaxed);
+        self.total_micros.fetch_add(micros, Relaxed);
+        self.longest_micros.fetch_max(micros, Relaxed);
+    }
+
+    /// How many there were, what they took together and the longest, in microseconds.
+    pub(crate) fn read(&self) -> [u64; 3] {
+        [&self.count, &self.total_micros, &self.longest_micros].map(|n| n.load(Relaxed))
+    }
+}
 
 /// Tells whether something leads to an object of the unit that nobody holds.
 struct LeftOut<'a> {
@@ -55,7 +81,7 @@ impl LeftOut<'_> {
                 Holding::Foreign => {}
                 Holding::Member => {
                     seen.iter().for_each(|oop| {
-                        self.clean.remove(oop);
+                        self.clean.remove(*oop);
                     });
                     return true;
                 }
@@ -83,15 +109,20 @@ impl Interpreter {
         after: Afterwards,
     ) -> Result<(), String> {
         let stop = self.stop_world(heap, process);
+        let begun = Instant::now();
         let (walk, refused) = self.ask_everybody(&stop, process, root, region, recipient, after);
-        if let Some(refused) = refused {
-            return Err(self.why_refused(&stop, &walk, &refused));
-        }
-        self.recall_attempts(&stop, &walk);
-        let held = walk.held;
-        self.clear_left_out(&stop, walk);
-        (self.unit_walks).push(UnitWalk::decided(region, recipient, held));
-        Ok(())
+        let judged = match refused {
+            Some(refused) => Err(self.why_refused(&stop, &walk, &refused)),
+            None => {
+                self.recall_attempts(&stop, &walk);
+                let held = walk.held;
+                self.clear_left_out(&stop, walk);
+                (self.unit_walks).push(UnitWalk::decided(region, recipient, held));
+                Ok(())
+            }
+        };
+        self.world.transfer_stops.note(begun);
+        judged
     }
 
     /// The walk from the root and from what everybody holds, and why the unit can't go, if so. Changes nothing.
@@ -224,6 +255,7 @@ impl Interpreter {
         self.unit_finds += 1;
         let authority = Arc::clone(&self.authority);
         let stop = self.stop_world(heap, process);
+        let begun = Instant::now();
         let tables = authority.read();
         let sealed = tables.sealed_stretches();
         let all: Vec<&Stretches> = sealed.values().copied().collect();
@@ -239,6 +271,7 @@ impl Interpreter {
             }
             last.1
         });
+        self.world.transfer_stops.note(begun);
     }
 
     /// How many walks through the heap have found regions again, on this worker.

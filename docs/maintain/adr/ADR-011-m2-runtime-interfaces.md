@@ -5680,8 +5680,10 @@ program was refused, and accepted after an earlier collection; a review found it
 
 - *By everybody's own storage*, of whatever belongs to somebody. Shared storage can't lead there, since a store that would make it do so
   is refused. What the runtime has made is looked into as well: a message that waits has a unit that its receiver still gets.
-- *Through shared storage too*, from the globals on, if a refusal still hangs on an object that all may share, such as the key of an
-  ephemeron or a read-only copy. That is a walk through everything that is held, and it tells of every object.
+  It tells of a read-only copy as well: a refusal hangs on one only if the copy leads to something that belongs to somebody or can't
+  cross, and no shared storage has such a one either (`UnitWalk::is_bound`).
+- *Through shared storage too*, from the globals on, if a refusal still hangs on an object that all may share: the key of an ephemeron.
+  That is a walk through everything that is held, and it tells of every object.
 
 **An open attempt that has such an object** has read it from a weak reference, and is run again (`Roots::recall`, F-34.3-330). It gets a
 code epoch that the session never has (`Attempt::RUN_AGAIN`), so it goes the way of an attempt whose code has changed: at its
@@ -5695,16 +5697,18 @@ region would have to know them all. Tried once, on a machine in use and with a p
 unit of 50 objects on in 20 µs by the look, in 0.4 ms with the walk through the heap first, and in 3.5 ms where everybody is asked.
 
 The walk through shared storage is the longest, and the world stands still for it. Tried in the same way, with the key of an
-ephemeron that one of many shared objects holds, or nobody: 0.06 to 0.1 s with a million shared objects, 0.25 to 0.33 s with four
-millions, and 0.6 to 0.7 s with ten, about ten times as long as a collection. It is taken only if a weak reference or an ephemeron
-of the unit, or of a holder, designates something that all may share, and the unit would be refused on its account. *Not chosen*:
+ephemeron that one of many shared objects holds, or nobody: 0.03 to 0.06 s with a million shared objects, and 0.12 to 0.16 s with four
+millions, about five times as long as a collection. It is taken only if an ephemeron of the unit, or of a holder, has a key that all
+may share, and the unit would be refused on account of the value. *Not chosen*:
 
 - *steps* between which the others go on: they could hand what is asked for from a place that the walk hasn't seen to one that it
   has, and no store tells of that;
 - *a number of objects after which the unit is refused*: it wouldn't depend on a collection, but it would refuse on account of an object
   that nobody holds, which §4.17.4 forbids, and only in programs with much shared storage.
 
-Most of the time goes into the table of what has been seen. A bit for each word of the heap would do in a stop, where nothing moves.
+What a walk has seen is a bit for each word of the heap, in pages (`unit_members::addresses`). With a hash table this walk took twice
+as long. With 10,000 processes that wait and 4,000 idle actors, all with a few objects, a message for which everybody is asked
+takes 11 ms. `RuntimeDiagnostics transferStops` counts these stops and tells the longest.
 
 **The proof.** The build that verifies the heap asks everybody after each decision that the owner's storage or the region alone
 has made, and compares (`assert_everybody_agrees`), without an exception. 15,000 random programs of a review, which send a unit to and

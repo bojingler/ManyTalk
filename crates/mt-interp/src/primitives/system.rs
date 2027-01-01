@@ -3403,6 +3403,21 @@ pub fn collection_stats(
     Ok(PrimResult::Return(record))
 }
 
+/// `RuntimeDiagnostics class >> transferStops` (ADR-011's amendment "who else holds an object of a unit"; §31): the stops
+/// in which a transfer has looked through the heap or through what everybody holds, a read-only record
+/// `{ count. totalMicros. maxMicros }`.
+pub fn transfer_stop_stats(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let counts = interp.world.transfer_stops.read();
+    let values = counts.map(|n| small(i64::try_from(n).unwrap_or(i64::MAX)));
+    let record = super::ownership::read_only_record(interp, heap, process, &values)?;
+    Ok(PrimResult::Return(record))
+}
+
 /// `RuntimeDiagnostics class >> compactions` (ADR-034 B.4; §29.1, §31; slice WS-RC2): the sliding
 /// compaction's readings, a read-only record `{ compactions. lastMillis. maxMillis. lastLiveWords.
 /// lastMovedWords. densePrefixWords. lastThreads. setting. switches. sideTableWords }` — the

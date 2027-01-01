@@ -391,6 +391,7 @@ pub static ARGUMENTS: &[(&str, u8)] = &[
     ("transferReceiverCreate", 0),
     ("transferResultCreate", 2),
     ("transferState", 0),
+    ("transferStopStats", 0),
     ("transferUnitDefine", 1),
     ("transferUnitUnseal", 0),
     ("trustKeyDestroy", 2),

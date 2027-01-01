@@ -194,6 +194,22 @@ ConformanceUnitHeldOutsideTest >> testWhatWaitsToBeClaimed [
 	self assert: #(#BoundaryViolation #BoundaryViolation #accepted) asArray equals: outcomes asArray
 ]
 
+{ #category : #'tests - several' }
+ConformanceUnitHeldOutsideTest >> testTheStopsAreCounted [
+	"§31: all processes stand still for a unit that had another owner, where something in it may not go along."
+	| first before after |
+	first := self actor.
+	(first request: #receive: with: (self envelope: [ Array with: (Array new: 1) ])) value.
+	before := RuntimeDiagnostics transferStops.
+	(first request: #spoil) value.
+	self assert: #accepted equals: (first request: #passOnTo: with: self actor) value.
+	after := RuntimeDiagnostics transferStops.
+	self assert: 3 equals: after size.
+	self assert: (after at: 1) > (before at: 1).
+	self assert: (after at: 2) >= (before at: 2).
+	self assert: (after at: 3) <= (after at: 2)
+]
+
 { #category : #support }
 ConformanceUnitHeldOutsideTest >> envelope: aBlock [
 	"A unit of its own with what aBlock answers."

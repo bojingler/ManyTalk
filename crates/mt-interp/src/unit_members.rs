@@ -30,7 +30,8 @@
 //! 1. Through the owner's own storage. It tells of the objects of the unit and of the owner's.
 //! 2. Through everybody's own storage ([`everybody`]), if others can hold something of the unit, or if a refusal hangs on
 //!    a shared, a protocol or a read-only object that a weak reference designates: the walk has followed such a
-//!    reference last, as if somebody held the object ([`UnitWalk::follow_untold`]).
+//!    reference last, as if somebody held the object ([`UnitWalk::follow_untold`]). It tells of a value or a read-only
+//!    object too that no shared storage can have ([`UnitWalk::is_bound`]).
 //! 3. Through shared storage too, if a refusal still hangs on one. This walk tells of every object.
 //!
 //! An acceptance needs no more than the walk that gives it, also if it has followed something that nobody holds: that
@@ -47,7 +48,7 @@
 //!
 //! [`AuthorityTables::region_has_grants`]: mt_authority::AuthorityTables::region_has_grants
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
 use mt_authority::boundary::{Holders, Holding, Member, Violation, judge_member};
@@ -63,7 +64,11 @@ use crate::runtime::rt_slot;
 use crate::unit_region::Look;
 use crate::{Interpreter, capture};
 
+mod addresses;
 mod everybody;
+
+use addresses::Addresses;
+pub(crate) use everybody::TransferStops;
 
 /// How many slots a walk looks at, at least, before it lets others go on.
 pub(crate) const STEP: usize = 1 << 12;
@@ -77,8 +82,6 @@ pub(crate) enum Afterwards {
     /// The process goes on behind the send.
     GoesOn,
 }
-
-type Addresses = HashSet<Oop, BuildHasherDefault<IdHasher>>;
 
 /// The objects that one walk has found, and how far it has looked into them.
 #[derive(Debug, Default)]
@@ -94,20 +97,19 @@ pub(crate) struct Found {
 
 impl Found {
     pub(crate) fn contains(&self, oop: Oop) -> bool {
-        self.seen.contains(&oop)
+        self.seen.contains(oop)
     }
 
     /// Adds `oop` and answers whether it is new.
     pub(crate) fn add(&mut self, oop: Oop) -> Result<bool, Violation> {
-        if self.seen.contains(&oop) {
-            return Ok(false);
-        }
-        if self.seen.try_reserve(1).is_err() || self.order.try_reserve(1).is_err() {
+        if self.order.try_reserve(1).is_err() {
             return Err(Violation::TooLarge);
         }
-        self.seen.insert(oop);
-        self.order.push(oop);
-        Ok(true)
+        let new = (self.seen.try_insert(oop)).map_err(|_| Violation::TooLarge)?;
+        if new {
+            self.order.push(oop);
+        }
+        Ok(new)
     }
 
     /// The next object with slots that haven't been looked at, and the first of them; `budget` pays for an
@@ -143,7 +145,9 @@ impl Found {
 
     fn rebuild(&mut self) {
         self.seen.clear();
-        self.seen.extend(self.order.iter().copied());
+        for &oop in &self.order {
+            self.seen.insert(oop);
+        }
     }
 }
 
@@ -223,6 +227,9 @@ pub(crate) struct UnitWalk {
     untold: Vec<Weak>,
     /// Whether the walks have gone on from what one of them designates, though nobody may hold it.
     uncertain: bool,
+    /// What [`UnitWalk::is_bound`] has found out.
+    bound: Addresses,
+    unbound: Addresses,
     /// A collection has moved the objects.
     moved: bool,
 }
@@ -319,6 +326,8 @@ impl UnitWalk {
             held: false,
             untold: Vec::new(),
             uncertain: false,
+            bound: Addresses::default(),
+            unbound: Addresses::default(),
             moved: false,
         }
     }
@@ -565,10 +574,59 @@ impl UnitWalk {
         Ok(())
     }
 
-    /// Whether the walks tell if somebody holds `oop`, which a weak slot of the unit designates: an object of the
-    /// unit or of those whose storage is looked through.
-    fn is_told(&self, at: &At, oop: Oop) -> bool {
-        self.shared_too || self.holding(at, oop).is_exclusive()
+    /// Whether the walks tell if somebody holds `oop`, which a slot designates that holds nothing: an object of the unit
+    /// or of those whose storage is looked through. Where everybody's is, they tell it of a value too, if no
+    /// shared storage can have it.
+    fn is_told(&mut self, at: &At, oop: Oop) -> bool {
+        let holding = self.holding(at, oop);
+        self.shared_too
+            || holding.is_exclusive()
+            || (self.holders == Holders::Everybody
+                && holding == Holding::Value
+                && self.is_bound(at, oop))
+    }
+
+    /// Whether the value or read-only object `oop` leads to what somebody owns, or to what can't cross a boundary. No
+    /// shared storage has such a one, since a store that would put it there is refused.
+    fn is_bound(&mut self, at: &At, oop: Oop) -> bool {
+        let (mut path, mut seen) = (Vec::new(), Vec::new());
+        let mut next = Some(oop);
+        loop {
+            if let Some(oop) = next.take()
+                && oop.is_reference()
+                && oop != at.heap.nil()
+                && !at.heap.is_reference_free(oop)
+            {
+                let holding = self.holding(at, oop);
+                if holding.is_exclusive()
+                    || self.bound.contains(oop)
+                    || judge_member(at.heap, at.tables, oop, self.region, self.recipient).is_err()
+                {
+                    // What was seen beside the path may lead there as well, by a way that wasn't gone to its end.
+                    for &oop in &seen {
+                        self.unbound.remove(oop);
+                    }
+                    for &(oop, _) in &path {
+                        self.bound.insert(oop);
+                    }
+                    return true;
+                }
+                if holding == Holding::Value && self.unbound.insert(oop) {
+                    seen.push(oop);
+                    path.push((oop, 0));
+                }
+            }
+            let Some((value, i)) = path.last_mut() else {
+                return false;
+            };
+            let holds = at.heap.format(*value).holds_oops();
+            if holds && *i < at.tables.boundary_kinds().judged_slots(at.heap, *value) {
+                next = Some(at.heap.slot(*value, *i));
+                *i += 1;
+            } else {
+                path.pop();
+            }
+        }
     }
 
     /// Goes on from what the weak slot `i` of `holder` designates as if it were held, or from what the ephemeron
@@ -594,8 +652,12 @@ impl UnitWalk {
         } else {
             self.hold(at, referent)
         };
-        // A shared object, which is what such a reference designates most of the time, leads to nothing.
-        self.uncertain |= !certain && (followed.is_err() || found(self) > before);
+        // A shared object, which is what such a reference designates most of the time, leads to nothing. Neither does
+        // a value that shared storage can have, where that is known.
+        let harmless = self.holders == Holders::Everybody
+            && at.heap.format(holder) != Format::Ephemeron
+            && self.holding(at, referent) == Holding::Value;
+        self.uncertain |= !certain && !harmless && (followed.is_err() || found(self) > before);
         followed
     }
 
@@ -658,7 +720,7 @@ impl UnitWalk {
                 let holding = self.holding(at, referent);
                 // A shared object leads to nothing that is left out.
                 if !self.note(holding, (oop, i)) && holding != Holding::Foreign {
-                    match self.shared_too {
+                    match self.is_told(at, referent) {
                         true => self.weak.push((oop, i)),
                         false => self.untold.push((oop, i)),
                     }
