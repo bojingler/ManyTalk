@@ -1015,6 +1015,37 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
             .expect("a requestState")
             .to_string()
     };
+    // Nobody has answered: the same call again, and one with other arguments, close nothing and ask again.
+    // After a no the next call asks anew.
+    for (id, arguments) in [
+        (903, r#"{"accept":true}"#),
+        (904, r#"{"accept":true,"label":"mine"}"#),
+    ] {
+        mcp.send(&format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"checkpoint","arguments":{arguments},{asking}}}}}"#
+        ));
+        let asked_again = mcp.response(id);
+        assert!(
+            asked_again.contains(r#""resultType":"input_required""#),
+            "{asked_again}"
+        );
+    }
+    let unanswered = state_of(&asked);
+    mcp.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":905,"method":"tools/call","params":{{"name":"checkpoint","arguments":{{"accept":true}},"requestState":"{unanswered}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"keep"}}}}}},{asking}}}}}"#
+    ));
+    let kept = mcp.response(905);
+    assert!(kept.contains("declined"), "{kept}");
+    mcp.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":906,"method":"tools/call","params":{{"name":"checkpoint","arguments":{{"accept":true}},{asking}}}}}"#
+    ));
+    let asked = mcp.response(906);
+    assert!(
+        asked.contains(r#""resultType":"input_required""#),
+        "{asked}"
+    );
+    mcp.call("image_info", "{}");
+    assert_eq!(units_closed(&project), before, "nobody has accepted");
     // Bound to the files' contents as the dialog showed them (the review of slice WS-MV3, m2):
     // the same file edited again after the dialog is not what the user accepted, and is asked
     // about again.

@@ -7,6 +7,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`adopt_changes` takes nothing into the image without your yes.** The tool asks you before it takes in files that were changed
+  outside ManyTalk. When Claude called it a second time with the same arguments while the question was still open, it took them in
+  all the same, and the question stayed open. This was so in every version from 0.6.0 to 0.11.1. It wrote nothing to your files: what the image
+  got was what stood in them, before you had agreed to it. Now a second call asks again. The other tools that ask you, and
+  `checkpoint` with `accept`, did that already; each of them has a test of it now.
+
 ## [0.11.1] - 2027-01-01
 
 ManyTalk 0.11.1, the 0.11 series' patch release (decision D275): 0.11.0 with repairs alone, cut from its tag. No option and

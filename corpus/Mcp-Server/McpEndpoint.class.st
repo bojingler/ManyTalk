@@ -4383,7 +4383,7 @@ McpEndpoint >> approves: aCall targets: someTargets yours: aTextOrNil [
 
 { #category : #approval }
 McpEndpoint >> answeredApprovalOf: aCall [
-	"The approval decided yes for aCall — the one an answer resumed it with (approved), or the one a retry's requestState names, consumed then (single use) —; since slice WS-MV3b (D142), without a requestState, the approval kept for the same tool, arguments and workspace (matchingApprovalOf:); an approval the page answered decides by the page's answer whatever the dialog says, the first answer deciding. #refused after the reply that a retry's state is unknown, used, expired or not this call's, or that the user said no, and while a retry is held for the page (holdFor:approval:); the approval itself, undecided, when it is to be asked again; nil when none was asked."
+	"An approval that I answer is no yes by itself: whoever uses it asks its decision, for one that waits for its answer comes back too, and compares what the user saw with what is there now. The approval decided yes for aCall — the one an answer resumed it with (approved), or the one a retry's requestState names, consumed then (single use) —; since slice WS-MV3b (D142), without a requestState, the approval kept for the same tool, arguments and workspace (matchingApprovalOf:); an approval the page answered decides by the page's answer whatever the dialog says, the first answer deciding. #refused after the reply that a retry's state is unknown, used, expired or not this call's, or that the user said no, and while a retry is held for the page (holdFor:approval:); the approval itself, undecided, when it is to be asked again; nil when none was asked."
 	| approval answer |
 	aCall approved isNil ifFalse: [ ^ aCall approved ].
 	aCall requestState isNil ifTrue: [ ^ self matchingApprovalOf: aCall ].
@@ -5202,7 +5202,11 @@ McpEndpoint >> adoptChanges: aCall [
 	digest := files inject: '' into: [ :all :file | all, (file at: 'path'), '@', ((file at: 'hash') ifNil: [ 'absent' ]), ';' ].
 	approval := self answeredApprovalOf: aCall.
 	approval == #refused ifTrue: [ ^ self ].
-	(approval notNil and: [ ((approval targets first) at: 3) = digest ]) ifFalse: [
+	"A call that is made again while the user hasn't answered finds the approval too: it is asked again, as in approvesAccept:, and is no yes."
+	(approval notNil and: [ approval decision ~~ #yes ]) ifTrue: [
+		((approval targets first) at: 3) = digest ifTrue: [ ^ self ask: approval for: aCall ].
+		self drop: approval how: #withdrawn ].
+	(approval notNil and: [ approval decision == #yes and: [ ((approval targets first) at: 3) = digest ] ]) ifFalse: [
 		self ask: (McpApproval
 				kind: #adopt
 				tool: 'adopt_changes'
