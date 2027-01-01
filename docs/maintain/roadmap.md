@@ -145,10 +145,12 @@ What is released from `main` from now on is **0.12**. The 0.11 series is repaire
 What follows, in this order (D258, D262, D269): the rest of what 0.10.0 leaves; the extensions; then one version with repairs
 alone, and after it the debugger.
 - **what the independent assessment suggested** (D269):
-  - in 0.12, well-known benchmarks (Richards, DeltaBlue, those of "Are We Fast Yet"), against Pharo on the same machine, with the
-    results published whatever they are. The programs are there ([examples/are-we-fast-yet](../../examples/are-we-fast-yet/README.md)), the
-    comparison is not. What they showed first: a Float's result is hashed through big integers, which costs half the time of
-    NBody and Mandelbrot; Array accesses leave compiled code; `to:by:do:` isn't inlined;
+  - done: well-known benchmarks (Richards, DeltaBlue, those of "Are We Fast Yet") against Pharo on the same machine
+    ([the comparison](../../examples/are-we-fast-yet/README.md#compared-with-pharo), D277): 18.9 times Pharo's time on average;
+  - **five steps for the speed on one core** (D276), after the changed class layouts: `at:` with its primitive in itself, elements of an
+    Array in machine code, a send cache of four classes, the other primitives without a second look-up, Floats in the
+    reference. Expected: about 6 times Pharo's time. Then the comparison is measured anew. Matching Pharo is no goal, and nothing
+    further is planned here: the features below go first;
   - the JIT in a macOS virtual machine, where macOS offers no per-thread switch of the write protection and ManyTalk interprets;
   - the package for Linux, which the checks at GitHub do not make yet;
   - after the features that are decided, **one version with repairs alone**; then **the debugger** (§31; it was part of M10),

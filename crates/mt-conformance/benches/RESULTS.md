@@ -61471,3 +61471,44 @@ the checks' doits were the scratch drivers' of pass 2, whose commands the lines 
   `ActorDiagnosticsTest` on this tree (a later pass's failure ends the run), so its tags per seed
   count 118 classes where pass 1 counted 110. The warm numbers are reported, not checked (D40,
   question 4).
+
+## ManyTalk and Pharo on one core: "Are We Fast Yet" (2027-01-01, D269, D277)
+
+**The question:** how long does the same text take on ManyTalk and on Pharo, in one process, on the same machine. The rule below was written before the first
+timed number, with the sentence "kept whatever it says".
+
+- **Machine:** the release machine (Mac16,6, M4 Max) on mains power, after 60 s below 5 % of all its processors, every other session silent. 84 processes from 04:26 to
+  04:59. The load of the whole machine was read before each: median 2.9 %, two above 5 % (the highest 8.6 %).
+- **ManyTalk:** the release build of main `c7757b2f6`, as shipped. It is faster than 0.11.1 where a program makes many Floats or runs `to:by:do:` loops: parallel
+  executor, JIT on. The image of `examples/are-we-fast-yet`. SHA-256 `100989b413993fbb…` and `6cd82cd80e585238…`.
+- **Pharo:** 14.0 build 831 (`b821753851`), virtual machine v12.0.8-beta+0.58b42c943 for arm64 with its JIT, both as the download page offered them on that day. SHA-256 of
+  the archives `01a8e807013fe572…` (virtual machine) and `806280e173e04c8e…` (image).
+- **The same text,** put into Pharo's form by a program that counts what it changes: 43 superclasses, 8 kinds of class, 7 `#fields`, 6 class variables that exist once in each
+  process (ordinary ones there, a little faster for Pharo in Richards, DeltaBlue and Json), 7 `complete`, 71 `var`, the clock and the output.
+- **Sizes:** those of that comparison's `rebench.conf`. Each result is checked by the program; none was wrong.
+- **Form:** three rounds over the fourteen programs, in each one process for each system, the order reversed in the second; 10 iterations a process, the first 3 not counted. Where
+  the medians of iterations 4 to 6 and 7 to 10 differed by more than 3 %, the process ran again with 20 iterations, 10 of them not counted, and that run counts (10 of 84).
+
+| Program | ManyTalk, ms: median (lowest to highest) | Pharo, ms: median (lowest to highest) | times as long |
+|---|---:|---:|---:|
+| DeltaBlue\* | 658.8 (651.4 to 662.5) | 47.5 (43.6 to 95.7) | 13.9 |
+| Richards\* | 4873.8 (4859.0 to 4899.4) | 249.5 (245.4 to 258.6) | 19.5 |
+| Json | 3255.9 (3231.1 to 3291.7) | 619.8 (610.1 to 626.0) | 5.3 |
+| CD | 5983.8 (5965.4 to 6011.2) | 254.8 (251.5 to 258.6) | 23.5 |
+| Havlak | 3482.2 (3459.2 to 3524.6) | 254.5 (247.7 to 347.5) | 13.7 |
+| Bounce | 1454.7 (1439.0 to 1472.6) | 92.3 (91.0 to 96.8) | 15.8 |
+| List | 1663.4 (1655.8 to 1682.0) | 119.6 (113.1 to 121.3) | 13.9 |
+| Mandelbrot | 5649.8 (5627.6 to 5718.9) | 276.5 (272.4 to 281.0) | 20.4 |
+| NBody | 7662.7 (7613.0 to 7703.2) | 244.7 (242.2 to 248.4) | 31.3 |
+| Permute | 3688.8 (3669.0 to 3737.3) | 105.7 (97.0 to 117.3) | 34.9 |
+| Queens | 1758.8 (1740.9 to 1851.2) | 70.8 (65.2 to 83.5) | 24.8 |
+| Sieve | 3719.0 (3699.5 to 3754.4) | 142.0 (139.5 to 149.0) | 26.2 |
+| Storage | 1272.6 (1263.1 to 1289.8) | 95.6 (92.6 to 99.3) | 13.3 |
+| Towers | 2114.0 (2101.9 to 2137.3) | 73.7 (73.2 to 75.1) | 28.7 |
+
+**Geometric mean of the twelve programs of "Are We Fast Yet": 18.9.** \* Richards and DeltaBlue are other texts than that comparison's and not in the mean.
+
+**What is missing:** a control with that comparison's own Smalltalk programs on Pharo, which would show whether our texts cost Pharo time that its own would not.
+
+**What it says about the cause** is from samples and rough trials on a machine in use, and no measurement: 40 to 50 % of the time leaves compiled code for primitives and finds the
+method again. Four improvements built roughly lowered the mean from about 18 to 7.5 in processor cycles.

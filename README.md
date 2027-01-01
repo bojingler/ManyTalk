@@ -105,8 +105,11 @@ arithmetic: 100,000 independent pieces of about 10 µs each. On a Mac with an M4
 workers, and 3.8 times inside one transaction. The cost of starting and collecting the pieces is in these numbers; how much faster a
 whole program gets is another matter. A hundred thousand tiny futures that one process starts one after the other gain nothing (253 ms
 on 15 workers, 222 on one): `parallelCollect:` is made for those. These are our own measurements
-(`crates/mt-conformance/benches/RESULTS.md` in the repository). We haven't compared the speed on one core with other Smalltalks
-yet, and expect to be slower.
+(`crates/mt-conformance/benches/RESULTS.md` in the repository).
+
+**On one core ManyTalk is slow:** it takes 18.9 times as long as Pharo 14 on average, over the twelve programs of "Are We Fast Yet" (5.3 to 34.9 times; [the
+comparison, and why](https://github.com/bojingler/ManyTalk/tree/main/examples/are-we-fast-yet#compared-with-pharo)). Much of that will go as its compiler grows, and some will stay: ManyTalk checks at each access who may touch
+an object, and can interrupt or take back what a program does. It is made for programs that use many cores safely, and not to win on one.
 
 ## Quickstart
 

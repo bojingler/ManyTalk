@@ -7,7 +7,43 @@
 ([paper](https://doi.org/10.1145/2989225.2989232), [repository](https://github.com/smarr/are-we-fast-yet)): fourteen programs, written as alike as possible
 in every language. This folder has them for ManyTalk.
 
-**No results are published here yet.** A run on your computer shows something only beside another system's run on the same computer.
+## Compared with Pharo
+
+On one core, **ManyTalk takes 18.9 times as long as Pharo 14**: the geometric mean of the twelve programs that are that comparison's own. The best
+case takes 5 times as long, the worst 35. Measured on 2027-01-01 on a Mac with an M4 Max, both with their compilers to machine code, nothing else running:
+
+| Program | ManyTalk | Pharo | times as long |
+|---|---:|---:|---:|
+| `Json` | 3,256 ms | 620 ms | 5.3 |
+| `Storage` | 1,273 ms | 95.6 ms | 13.3 |
+| `Havlak` | 3,482 ms | 255 ms | 13.7 |
+| `DeltaBlue` \* | 659 ms | 47.5 ms | 13.9 |
+| `List` | 1,663 ms | 120 ms | 13.9 |
+| `Bounce` | 1,455 ms | 92.3 ms | 15.8 |
+| `Richards` \* | 4,874 ms | 249 ms | 19.5 |
+| `Mandelbrot` | 5,650 ms | 276 ms | 20.4 |
+| `CD` | 5,984 ms | 255 ms | 23.5 |
+| `Queens` | 1,759 ms | 70.8 ms | 24.8 |
+| `Sieve` | 3,719 ms | 142 ms | 26.2 |
+| `Towers` | 2,114 ms | 73.7 ms | 28.7 |
+| `NBody` | 7,663 ms | 245 ms | 31.3 |
+| `Permute` | 3,689 ms | 106 ms | 34.9 |
+
+Each figure is the median of at least 21 runs that were counted. \* These two aren't that comparison's own programs ([below](#richards-and-deltablue-are-other-texts)), and
+not in the mean. We have not yet run its own Smalltalk programs on Pharo beside ours, which would show whether our texts are fair to Pharo. The
+[record](../../crates/mt-conformance/benches/RESULTS.md) has the lowest and highest figures, the versions, and the rule that was written before the first
+number.
+
+**Why so much?** Mostly because ManyTalk's compiler is young. By samples and by rough trials, 40 to 50 % of the time goes into leaving machine code for
+basic operations such as reading an element of an Array, looking the method up again, and coming back. Calculating with floating-point numbers makes an object for each
+result. Pharo's compiler has had many years for all of that.
+
+**What will stay.** ManyTalk checks at each access who may touch an object, can take back what a transaction has written, and can interrupt every program
+anywhere. We estimate that this costs 10 to 15 % once the compiler does its part, and the way in which ManyTalk records each call costs more. So it will probably
+never be as fast as Pharo on one core, and that isn't the goal. It is made for programs that use many cores safely.
+
+**What comes next:** five steps that remove the largest detours. We expect about 6 times as long as Pharo after them; that is an estimate, and this page will
+have the measurement. Further steps have no date, because other things on the [roadmap](../../docs/maintain/roadmap.md) help programs more.
 
 ## Run one
 
