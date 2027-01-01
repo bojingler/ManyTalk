@@ -324,7 +324,7 @@ Apply every entry a recovery offered of one unit, in their order, each checked a
 
 ### `rewind_image`
 
-Rebuild the image from the project's files as they were at a unit's close: by default the unit the files now match (after Claude Code's rewind or a git checkout), else the last closed unit. The image's own writes after the unit are taken back, hand edits kept unless force (kept in the journal's store either way), the methods evaluations installed are installed again, and every change after the unit is offered for replay_entry and replay_unit. Every workspace closes; the image restarts and answers with the report.
+Rebuild the image from the project's files as they were at a unit's close: by default the unit the files now match (after Claude Code's rewind or a git checkout), else the last closed unit. The image's own writes after the unit are taken back, hand edits kept unless force (kept in the journal's store either way), the methods evaluations installed are installed again, and every change after the unit is offered for replay_entry and replay_unit. Where somebody else has changed code since that unit, a tab of the browser or another session, the user is asked first in a dialog that names their changes; force doesn't answer for them. Every workspace closes; the image restarts and answers with the report.
 
 - `force` (boolean; optional): Optional: true to restore files edited by hand too.
 - `unit` (integer; optional): Optional: the unit to rebuild from; image_info's journal lists the last ones with their labels and times.

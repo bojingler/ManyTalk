@@ -437,6 +437,7 @@ the saved image.
   (`applyForEvaluation:`, in the manager's turn, which knows the sender; ADR-035, K.4 item 6). The record of a class's
   definition, new version or change names the methods that came with it (`SystemChange newMethods`), and its maker is their last writer; it stays one
   record, however many they are. A method that got a variable's new name by itself is marked there (`#rewritten`), and its last writer stays who it was.
+- **Numbers.** `objectsOfPackages:` counts the objects of an application's classes, with the dry run of a layout change that never happens.
 - **One writer.** The manager's turn is ADR-011's structured-op lock: one writer, non-reentrant
   turns in acceptance order, so two tools' changes never interleave.
 - **Inside a transaction** the request is refused before effect (ADR-019 H.4).

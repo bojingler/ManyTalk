@@ -643,6 +643,8 @@ with the version that has built it, or with a later one that has the same image 
   could replace your method, remove your class, and sign as a tab of the browser. Now `PackageManager` knows who sends, whichever way
   the change comes, and signs it with that. The services that keep the list of changes, the journal and your approvals do the same. An
   evaluation still runs in the image and can do harm if it means to; this way none does by mistake.
+- **`rewind_image` asks you before it takes back what somebody else has changed.** It rebuilt the image from an older unit and took along what you
+  had saved in the browser since, or another session, and told only Claude where to find it again. Now the question names these changes, and how many objects go.
 - **The methods that come with a new class belong to whoever wrote them.** Claude asks you before it replaces a method that you, or
   another session, wrote last. For a method that was defined together with its class, or with a new version of it, ManyTalk noted nobody,
   so another session could replace it without asking, by a tool or in an evaluation. This was so in every version from 0.6.0 to 0.11.1. Now it

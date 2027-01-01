@@ -874,6 +874,91 @@ fn the_writers_after_rewind_image_are_the_units_and_a_replay_names_its_session()
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// ADR-035, J.7 and K.4 item 6: `rewind_image` asks the user where somebody else has changed code since the unit, here
+/// another session before a crash. Without a yes nothing is taken back, whoever calls how often, and `force`
+/// answers for nobody who can be asked.
+#[test]
+fn a_rewind_over_anothers_changes_asks() {
+    const SESSION: &str = "8d6e3a52-9c41-4f7e-b2a0-5e1d3c7f9a10";
+    const OTHER: &str = "0f1e2d3c-4b5a-4968-8776-655443322110";
+    let Some(project) = shapes("rewound-others") else {
+        return;
+    };
+    let extension = project.join("src/Shapes/Integer.extension.st");
+    let mut mcp = Mcp::start(&project);
+    let other = open_for(&mut mcp, Some(OTHER));
+    save_through(&mut mcp, &other, "isTiny ^ self < 3");
+    mcp.checkpoint();
+    save_through(&mut mcp, &other, "isHuge ^ self > 1000");
+    mcp.checkpoint();
+    mcp.kill();
+
+    let mut mcp = Mcp::start(&project);
+    let workspace = open_for(&mut mcp, Some(SESSION));
+    assert!(read(&extension).contains("isHuge"));
+    // Three objects that the workspace holds.
+    let made = mcp.call(
+        "evaluate",
+        &format!(
+            r#"{{"workspace":"{workspace}","source":"(1 to: 3) collect: [ :each | ShapeCatalog basicNew ]"}}"#
+        ),
+    );
+    assert!(made.contains(r#""isError":false"#), "{made}");
+    // This client shows no dialog, and no tab is open.
+    let refused = mcp.call("rewind_image", r#"{"unit":1}"#);
+    assert!(refused.contains("approvalUnavailable"), "{refused}");
+    let asking = META.replace(
+        r#"clientCapabilities":{}"#,
+        r#"clientCapabilities":{"elicitation":{}}"#,
+    );
+    let call = |id: u32, arguments: &str, answer: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"rewind_image","arguments":{arguments}{answer},{asking}}}}}"#
+        )
+    };
+    let answered = |asked: &str, decision: &str| {
+        let state = asked.split(r#""requestState":""#).nth(1);
+        let state = state.and_then(|rest| rest.split('"').next()).unwrap();
+        format!(
+            r#","requestState":"{state}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"{decision}"}}}}}}"#
+        )
+    };
+    let unit = r#"{"unit":1}"#;
+    for (id, arguments) in [
+        (900, unit),
+        (901, unit),
+        (902, r#"{"unit":1,"force":true}"#),
+    ] {
+        mcp.send(&call(id, arguments, ""));
+        let asked = mcp.response(id);
+        assert!(
+            asked.contains(r#""resultType":"input_required""#)
+                && asked.contains("from the files of unit 1")
+                && asked.contains("Integer >> isHuge")
+                && asked.contains("3 objects of 1 class of the project among them")
+                && !asked.contains("isTiny"),
+            "{asked}"
+        );
+    }
+    mcp.send(&call(903, unit, ""));
+    let asked = mcp.response(903);
+    mcp.send(&call(904, unit, &answered(&asked, "keep")));
+    let kept = mcp.response(904);
+    assert!(kept.contains("nothing was rewound"), "{kept}");
+    assert!(read(&extension).contains("isHuge"));
+    mcp.send(&call(905, unit, ""));
+    let asked = mcp.response(905);
+    mcp.send(&call(906, unit, &answered(&asked, "rewind")));
+    let rewound = mcp.response(906);
+    assert!(
+        rewound.contains("recovered to unit 1 (rewind)"),
+        "{rewound}"
+    );
+    assert!(!read(&extension).contains("isHuge"));
+    mcp.stop();
+    let _ = std::fs::remove_dir_all(&project);
+}
+
 /// Slice WS-MC5 (0.7.0's walkthrough, the administrator's decision D160): a checkpoint with a label
 /// right after a unit closed — nothing journaled since, as after a turn whose `Stop` hook closed
 /// it — closes a unit of its own under the label's first line, a point named on request; one

@@ -265,7 +265,7 @@ PackageManager class >> initialize [
 { #category : #constants }
 PackageManager class >> serviceProtocol [
 	"The selectors my service takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6): those my class side sends it. Every other — a private method of mine, instVarAt:put:, perform:with: — is refused before it runs, whoever holds the reference (classVarNamed: 'Service')."
-	^ #(#applied #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:throughTools:expecting: #classesOfPackage: #classify:package:renamed:against: #classNamesInPackage: #classStateOf: #expectationOf: #implementorsOf: #includesPackage: #packageCensus #packageNamed: #packageNames #retiredIndexBuilds #retiredRowsRead #selectorIndexBuilds #sendersOf: #stateTextOf: #versionOf:)
+	^ #(#applied #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:throughTools:expecting: #classesOfPackage: #classify:package:renamed:against: #classNamesInPackage: #classStateOf: #expectationOf: #implementorsOf: #includesPackage: #objectsOfPackages: #packageCensus #packageNamed: #packageNames #retiredIndexBuilds #retiredRowsRead #selectorIndexBuilds #sendersOf: #stateTextOf: #versionOf:)
 ]
 
 { #category : #constants }
@@ -554,6 +554,12 @@ PackageManager class >> versionOf: aClass [
 	version n."
 	((Behavior isClass: aClass) and: [ (Behavior isMeta: aClass) not ]) ifFalse: [ ^ InvalidArgument signal: 'versionOf: takes a class' ].
 	^ self request: #versionOf: with: aClass
+]
+
+{ #category : #'accessing classes' }
+PackageManager class >> objectsOfPackages: someNames [
+	"A request: how many objects exist of each class of the packages someNames, { className. count } for each that has any, a former version's with its name's; a value, which has no identity, isn't counted. One walk of the whole memory, as the dry run of a header change that removes something; nothing changes."
+	^ self request: #objectsOfPackages: with: (someNames collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy
 ]
 
 { #category : #'accessing classes' }
@@ -2642,6 +2648,30 @@ PackageManager >> counted: aClassification of: aClass to: aDefinition renamed: p
 		text: (counted isOpen ifTrue: [ self class textOfOpen: counted ] ifFalse: [ self textOfLayoutChange: counted ])
 		reason: nil
 		changes: counted
+]
+
+{ #category : #requests }
+PackageManager >> objectsOfPackages: someNames [
+	"A request (the class side's): the event of a layout change as far as its last check (#check), of every class of the packages with one variable more, which it never gets: the check counts the objects that it would reach. A class that could get none (layoutChangeOf:to:renamed:), a value's for example, isn't counted."
+	| changes counts |
+	(SystemChange isPlainData: someNames) ifFalse: [ ^ #() ].
+	changes := OrderedCollection new.
+	(someNames reject: [ :each | self class isKernelPackage: each ]) do: [ :package |
+		(self classNamesInPackage: package) do: [ :name |
+			(self boundClassNamed: name) ifNotNil: [ :class |
+				| variables |
+				variables := (self class instanceVariablesOf: class), { ('counted', changes size printString) asSymbol }.
+				((self class layoutChangeOf: class to: variables renamed: nil) at: 1) == #layoutChanging ifTrue: [ changes add: { class. variables } ] ] ] ].
+	changes isEmpty ifTrue: [ ^ #() ].
+	counts := Dictionary new.
+	(Behavior privateReshape: {
+		#classes -> changes asArray.
+		#layoutEpoch -> RuntimeDiagnostics layoutEpoch.
+		#check -> true }) do: [ :each |
+			| name |
+			name := (Behavior nameOf: (each at: 1)) asSymbol.
+			counts at: name put: (counts at: name ifAbsent: [ 0 ]) + (each at: 2) ].
+	^ ((counts associations select: [ :each | each value > 0 ]) collect: [ :each | { each key. each value } asReadOnlyCopy ]) asArray asReadOnlyCopy
 ]
 
 { #category : #classifying }

@@ -657,6 +657,9 @@ that one dialog asks for both. The change is made with the numbers of the yes (`
 from `code.loadFromDisk`'s `check`. A standing grant covers code, never values. An evaluation's `ClassUpdate` that would take any is refused with
 `CodeChangeConflict`, and the sentence names `define_class` (`lossesOfEvaluation:`).
 
+**A rewind** (`rewind_image`) asks where somebody else has changed code since the unit: `othersSinceUnit:force:` reads it off the record of latest writers,
+by the change's number that the unit noted when it closed. The approval (`#rewind`) is bound to these changes and to the unit.
+
 ### Files on disk and a second process
 
 What changes on disk reaches the stream as records of the writer `disk`, which the registry delivers to the views and

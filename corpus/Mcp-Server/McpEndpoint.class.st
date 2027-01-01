@@ -2864,6 +2864,7 @@ McpEndpoint >> noteClosedUnit: aUnit intents: someIntents label: aLabelOrNil [
 	closedUnits addFirst: (Dictionary new
 		at: 'unit' put: aUnit;
 		at: 'time' put: SystemClock wallMillis;
+		at: 'seq' put: SystemChangeNotifier latestSeq;
 		at: 'label' put: aLabelOrNil;
 		at: 'intents' put: someIntents asArray;
 		yourself).
@@ -3483,7 +3484,119 @@ McpEndpoint >> rewindImage: aCall [
 	target := (aCall argument: 'unit') ifNil: [ (self compareFiles ifNil: [ Dictionary new ]) at: 'unit' ifAbsent: [ nil ] ].
 	(target notNil and: [ target < 0 or: [ target >= unit ] ]) ifTrue: [
 		^ self fail: aCall tag: 'notFound' text: 'unit ', target printString, ' is not closed: the open unit is ', unit printString ].
+	(self approvesRewind: aCall unit: target) ifFalse: [ ^ self ].
 	self beginRestartFor: aCall unit: target force: (aCall argument: 'force') == true
+]
+
+{ #category : #approval }
+McpEndpoint >> approvesRewind: aCall unit: aUnitOrNil [
+	"Whether the image may go back to the files of a unit, the last closed one for nil (K.4 item 6, J.7): where somebody else has changed code since, only with the user's yes, for that code leaves the image and the files that ManyTalk wrote, and every object goes. The yes is bound to the unit and to the changes that the dialog named: another one by then, and the user is asked again. With force, which is there for an image that is broken, nobody is asked where nobody can be; otherwise force is no answer."
+	| goal others targets approval |
+	goal := aUnitOrNil ifNil: [ (closedUnits isNil or: [ closedUnits isEmpty ]) ifTrue: [ nil ] ifFalse: [ closedUnits first at: 'unit' ifAbsent: [ nil ] ] ].
+	others := self othersSinceUnit: goal force: (aCall argument: 'force') == true.
+	others isEmpty ifTrue: [ ^ true ].
+	((aCall argument: 'force') == true and: [ (self canAsk: aCall) not ]) ifTrue: [ ^ true ].
+	targets := { { 'unit'. goal. nil } }, (others collect: [ :each | { each at: 1. (each at: 2) at: 'seq'. nil } ]).
+	approval := self answeredApprovalOf: aCall.
+	approval == #refused ifTrue: [ ^ false ].
+	approval isNil ifFalse: [
+		(targets allSatisfy: [ :each | approval targets includes: each ]) ifTrue: [
+			approval decision == #yes ifTrue: [ ^ true ].
+			self ask: approval for: aCall.
+			^ false ].
+		approval decision isNil ifTrue: [ self drop: approval how: #withdrawn ] ].
+	self ask: (McpApproval
+			kind: #rewind
+			tool: aCall toolName
+			arguments: aCall arguments
+			workspace: nil
+			targets: targets
+			message: (self messageOfRewinding: others to: goal)
+			choices: { 'rewind'. 'keep'. 'the image is built anew from the files of that unit'. 'the image and the files stay as they are' }
+			theirs: nil)
+		for: aCall.
+	^ false
+]
+
+{ #category : #approval }
+McpEndpoint >> canAsk: aCall [
+	"Whether somebody can answer a question of aCall's: its client in a dialog, or a tab of the browser (ask:for:)."
+	^ listener notNil or: [ approveIn ~~ #browser and: [ aCall declaresElicitation ] ]
+]
+
+{ #category : #approval }
+McpEndpoint >> othersSinceUnit: aUnitOrNil force: aBoolean [
+	"{ key. entry } of my record of latest writers for what others have changed since the unit aUnitOrNil closed, the newest first: a tab, its evaluations, another Claude Code session before a restart. Everything of theirs where I don't know when it closed. What came from a file on disk stays there, but for a rewind with force."
+	| closed seq time own |
+	closed := (closedUnits ifNil: [ #() ]) detect: [ :each | (each at: 'unit' ifAbsent: [ nil ]) = aUnitOrNil ] ifNone: [ Dictionary new ].
+	seq := closed at: 'seq' ifAbsent: [ nil ].
+	time := closed at: 'time' ifAbsent: [ nil ].
+	own := (workspaces collect: [ :each | self writerNameOf: each ownerWord ]) asSet.
+	channelClient isNil ifFalse: [ own add: (SystemChange writerNameOf: 'workspace ' clients: (Dictionary new at: 'workspace ' put: channelClient; yourself)) ].
+	^ ((lastWriters associations select: [ :each |
+		| entry since |
+		entry := each value.
+		"An entry from before a restart has the number of its line in the journal, no change of this stream."
+		since := (entry at: 'restored' ifAbsent: [ false ])
+			ifTrue: [ seq isNil and: [ time isNil or: [ (entry at: 'at') > time ] ] ]
+			ifFalse: [ seq isNil or: [ (entry at: 'seq') > seq ] ].
+		since and: [ self isOthers: entry own: own force: aBoolean ] ]) asArray sorted: [ :a :b | (a value at: 'at') >= (b value at: 'at') ])
+			collect: [ :each | { each key. each value } ]
+]
+
+{ #category : #approval }
+McpEndpoint >> isOthers: anEntry own: someNames force: aBoolean [
+	"Whether anEntry of my record of latest writers is of somebody else than the client of this channel, who opened every workspace that this image has or had and has the writers' names someNames."
+	| session |
+	session := anEntry at: 'session' ifAbsent: [ nil ].
+	(session isNil or: [ #('mcp' 'tools') includes: session ]) ifTrue: [ ^ false ].
+	session = 'disk' ifTrue: [ ^ aBoolean ].
+	(someNames includes: (self nameOfEntry: anEntry)) ifTrue: [ ^ false ].
+	(session beginsWith: 'workspace ') ifFalse: [ ^ true ].
+	^ (anEntry at: 'restored' ifAbsent: [ false ]) and: [ (closedHandles includes: (session copyFrom: 11 to: session size)) not ]
+]
+
+{ #category : #approval }
+McpEndpoint >> messageOfRewinding: someOthers to: aUnitOrNil [
+	"The dialog's text for rewind_image: whose changes leave the image, and how many objects go."
+	| text closed label counts objects |
+	closed := (closedUnits ifNil: [ #() ]) detect: [ :each | (each at: 'unit' ifAbsent: [ nil ]) = aUnitOrNil ] ifNone: [ Dictionary new ].
+	label := closed at: 'label' ifAbsent: [ nil ].
+	text := StringBuilder new.
+	text nextPutAll: 'Claude asks to build the image anew from the files of '; nextPutAll: (aUnitOrNil isNil ifTrue: [ 'its start' ] ifFalse: [ 'unit ', aUnitOrNil printString ]).
+	label isNil ifFalse: [ text nextPutAll: ' ("'; nextPutAll: label; nextPutAll: '")' ].
+	(closed at: 'time' ifAbsent: [ nil ]) ifNotNil: [ :time | text nextPutAll: ', closed '; nextPutAll: (McpTask agoOf: time now: SystemClock wallMillis) ].
+	text nextPutAll: '. Others have changed code since then, which leaves the image, and the files that ManyTalk wrote:'.
+	(someOthers copyFrom: 1 to: (someOthers size min: self class rewindListed)) do: [ :each |
+		text nextPutAll: '
+  '; nextPutAll: (self wordsOfKey: (each at: 1)); nextPutAll: ' — '; nextPutAll: (self wordsOfChange: ((each at: 2) at: 'kind')); nextPutAll: ' by '; nextPutAll: ((each at: 2) at: 'by').
+		((each at: 2) at: 'at') ifNotNil: [ :when | text nextPutAll: ', '; nextPutAll: (McpTask agoOf: when now: SystemClock wallMillis) ] ].
+	someOthers size > self class rewindListed ifTrue: [ text nextPutAll: '
+  and '; nextPutAll: (someOthers size - self class rewindListed) printString; nextPutAll: ' more' ].
+	counts := [ PackageManager objectsOfPackages: (session applicationPackages ifNil: [ #() ]) asArray ] on: Error do: [ :error | error return: #() ].
+	objects := counts inject: 0 into: [ :sum :each | sum + (each at: 2) ].
+	text nextPutAll: '
+What was saved is offered for replay afterwards. Every object in the image goes'.
+	objects > 0 ifTrue: [
+		text nextPutAll: ', '; nextPutAll: (VariableChanges textOfCount: objects); nextPutAll: (objects = 1 ifTrue: [ ' object of ' ] ifFalse: [ ' objects of ' ]); nextPutAll: counts size printString; nextPutAll: (counts size = 1 ifTrue: [ ' class' ] ifFalse: [ ' classes' ]); nextPutAll: ' of the project among them' ].
+	text nextPutAll: '.
+rewind: the image is built anew from those files. keep: the image and the files stay as they are.'.
+	^ text contents
+]
+
+{ #category : #constants }
+McpEndpoint class >> rewindListed [
+	"How many changes of others the dialog of rewind_image names."
+	^ 12
+]
+
+{ #category : #approval }
+McpEndpoint >> wordsOfKey: aKey [
+	"A key of my record of latest writers in words (wordsOfTarget:)."
+	| parts |
+	parts := aKey substrings: ' '.
+	(parts at: 1) = 'method' ifTrue: [ ^ self wordsOfTarget: (self methodTarget: (parts at: 2) side: (parts at: 3) selector: (parts at: 4)) ].
+	^ aKey
 ]
 
 { #category : #journal }
@@ -4931,6 +5044,7 @@ McpEndpoint >> whyOf: anApproval [
 	anApproval kind == #accept ifTrue: [ ^ 'to take the project''s files as they are' ].
 	anApproval kind == #adopt ifTrue: [ ^ 'to take what changed on disk into the image' ].
 	anApproval kind == #values ifTrue: [ ^ 'it would take values from objects that exist' ].
+	anApproval kind == #rewind ifTrue: [ ^ 'it would take back what others have changed since that unit' ].
 	^ 'it would replace a version another writer made'
 ]
 
@@ -5075,7 +5189,7 @@ McpEndpoint >> decline: aCall approval: anApproval answer: anAnswerOrNil [
 		at: 'tag' put: 'declined';
 		at: 'text' put: (anApproval kind == #accept
 			ifTrue: [ 'the user left the unit open (', (anApproval actionIn: anAnswerOrNil), '): the files stay as they are, the image keeps its own version of them, and no unit closes until they agree' ]
-			ifFalse: [ anApproval kind == #values ifTrue: [ 'the user keeps the values (', (anApproval actionIn: anAnswerOrNil), '): the class and its objects stay as they are. Ask what they want instead' ] ifFalse: [ 'the user kept the other version (', (anApproval actionIn: anAnswerOrNil), '): nothing was written. Their version is under theirs: read it, merge if the user wants, and tell the user' ] ]);
+			ifFalse: [ anApproval kind == #rewind ifTrue: [ 'the user keeps the image as it is (', (anApproval actionIn: anAnswerOrNil), '): nothing was rewound. Ask what they want instead' ] ifFalse: [ anApproval kind == #values ifTrue: [ 'the user keeps the values (', (anApproval actionIn: anAnswerOrNil), '): the class and its objects stay as they are. Ask what they want instead' ] ifFalse: [ 'the user kept the other version (', (anApproval actionIn: anAnswerOrNil), '): nothing was written. Their version is under theirs: read it, merge if the user wants, and tell the user' ] ] ]);
 		at: 'theirs' put: anApproval theirs;
 		yourself)
 ]

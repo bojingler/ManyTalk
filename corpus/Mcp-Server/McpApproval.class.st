@@ -237,7 +237,7 @@ McpApproval >> nonce [
 
 { #category : #accessing }
 McpApproval >> kind [
-	"#write (a write replacing another writer's version), #values (a class's change that takes values from objects, and replaces nobody else's version), #accept (checkpoint's acceptance of the files as they are) or #adopt (the files' changes taken into the image)."
+	"#write (a write replacing another writer's version), #values (a class's change that takes values from objects, and replaces nobody else's version), #accept (checkpoint's acceptance of the files as they are), #adopt (the files' changes taken into the image) or #rewind (the image built anew from a unit's files although others have changed code since)."
 	^ kind
 ]
 

@@ -69,6 +69,9 @@ What the image wrote after that unit is taken back. What you wrote yourself, wit
 to restore that too. All that came later is **offered**: Claude can replay a single change or a whole unit, if the place is
 still as the change found it. An evaluation is never repeated by itself, for nobody knows what else it did.
 
+**If somebody else has changed code after that unit**, in the browser or in another session of Claude Code, you are asked first.
+The question names the changes and says how many objects go. Claude can't answer it, and nothing happens without your yes.
+
 The image itself starts anew. Its objects and workspaces are gone.
 
 With [a server of your own](shared-image.md#a-server-of-your-own) this command can't work, because the server is yours. Take

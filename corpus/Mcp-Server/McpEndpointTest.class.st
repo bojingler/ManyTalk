@@ -1233,6 +1233,31 @@ McpEndpointTest >> testAHeaderOnDiskIsTakenInOnTheUsersWordAlone [
 			PackageManager apply: (PackageRemoval name: package asSymbol) ifRefused: [ :refusal | nil ] ]
 ]
 
+{ #category : #'tests - approval' }
+McpEndpointTest >> testARewindKnowsWhatOthersChangedSinceTheUnit [
+	"ADR-035 J.7, K.4 item 6: what rewind_image asks about: the user's changes since the unit closed, newest first, those of a tab's evaluation too; not
+	Claude's own, nor the user's from before, nor what came from a file on disk, which stays there, but for a rewind with force. Everything for a unit that nobody knows any more."
+	self withUsersClassDo: [ :package :name :w |
+		| save keys |
+		save := [ :selector :writer |
+			PackageManager apply: (MethodSave className: name side: #instance source: selector, ' ^ 1' category: nil epoch: nil) origin: nil writer: writer filesFollow: false expecting: nil ifRefused: [ :refusal | self fail: refusal text ].
+			SystemChangeNotifier flush.
+			self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself) ].
+		keys := [ :unit :force | (endpoint othersSinceUnit: unit force: force) collect: [ :each | endpoint wordsOfKey: (each at: 1) ] ].
+		save value: 'before' value: 'browser session 99'.
+		endpoint noteClosedUnit: 5 intents: #() label: 'a name'.
+		self assert: #() asArray equals: (keys value: 5 value: false).
+		save value: 'mine' value: 'workspace ', w.
+		self assert: #() asArray equals: (keys value: 5 value: true).
+		save value: 'theirs' value: 'browser session 99'.
+		save value: 'evaluated' value: 'evaluation in browser session 99'.
+		save value: 'filed' value: 'disk'.
+		self assert: { name, ' >> evaluated'. name, ' >> theirs' } equals: (keys value: 5 value: false).
+		self assert: { name, ' >> filed'. name, ' >> evaluated'. name, ' >> theirs' } equals: (keys value: 5 value: true).
+		self assert: ((keys value: 4 value: false) includes: name, ' >> before').
+		self assert: ((endpoint messageOfRewinding: (endpoint othersSinceUnit: 5 force: false) to: 5) includesSubstring: 'from the files of unit 5 ("a name"), closed ') description: (endpoint messageOfRewinding: (endpoint othersSinceUnit: 5 force: false) to: 5) ]
+]
+
 { #category : #'tests - writers' }
 McpEndpointTest >> testNoWayToTheServicesIsUnchecked [
 	"ADR-035 K.4 item 6, ADR-017's note on who sent a message: whichever way an evaluation reaches the actors that the tools use, they

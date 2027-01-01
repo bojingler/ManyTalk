@@ -10614,6 +10614,21 @@ unawares.
 
 Tests: `McpEndpointTest >> testNoWayToTheServicesIsUnchecked`, the journal's `an_evaluation_writes_no_line_that_says_who_changed_what`.
 
+## Note (2027-01-01): a rewind over the changes of others asks
+
+*(J.7, K.4 item 6.)* `rewind_image` took back whatever had changed since the unit, in the files that ManyTalk wrote and in the image, and asked nobody. What was
+saved is offered for replay, so it was thought harmless. But a user who saves a method in a tab, and finds it gone, doesn't look for an offer that
+Claude got. So it asks as a write does, where somebody else has changed code since: a tab, its evaluations, another session before a restart
+(`approvesRewind:unit:`, `othersSinceUnit:force:`, kind `#rewind`). A unit remembers the number of the last change when it closed; an entry of the
+journal from before a restart is compared by its time. The yes is bound to the unit and to the changes that the dialog named.
+
+- **The client's own changes ask nothing.** Over standard input and output there is one client, and every workspace of this image is its own.
+- **What came from a file on disk** stays in the file and asks nothing, but with `force`, which restores hand edits too.
+- **`force` answers for nobody who can be asked.** It is there for an image that is broken; where the client shows no dialog and no tab
+  is open, it goes on as before. Without it such a client is refused `approvalUnavailable`.
+- **Objects** alone ask nothing: every rewind takes them, and the command says so. The dialog counts those of the project's classes
+  (`PackageManager objectsOfPackages:`, the walk of a layout change's dry run).
+
 ## Note (2027-01-01): an approval for the values of objects
 
 *(K.4 item 6, K.8; D274.)* The approval asked about code alone: a write over another writer's version. A class's header that leaves a variable out takes
