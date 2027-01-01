@@ -1424,7 +1424,7 @@ tabs, and the processes of a program, run at the same time. `--reference` runs t
 | `--image <image>` | The image to load |
 | `--port <n>` | The port to bind, 0 to 65535: default 8765; 0 picks a free port; a port that cannot be bound exits 1 |
 | `--assets-dir <dir>` | Serves the page, scripts and styles from the files of the directory (the repository's `web/` while developing them) instead of the copies embedded in the image; the image may then read that directory |
-| `--sources-dir <dir>` | Lets the browser's edits rewrite the Tonel files of the directory, a working copy of `corpus/` ([ADR-021 D.6](../maintain/adr/ADR-021-m7-first-outcome.md); [web-tools.md](web-tools.md)) |
+| `--sources-dir <dir>` | Lets the browser's edits rewrite the Tonel files of the directory, a working copy of `corpus/` ([ADR-021 D.6](../maintain/adr/ADR-021-m7-first-outcome.md); [writing the sources](../understand/architecture/web-server-and-sessions.md#writing-the-sources)) |
 | `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and serves it, the browser's write-back granted the project's sources root and confined to the application's packages ([below](#serving-a-project)); it first takes the project's lock, as `manytalk mcp --project` does, and serves the project read-only while another process holds it (slice WS-MV5; [below](#the-mcp-endpoint-at-mcp)); not with `--image` or `--sources-dir` |
 | `--open` | After the serving line, launches the default browser on the URL: `/usr/bin/open` on macOS, `%SystemRoot%\System32\cmd.exe /d /c start` on Windows (ADR-021 G.4, slice WS-E8.1; ADR-024 B.3). Off by default: the URL carries the session token ([SECURITY.md](../../SECURITY.md)), so opening it is opt-in. Under `--project --mcp` the supervisor opens it once, when its first child serves; a restarted child serves the same URL and opens nothing (slice WS-CC3). Since slice WS-CC3 a URL of any other shape than `http://127.0.0.1:<port>/?token=<32 hex digits>` is refused before the launcher runs, on every platform, a note on standard error. In a debug build `MANYTALK_OPEN_STUB` stands in for the browser in the tests ([section 4](#4-environment-variables)) |
 | `--token-file <file>` | Also writes the URL with the page's token to the file, for a script (ADR-035 D.3; slice WS-MC3): created afresh, readable by its user alone (mode 0600 on POSIX; a directory it makes 0700), written before the serving line and removed at a clean stop and at `SIGHUP`, `SIGINT` and `SIGTERM` — only while it is still the file this server wrote, so that a second server given the same path keeps its own —, and after a kill or a crash by the next start ([below](#token-files-a-kill-leaves)). It replaces only an empty file or one manytalk wrote; a link, a directory or another file at the path is refused, exit 1, and so is the path of `--mcp-token-file`: each token has a file of its own |
@@ -1535,7 +1535,7 @@ another process —, never overwriting it; the browser's save of such a class is
 before any effect. While a tab is connected the image polls the files every two seconds (a directory
 listing and an `lstat` per file; std alone, no file watcher), and the page names what changed on
 disk with **Load from disk…**, which shows each change's difference and takes the files' versions
-into the image (`code.diskChanges`, `code.loadFromDisk`; [web-tools.md](web-tools.md)).
+into the image (`code.diskChanges`, `code.loadFromDisk`; [the protocol](../understand/architecture/web-protocol.md#files-on-disk)).
 
 #### The MCP endpoint at `/mcp`
 

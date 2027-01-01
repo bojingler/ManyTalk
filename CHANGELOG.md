@@ -218,7 +218,7 @@ one that has the same image format and runtime layout.
   error that leaves a transaction has its work undone before the question comes (§18.2), and the program's own
   handlers inside are asked as always (§18.1). A reload shows the wait again. Without `waitAtError` nothing is
   different. The box "Wait at errors" and the MCP tools below ask for it: [the web tools'
-  page](docs/use/web-tools.md#an-evaluation-that-waits-at-its-error) describes the operations. The change journal has a
+  page](docs/understand/architecture/web-protocol.md#an-evaluation-that-waits-at-its-error) describes the operations. The change journal has a
   new kind of line, `choice`. **An older version stops reading a journal at the first such line** and recovers
   nothing that follows it, so think of the journal before you go back to 0.11 with a project in which such a choice
   was made.
@@ -316,6 +316,10 @@ one that has the same image format and runtime layout.
   rule with an example and with what ManyTalk says when it is broken. The library's pages are a beginning and say what they don't cover yet. `scripts/check.sh` runs every
   example of the steps and the references (`tools/page_examples.py`), and `tools/docs_check.py` keeps dates, decision numbers and the
   like out of them.
+- **The page on the web tools is divided by reader.** [Web tools](docs/use/web-tools.md), with [the browser](docs/use/web-tools/browser.md) and
+  [looking inside](docs/use/web-tools/looking-inside.md), is for whoever works with them. Whoever writes a client finds
+  [the protocol](docs/understand/architecture/web-protocol.md), and [the server, its sessions and the sources](docs/understand/architecture/web-server-and-sessions.md),
+  as two new parts of the architecture. [Developing and verifying the page](docs/maintain/web-tools.md) is under *Maintain*.
 - **A failed assertion in a child is a failure of the test, and the message names the child** (the administrator's decision
   D245; ADR-018's amendment). This test was an error with the text "the task scope failed: 1 child failure(s), 0 operation
   failure(s)", and now it fails with `in child 1: Expected 3 but was 4`:

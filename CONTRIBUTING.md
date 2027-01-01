@@ -33,7 +33,7 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   [docs/maintain/development.md](docs/maintain/development.md). Cross-stream interfaces are fixed by ADRs first.
 - **Architecture decision records** in `docs/maintain/adr/` record every load-bearing decision with
   status Proposed, Accepted or Superseded. Changing a layout described in the architecture
-  ([docs/understand/architecture.md](docs/understand/architecture.md), an index of its ten parts in
+  ([docs/understand/architecture.md](docs/understand/architecture.md), an index of its twelve parts in
   `docs/understand/architecture/`) requires a new or amended ADR.
 - **Documentation is part of done.** A change that adds, changes or removes behaviour updates the
   relevant documents in the same change: `CHANGELOG.md`, `docs/maintain/roadmap.md`,
@@ -47,7 +47,7 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   `claude-code/` and `tessera/claude-code/` are no layer of them: they are made for a coding agent and keep their dense form.
 - **So are the pages for readers:** `README.md`, `SECURITY.md`, `docs/understand/what-is-different.md`,
   the steps in `docs/learn/`, `docs/use/installing.md`, `docs/use/language.md`, `docs/use/language/`, `docs/use/library/`,
-  `docs/use/glossary.md`, `docs/use/web-tools.md`,
+  `docs/use/glossary.md`, `docs/use/web-tools.md` and `docs/use/web-tools/`,
   `docs/use/claude-code.md`, `docs/use/compatibility-plan.md`, `docs/understand/programming-model/`, `corpus/README.md` and the
   skills in `claude-code/`. Checks run the examples of the skills, of the steps and of the references of the language and the library
   (`tools/page_examples.py`), and refuse dates, decision numbers and the like there (`tools/docs_check.py`); nothing reads what

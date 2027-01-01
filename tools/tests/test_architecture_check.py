@@ -577,7 +577,7 @@ class RepositoryTests(ToolCase):
         self.assertEqual(the_map.errors, [])
         report = architecture_check.check_map(the_map, architecture_check.tracked_files(REPO))
         self.assertEqual((report.unmapped, [e.pattern for e in report.stale]), ([], []))
-        self.assertEqual(len(the_map.parts), 10)
+        self.assertEqual(len(the_map.parts), 12)
 
         def parts(path: str) -> set[str]:
             placement = architecture_check.place(the_map.entries, path)
@@ -597,6 +597,10 @@ class RepositoryTests(ToolCase):
             self.assertEqual(parts(header), {"object-header.md"}, header)
         self.assertEqual(parts("claude-code/plugins/manytalk/skills/workflow/SKILL.md"),
                          {"web-tools-and-mcp.md"})
+        # The server of the tools and their protocol are parts of their own beside the tools'.
+        self.assertEqual(parts("corpus/Web-Server/HttpServer.class.st"), {"web-server-and-sessions.md"})
+        self.assertEqual(parts("corpus/Web-Tools/ToolSession.class.st"),
+                         {"web-tools-and-mcp.md", "web-server-and-sessions.md", "web-protocol.md"})
         for exempt in ("crates/mt-heap/tests/x.rs", "tools/architecture_check.py",
                        "crates/mt-jit/src/tests.rs", "crates/mt-interp/src/level0_tests.rs",
                        "tessera/project.st"):

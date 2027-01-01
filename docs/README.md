@@ -10,8 +10,8 @@ now. The last one is the project's memory: it is dated, and what it says was tru
 | [Understand](#understand) | Why does it work like that? |
 | [Maintain](#maintain) | How was this decided, built and measured? |
 
-The layers are new, and the pages have only just moved into them. Some long ones still mix two or three kinds: *Web tools*,
-*Developing with Claude Code* and *Conformance* are divided next ([roadmap](maintain/roadmap.md)). A short page at each old
+The layers are new, and the pages have only just moved into them. Some long ones still mix two or three kinds: *Developing with
+Claude Code* and *Conformance* are divided next ([roadmap](maintain/roadmap.md)). A short page at each old
 address says where to go, until ManyTalk 1.0.
 
 ## Learn
@@ -40,8 +40,8 @@ Eleven steps of 15 to 35 minutes, each building on the one before. You should kn
   [Parallel collections](use/library/parallel-collections.md), [Plans](use/library/plans.md), what a child may use,
   [Transactions](use/library/transactions.md) and [Actors](use/library/actors.md)
 - [The command line](use/cli.md) — every `manytalk` command, option and environment variable, with its default
-- [Web tools](use/web-tools.md) — the system browser, the workspace, the transcript, and the tools that show processes, regions and
-  objects; their addresses, tokens and protocol
+- [Web tools](use/web-tools.md) — starting them, the workspace, the changes and the approvals, and what to do when something goes
+  wrong; [the browser](use/web-tools/browser.md); [looking inside](use/web-tools/looking-inside.md): processes, regions, objects, memory
 - [Developing applications with Claude Code](use/claude-code.md) — Claude Code in a live image of your project: setup, workflow, tools,
   permissions, recovery
 - [Compatibility plan](use/compatibility-plan.md) — what classic Smalltalk code finds missing, on purpose or for now
@@ -58,7 +58,8 @@ they are made for a coding agent, dense and complete, and not for reading.
 - [What is different](understand/what-is-different.md) — ownership, the levels of parallelism, transactions and errors, for somebody who
   knows Smalltalk or another language
 - [Programming-model examples](understand/programming-model/README.md) — each an executable class with its story (§33.6)
-- [Architecture](understand/architecture.md) — how the runtime is built, in ten parts; each part names its modules and changes with them
+- [Architecture](understand/architecture.md) — how the runtime is built, in twelve parts; each part names its modules and changes with them
+- [The tools' protocol](understand/architecture/web-protocol.md) — the messages between the page and the image, for whoever writes another client
 - [Background and Technical Overview](understand/history.md) and the [mission statement](../spec/mission_statement.md) — why ManyTalk
   exists
 - [The Foundation Specification](../spec/foundation_specification.md), completed by the [Companion](../spec/companion.md) — the language as

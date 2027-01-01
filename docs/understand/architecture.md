@@ -10,7 +10,7 @@ The [CHANGELOG](../../CHANGELOG.md) records what changed when, and
 decisions cited by number (D37, D94) are in [decisions.md](../maintain/decisions.md); terms are the
 [glossary](../use/glossary.md)'s.
 
-Its ten parts are files of their own in `architecture/`, named by subject; the contents link each
+Its twelve parts are files of their own in `architecture/`, named by subject; the contents link each
 part and its sections and say what each part holds.
 
 **The parts follow the modules** (the administrator's decision D194; slice WS-D4). Each part names,
@@ -249,6 +249,64 @@ endpoint, with a change journal, a change stream, approvals, recovery and the Cl
 [10.9]: architecture/web-tools-and-mcp.md#the-change-journal-and-recovery
 [10.10]: architecture/web-tools-and-mcp.md#the-change-stream-and-the-dependency-registry
 [10.11]: architecture/web-tools-and-mcp.md#the-claude-code-plugin
+
+### 11. [The web server, its sessions and the sources](architecture/web-server-and-sessions.md)
+
+How a request becomes a session: the routes, the tokens, the listener and its connections, the two
+processes of a session and what outlives a connection, the MCP endpoint over HTTP; and how the image
+and the files on disk are kept in step, with one process that writes a project and others that read.
+
+[The routes][11.1] · [Tokens and origins][11.2] · [The listener][11.3] · [A connection][11.4] ·
+[A session][11.5] · [When the connection ends][11.6] · [Cancelling][11.7] · [The transcript][11.8] ·
+[Stopping][11.9] · [What follows from this][11.10] · [An agent's workspace][11.11] ·
+[The MCP endpoint at `/mcp`][11.12] · [Services for other programs][11.13] ·
+[Writing the sources][11.14] · [Files that change outside the image][11.15] · [A second process][11.16]
+
+[11.1]: architecture/web-server-and-sessions.md#the-routes
+[11.2]: architecture/web-server-and-sessions.md#tokens-and-origins
+[11.3]: architecture/web-server-and-sessions.md#the-listener
+[11.4]: architecture/web-server-and-sessions.md#a-connection
+[11.5]: architecture/web-server-and-sessions.md#a-session
+[11.6]: architecture/web-server-and-sessions.md#when-the-connection-ends
+[11.7]: architecture/web-server-and-sessions.md#cancelling
+[11.8]: architecture/web-server-and-sessions.md#the-transcript
+[11.9]: architecture/web-server-and-sessions.md#stopping
+[11.10]: architecture/web-server-and-sessions.md#what-follows-from-this
+[11.11]: architecture/web-server-and-sessions.md#an-agents-workspace
+[11.12]: architecture/web-server-and-sessions.md#the-mcp-endpoint-at-mcp
+[11.13]: architecture/web-server-and-sessions.md#services-for-other-programs
+[11.14]: architecture/web-server-and-sessions.md#writing-the-sources
+[11.15]: architecture/web-server-and-sessions.md#files-that-change-outside-the-image
+[11.16]: architecture/web-server-and-sessions.md#a-second-process
+
+### 12. [The tools' protocol](architecture/web-protocol.md)
+
+The messages between the page and the image, as a reference for whoever writes another client: every
+operation with its arguments, its answer and its errors, and every event.
+
+[One connection][12.1] · [The session][12.2] · [Evaluating][12.3] · [Tests][12.4] ·
+[The transcript][12.5] · [Reading code][12.6] · [Changing code][12.7] · [Files on disk][12.8] ·
+[The changes][12.9] · [The approvals][12.10] · [The activity][12.11] · [Objects][12.12] ·
+[Actors and regions of the session][12.13] · [Diagnostics][12.14] · [The system][12.15] ·
+[The server][12.16] · [Where it is implemented][12.17]
+
+[12.1]: architecture/web-protocol.md#one-connection
+[12.2]: architecture/web-protocol.md#the-session
+[12.3]: architecture/web-protocol.md#evaluating
+[12.4]: architecture/web-protocol.md#tests
+[12.5]: architecture/web-protocol.md#the-transcript
+[12.6]: architecture/web-protocol.md#reading-code
+[12.7]: architecture/web-protocol.md#changing-code
+[12.8]: architecture/web-protocol.md#files-on-disk
+[12.9]: architecture/web-protocol.md#the-changes
+[12.10]: architecture/web-protocol.md#the-approvals
+[12.11]: architecture/web-protocol.md#the-activity
+[12.12]: architecture/web-protocol.md#objects
+[12.13]: architecture/web-protocol.md#actors-and-regions-of-the-session
+[12.14]: architecture/web-protocol.md#diagnostics
+[12.15]: architecture/web-protocol.md#the-system
+[12.16]: architecture/web-protocol.md#the-server
+[12.17]: architecture/web-protocol.md#where-it-is-implemented
 
 ## What no part describes
 

@@ -1,15 +1,11 @@
 # 10. The web tools and the code-modification path
 
-**Modules:** `web` · `claude-code` · `corpus/Web-Server` · `corpus/Web-Tools` ·
-`corpus/Mcp-Server` · `corpus/System/ChangeJournal*.st` · `corpus/System/CodeRegistry*.st` ·
-`corpus/System/CodeDependent.class.st` · `crates/manytalk/src/serve.rs` ·
+**Modules:** `web` · `claude-code` · `corpus/Web-Tools` · `corpus/Web-Tools/ToolSession.class.st` ·
+`corpus/Web-Server/ApprovalBoard.class.st` · `corpus/Mcp-Server` · `corpus/System/ChangeJournal*.st` ·
+`corpus/System/CodeRegistry*.st` · `corpus/System/CodeDependent.class.st` · `crates/manytalk/src/serve.rs` ·
 `crates/manytalk/src/mcp.rs` · `crates/manytalk/src/channel.rs` · `crates/manytalk/src/journal.rs` ·
-`crates/manytalk/src/journal` · `crates/manytalk/src/supervisor.rs` ·
-`crates/manytalk/src/takeover.rs` · `crates/manytalk/src/sources.rs` ·
-`crates/manytalk/src/token_holders.rs` · `crates/manytalk/src/project.rs` ·
-`crates/mt-net/src/admission.rs` · `crates/mt-net/src/handshake.rs` ·
-`crates/mt-net/src/sources.rs` · `tools/plugin_check.py` ·
-`claude-code/plugins/*/skills/*/SKILL.md` · `claude-code/plugins/*/commands/*.md` ·
+`crates/manytalk/src/journal` · `crates/manytalk/src/supervisor.rs` · `crates/manytalk/src/project.rs` ·
+`tools/plugin_check.py` · `claude-code/plugins/*/skills/*/SKILL.md` · `claude-code/plugins/*/commands/*.md` ·
 `corpus/System/PackageManager.class.st` · `corpus/System/RuntimeDiagnostics.class.st`
 
 The image serves its own development tools (decision D4): `manytalk serve` drives an in-image HTTP
@@ -20,99 +16,22 @@ dependency registry, approvals and recovery. [ADR-008](../../maintain/adr/ADR-00
 governs the protocol and its security, ADR-021 C and D code modification and the tools, and
 [ADR-035](../../maintain/adr/ADR-035-claude-code-mcp.md) the MCP endpoint and everything built on it.
 
+Two parts belong to this one. [Part 11](web-server-and-sessions.md) has the server: the routes and the tokens, the processes
+of a session, the MCP endpoint over HTTP, and how the image and the files on disk are kept in step.
+[Part 12](web-protocol.md) has the messages, operation by operation.
+
 ## The server and the tool session
 
-`manytalk serve` drives the in-image HTTP and WebSocket server of `corpus/Web-Server`. Its listener
-is an actor, and every connection is a task of its own
-([part 4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)).
-
-- **The page** — `web/`, embedded in the image as `WebAssets` by `web/embed.py` — is plain HTML,
-  CSS and ES modules, one custom element per tool. It speaks JSON over one WebSocket to its
-  connection's `ToolSession` (`corpus/Web-Tools`): requests answered by id, events pushed.
-  `docs/use/web-tools.md` has the protocol and the shapes.
-- **The session** outlives its connection: an id the tab keeps reattaches a reload to it (D42;
-  WS-E9.0). It is two processes. Its front process, the connection task that started it, answers
-  the browser, the diagnostics, the transcript and the server's controls. Its evaluator actor's
-  turns run the evaluations and the operations that read what they answered (`inspect.*`,
-  `diag.owner`, `lifecycle.regions`), so a long evaluation holds up the workspace and the inspector
-  only.
-- **No privilege.** Editing adds none: whoever holds the session token can evaluate code, which
-  already grants everything (ADR-021 D.8; `SECURITY.md`).
-
-**Host services beside the server** (ADR-T01 F rows H4, H5, H7, H8 and H13;
-ADR-008's amendments). `corpus/Web-Server` also wraps five services for TESSERA's nodes, each an
-external effect refused inside a transaction, but for the check of a signature:
-
-- `NetSocket class >> connectToPort:timeoutMillis:` connects to a port of `127.0.0.1`, and
-  `connectToAddress:port:timeoutMillis:` to another address, and both serve the connection as an
-  accepted one; they answer `nil` when the connection is refused or not made in time, and signal
-  `NetError` for a place the process was not granted. `beginConnectToAddress:port:timeoutMillis:`
-  answers at once, over a connection that is still being made. `NetListener class >>
-  onAddress:port:` listens on an address granted for it. Beyond loopback a connection carries
-  nothing before it is secured.
-- A connection can be secured, and one process can wait for many. `NetSocket >> secureAs:` carries it
-  through TLS 1.3 before its first byte, `isSecured` tells when the handshake is over, which no
-  process waits for, and `exporterFor:` answers what its two ends alone share, over which they prove
-  who they are: the carrier does not. `NetSocket class >> readyAmong:timeoutMillis:` waits for the
-  first of up to 1,200 sockets and listeners. `NetListener >> pendingPlaces:deadlineMillis:` bounds
-  the connections that have not opened, until `NetSocket >> opened`. The web server uses none of it:
-  its listener stays under `serve`'s admission.
-- `SystemData`'s class side reads and writes the data directory: an append with an optional sync,
-  a ranged read, a size, a listing, a delete, an atomic replace and a truncate. A path of one to
-  four plain names, and every number and byte argument, is checked before the host is asked, and a
-  refused or failed operation signals `SystemDataError`.
-- `SystemTrust`'s class side makes, uses, lists and destroys key pairs and enrollment secrets by
-  name, and answers no private key and no secret: signatures of the two schemes `#composite` and
-  `#root` with a context, and codes of 48 bytes by a secret or by one derived from a master.
-  `verify:of:context:key:scheme:` is pure, needs no grant and runs inside a transaction. A refused
-  or failed operation signals `SystemTrustError`.
-- `SystemClock class >> continuousMicros` answers microseconds since the machine's boot on a clock
-  that keeps counting while it sleeps.
-
-The grants are the command's ([part 1](layers.md#the-crates)), the operations `mt-net`'s
-([part 4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)).
-
-Every operation runs under its process's authority, and its namespace says what kind of fact it
-handles (§28.1, §31):
-
-| Namespace | What it does |
-|---|---|
-| `eval.*` | evaluates |
-| `code.*` | reads and changes code through logical reflection, implementors and senders too |
-| `inspect.*`, `lifecycle.*` | answers what the session's own task may know |
-| `diag.*` | answers implementation observations; never a lifecycle API |
-| `server.*` | controls the server itself |
-
-- `code.*` answers implementors and senders since WS-E9.1; `inspect.*` and `lifecycle.*` answer
-  for the actors the task holds a handle for too (WS-E9.2).
-- `diag.*` observes the scheduler's processes, the actors and their wait chains, the provisional
-  attempts ([part 6](transactions.md)), the leases and scopes
-  ([part 3](ownership-and-authority.md)), the collector's counters, and since M8 the workers'
-  counts, each process's Workers column and restricted Level 0's mode, counts and attempts
-  ([part 8](level0.md)), and since WS-Y4 the process-local young space under `--low-latency`:
-  `diag.system`'s `localSpace` (`ToolSession >> localSpaceDiagnostics`, `RuntimeDiagnostics
-  localSpace` grouped — what is in force, the words local and global by reason, the freezes by
-  cause with the footprint bound's first as D193 (6)'s pressure, the local collections, escapes,
-  the space now, the stops' take, the `Freeze` rows that froze the most, the checks; `{ on }` alone
-  without the switch), shown by the System view's section of its own, and each process's local
-  words and freezes in the Processes view's table, whose two local columns show only under the
-  switch and which scrolls sideways where the window is narrower than its columns
-  ([part 5](heap-and-collector.md#the-process-local-young-space)). Since WS-E11 (the counters'
-  plan's groups A, C and D) `diag.system` answers the pressure counters too, each read generically
-  and shown by a System view section of its own: `triggers` and `pauses`, the collections by what
-  asked for them and by their pause with the hiccups of 50 ms and more (`ToolSession >>
-  triggersOver:`, `pausesOver:` over `RuntimeDiagnostics collections`, whose new elements
-  `diag.collections` names too, [part 5](heap-and-collector.md#collection-rounds)); `idleTrigger`,
-  the idle trigger's counts; `transactions`, the session's transaction totals beside the live
-  attempts ([part 6](transactions.md#the-provisional-attempts-view)); and `jit`, the JIT's reading,
-  its exits by cause where `MANYTALK_JIT_STATS` merges them (`jitDiagnostics`,
-  [part 1](layers.md#the-code-region-and-the-code-table)). Since WS-LS2 its `heap` carries the
-  low-space level, episodes and least room (`heapNow:collections:compactions:` over
-  `RuntimeDiagnostics lowSpace`; ADR-032 E.11), which "The heap now" shows, and the System view's
-  lists wrap a long value within their section (`.mt-system-list`). Since WS-M2 its runtime options
-  show the method cache's sets in force (`methodCache`, `RuntimeDiagnostics methodCache`, whose
-  count of methods includes those of classes since redefined or removed; [part 1](layers.md)).
-- Later subsections add `test.run`, the `changes.*` operations and `approvals.answer`.
+- **The page** — `web/`, embedded in the image as `WebAssets` by `web/embed.py` — is plain HTML, CSS and ES modules, one
+  custom element per tool ([which element sends what](web-protocol.md#where-it-is-implemented)). It speaks JSON over one
+  WebSocket to its session, a `ToolSession` (`corpus/Web-Tools`): requests answered by id, events pushed.
+- **The session** outlives its connection and is [two processes](web-server-and-sessions.md#a-session), so that a long
+  evaluation holds up its own tab's workspace and inspector only.
+- **No privilege.** Editing adds none: whoever holds the page's token can evaluate code, which grants everything already
+  ([Security](../../../SECURITY.md)).
+- **Every operation runs under its process's authority**, and its name says what kind of fact it handles (§28.1, §31):
+  `code.*` is logical reflection, `inspect.*` and `lifecycle.*` say what the session may know of what it holds, and `diag.*`
+  observes the implementation and is never a lifecycle API.
 
 ## Browsing code
 
@@ -249,34 +168,20 @@ The tools reach the manager's class changes through `ToolSession`, one `apply:` 
 
 ## The inspector
 
-`eval.evaluate` answers a handle for a result with state, which the session keeps in its table of
-inspected objects (ADR-021 D.3; WS-E8.3): at most 64, the least recently handed out released beyond
-the bound, a handle never reused.
+`eval.evaluate` answers a handle for a result with state, and the session keeps the object under it. The
+[operations](web-protocol.md#objects) read one object at a time: its class, its hashes, its fields, a page of its elements.
 
-**Who holds them.** Under `serve` a session is durable, and its evaluator actor, a `ToolEvaluator`,
-holds the inspector's handles and objects (WS-E9.0). `ToolSession class >> evaluatorOperations`
-forwards `eval.evaluate`, the `inspect.*` operations and `diag.owner` to it, and each is answered in
-one of its turns. Only a session built without `serveAs:token:queue:control:` — one the tests or
-another package build over a connection of their own — keeps them as a root of its connection's
-task and reads them in its own process.
+**Who holds them.** The session's evaluator actor does, and answers each request in a turn of its own. Only a session that is
+built over a connection of its own, as the tests do, keeps them as a root of its connection's task and reads them in its own
+process.
 
-| Operation | Answers |
-|---|---|
-| `inspect.object` | class, kind, print string, hashes, descriptor, whether its class is retired |
-| `inspect.fields` | the named instance variables, each with a handle of its own |
-| `inspect.elements` | the indexed elements, paged: 64 by default, at most 256 at a time |
-| `inspect.id` | the numeric object ID, on request only |
-| `inspect.release` | drops a handle |
-| `diag.owner` | the owning domain (`RuntimeDiagnostics ownerOf:`) |
+**Authority.** Every read is an ordinary read under the authority of the evaluator's turn, through the access barrier. So an
+object that another principal owns, or that a live grant suspends, answers `notReadable` and nothing of its contents (§28.2). A
+process holds no reference to another one's owned storage but under such a loan, for an owned object never crosses a boundary
+(§7); what is left is an alias that somebody kept of an object which has moved on. Tentative writes of a transaction are invisible
+to these reads, which run outside any.
 
-- **IDs.** `inspect.id` answers only on request, since observing an ID reserves it (§2.5; the
-  primitive `objectId`).
-- **Elements.** `inspect.elements` paging was one of the administrator's cuts from 0.1 (D37
-  question 6); WS-E9.2 built it, under the same authority.
-- **Authority.** Every read is an ordinary read under the authority of the evaluator's turn (of the
-  session's own process without `serveAs:token:queue:control:`), through the access barrier, so an
-  object another principal owns, or one a live grant suspends, answers `notReadable` and nothing of
-  its contents (§28.2).
+**IDs.** `inspect.id` answers only on request, since observing an ID reserves it (§2.5; the primitive `objectId`).
 
 A stand-in of a remote object is shown without its home: kind `protocol`, its OID and its timeline as
 its fields, no elements and no object ID (`ToolSession >> isStandIn:`; ADR-T01 D.3).
@@ -295,8 +200,8 @@ place:
   no allocation, whose refusal would otherwise replace the failure, and in the region otherwise;
 - under `serve`, a callback's unhandled-error report reaches the `Transcript` service instead of
   standard error;
-- `server.cancelConnection` cancels another tab's connection task through the cancellation
-  capability the listener holds for it, reading nothing of that process;
+- `server.cancelConnection` and `server.cancelEvaluation` [end a session or an evaluation](web-server-and-sessions.md#cancelling)
+  through the capability of whoever started it, and read nothing of the process that ends;
 - an evaluation may wait at its error until somebody chooses how it goes on (`waitAtError`, D243, D267): its own
   process waits in the evaluation's handler, above the signal, and makes the transfer that is chosen, a restart, a value,
   the message once more or giving up. `EvaluationQuestion` asks in the evaluator's turn, `EvaluationWait` is where the turn
@@ -305,13 +210,7 @@ place:
   it, and an evaluation that has given up waits nowhere again, so that every request has one reply (ADR-035's notes on a
   waiting evaluation, with a table). In the page `MtClient` keeps the request of the evaluation open over its waits, tells
   the views of them and sends the choice; the workspace shows what there is to choose, and a notice leads back to it from
-  every other view;
-- `server.cancelEvaluation` cancels an evaluation through the session that started it (WS-E9.0). A
-  turn may go on after its cancel, in a cleanup, which nothing cuts off, or because it handled the
-  failure of a scope, a collection or a transaction that took the cancellation's place (§8.7, §8.9):
-  5 s after the cancel the session answers the request itself, naming the process, refuses the
-  evaluator's operations with `evaluatorBusy` until the turn ends, and then evaluates again
-  (`ToolSession >> giveUp:`; WS-LIM).
+  every other view.
 
 ## Diagnostics in the tools
 
@@ -328,23 +227,34 @@ See: ADR-022 J row 9, N.3; D43; WS-E9.2.
   lists the speculative attempts beside the transactions, a Level 0 record holding a transaction's
   seventeen elements and then its kind, its method's class and selector and its slot.
 
+**Where the numbers come from.** The session reads a record of `RuntimeDiagnostics` and gives its elements names
+(`ToolSession class >> …FieldNames`), so that one which a later runtime appends still reaches the page:
+
+| Operation | Readers |
+|---|---|
+| `diag.processes`, `diag.workers` | `processes`, `ledgerCounts`; `workers` |
+| `diag.attempts`, `diag.levelZero` | `attempts` ([part 6](transactions.md#the-provisional-attempts-view)); `levelZero` ([part 8](level0.md)) |
+| `diag.actors`, `diag.waitChains` | `actors`, `actorCounts`; `waitChains` |
+| `diag.grants`, `lifecycle.regions` | `leases`, `scopes`, `ledgerCounts` ([part 3](ownership-and-authority.md)); the region's own protocol, as its owner or through its `control` |
+| `diag.collections` | `collections` ([part 5](heap-and-collector.md#collection-rounds)) |
+| `diag.owner` | `ownerOf:` |
+| `diag.system` | all of `workers`, `seed`, `levelZeroMode`, `speculationWindow`, `ledgerCounts`, `actorCounts`, `heap`, `lowSpace`, `collections`, `compactions`, `copyThreads`, `weakReferences`, `levelZero`, `localSpace` ([part 5](heap-and-collector.md#the-process-local-young-space)), `idleTrigger`, `transactions`, `jit` ([part 1](layers.md#the-code-region-and-the-code-table)), `methodCache`, and `Actor defaultMailboxCapacity` |
+| `system.collectGarbage`, `system.set` | `collectGarbage`, `collectGarbageCompacting`; `copyThreads:`, `compactionSetting:` |
+
+`copyThreads` has no operation of its own but for `diag.system`. An exit of compiled code is counted on its worker alone; the
+page adds no count to that path, which is why the JIT's exits show only while `MANYTALK_JIT_STATS` merges them.
+
 ## The sources
 
 The browser's changes live in the running image and vanish with it — no image is saved at run time
-(ADR-005) — unless `manytalk serve --sources-dir <dir>` grants the working copy the image was built
-from (ADR-021 D.6; WS-E8.4, WS-E8.2; D37, question 9):
+(ADR-005) — unless `--sources-dir` or `--project` grants a directory of Tonel files. The `SourcesWriter` actor then writes
+each change into them, [in place](web-server-and-sessions.md#writing-the-sources), and
+[follows what changes there from outside](web-server-and-sessions.md#files-that-change-outside-the-image).
 
-- **The writer.** The `SourcesWriter` actor then rewrites a class's Tonel file in place after every
-  method save and removal, class definition, header change and new version, and a package's
-  `package.st` after its definition. A class or package removal deletes nothing: a warning names
-  the file to delete.
-- **Confinement.** It writes through `fileWrite`, which the host confines to the Tonel files of the
-  directory's packages (`mt_net::sources`; [part
-  4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)).
-- **The loop closes.** `manytalk build` and `manytalk verify` from the directory then see the
-  change, and the bootstrap fixpoint
-  ([part 9](bootstrap-and-corpus.md)) proves that the in-image compiler,
-  which compiled it, agrees with the Rust compiler on every method.
+**The loop closes.** `manytalk build` and `manytalk verify` from the directory then see the
+change, and the bootstrap fixpoint
+([part 9](bootstrap-and-corpus.md)) proves that the in-image compiler,
+which compiled it, agrees with the Rust compiler on every method.
 
 ## The MCP endpoint
 
@@ -390,8 +300,8 @@ WS-MC2).
 - **A test that does not end.** A cleanup of `ensure:` that has begun cannot be cancelled (§8.3), so
   a cancelled test has a grace of 2 s; the runner then leaves it, records an error naming its
   process, lists it in `stillRunning` and goes on (WS-LIM).
-- **Hygiene.** Between tests the runner keeps `manytalk test`'s hygiene in the image. The
-  scheduler's script and the fault governor are the runtime's, so a script the test installed —
+- **Hygiene.** Between tests the runner keeps `manytalk test`'s hygiene in the image: Level 0's predictor starts afresh
+  before each test, and the `Transcript` service is drained after it. The scheduler's script and the fault governor are the runtime's, so a script the test installed —
   known by the install's number and the installer token the test's processes inherit — is
   uninstalled (`scheduleInstalled`, `scheduleUninstall`), the governor cleared (`faultClear`) and
   the change journal's recorder the test found put back. Its cleanup cancels the test's task and
@@ -483,35 +393,20 @@ and both tokens. The child runs the body over a framed pipe pair:
 
 ### Streamable HTTP
 
-`manytalk serve --mcp` routes `POST /mcp` beside the page and `/ws` on the one listener actor
-(ADR-035 C.5, D.3; WS-MC3).
+`manytalk serve --mcp` routes `/mcp` beside the page and `/ws` on the one listener actor: each request is a connection task,
+and the endpoint's carrier `McpHttp` takes the messages from an inbox
+([the routes, the checks and the replies](web-server-and-sessions.md#the-mcp-endpoint-at-mcp)).
 
-This endpoint runs in the image that `serve` runs, on the parallel executor with compiled code; the one of
-`mcp` runs on the reference executor (D170, D269;
-[part 2](processes-and-scheduler.md#executors-and-workers)).
-
-- **Exchanges.** Each request stays a connection task (`McpHttpExchange`). It checks the protocol
-  headers against the body, puts the message on the endpoint's inbox — a queue of many producers
-  (the tasks, and the listener's `stop`) and one consumer — with the reference of a reply queue of
-  its own, and waits on that queue while it polls its socket. A client's closing of a modern
-  response stream thus reaches the endpoint as that request's cancellation.
-- **The carrier.** The endpoint's carrier (`McpHttp`) runs in the process `serve` re-armed after
-  its setup doit, as `manytalk mcp`'s does. The endpoint stays transport-free, told only which
-  message ends an exchange and which call its client gave up.
-- **Tokens and origins.** Both tokens are made by the command, apart from the image's body, and
-  handed in (J.9). The handler checks `Host` on every route and `Origin` on `/ws` and `/mcp`
-  before any token.
-- **The front's duties** (WS-MC3b). The front also holds C.3's project lock under
-  `--project --mcp`, and a watcher thread that, once `SIGINT` or `SIGTERM` (`SIGHUP` too, WS-K38)
-  has set the flag of D127's handler, removes the token files and ends the process as the signal
-  would have (D134).
-- **Leftover tokens** (WS-K53). Each token file's holder is recorded in the default token
-  directory: a file the server holds the system's lock on, which goes with the process however it
-  ends, and a record naming the token file. Every start, and `manytalk mcp header`, removes the
-  files a kill or a crash left (`token_holders`).
-- **Reading.** `NetSocket` reads in time proportional to a read's length: its buffer slides or
-  doubles, and a long count is read in chunks kept as they arrive, so that its memory follows what
-  arrived. Only `/mcp` reads a body.
+- **One image.** This endpoint runs in the image that `serve` runs, on the parallel executor with compiled code; the one of
+  `mcp` runs on the reference executor ([part 2](processes-and-scheduler.md#executors-and-workers)).
+- **The carrier** runs in the process that `serve` re-armed after its setup doit, as `manytalk mcp`'s does. The endpoint
+  stays transport-free, told only which message ends an exchange and which call its client gave up.
+- **The front's duties.** The front holds the project's lock under `--project --mcp`, and a watcher thread that, once `SIGINT`,
+  `SIGTERM` or `SIGHUP` has set the flag of the signal handler, removes the token files and ends the process as the signal
+  would have.
+- **Leftover tokens.** Each token file's holder is recorded in the default token directory: a file the server holds the
+  system's lock on, which goes with the process however it ends, and a record naming the token file. Every start, and
+  `manytalk mcp header`, removes the files a kill or a crash left (`token_holders`).
 
 ## The change journal and recovery
 
@@ -523,7 +418,8 @@ record passes one seam, `ChangeJournal record:` (ADR-035 J.9; WS-MC1a):
 - `PackageManager`'s turn records each change in apply order, under a sequence number of its own;
 - the session records the files its writer wrote for it under that number (the writer's turns ask
   the manager, so the manager's turn cannot wait on it), and every evaluation with its source and
-  outcome, after each choice that somebody made while it waited at an error (`#choice`, D243);
+  outcome, after each choice that somebody made while it waited at an error (`#choice`, D243), and every test run with its
+  selection and counts (`#testRun`);
 - the endpoint records each change record the tools did not make, and a gap entry for any its feed
   missed;
 - every reply waits for its entries.
@@ -667,35 +563,12 @@ model's repeated call find the page's answer, and `--approve-in browser` makes i
 
 ### Files on disk and a second process
 
-See: ADR-035 K.7, K.8; D140, K6 (b), K7 (a); WS-MV5.
-
-- **Bases on disk.** The host keeps the base of every Tonel file of a granted sources root — what
-  the image last read, wrote or took in (`crates/manytalk/src/sources.rs`) — and compares the file
-  with it before every `fileWrite`, refusing a write over a file changed since.
-- **Polling.** The sources writer polls the files against the bases (`sourcesDiverged`; before each
-  MCP call, every two seconds while a tab is connected). It cuts a differing file and its base into
-  chunks, compares them with the image and publishes each change on disk as a record of the writer
-  `disk`, which the registry delivers to the views and workspaces that registered the target.
-- **Taking changes in.** A session refuses a change of such a target before effect.
-  `code.loadFromDisk` (the page's Load from disk…, the endpoint's `adopt_changes` after the user's
-  approval) takes the disk's versions in through the manager, a `package.st`'s too, read by
-  `ClassDefinitionReader readPackage:` and taken in as the package's redefinition (WS-K45).
-- **The project's lock** (C.3) is a marker: the process that takes it writes; another serves the
-  project read-only (`Floor`: no journal, an image of its own, every write refused).
-
-**Taking over** (K.7; WS-MV10; `crates/manytalk/src/takeover.rs`). The read-only process takes
-writing over when the writer ends:
-
-1. the process that holds its floor — the supervisor's parent, or a browser-only server itself —
-   tries the marker every two seconds;
-2. once it holds it, it describes itself, removes a writer's leftovers and tells its body (the
-   control line `{"floor": …}` under a supervisor);
-3. the body opens the change journal — a session the writer left without its stop ended, not
-   recovered under the running image — before it opens the host's floor;
-4. the image's sources writer reads the floor at every poll, the endpoint starts the journal and
-   says so in its next reply, and each tab's session pushes `session.floor`.
-
-A file the writer changed stays refused by the compare until it is taken in.
+What changes on disk reaches the stream as records of the writer `disk`, which the registry delivers to the views and
+workspaces that registered the target; a change of such a target is refused until it is taken in, by the page's Load from
+disk… or the endpoint's `adopt_changes` after the user's approval. One process writes a project, and a second serves it
+read-only (`Floor`: no journal, an image of its own, every write refused) until it can take writing over. Both are in part 11:
+[files that change outside the image](web-server-and-sessions.md#files-that-change-outside-the-image) and
+[a second process](web-server-and-sessions.md#a-second-process).
 
 ## The Claude Code plugin
 

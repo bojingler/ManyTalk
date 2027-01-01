@@ -108,4 +108,4 @@ Which of these words have more than two letters?
 - A block is code that you hand over.
 - **Find class…** leads to what you don't know.
 
-*Look it up: [Find class](../use/web-tools.md#find-class).*
+*Look it up: [Find class](../use/web-tools/browser.md#find-a-class).*

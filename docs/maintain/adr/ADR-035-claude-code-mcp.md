@@ -31,7 +31,7 @@ D43, D119, D121.
 
 **What ManyTalk has** (each with its source).
 
-- *The web tools' protocol* ([web-tools.md](../../use/web-tools.md), "Protocol"; ADR-008, ADR-021 D): JSON
+- *The web tools' protocol* ([web-tools.md](../../understand/architecture/web-protocol.md), "Protocol"; ADR-008, ADR-021 D): JSON
   requests `{ id, op, args }` over one WebSocket per tab, dispatched by
   `ToolSession >> dispatch:args:id:` — evaluation (`eval.evaluate`, with the compiler's warnings and
   a failure's logical stack), browsing and editing (`code.*`, every change one
@@ -10314,7 +10314,7 @@ and the stop of `serve --mcp`; each with both kinds of cleanup, under both execu
 ## Notes on an evaluation that waits at its error (D243, D267; 2026-12-31)
 
 *First slice: the session. Second slice, at the end: the MCP tool and the supervisor's part; third: the page ("The page", below). The
-protocol, field by field, is in [the web tools' page](../../use/web-tools.md#an-evaluation-that-waits-at-its-error).*
+protocol, field by field, is in [the web tools' page](../../understand/architecture/web-protocol.md#an-evaluation-that-waits-at-its-error).*
 
 **The decision.** `eval.evaluate { …, waitAtError: true }` waits at an error that leaves a choice until somebody chooses:
 a restart, a value, the message once more, or giving up. It is the evaluation's own process that waits, in the handler that
