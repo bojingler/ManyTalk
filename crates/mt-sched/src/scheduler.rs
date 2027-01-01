@@ -815,6 +815,24 @@ impl WorkDeque {
     }
 }
 
+/// What a wait of a worker was: a sleep, with what there was when it ended, or none, and why.
+#[cfg(test)]
+#[derive(Debug)]
+#[expect(dead_code, reason = "read by a failing test's message")]
+enum AWait {
+    Slept {
+        asked: Duration,
+        took: Duration,
+        claimed: bool,
+        stirred: bool,
+    },
+    None {
+        claimed: bool,
+        work: bool,
+        stirred: bool,
+    },
+}
+
 /// Parallel mode's idle workers (ADR-011 A.2 "a push wakes one idle worker"): one bit per
 /// worker, set while the worker waits for work and not yet claimed by a pusher; whether it
 /// sleeps (parked on its thread) or still spins; its thread, to unpark. A pusher claims a bit
@@ -861,6 +879,9 @@ struct IdleWorkers {
     /// The worker has made its last look before it sleeps, and sleeps or is about to.
     #[cfg(test)]
     has_looked: Box<[AtomicBool]>,
+    /// Each wait of the worker that was no poll, for the test that counts them.
+    #[cfg(test)]
+    waited: Box<[Mutex<Vec<AWait>>]>,
     rotor: Padded<AtomicUsize>,
     /// Workers of each pool (by `PoolId`) polling for work right now.
     spinning: Padded<[AtomicUsize; 2]>,
@@ -883,6 +904,8 @@ impl IdleWorkers {
             threads: (0..workers).map(|_| OnceLock::new()).collect(),
             #[cfg(test)]
             has_looked: (0..workers).map(|_| AtomicBool::new(false)).collect(),
+            #[cfg(test)]
+            waited: (0..workers).map(|_| Mutex::default()).collect(),
             rotor: Padded(AtomicUsize::new(0)),
             spinning: Padded([AtomicUsize::new(0), AtomicUsize::new(0)]),
         }
@@ -3438,9 +3461,25 @@ impl Scheduler {
         if sleeps {
             #[cfg(test)]
             idle.has_looked[w].store(true, Ordering::SeqCst);
+            #[cfg(test)]
+            let began = Instant::now();
             std::thread::park_timeout(wait);
             #[cfg(test)]
             idle.has_looked[w].store(false, Ordering::SeqCst);
+            #[cfg(test)]
+            lock(&idle.waited[w]).push(AWait::Slept {
+                asked: wait,
+                took: began.elapsed(),
+                claimed: !idle.is_announced(w),
+                stirred: seen != self.stirs(host),
+            });
+        } else {
+            #[cfg(test)]
+            lock(&idle.waited[w]).push(AWait::None {
+                claimed: !idle.is_announced(w),
+                work: self.has_work_for(w),
+                stirred: seen != self.stirs(host),
+            });
         }
         idle.sleeping[w].store(false, Ordering::SeqCst);
         if let Some(kept) = kept {
@@ -7153,11 +7192,18 @@ mod tests {
         let loops = Loops::asleep(3);
         std::thread::sleep(Duration::from_millis(200));
         // A hundred slices later nobody has looked again, and a stop still ends all at once.
-        let started = Instant::now();
+        let (started, sched) = (Instant::now(), Arc::clone(&loops.sched));
         let waits = loops.end();
         assert!(started.elapsed() < SOON, "the stop waited");
-        for waits in waits {
-            assert!(waits <= IDLE_LOOKS as usize + 3, "{waits} waits");
+        for (w, waits) in (1..).zip(waits) {
+            // There were 184 once, on Windows, and why is not known: the message says what they were.
+            let waited = lock(&sched.idle.waited[w]);
+            assert!(
+                waits <= IDLE_LOOKS as usize + 3,
+                "{waits} waits of worker {w}, of which {} were no polls: {:#?}",
+                waited.len(),
+                waited.iter().take(40).collect::<Vec<_>>()
+            );
         }
     }
 
