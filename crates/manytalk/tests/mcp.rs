@@ -3082,3 +3082,54 @@ fn an_evaluation_waits_until_it_is_answered_under_the_reference_executor() {
 fn an_evaluation_waits_until_it_is_answered_under_the_parallel_executor() {
     an_evaluation_waits_until_it_is_answered("--parallel");
 }
+
+/// ADR-011, "A queue's wait": an idle `manytalk mcp` whose workspace has left a process that waits at a
+/// `SharedQueue` is no deadlock, though every process waits: the next line of its client comes from
+/// outside. It costs no processor time meanwhile, and the next call serves the queue.
+#[cfg(unix)]
+#[test]
+fn a_process_at_a_queue_waits_with_an_idle_server_and_costs_nothing() {
+    let Some(image) = kernel("idle-queue") else {
+        return;
+    };
+    let evaluate = |mcp: &mut Mcp, id: u32, handle: &str, source: &str| {
+        let arguments = format!(r#"{{"workspace":"{handle}","source":"{source}"}}"#);
+        mcp.ask(id, &modern_call(id, "evaluate", &arguments))
+    };
+    for executor in [&["--reference"][..], &[][..]] {
+        let mut args = executor.to_vec();
+        args.extend(["--image", image.to_str().unwrap()]);
+        let mut mcp = Mcp::start(&args);
+        let handle =
+            handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"queue"}"#)));
+        let left = evaluate(
+            &mut mcp,
+            2,
+            &handle,
+            "| r | r := (SharedQueue new: 1) reference. Smalltalk at: #LeftQueue put: r. \
+             Smalltalk at: #LeftWaiter put: [ (SharedQueue on: r) next ] future. 6 * 7",
+        );
+        assert!(left.contains("\"printString\":\"42\""), "{left}");
+        std::thread::sleep(Duration::from_millis(1500));
+        let before = common::processor_time(mcp.pid());
+        std::thread::sleep(Duration::from_secs(3));
+        let taken = common::processor_time(mcp.pid()) - before;
+        assert!(
+            taken < Duration::from_millis(400),
+            "{executor:?}: {taken:?} in 3 s"
+        );
+        let served = evaluate(
+            &mut mcp,
+            3,
+            &handle,
+            "(SharedQueue on: (Smalltalk at: #LeftQueue)) nextPut: 4711. (Smalltalk at: #LeftWaiter) value",
+        );
+        assert!(
+            served.contains("\"printString\":\"4711\""),
+            "{executor:?}: {served}"
+        );
+        let errors = mcp.stderr.lock().unwrap().clone();
+        assert!(!errors.contains("deadlock"), "{errors}");
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}

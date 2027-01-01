@@ -56,7 +56,7 @@ known only when the code runs.
 | Give each child slots of its own in shared cells | a `SharedStorage` lent in ranges, by the same plan (see Lending) |
 | One owner of mutable state, many clients, updates one at a time | an actor: `Actor spawn:`, `send:`, `request:` |
 | A few cells several processes read and write | `SharedStorage size:initial:`, compound updates in `Transaction atomic:` |
-| Hand elements from producers to consumers | `SharedQueue new:` (one each), `SharedQueue new:producers:consumers:` (many) |
+| Hand elements from producers to consumers | `SharedQueue new:` (any number on each side), `SharedQueue new: n producers: #one consumers: #one` (quicker, one each) |
 | A dictionary or a cache many processes update | `SharedDictionary` (every update a transaction); `SharedCache` (a lost fill allowed) |
 | Ordinary objects many processes read and write | `SharedRegion create`, `allocateDuring:` |
 | Several updates seen together or not at all | `Transaction atomic: [ … ]` |

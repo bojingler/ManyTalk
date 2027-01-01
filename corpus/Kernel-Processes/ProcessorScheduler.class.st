@@ -51,6 +51,13 @@ ProcessorScheduler >> awaitEventAfter: aCount forMillis: someMillis [
 ]
 
 { #category : #events }
+ProcessorScheduler >> awaitEventAfter: aCount for: aSymbol of: aSharedReference [
+	"As awaitEventAfter:forMillis:, without a deadline, for a change of aSharedReference's storage that the active process watches (SharedReference >> watchAt:): wait kind #change, a cancellation point. Nobody but a process changes a shared storage. So if every process waits, this is part of the deadlock, and its report says aSymbol, such as #'an element of a SharedQueue', and the identityHash of aSharedReference. Whoever waits for its host's input too takes awaitEventAfter:forMillis:. Answers true."
+	<primitive: #processAwaitEvent>
+	self primitiveFailed
+]
+
+{ #category : #events }
 ProcessorScheduler >> unwatchAll [
 	"Withdraw every registration of the active process as a watcher (SharedReference >> watchAt:). Answers how many there were."
 	<primitive: #processUnwatchAll>

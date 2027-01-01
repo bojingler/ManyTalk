@@ -262,7 +262,13 @@ See: ADR-011, "Implementation notes (M2 exit)".
   (`wake_all` raises each waiter's count), its host's input. `processAwaitEvent` parks on a sleep
   until the count moves or the deadline passes, comparing the count its caller read before it
   looked at its inputs, so that a process with many inputs waits without polling and loses no
-  signal to a park in between.
+  signal to a park in between. With words in place of the milliseconds it parks without a deadline on
+  `WaitReason::Change` (wait kind `#change`): a `SharedQueue` waits so for an element or for room, after
+  sixteen looks with a yield between them. Only a process of the session writes a shared cell, and a
+  process that a host, a timer or a session may still wake waits on a service or a sleep, which keeps
+  every deadlock from being reported; so this wait is part of a deadlock, and the report reads the words
+  and the identity hash of the queue's reference from the parked send
+  (`actor_diagnostics::awaited_change`).
 - **Low space's watchers** (ADR-032 E.11.4 part 2, E.11.10; D200; WS-LS2). The heap counts its
   low-space signals (entries into low and critical) and level changes (entries and exits) at a
   global collection's end ([part 5](heap-and-collector.md#the-heap-rule-and-the-ceiling)). The

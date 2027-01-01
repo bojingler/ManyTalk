@@ -151,3 +151,18 @@ GeneratorTest >> testCapacityIsSetBeforeTheFirstPull [
 	self assert: (generator capacity: 5) == generator.
 	self assert: generator atEnd
 ]
+
+{ #category : #tests }
+GeneratorTest >> testTheConsumerSleepsUntilAnElementOrTheEndComes [
+	"The wait of SharedQueue, for two things at once: an element, and the producer's end without one."
+	| name generator reader |
+	name := 'generatorReader' , (Array new: 1) objectId printString.
+	reader := [ :mine | [ | read |
+		Processor activeProcess name: mine.
+		read := Generator on: [ :out | SystemClock sleepMillis: 50. out yield: 1. SystemClock sleepMillis: 50 ].
+		{ read next. read next. read atEnd } asLiteralArray ] future ] value: name.
+	[ (RuntimeDiagnostics processes detect: [ :each | (each at: 2) = name and: [ (each at: 5) == #change ] ] ifNone: [ nil ]) isNil ] whileTrue: [ Processor yield ].
+	self assert: #(1 nil true) equals: reader value.
+	generator := Generator on: [ :out | SystemClock sleepMillis: 50. Error signal: 'no more' ].
+	self assert: 'no more' equals: ([ generator next ] on: Error do: [ :e | e return: e messageText ])
+]

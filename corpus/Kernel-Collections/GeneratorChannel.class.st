@@ -5,14 +5,13 @@ owned by the enumerating process and never cross a boundary; the Task is owner-b
 (§8.11.3). start spawns the producer once: Task execute: [ producer value: (GeneratorYielder on:
 reference) ] with the callable and the queue's SharedReference as the block's only imports,
 both admissible (immutable bindings of a binding block). fill is the pull step: it takes an
-element from the queue when there is one, otherwise polls — Processor yield between rounds, a
-cancellation point — while the producer's Future is pending, and when the producer is terminal
+element from the queue when there is one, otherwise waits (awaitElementOrEnd) while the producer's
+Future is pending, and when the producer is terminal
 drains what it put before ending; a failed producer is re-delivered to the consumer as control
 through Future >> value (§9.3), a completed or cancelled one ends the enumeration. close cancels
 the task (a cancellation request through the control handle, delivered at the producer's next
-park or cancellation point, §8.2) and ends the enumeration. The polling loop is the interim wait
-of SharedQueue (no wait primitive for shared cells in M2) made safe: it never spins on a dead
-producer because it observes the Future between rounds."
+park or cancellation point, §8.2) and ends the enumeration. The wait is SharedQueue's, for an element
+or for the producer's end, whichever comes first."
 Class {
 	#name : #GeneratorChannel,
 	#superclass : #IdentityObject,
@@ -48,7 +47,7 @@ GeneratorChannel >> start [
 	reference only (immutable bindings of the binding block: both pass the boundary); it does
 	not reference self."
 	task isNil ifFalse: [ ^ self ].
-	queue := SharedQueue new: capacity.
+	queue := SharedQueue new: capacity producers: #one consumers: #one.
 	task := [ :producer :reference | Task execute: [ producer value: (GeneratorYielder on: reference) ] ]
 		value: callable
 		value: queue reference
@@ -57,23 +56,36 @@ GeneratorChannel >> start [
 { #category : #private }
 GeneratorChannel >> fill [
 	"Make an element available in the buffer and answer true, or answer false at the end:
-	take from the queue when it holds one; otherwise, while the producer is pending, yield and
-	look again; once the producer is terminal, drain the queue and then end (finish)."
+	take from the queue when it holds one; otherwise, while the producer is pending, wait for one;
+	once the producer is terminal, drain the queue and then end (finish)."
 	buffered ifTrue: [ ^ true ].
 	closed ifTrue: [ ^ false ].
 	self start.
-	[ true ] whileTrue: [
-		queue isEmpty ifFalse: [
-			buffer := queue next.
-			buffered := true.
-			^ true ].
-		task observation isPending ifFalse: [
-			queue isEmpty ifFalse: [
-				buffer := queue next.
-				buffered := true.
-				^ true ].
-			^ self finish ].
-		Processor yield ]
+	[ queue isEmpty and: [ task observation isPending ] ] whileTrue: [ self awaitElementOrEnd ].
+	"What the producer put last it put before it ended: a terminal producer's queue is looked at again."
+	queue isEmpty ifTrue: [ ^ self finish ].
+	buffer := queue next.
+	buffered := true.
+	^ true
+]
+
+{ #category : #private }
+GeneratorChannel >> awaitElementOrEnd [
+	"Wait until the queue has an element or the producer has ended, as SharedQueue waits for an
+	element (awaitChangeOf:from:for:): a few looks, then a sleep that a put or the settlement ends. A
+	yield alone where the running code may not wait so, inside a transaction. Answers early now and
+	then; the caller looks again."
+	| var epoch |
+	Transaction restrictsEffects ifTrue: [ ^ Processor yield ].
+	16 timesRepeat: [
+		(queue isEmpty and: [ task observation isPending ]) ifFalse: [ ^ self ].
+		Processor yield ].
+	queue watchPuts.
+	[
+		epoch := Processor eventCount.
+		(queue isEmpty and: [ task observation watchSettlement not ]) ifTrue: [
+			Processor awaitEventAfter: epoch for: #'an element of a Generator' of: queue reference ] ]
+		ensure: [ queue unwatchPuts ]
 ]
 
 { #category : #private }

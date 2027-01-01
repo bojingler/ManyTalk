@@ -757,7 +757,7 @@ fn watched_first(doit: &str) -> String {
         .map(|(temps, rest)| (temps.to_string(), rest.to_string()));
     let (temps, rest) = body.expect("a doit that declares its temporaries");
     format!(
-        "| {temps} watched | watched := (1 to: {n}) collect: [ :i | SharedQueue new: 4 ]. \
+        "| {temps} watched | watched := (1 to: {n}) collect: [ :i | SharedQueue new: 4 producers: #one consumers: #one ]. \
          ((watched at: 1) respondsTo: #watchPuts) ifTrue: [ watched do: [ :q | q watchPuts ] ]. \
          {rest}"
     )

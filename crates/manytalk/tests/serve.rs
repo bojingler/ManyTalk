@@ -1172,7 +1172,8 @@ fn the_server_stop_operation_stops_the_server_cleanly() {
 }
 
 /// Work an evaluation leaves parked for good — two actors in a request cycle (§15.9.1) — is not a
-/// deadlock while the listener serves, under either executor: the server keeps serving (ADR-017
+/// deadlock while the listener serves, under either executor: the server keeps serving, beside a
+/// process that waits at a `SharedQueue` that nobody serves, too (ADR-011, "A queue's wait"; ADR-017
 /// J; ADR-011 A.1–A.2). WS-K4: the reference executor could report one while the listener's
 /// accept was being handed over from the blocking-service pool (§27.1), and the server exited.
 /// That window lasts about a microsecond, so this test only watches the server for a while; the
@@ -1189,7 +1190,7 @@ fn an_actor_cycle_an_evaluation_leaves_does_not_end_the_server() {
         let mut socket = upgrade(port, &token);
         send_text(
             &mut socket,
-            r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "| a b | a := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'cycleA')) reference. b := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'cycleB')) reference. a send: #relayTo: with: b. 'cycle'"}}"#,
+            r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "| a b | a := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'cycleA')) reference. b := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'cycleB')) reference. a send: #relayTo: with: b. [ (SharedQueue new: 1) next ] future. 'cycle'"}}"#,
         );
         assert!(read_text(&mut socket).contains("'cycle'"));
         // Its connection task ends with the socket: the listener's accept is then the only
@@ -2242,26 +2243,6 @@ fn an_unhandled_callback_error_reaches_the_transcript_not_standard_error() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
-/// The processor time that process `pid` has taken so far.
-#[cfg(unix)]
-fn processor_time(pid: u32) -> Duration {
-    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        // After the name in parentheses: user and system time, in hundredths of a second.
-        let fields: Vec<&str> = stat[stat.rfind(')').unwrap() + 2..].split(' ').collect();
-        let ticks = |field: usize| fields[field].parse::<u64>().unwrap();
-        return Duration::from_millis((ticks(11) + ticks(12)) * 10);
-    }
-    let ps = std::process::Command::new("ps")
-        .args(["-o", "time=", "-p", &pid.to_string()])
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&ps.stdout).trim().replace(',', ".");
-    let seconds = text
-        .split(':')
-        .fold(0.0, |sum, part| sum * 60.0 + part.parse::<f64>().unwrap());
-    Duration::from_secs_f64(seconds)
-}
-
 /// ADR-011, "An idle worker sleeps until it is woken": the workers of an idle server don't look for
 /// work. Before, 63 of them took a second of processor time in four, looking every 2 ms.
 #[cfg(unix)]
@@ -2284,9 +2265,9 @@ fn an_idle_server_costs_next_to_nothing_with_many_workers() {
     assert!(answer.starts_with("HTTP/1.1 "), "{answer}");
     // Past the idle collection, half a second after that.
     std::thread::sleep(Duration::from_millis(1500));
-    let before = processor_time(server.child.id());
+    let before = common::processor_time(server.child.id());
     std::thread::sleep(Duration::from_secs(4));
-    let taken = processor_time(server.child.id()) - before;
+    let taken = common::processor_time(server.child.id()) - before;
     assert!(taken < Duration::from_millis(400), "{taken:?} in 4 s");
     drop(server);
     let _ = std::fs::remove_dir_all(image.parent().unwrap());

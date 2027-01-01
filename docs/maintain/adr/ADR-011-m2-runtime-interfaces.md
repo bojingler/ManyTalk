@@ -4492,7 +4492,38 @@ wait reason, process record, bytecode or image format changes.
   `processEventCount`, `futureWatch` (process state) and `processAwaitEvent` (suspension), each
   forbidden inside a transaction and a barrier for Level 0 (`corpus/PRIMITIVES.md`).
 - **Not changed.** `SharedQueue >> next` and `nextPut:` still wait by `Processor yield`; a consumer
-  of several inputs waits with the count instead.
+  of several inputs waits with the count instead. (Until the amendment "A queue's wait" below.)
+
+## Amendment (slice WS-SQ: a queue's wait, 2027-01-01)
+
+`SharedQueue >> next` of an empty queue and `nextPut:` of a full one, and the generator's pull, parked
+nowhere: they yielded and looked again, held a worker, were `#running` in the diagnostics and in no wait
+chain, and a program that waited there for ever never ended. They use the events above now, in two
+further forms of existing rows; no primitive, layout, bytecode or image format changes.
+
+- **The wait.** `processAwaitEvent` with a Symbol in place of the milliseconds and a `SharedReference`
+  as the third argument (`Processor awaitEventAfter: aCount for: aSymbol of: aSharedReference`) parks on
+  `WaitReason::Change`, without a deadline: wait kind `#change`, a cancellation point, an edge to nobody
+  in a wait chain. It is part of a deadlock. A shared cell is written by processes of the session alone;
+  whoever can still be woken from outside, by a timer or by another session's request waits on
+  `WaitReason::Service` or `Sleep`, and with one of those pending nothing is reported. The report reads
+  the Symbol and the identity hash of the reference from the parked send on the process's stack
+  (`Scheduler::deadlock_report_in_words`, `actor_diagnostics::awaited_change`): "process 1 waiting for
+  an element of a SharedQueue (its reference's identityHash is 12345)". A host's input raises the count of its own process
+  too; who waits for that takes the form with a deadline.
+- **The watch.** `sharedWatchCell` sent as `privateWatchAt:` answers whether the registration is new, so
+  that the wait withdraws its own and leaves one that the program has made (`watchPuts`).
+- **The order** is B.2's: register, read the event count, look at the cell, park with the count.
+- **Sixteen looks first.** Between two processes at work a sleep costs more than a yield. 200,000 elements
+  through a queue of one took 0.22 s with yields alone, 1.2 s with a sleep at once, and 0.27 s with 8, with
+  32 and with 100 looks before it; through a queue of 16 all of them 0.16 s.
+- **`SharedQueue new:` is for many on both sides** (ADR-019 H.3's note of this slice).
+
+Tests: `SharedQueueTest`, `GeneratorTest >> testTheConsumerSleepsUntilAnElementOrTheEndComes`; in
+`crates/manytalk/tests` `run.rs` (`futures_run_and_deadlocks_are_reported_under_either_executor`: an
+empty queue, a full one, two processes at each other's queue, one whose partner sleeps), `serve.rs`
+(`an_actor_cycle_an_evaluation_leaves_does_not_end_the_server`) and `mcp.rs`
+(`a_process_at_a_queue_waits_with_an_idle_server_and_costs_nothing`).
 
 ## Fix notes (WS-K96, after 0.8.1): fatal errors reported, out of memory at the creator (2026-12-17)
 

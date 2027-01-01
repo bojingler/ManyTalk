@@ -477,7 +477,8 @@ impl<'vm> Executor<'vm> {
             // of its run and its next scheduling decision — wakes its waiters first, so that a
             // waiter whose wake is pending is never reported parked for good.
             sched.low_space_poll(heap.low_space_signals(), heap.low_space_changes());
-            let mut report = sched.deadlock_report()?;
+            let mut report = sched
+                .deadlock_report_in_words(&|p| crate::actor_diagnostics::awaited_change(heap, p))?;
             if let Some(actors) =
                 crate::actor_diagnostics::describe_actor_waits(&ledger, &sched, &tables, heap)
             {

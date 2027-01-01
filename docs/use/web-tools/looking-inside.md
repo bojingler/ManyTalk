@@ -49,7 +49,7 @@ seconds, the Workspace says that the evaluation is still running, and evaluates 
 | Pid, Name | the process and what it is called. `session 3` serves a tab, `session 3 evaluations` evaluates for it, `web server` takes new connections. *Claude, workspace 5* is a workspace of Claude's |
 | Band, Pool | its priority, and the group of workers that runs it |
 | State | *runnable*: waits for a free worker. *running*. *waiting*. *terminal*: has ended, shown only with **Show ended processes** |
-| Wait | what it waits for: *future* an answer, *sleep* the time, *scope* its own parallel parts, *access* something that is lent, *service* the network or a file |
+| Wait | what it waits for: *future* an answer, *sleep* the time, *scope* its own parallel parts, *access* something that is lent, *change* an element of a queue or room in it, *service* the network or a file |
 | Steps | how much it has done so far |
 | Workers | how many processor cores work for it now, its parallel children included. Point at the number to see the parts |
 | Transaction | *attempt* where it is inside a transaction |

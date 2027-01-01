@@ -73,7 +73,7 @@ so by itself, so a program never has to send it. It is for measuring.
 
 - **Look, but don't decide by it.** These are observations of one moment, and a moment later they are others. A program whose result depends on them gives another
   one each time. To wait for a process, use its `value`. To know whether an actor is done, ask it.
-- Whoever waits at a [`SharedQueue`](shared-collections.md#sharedqueue-one-after-the-other) counts as `#running`, and stands in no wait chain: it asks again and again.
+- Whoever waits at a [`SharedQueue`](shared-collections.md#sharedqueue-one-after-the-other) waits for a `#change`. Its wait chain ends there: anybody who has the queue may make it.
 - **Looking costs something.** Some of the questions stop all processes for a moment. Once a second is fine, in a loop it isn't.
 - The places may get more with a new version. Those that are there keep their number.
 - What others are doing you see as numbers and names, never the contents of their objects.

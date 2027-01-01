@@ -1,5 +1,11 @@
-"I am a bounded queue for one producer and one consumer over the cells of one SharedStorage
-(spec §4.14; ADR-011 H.2). The first capacity cells hold the elements, cell capacity + 1 the
+"I am a bounded queue over the cells of one SharedStorage (spec §4.14; ADR-011 H.2). SharedQueue new:
+n answers one for any number of producers and consumers, an AtomicSharedQueue, and so does new: n
+producers: #many consumers: #one and the like. An instance of this class, for one producer and one
+consumer, is what new: n producers: #one consumers: #one answers: it is quicker, since it needs no
+transaction, and right only for whoever keeps that promise. This is its protocol, which the other one
+runs in transactions.
+
+The first capacity cells hold the elements, cell capacity + 1 the
 consumer's read counter and cell capacity + 2 the producer's write counter, both monotonically
 increasing Integers written by one side only; the element with counter c lives in cell
 (c \\ capacity) + 1. Every cell access is one linearizable event (§4.14.2), so the protocol is
@@ -7,13 +13,11 @@ correct for one producer and one consumer by construction: the producer stores a
 it advances the write counter, the consumer reads the write counter before the element and
 advances the read counter afterwards, and publication order through the versioned cells (ADR-011
 E.2) makes every element the consumer dequeues a complete one. A second producer or a second
-consumer would race on a counter. A queue for several of either is created with new: n
-producers: #many consumers: #one (or #one and #many, or #many and #many; M5, ADR-019 H.3), which
-answers an AtomicSharedQueue: the same cells and protocol, with the operations of a side declared
-#many run inside Transaction atomic:, and the choice recorded in a cell after the counters, so
-that on: builds the matching facade in every process. A queue of one producer and one consumer
-keeps this class and its cost: no transaction, no mode test (docs/use/compatibility-plan.md row 24,
-the classic multi-producer, multi-consumer SharedQueue).
+consumer would race on a counter: two that read it before either has advanced it store into one cell,
+and one element is gone. An AtomicSharedQueue (M5, ADR-019 H.3) has the same cells and protocol, with
+the operations of a side declared #many run inside Transaction atomic:, and the choice recorded in a
+cell after the counters, so that on: builds the matching facade in every process
+(docs/use/compatibility-plan.md row 24, the classic multi-producer, multi-consumer SharedQueue).
 
 Only the SharedReference crosses a boundary: I am a process-owned facade, an owned identity
 object, that each side builds over the same reference — the creating side with new: (fresh
@@ -26,16 +30,16 @@ nextPut: (producer) waits while I am full, next (consumer) while I am empty; nex
 isEmpty, isFull and size are the consumer's non-waiting observations (size is a snapshot of two
 counters, exact for the side that owns one of them; nil is a legal element, so nextOrNil and
 peek answer nil both for an empty queue and for a nil element — isEmpty tells them apart). The
-waits are managed waits in intent but, until the facilities provide a wait primitive for shared
-cells (WS-F2, or M3's actors), they are Processor yield polling loops: each round is a
-scheduling safe point and a cancellation point (§8.2), and in reference mode the yield lets the
-other side run. A consumer waiting on a producer that will never put again does not deadlock but
-spins until its step budget is spent, so a consumer that cannot know whether its producer lives
-checks the producer's Future between polls, as Generator does.
+waits are managed ones (ADR-011's amendment 'A queue's wait'): the process sleeps until the other
+side's counter changes, wait kind #change, holds no worker and can be cancelled. Nobody tells a
+consumer that its producer has ended. If then every process waits, the run ends with a deadlock
+report that names the queue; a consumer that has to know watches the producer's Future too
+(Future >> watchSettlement), as Generator does.
 
 Inside the caller's transaction my operations are part of it, so several of them are one atomic
-step (Transaction atomic: [ queue nextPut: a; nextPut: b ] puts both or neither), and a wait polls
-inside the attempt: the cell it re-reads is recorded once, and the other side's write invalidates
+step (Transaction atomic: [ queue nextPut: a; nextPut: b ] puts both or neither). A wait there looks
+again and again, a yield between the looks, for a transaction has no wait for another's change: the
+cell it re-reads is recorded once, and the other side's write invalidates
 that read, so the attempt runs again and finds the element or the room (ADR-019 H.3). A
 transaction that puts more elements than the queue holds never commits, since the consumer sees
 none of them before the commit. Effects (§30.1): every read is a managed read and every write a
@@ -60,25 +64,25 @@ SharedQueue class >> new [
 
 { #category : #'instance creation' }
 SharedQueue class >> new: anInteger [
-	"A fresh queue over fresh shared storage of anInteger element cells plus the two counters
-	(§4.14.1); the receiver side holds the read-write reference and hands it to the other side
-	through reference."
-	(anInteger isInteger and: [ anInteger >= 1 ]) ifFalse: [ ^ InvalidArgument signal: 'the capacity must be a positive Integer' ].
-	^ self on: (SharedStorage size: anInteger + 2 initial: 0)
+	"A fresh queue of anInteger element cells for any number of producers and consumers, an
+	AtomicSharedQueue: each operation is a transaction, and nothing is lost whoever uses it. For one
+	process on each side new:producers:consumers: answers a quicker one."
+	^ self new: anInteger producers: #many consumers: #many
 ]
 
 { #category : #'instance creation' }
 SharedQueue class >> new: anInteger producers: producers consumers: consumers [
 	"A fresh queue of anInteger element cells for #one or #many producers and #one or #many
-	consumers (ADR-019 H.3). #one and #one is new: anInteger, this class. Any #many answers an
-	AtomicSharedQueue, whose operations on a side declared #many run inside Transaction atomic:;
-	the choice is recorded in the storage, in a cell after the two counters, so that every facade
-	on: builds over the reference follows it."
+	consumers (ADR-019 H.3). Any #many answers an AtomicSharedQueue, whose operations on a side declared
+	#many run inside Transaction atomic:; the choice is recorded in the storage, in a cell after the two
+	counters, so that every facade on: builds over the reference follows it. #one and #one answer an
+	instance of this class, which needs no transaction. #one is a promise that nothing checks: of two
+	processes that put at the same time, one's element may be lost."
 	| storage |
 	((producers == #one or: [ producers == #many ]) and: [ consumers == #one or: [ consumers == #many ] ])
 		ifFalse: [ ^ InvalidArgument signal: 'producers and consumers are each #one or #many' ].
-	(producers == #one and: [ consumers == #one ]) ifTrue: [ ^ SharedQueue new: anInteger ].
 	(anInteger isInteger and: [ anInteger >= 1 ]) ifFalse: [ ^ InvalidArgument signal: 'the capacity must be a positive Integer' ].
+	(producers == #one and: [ consumers == #one ]) ifTrue: [ ^ SharedQueue on: (SharedStorage size: anInteger + 2 initial: 0) ].
 	storage := SharedStorage size: anInteger + 3 initial: 0.
 	storage at: anInteger + 3 put: (AtomicSharedQueue modeForProducers: producers consumers: consumers).
 	^ SharedQueue on: storage
@@ -181,14 +185,14 @@ SharedQueue >> isFull [
 
 { #category : #adding }
 SharedQueue >> nextPut: anObject [
-	"Producer side: append anObject and answer it. Waits (Processor yield polling, a
-	cancellation point each round) while the queue is full. anObject must be admissible for
+	"Producer side: append anObject and answer it. Waits (awaitRoomAfter:) while the queue is full.
+	anObject must be admissible for
 	repeated sharing: a process-owned object fails with BoundaryViolation before the element
 	cell or the counter is touched (§4.14.2, F-34.3-017). The element cell is written before the
 	write counter, so the consumer never dequeues an unwritten cell."
-	| write |
+	| write var read |
 	write := self writeCount.
-	[ write - self readCount >= capacity ] whileTrue: [ Processor yield ].
+	[ write - (read := self readCount) >= capacity ] whileTrue: [ self awaitRoomAfter: read ].
 	reference at: (write \\ capacity) + 1 put: anObject.
 	reference at: capacity + 2 put: write + 1.
 	^ anObject
@@ -196,12 +200,48 @@ SharedQueue >> nextPut: anObject [
 
 { #category : #removing }
 SharedQueue >> next [
-	"Consumer side: remove and answer the oldest element. Waits (Processor yield polling, a
-	cancellation point each round) while the queue is empty."
+	"Consumer side: remove and answer the oldest element. Waits (awaitElementAfter:) while the queue
+	is empty."
 	| read |
 	read := self readCount.
-	[ self writeCount = read ] whileTrue: [ Processor yield ].
+	[ self writeCount = read ] whileTrue: [ self awaitElementAfter: read ].
 	^ self takeAt: read
+]
+
+{ #category : #waiting }
+SharedQueue >> awaitElementAfter: aWriteCount [
+	"Wait until the write counter is no longer aWriteCount, with which I was empty (awaitChangeOf:from:for:)."
+	self awaitChangeOf: capacity + 2 from: aWriteCount for: #'an element of a SharedQueue'
+]
+
+{ #category : #waiting }
+SharedQueue >> awaitRoomAfter: aReadCount [
+	"Wait until the read counter is no longer aReadCount, with which I was full (awaitChangeOf:from:for:)."
+	self awaitChangeOf: capacity + 1 from: aReadCount for: #'room in a SharedQueue'
+]
+
+{ #category : #waiting }
+SharedQueue >> awaitChangeOf: aCell from: aCount for: aSymbol [
+	"Sleep until aCell, one of my counters, is no longer aCount; aSymbol says what for (ADR-011's
+	amendment 'A queue's wait'). Sixteen looks with a yield between them come first: where the other side
+	is at work they cost less than a sleep, five times less for a queue of one. Then the process registers as a watcher of the counter, looks, and parks
+	until the next change: no worker is held, the wait is a cancellation point, kind #change, and
+	part of a deadlock. What it registered it withdraws; a watch that the program has (watchPuts,
+	watchTakes) stays. A transaction has no wait for another's change, and neither has an
+	initialization rule (§4.9.5): there the caller looks again after a yield, and the other side's
+	change lets the transaction run again."
+	| isNew var epoch |
+	Transaction restrictsEffects ifTrue: [ ^ Processor yield ].
+	16 timesRepeat: [
+		(reference at: aCell) = aCount ifFalse: [ ^ self ].
+		Processor yield ].
+	isNew := reference privateWatchAt: aCell.
+	[
+		epoch := Processor eventCount.
+		[ (reference at: aCell) = aCount ] whileTrue: [
+			Processor awaitEventAfter: epoch for: aSymbol of: reference.
+			epoch := Processor eventCount ] ]
+		ensure: [ isNew ifTrue: [ reference unwatchAt: aCell ] ]
 ]
 
 { #category : #removing }

@@ -313,10 +313,11 @@ log send: #removeFirst.
   instead: `readWrite` and `readOnly` answer references, and it registers ranges to lend (above). While a slot is
   lent exclusively, `at:` and `at:put:` there signal `AccessSuspended` to everybody else, and `awaitAt:` and
   `awaitAt:put:` wait; while it is lent read-only, that goes for `at:put:` alone.
-- `SharedQueue new: n` (16 by default): one producer and one consumer by construction.
-  `SharedQueue new: n producers: #many consumers: #one` (or `#one`/`#many` either side) answers an
-  `AtomicSharedQueue`. `nextPut:` waits while full, `next` while empty; `nextOrNil`, `peek`,
-  `isEmpty`, `isFull`, `size`.
+- `SharedQueue new: n` (16 by default): any number of producers and consumers; each operation is a
+  transaction. `SharedQueue new: n producers: #one consumers: #one` needs none and takes 2.5 times fewer
+  instructions, for one process on each side, which nothing checks. `nextPut:` waits while full, `next`
+  while empty: the process sleeps, and a wait that nobody can end is part of a deadlock report;
+  `nextOrNil`, `peek`, `isEmpty`, `isFull`, `size` don't wait.
 - `SharedDictionary new: buckets` (32 by default): keys are values; any number of writers, each
   update a transaction of its own (part of the caller's inside one); `at:put:`, `at:ifAbsent:`,
   `at:ifAbsentPut:`, `removeKey:`, `keys`, `values`, `do:` over a consistent snapshot.

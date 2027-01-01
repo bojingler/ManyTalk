@@ -3855,7 +3855,12 @@ Where the record left room:
   `tools/tests/test_stage_plan.py` expects every stage-5 row linked.
 - **H.3's `SharedQueue` row** is met with per-side modes recorded in the storage and a subclass;
   the names and the mode cell are corpus choices. Outside a transaction the one-producer,
-  one-consumer queue stays non-transactional.
+  one-consumer queue stays non-transactional. Since slice WS-SQ (2027-01-01) `SharedQueue new: n` is for
+  many on both sides: with the gap between the counter and the element held open, a second producer of
+  the other kind took the first one's cell, and one element was gone. `producers: #one consumers: #one`
+  asks for the quick form: 109 steps and about 27,000 instructions for a `nextPut:` and a `next`, against
+  163 and 67,000. Outside a caller's transaction a side of many no longer polls inside its attempt: an
+  attempt that finds nothing ends, and the process sleeps (ADR-011's amendment "A queue's wait").
 - `SharedDictionary`'s enumerations are consistent snapshots, beyond H.3's compound updates.
 - `at:ifAbsentPut:` evaluates its block outside the transaction, at most once; when another writer
   bound the key meanwhile, that writer's value stays.

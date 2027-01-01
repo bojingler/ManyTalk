@@ -11,11 +11,11 @@ process-owned and whose SharedReference is what crosses: SharedDictionary (bucke
 SharedDictionaryEntry chains, so a reader never sees a half-updated bucket; since M5 every update
 is a transaction that publishes the chain and the count together, so any number of writers and
 readers share it, and the enumerations read one consistent snapshot; ADR-019 H.3, WS-C6.1) and
-SharedQueue (one producer, one consumer, bounded; correct by construction through two
-single-writer counters; since M5 new:producers:consumers: answers an AtomicSharedQueue for many
-producers, many consumers or both, whose operations on a side of many run inside Transaction
-atomic:, the mode recorded in the storage). The waits of SharedQueue are Processor yield polling
-until a wait primitive for shared cells exists.
+SharedQueue (bounded; new: answers an AtomicSharedQueue, for many producers and many consumers, whose
+operations run inside Transaction atomic:; new:producers:consumers: one with #one on a side or on both,
+the mode recorded in the storage, and with one on both sides it is correct by construction through two
+single-writer counters, without a transaction). Who waits at a SharedQueue sleeps until the other side's
+counter changes (ADR-011's amendment 'A queue's wait').
 
 From stage 5 (ADR-019; slice M5.0 declares, the streams build): SharedReference >> awaitAt: and
 awaitAt:put:, the waiting forms of at: and at:put: under a suspending ordinary grant (§4.14.2;

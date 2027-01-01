@@ -313,6 +313,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     leaves behind, `tempAt:` answers `nil` from then on, and `receiver` likewise. While the activation runs, its variables
     hold their objects, and what a block has captured stays with the block.
 
+29. **`SharedQueue new: n` is for any number of processes on each side, and who waits at a queue sleeps.** *Without an error.*
+
+    - In 0.11.0 `new:` was for one process that puts and one that takes, and with several an element could get lost. Nothing is lost
+      now, and an element costs two to four times as much. Where there is one process on each side, `SharedQueue new: n
+      producers: #one consumers: #one` is as fast as before.
+    - The queue that `new:` answers is an `AtomicSharedQueue`, a subclass, and its `reference` has one place more. A program
+      notices that only if it asks for the class or the `size` of the `reference`.
+    - `next` of an empty queue and `nextPut:` of a full one no longer keep a worker busy. In `RuntimeDiagnostics` the process is
+      `#waiting`, for a `#change`, and no longer `#running`.
+    - A program in which everybody waits for ever, one of them at a queue, ran on without an end. It now ends with a deadlock
+      report, as one that waits for a future does.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -487,6 +499,13 @@ with the version that has built it, or with a later one that has the same image 
 
 ### Changed
 
+- **A `SharedQueue` waits without work, and `SharedQueue new:` is for several on each side** (ADR-011's and ADR-019's amendments). `next` of an
+  empty queue and `nextPut:` of a full one look a few times and then sleep until the other side has done something. Such a wait
+  is part of a deadlock report, which names the queue: `deadlock: process 1 waiting for an element of a SharedQueue (its reference's
+  identityHash is 3308810567)`. It is none as long as somebody sleeps, waits for the network or serves: an idle `manytalk serve` or
+  `mcp` goes on. A `Generator` waits for its next element in the same way. With `new:` two processes that put at the same time could
+  lose an element. Now each operation is a transaction, unless you say `producers: #one consumers: #one`. Inside a transaction of
+  yours a queue still looks again and again. See "What to change in a program of 0.11".
 - **Sets, Bags and Stacks are compared by what they hold** (the administrator's decision D278). Two are equal when they have one class and
   the same elements, a `Bag` each as often, a `Stack` in the same order. That is the rule for lists and dictionaries, and `hash` goes with
   it. Two of different size are compared without a look at an element. An `IdentitySet` compares the objects themselves.

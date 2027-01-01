@@ -122,6 +122,13 @@ SharedReference >> watchAt: anIndexOrNil [
 	^ SubscriptOutOfBounds signalFor: anIndexOrNil
 ]
 
+{ #category : #private }
+SharedReference >> privateWatchAt: anIndex [
+	"As watchAt:, for a wait inside the library: answers whether the registration is new, so that the wait withdraws its own and leaves one that the program has made."
+	<primitive: #sharedWatchCell>
+	^ self primitiveFailed
+]
+
 { #category : #watching }
 SharedReference >> unwatchAt: anIndexOrNil [
 	"Withdraw the active process's registration of cell anIndexOrNil (watchAt:), if any. Answers the receiver. An index outside 1..size signals SubscriptOutOfBounds; outside the scheduler the primitive fails."

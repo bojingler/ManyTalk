@@ -181,6 +181,9 @@ fn wait_edge(
             edge.target_pid = tables.precedence().holder();
             edge.known = true;
         }
+        // Whoever has a reference to a shared storage may change its cells (§4.14.3): a wait for
+        // such a change names nobody.
+        WaitReason::Change => {}
         // A lease return is followed from WS-A6 on (ADR-018 J), an offer wait to its supervising
         // process from ADR-041's stage R8 on.
         WaitReason::Lease(_)
@@ -312,6 +315,26 @@ pub fn wait_chains(
         }
     }
     chains
+}
+
+/// What `process`, parked on [`WaitReason::Change`], waits for, in the words of the send that
+/// parked it, which lies on its stack until it is issued again (`Processor awaitEventAfter: aCount
+/// for: aSymbol of: aSharedReference`): "an element of a SharedQueue (its reference's identityHash
+/// is 12345)", so that two processes at one queue can be told from two at two. Allocation-free on
+/// the heap.
+pub fn awaited_change(heap: &Heap, process: &Process) -> Option<String> {
+    let &[.., words, reference] = process.stack.as_slice() else {
+        return None;
+    };
+    let words = text(heap, words)?;
+    Some(if reference.is_reference() {
+        format!(
+            "{words} (its reference's identityHash is {})",
+            heap.ident_hash(reference)
+        )
+    } else {
+        words
+    })
 }
 
 /// The bytes of a String or Symbol `oop`, if it is one.

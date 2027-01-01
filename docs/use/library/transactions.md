@@ -123,7 +123,7 @@ was sent. A variable of the handler has the value from before the transaction. F
 |---|---|---|
 | `SharedStorage size: 2 initial: 0` | a fixed number of places | each access is atomic by itself |
 | `SharedDictionary new: 32` | keys and values | each change is a transaction of its own, or part of yours |
-| `SharedQueue new: 16 producers: #many consumers: #many` | elements on their way | the same |
+| `SharedQueue new: 16` | elements on their way | the same |
 | `SharedCache new: 64` | results that can be computed again | a new one waits for the end of the transaction |
 | `SharedRegion create` | ordinary objects with their methods | each access to a variable is atomic by itself |
 

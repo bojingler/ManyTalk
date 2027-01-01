@@ -1,6 +1,6 @@
 "I am the facade of a SharedQueue whose storage records many producers, many consumers or both
-(ADR-019 H.3; corpus/README.md's row M5–M6): SharedQueue new: n producers: #many consumers:
-#one answers me, and so does SharedQueue on: for every process that builds its own facade over the
+(ADR-019 H.3; corpus/README.md's row M5–M6): SharedQueue new: n answers me, and new: n producers: #many
+consumers: #one, and so does SharedQueue on: for every process that builds its own facade over the
 same reference, because the mode lives in the storage — a cell after the two counters holding
 #manyProducers, #manyConsumers or #manyProducersAndConsumers — not in a facade. AtomicSharedQueue
 new: n is the classic multi-producer, multi-consumer queue: many on both sides.
@@ -15,10 +15,11 @@ loser's commit fails its validation and the operation runs again, internally (§
 process on the other side needs no transaction: the commits of the side of many publish an
 element and its counter together, which no ordinary read observes in part (§3.4), and the plain
 accesses of the one keep their program order (§3.3) — the element before the counter that
-announces it, the read counter after the element it releases. A wait is the same polling loop
-inside the attempt: a consumer of many on an empty queue re-reads the write counter (the read set
-records it once), and the producer's write invalidates that read, so the attempt runs again and
-takes the element (H.3); a cancellation delivered while it waits rolls the attempt back. size,
+announces it, the read counter after the element it releases. A wait is no part of the transaction:
+one that finds me empty, or full, ends without an effect, the process sleeps until the counter
+changes as in a queue of one and one, and then a new transaction looks again. Each change wakes all
+that wait for it, and one of them gets the element; who, is not promised. In the caller's transaction
+the look is repeated inside the attempt (SharedQueue's comment). size,
 isEmpty, notEmpty and isFull read both counters in one transaction, a consistent snapshot.
 
 A compound operation of several steps is atomic in the caller's transaction (flattened nesting,
@@ -103,16 +104,34 @@ AtomicSharedQueue >> isEmpty [
 AtomicSharedQueue >> nextPut: anObject [
 	"Producer side: append anObject and answer it, waiting while the queue is full; for many
 	producers in one transaction, so that two of them never fill the same cell."
-	manyProducers ifFalse: [ ^ super nextPut: anObject ].
-	^ Transaction atomic: [ super nextPut: anObject ]
+	(manyProducers not or: [ Transaction isActive ]) ifTrue: [ ^ super nextPut: anObject ].
+	[ Transaction atomic: [
+		| write |
+		write := self writeCount.
+		write - self readCount >= capacity or: [
+			self put: anObject at: write.
+			false ] ] ] whileTrue: [
+		| read |
+		read := self readCount.
+		self writeCount - read >= capacity ifTrue: [ self awaitRoomAfter: read ] ].
+	^ anObject
 ]
 
 { #category : #removing }
 AtomicSharedQueue >> next [
 	"Consumer side: remove and answer the oldest element, waiting while the queue is empty; for
 	many consumers in one transaction, so that two of them never take the same element."
-	manyConsumers ifFalse: [ ^ super next ].
-	^ Transaction atomic: [ super next ]
+	| var taken |
+	(manyConsumers not or: [ Transaction isActive ]) ifTrue: [ ^ super next ].
+	"I answer myself for nothing: a process-owned object is no element."
+	[ (taken := Transaction atomic: [
+		| read |
+		read := self readCount.
+		self writeCount = read ifTrue: [ self ] ifFalse: [ self takeAt: read ] ]) == self ] whileTrue: [
+		| write |
+		write := self writeCount.
+		write = self readCount ifTrue: [ self awaitElementAfter: write ] ].
+	^ taken
 ]
 
 { #category : #removing }
@@ -137,4 +156,13 @@ AtomicSharedQueue >> printOn: aStream [
 		nextPutAll: ', producers '; nextPutAll: self producers;
 		nextPutAll: ', consumers '; nextPutAll: self consumers;
 		nextPut: $)
+]
+
+{ #category : #private }
+AtomicSharedQueue >> put: anObject at: writeCounter [
+	"Producer side: anObject as the element of writeCounter, which is then announced by advancing the
+	write counter (the element is stored before the counter)."
+	reference at: (writeCounter \\ capacity) + 1 put: anObject.
+	reference at: capacity + 2 put: writeCounter + 1.
+	^ anObject
 ]

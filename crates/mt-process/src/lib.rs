@@ -274,6 +274,12 @@ pub enum WaitReason {
     /// cancellation point, kind `#lowSpace`; it waits for allocation alone, so with every process
     /// parked it is a deadlock as any wait but a service's or a sleep's.
     LowSpace,
+    /// A wait without a deadline for the process's event count to move (`processAwaitEvent` with
+    /// words in place of milliseconds; ADR-011's amendment "A queue's wait"): for a change of a
+    /// shared cell that it watches, as `SharedQueue >> next` waits for an element. A cancellation
+    /// point, kind `#change`. Only a process of the session writes a shared cell, so with every
+    /// process parked and no service or sleep pending it is a deadlock.
+    Change,
     /// A supervised child at its signal point, whose posted offer its supervising execution has
     /// yet to answer (§19.12.8; ADR-041 I.2): a cancellation point, kind `#offer`. The process
     /// keeps its frames, leases and borrows, and no worker.
@@ -288,7 +294,7 @@ pub enum WaitReason {
 impl WaitReason {
     /// The logical kind of the wait, as `diag.processes` reports it ("waiting on a future"):
     /// `future`, `claim`, `lease`, `scope`, `mailbox`, `checkpoint`, `service`, `sleep`,
-    /// `access`, `turn`, `level0`, `lowSpace`, `offer` or `precedence`.
+    /// `access`, `turn`, `level0`, `lowSpace`, `change`, `offer` or `precedence`.
     pub const fn kind(self) -> &'static str {
         match self {
             WaitReason::Future(_) => "future",
@@ -303,6 +309,7 @@ impl WaitReason {
             WaitReason::Turn(_) => "turn",
             WaitReason::Level0(_) => "level0",
             WaitReason::LowSpace => "lowSpace",
+            WaitReason::Change => "change",
             WaitReason::Offer(_) => "offer",
             WaitReason::Precedence => "precedence",
         }
@@ -326,6 +333,8 @@ impl WaitReason {
             | WaitReason::Level0(_)
             // §19.12.16: never inside a transaction.
             | WaitReason::Offer(_)
+            // Forbidden inside one, too.
+            | WaitReason::Change
             | WaitReason::LowSpace
             | WaitReason::Precedence => false,
         }
@@ -353,6 +362,7 @@ impl WaitReason {
             | WaitReason::Turn(_)
             | WaitReason::Level0(_)
             | WaitReason::LowSpace
+            | WaitReason::Change
             | WaitReason::Offer(_)
             | WaitReason::Precedence => false,
         }
@@ -4140,6 +4150,7 @@ mod tests {
             WaitReason::Access(AccessWaitIdx::new(0, 0)),
             WaitReason::Turn(ScopeIdx::new(0, 0)),
             WaitReason::LowSpace,
+            WaitReason::Change,
             WaitReason::Offer(OfferIdx::new(0, 0)),
             WaitReason::Precedence,
         ];
@@ -4158,6 +4169,7 @@ mod tests {
                 "access",
                 "turn",
                 "lowSpace",
+                "change",
                 "offer",
                 "precedence"
             ]

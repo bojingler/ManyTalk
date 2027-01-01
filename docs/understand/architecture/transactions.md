@@ -1021,11 +1021,13 @@ change (ADR-019 H.3, Q.1; WS-C6.1):
   `Transaction atomic:`. It takes its enumerations from one read-only attempt that copies the
   bucket chains (immutable values) into an Array, whose commit takes no lock (D.5), before it runs
   any callback outside.
-- **`SharedQueue`** keeps its one-producer, one-consumer protocol byte for byte and gains
-  `AtomicSharedQueue`, a facade that runs the operations of a side of many inside
-  `Transaction atomic:`. The mode is a Symbol in a cell after the two counters, which `on:` reads
+- **`SharedQueue`** has a one-producer, one-consumer protocol without a transaction, and
+  `AtomicSharedQueue`, which `SharedQueue new:` answers, a facade that runs the operations of a side of
+  many inside `Transaction atomic:`. The mode is a Symbol in a cell after the two counters, which `on:` reads
   once, so every process builds the matching facade.
-- **Polling.** A many-consumer `next` on an empty queue polls inside its attempt: the read set
+- **Waiting.** A many-consumer `next` that finds the queue empty ends its transaction without an effect,
+  sleeps until the write counter changes ([events](processes-and-scheduler.md)) and looks again in a new
+  one. In a caller's transaction there is no such wait. There it polls inside the attempt: the read set
   records the write counter once (the dedup filter), and the producer's write makes the next
   re-read's extension fail (D.3), which retries the attempt (B.6).
 - **Nesting.** `Transaction`'s class comment is the corpus's account of nesting, `atomicNested:`

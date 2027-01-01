@@ -157,7 +157,7 @@ fn a_process_that_ends_without_withdrawing_its_watches_leaves_none() {
     let mut session = Session::open(1);
     assert_eq!(
         session
-            .printed("| q | q := SharedQueue new: 4. q watchPuts. q unwatchTakes. q nextPut: 1. 7"),
+            .printed("| q | q := SharedQueue new: 4 producers: #one consumers: #one. q watchPuts. q unwatchTakes. q nextPut: 1. 7"),
         "7"
     );
     let sink: Arc<dyn mt_authority::watch::EventSink> = session.sched.clone();
@@ -173,7 +173,7 @@ fn a_put_on_a_watched_queue_ends_the_wait_and_raises_the_count() {
     // The producer puts 50 ms into a wait of 100 s: only its signal ends the wait so soon.
     let mut s = Session::open(1);
     let answer = s.printed(
-        "| q ref e r | q := SharedQueue new: 4. ref := q reference. q watchPuts. \
+        "| q ref e r | q := SharedQueue new: 4 producers: #one consumers: #one. ref := q reference. q watchPuts. \
          e := Processor eventCount. \
          Task execute: [ SystemClock sleepMillis: 50. (SharedQueue on: ref) nextPut: 7 ]. \
          r := Processor awaitEventAfter: e forMillis: 100000. \
@@ -191,7 +191,7 @@ fn a_put_on_a_watched_queue_ends_the_wait_and_raises_the_count() {
 fn a_wait_nothing_signals_ends_at_its_deadline_and_an_unwatched_put_signals_nothing() {
     let mut s = Session::open(2);
     let answer = s.printed(
-        "| q ref e r1 r2 | q := SharedQueue new: 4. ref := q reference. \
+        "| q ref e r1 r2 | q := SharedQueue new: 4 producers: #one consumers: #one. ref := q reference. \
          e := Processor eventCount. \
          r1 := Processor awaitEventAfter: e forMillis: 40. \
          q watchPuts. q unwatchPuts. \
@@ -209,7 +209,7 @@ fn a_signal_whose_wake_another_park_consumed_still_ends_the_wait() {
     // the look is compared instead: the wait answers at once.
     let mut s = Session::open(3);
     let answer = s.printed(
-        "| q ref e r | q := SharedQueue new: 4. ref := q reference. q watchPuts. \
+        "| q ref e r | q := SharedQueue new: 4 producers: #one consumers: #one. ref := q reference. q watchPuts. \
          e := Processor eventCount. \
          Task execute: [ (SharedQueue on: ref) nextPut: 7 ]. \
          SystemClock sleepMillis: 20. \

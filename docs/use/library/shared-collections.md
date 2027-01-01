@@ -95,15 +95,18 @@ TaskScope run: [ :scope |
 
 | Message | |
 |---|---|
-| `SharedQueue new: 4` | room for four, for **one** process that puts and **one** that takes |
-| `new: 4 producers: #many consumers: #many` | for several. Each side is `#one` or `#many` |
+| `SharedQueue new: 4` | room for four. Any number of processes may put, and any number may take |
+| `new: 4 producers: #one consumers: #one` | the quick form, for **one** process that puts and **one** that takes |
 | `nextPut:` | waits while the queue is full |
 | `next` | waits while it is empty |
 | `nextOrNil`, `peek`, `isEmpty`, `isFull`, `size` | don't wait |
 
-- **Say `#many` if there are many.** Nothing checks it, and with `new: 4` two that put at the same time can lose an element.
-- **Nobody tells you that no more will come.** Put a last element that says so, as `#done` above. If the other side ends without it, `next` waits for ever.
-- **Who waits asks again and again,** and keeps a worker busy with it. For long waits an [actor](actors.md) is better.
+- **Each element goes to one process.** If several take, nobody says which one gets it.
+- **Say `#one` only if it is true.** Then the queue is two to four times as fast: it needs no transaction. But nothing checks it, and two that put at the same
+  time can lose an element.
+- **Nobody tells you that no more will come.** Put a last element that says so, as `#done` above. If the other side ends without it, `next` waits for ever. Once
+  everybody waits, `manytalk run` ends with a report: `deadlock: process 1 waiting for an element of a SharedQueue (…)`.
+- **Who waits sleeps.** It costs nothing meanwhile, and can be cancelled. Only inside a transaction it asks again and again.
 - A transaction can't put in more than there is room for: nobody takes anything out before it has ended.
 
 ## SharedCache: what can be computed again

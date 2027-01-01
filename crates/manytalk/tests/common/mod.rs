@@ -250,3 +250,24 @@ pub fn network_address(case: &str) -> Option<std::net::IpAddr> {
         panic!("{NETWORK_ADDRESS}: `{address}` is no literal address: {error}")
     }))
 }
+
+/// The processor time that process `pid` has taken so far.
+#[cfg(unix)]
+#[allow(dead_code)]
+pub fn processor_time(pid: u32) -> std::time::Duration {
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        // After the name in parentheses: user and system time, in hundredths of a second.
+        let fields: Vec<&str> = stat[stat.rfind(')').unwrap() + 2..].split(' ').collect();
+        let ticks = |field: usize| fields[field].parse::<u64>().unwrap();
+        return std::time::Duration::from_millis((ticks(11) + ticks(12)) * 10);
+    }
+    let ps = std::process::Command::new("ps")
+        .args(["-o", "time=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&ps.stdout).trim().replace(',', ".");
+    let seconds = text
+        .split(':')
+        .fold(0.0, |sum, part| sum * 60.0 + part.parse::<f64>().unwrap());
+    std::time::Duration::from_secs_f64(seconds)
+}

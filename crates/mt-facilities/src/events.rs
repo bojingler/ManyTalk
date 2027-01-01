@@ -18,6 +18,13 @@
 //!   `wake_pending`, ADR-011 B.2 — is still seen; a signal withdraws the sleep's timer
 //!   (`Scheduler::cancel_timer`).
 //!
+//!   With a Symbol in place of the milliseconds (`awaitEventAfter: aCount for: aSymbol of:
+//!   aSharedReference`; ADR-011's amendment "A queue's wait") it waits without a deadline, on
+//!   `WaitReason::Change` — wait kind `#change` —, for a change of a shared cell that the process
+//!   watches, as a `SharedQueue` waits for an element or for room. Only a process of the session
+//!   writes such a cell, so this wait is part of a deadlock as a future's is, and the report says
+//!   the Symbol. A host's input never ends it: whoever waits for the host has a deadline.
+//!
 //! The protocol of a waiter: read `eventCount`, look at every input (a queue's counters, a cell's
 //! value), and when nothing is to be done `awaitEventAfter:` the count read first: a publication
 //! after the look rose the count, one before it was seen. Each row is forbidden inside a
@@ -28,12 +35,13 @@ use std::sync::{Arc, Weak};
 
 use mt_authority::watch::{self, ANY_CELL, EventSink};
 use mt_core::Pid;
+use mt_core::layout::well_known_classes;
 use mt_heap::Heap;
 use mt_interp::{Interpreter, PrimCall, PrimResult};
 use mt_process::{Process, WaitReason};
 
 use crate::shared::{cell_index, reference_storage};
-use crate::support::{Out, fail, ret, small};
+use crate::support::{Out, fail, is_well_known, ret, small, symbol_is};
 
 /// The session's sink: its scheduler, weakly (the registry never keeps a session alive).
 fn sink_of(interp: &Interpreter) -> Weak<dyn EventSink> {
@@ -59,7 +67,9 @@ fn watched_cell(
 
 /// `SharedReference >> watchAt: anIndexOrNil` (`sharedWatchCell`): registers the active process
 /// as a watcher of the cell (every cell for `nil`); answers the receiver. Fails for an index out of
-/// bounds and for a process outside the scheduler.
+/// bounds and for a process outside the scheduler. Sent as `privateWatchAt:` it answers whether the
+/// registration is new, so that a wait inside the library withdraws its own and never one that the
+/// program had made before (`SharedQueue >> awaitChangeOf:from:for:`).
 pub fn watch_cell(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -73,7 +83,10 @@ pub fn watch_cell(
         return fail();
     };
     interp.sched.note_watching(Pid(process.pid));
-    watch::watch(heap, storage, index, process.pid, sink_of(interp));
+    let new = watch::watch(heap, storage, index, process.pid, sink_of(interp));
+    if symbol_is(heap, call.selector(interp), b"privateWatchAt:") {
+        return ret(interp.boolean(new));
+    }
     ret(call.receiver(process))
 }
 
@@ -205,11 +218,12 @@ pub fn low_space_changes(
 
 /// `Processor awaitEventAfter: aCount forMillis: someMillis` (`processAwaitEvent`): `true` once the
 /// active process's event count is not `aCount`, `false` once `someMillis` passed on the
-/// scheduler's clock without that. Fails outside the scheduler and for arguments that are no
-/// non-negative SmallIntegers.
+/// scheduler's clock without that. With a Symbol as its second argument it waits without a deadline
+/// (`WaitReason::Change`), for what the Symbol says. Fails outside the scheduler and for other
+/// arguments.
 pub fn await_event(
     interp: &mut Interpreter,
-    _heap: &mut Heap,
+    heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
@@ -241,6 +255,20 @@ pub fn await_event(
         return Ok(PrimResult::Park(WaitReason::Sleep(deadline)));
     }
     process.last_wait = None;
+    if is_well_known(
+        interp,
+        heap,
+        call.arg(process, 1),
+        well_known_classes::SYMBOL,
+    ) {
+        // No GC point and no safepoint lies between the comparison and the park, and a signal
+        // meanwhile is left as a wake for it (ADR-011 B.2): the re-executed send compares again.
+        return if count == epoch {
+            Ok(PrimResult::Park(WaitReason::Change))
+        } else {
+            ret(interp.boolean(true))
+        };
+    }
     let Some(millis) = call
         .arg(process, 1)
         .small_integer_value()

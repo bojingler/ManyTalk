@@ -5027,6 +5027,16 @@ impl Scheduler {
     /// a timer it has taken stays pending until its process is queued, and the timers are read
     /// before the run queues too.
     pub fn deadlock_report(&self) -> Option<String> {
+        self.deadlock_report_in_words(&|_| None)
+    }
+
+    /// As [`deadlock_report`](Self::deadlock_report), where `words` may say for a process that
+    /// waits for a change (`WaitReason::Change`) what it waits for, read from its own stack with
+    /// the heap at hand, such as "an element of a SharedQueue".
+    pub fn deadlock_report_in_words(
+        &self,
+        words: &dyn Fn(&Process) -> Option<String>,
+    ) -> Option<String> {
         // On Windows the timer thread hands a fired timer over from a thread of its own, as the
         // pool's threads hand over completions (ADR-026 B.4): the timer stays pending until its
         // process is queued (`pending_timers`), so the timers too are read before the run queues.
@@ -5073,7 +5083,14 @@ impl Scheduler {
                 SlotState::Running | SlotState::Runnable if !self.is_reference() => return None,
                 _ => continue,
             }
-            let reason = lock(&slot.process).as_deref().and_then(|p| p.wait_edge);
+            let (reason, change) = {
+                let process = lock(&slot.process);
+                let reason = process.as_deref().and_then(|p| p.wait_edge);
+                let change = (reason == Some(WaitReason::Change))
+                    .then(|| process.as_deref().and_then(words))
+                    .flatten();
+                (reason, change)
+            };
             let part = match reason {
                 Some(WaitReason::Service(_)) | Some(WaitReason::Sleep(_)) => return None,
                 Some(WaitReason::Checkpoint(_)) => {
@@ -5113,6 +5130,10 @@ impl Scheduler {
                 // alone, no pending service.
                 Some(WaitReason::LowSpace) => {
                     format!("process {} waiting for low space", pid.0)
+                }
+                Some(WaitReason::Change) => {
+                    let what = change.as_deref().unwrap_or("a change of a shared storage");
+                    format!("process {} waiting for {what}", pid.0)
                 }
                 Some(other) => {
                     let kind = other.kind();

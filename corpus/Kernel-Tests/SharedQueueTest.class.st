@@ -1,5 +1,4 @@
-"SharedQueue (ADR-011 H.2): the bounded single-producer single-consumer queue over shared
-cells. Order and wrap-around of the counters, the consumer's observations (isEmpty, isFull, size,
+"SharedQueue (ADR-011 H.2): the bounded queue over shared cells. Order and wrap-around of the counters, the consumer's observations (isEmpty, isFull, size,
 peek, nextOrNil), the boundary rule on elements (a process-owned element is rejected before any
 cell changes), the facade over a reference on the other side of a boundary, the producer's wait
 on a full queue (a producer future ten elements long against a queue of two), and the argument
@@ -11,7 +10,11 @@ next of many consumers that runs again when the element arrives (scripted). Sinc
 a consumer that watches its queue's puts (watchPuts) is signalled by every put — an ordinary one
 and a many-producer queue's put, which its transaction's commit publishes —, a producer that
 watches its takes by every take, so that each waits for its side without polling
-(Processor awaitEventAfter:forMillis:)."
+(Processor awaitEventAfter:forMillis:). What new: answers serves any number on each side: with the gap
+between the counter and the element held open (GapReferenceFixture) neither of two producers loses its
+element, and two consumers get one each. A wait sleeps (ADR-011's amendment 'A queue's wait'): kind
+#change, in a wait chain, no worker held, ended by the other side or by a cancellation, and a watch that
+the program has stays. The deadlock that it may be part of is crates/manytalk/tests/run.rs's."
 Class {
 	#name : #SharedQueueTest,
 	#superclass : #TestCase,
@@ -67,7 +70,7 @@ SharedQueueTest >> testOwnedElementIsRejectedBeforeAnyCellChanges [
 
 { #category : #tests }
 SharedQueueTest >> testProducerInAnotherProcessWaitsOnAFullQueue [
-	"A producer future puts ten elements into a queue of two: it waits (yield polling) whenever
+	"A producer future puts ten elements into a queue of two: it waits whenever
 	the queue is full, the consumer takes them in order, nothing is lost or duplicated."
 	| queue producer taken |
 	queue := SharedQueue new: 2.
@@ -123,15 +126,17 @@ SharedQueueTest >> testOperationsInsideATransactionAreOneStep [
 SharedQueueTest >> testTheModeTravelsWithTheReference [
 	"new:producers:consumers: records many producers or many consumers in the storage, a cell after
 	the two counters, so on: builds an AtomicSharedQueue in every process that receives the
-	reference; one producer and one consumer stay a SharedQueue with the layout of new:."
+	reference; one producer and one consumer are a SharedQueue without that cell. new: is for many on both
+	sides."
 	| single many facade |
-	single := SharedQueue new: 2.
+	self assert: #many equals: (SharedQueue new: 2) producers.
+	self assert: #many equals: (SharedQueue new: 2) consumers.
+	single := SharedQueue new: 2 producers: #one consumers: #one.
 	self assert: SharedQueue equals: single class.
 	self assert: #one equals: single producers.
 	self assert: #one equals: single consumers.
 	self assert: 4 equals: single reference size.
 	self assert: SharedQueue equals: (SharedQueue on: single reference) class.
-	self assert: SharedQueue equals: (SharedQueue new: 2 producers: #one consumers: #one) class.
 	many := SharedQueue new: 2 producers: #many consumers: #one.
 	self assert: AtomicSharedQueue equals: many class.
 	self assert: (many isKindOf: SharedQueue).
@@ -146,7 +151,8 @@ SharedQueueTest >> testTheModeTravelsWithTheReference [
 	self assert: #many equals: AtomicSharedQueue new consumers.
 	self assert: 16 equals: AtomicSharedQueue new capacity.
 	self should: [ SharedQueue new: 2 producers: #few consumers: #one ] raise: InvalidArgument.
-	self should: [ SharedQueue new: 0 producers: #many consumers: #one ] raise: InvalidArgument
+	self should: [ SharedQueue new: 0 producers: #many consumers: #one ] raise: InvalidArgument.
+	self should: [ SharedQueue new: 0 producers: #one consumers: #one ] raise: InvalidArgument
 ]
 
 { #category : #tests }
@@ -299,4 +305,129 @@ SharedQueueTest >> testAWatchedQueuesTakesSignalItsProducer [
 	self assert: (Processor awaitEventAfter: epoch forMillis: 3600000).
 	self deny: queue isFull ]
 		ensure: [ queue unwatchTakes ]
+]
+
+{ #category : #fixture }
+SharedQueueTest >> with: aReference first: aBlock held: aSymbol until: anotherSymbol then: thenBlock [
+	"A process evaluates aBlock with a facade over aReference that is held before its first store; meanwhile thenBlock runs here, whole. Answer the process's Future."
+	| script var first |
+	script := ScheduleScript named: #gap.
+	script checkpoint: aSymbol for: 'first' occurrence: 1.
+	script checkpoint: anotherSymbol.
+	script order: anotherSymbol before: aSymbol.
+	self runSchedule: script during: [
+		first := [ :reference :gap :work |
+			[ | mine |
+			  Processor activeProcess name: 'first'.
+			  mine := SharedQueue on: reference.
+			  mine instVarNamed: 'reference' put: (GapReferenceFixture on: reference gap: gap).
+			  work value: mine ] future ] value: aReference value: aSymbol value: aBlock asSafeCallable.
+		Checkpoint await: aSymbol.
+		thenBlock value.
+		Checkpoint reach: anotherSymbol.
+		first value ].
+	^ first
+]
+
+{ #category : #tests }
+SharedQueueTest >> testASecondProducerInTheGapLosesNothing [
+	"One producer has read the write counter and not stored yet; the other one puts meanwhile. In a queue for one on each side the first then stores over the second's element, which is gone: what #one promises not to do."
+	| queue single |
+	queue := SharedQueue new: 4.
+	self with: queue reference first: [ :mine | mine nextPut: #first ] held: #firstPuts until: #secondHasPut then: [ queue nextPut: #second ].
+	self assert: 2 equals: queue size.
+	self assert: #second equals: queue next.
+	self assert: #first equals: queue next.
+	single := SharedQueue new: 4 producers: #one consumers: #one.
+	self with: single reference first: [ :mine | mine nextPut: #first ] held: #firstPutsAlone until: #secondHasPutToo then: [ single nextPut: #second ].
+	self assert: 1 equals: single size.
+	self assert: #first equals: single next
+]
+
+{ #category : #tests }
+SharedQueueTest >> testASecondConsumerInTheGapTakesAnotherElement [
+	| queue first var second |
+	queue := SharedQueue new: 4.
+	queue nextPut: 1; nextPut: 2.
+	first := self with: queue reference first: [ :mine | mine next ] held: #firstTakes until: #secondHasTaken then: [ second := queue next ].
+	self assert: 1 equals: second.
+	self assert: 2 equals: first value.
+	self assert: queue isEmpty
+]
+
+{ #category : #fixture }
+SharedQueueTest >> untilAsleep: aName [
+	"The record of the process named aName (RuntimeDiagnostics processes), once it waits for a change."
+	| var row |
+	[ row := RuntimeDiagnostics processes detect: [ :each | (each at: 2) = aName ] ifNone: [ nil ].
+	row notNil and: [ (row at: 5) == #change ] ] whileFalse: [ Processor yield ].
+	^ row
+]
+
+{ #category : #tests }
+SharedQueueTest >> testAWaitSleepsUntilTheOtherSideHasDoneItsPart [
+	"On both sides, in both kinds of queue: the process is #waiting, for a #change, at the head of a wait chain, and the put or the take of the other side ends it."
+	#(#one #many) do: [ :mode | | queue name taker putter row |
+		queue := SharedQueue new: 1 producers: mode consumers: mode.
+		name := 'queueWaiter' , (Array new: 1) objectId printString.
+		taker := [ :reference :mine | [ Processor activeProcess name: mine. (SharedQueue on: reference) next ] future ] value: queue reference value: name.
+		row := self untilAsleep: name.
+		self assert: #waiting equals: (row at: 4).
+		self assert: (RuntimeDiagnostics waitChains anySatisfy: [ :chain | (chain at: 1) first first = row first and: [ (chain at: 2) not ] ]).
+		queue nextPut: 1.
+		self assert: 1 equals: taker value.
+		queue nextPut: 2.
+		putter := [ :reference :mine | [ Processor activeProcess name: mine. (SharedQueue on: reference) nextPut: 3 ] future ] value: queue reference value: name , 'b'.
+		self untilAsleep: name , 'b'.
+		self assert: 2 equals: queue next.
+		self assert: 3 equals: putter value.
+		self assert: 3 equals: queue next ]
+]
+
+{ #category : #tests }
+SharedQueueTest >> testManyWaitersGetOneElementEach [
+	| queue takers taken |
+	queue := SharedQueue new: 2.
+	takers := (1 to: 5) collect: [ :i | [ :reference | [ (SharedQueue on: reference) next ] future ] value: queue reference ].
+	1 to: 5 do: [ :i | queue nextPut: i ].
+	taken := takers collect: [ :each | each value ].
+	self assert: 5 equals: taken asSet size.
+	self assert: queue isEmpty
+]
+
+{ #category : #tests }
+SharedQueueTest >> testACancelledWaitLeavesTheQueueAsItWas [
+	| queue name task |
+	queue := SharedQueue new: 2.
+	name := 'queueWaiter' , (Array new: 1) objectId printString.
+	task := [ :reference :mine | Task execute: [ Processor activeProcess name: mine. (SharedQueue on: reference) next ] ] value: queue reference value: name.
+	self untilAsleep: name.
+	task cancel.
+	self assert: task awaitOutcome isCancelled.
+	queue nextPut: 7.
+	self assert: 7 equals: queue next
+]
+
+{ #category : #tests }
+SharedQueueTest >> testAWaitWithdrawsItsOwnWatchAlone [
+	| queue later |
+	later := [ :reference | [ SystemClock sleepMillis: 20. (SharedQueue on: reference) nextPut: 1 ] future ].
+	queue := SharedQueue new: 2.
+	later value: queue reference.
+	self assert: 1 equals: queue next.
+	self assert: 0 equals: Processor unwatchAll.
+	queue watchPuts.
+	later value: queue reference.
+	self assert: 1 equals: queue next.
+	"The program's own stays."
+	self assert: 1 equals: Processor unwatchAll
+]
+
+{ #category : #tests }
+SharedQueueTest >> testAWaitInsideATransactionEndsToo [
+	"There it looks again and again, for a transaction has no wait for another's change."
+	| queue |
+	queue := SharedQueue new: 2.
+	[ :reference | [ 40 timesRepeat: [ Processor yield ]. (SharedQueue on: reference) nextPut: 1; nextPut: 2 ] future ] value: queue reference.
+	self assert: 3 equals: (Transaction atomic: [ queue next + queue next ])
 ]

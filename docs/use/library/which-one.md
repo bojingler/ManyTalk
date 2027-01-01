@@ -51,7 +51,7 @@ prices := #(3 5 8).
 | a few numbers or values | [`SharedStorage`](shared-collections.md#sharedstorage-a-few-places) | a check at each access | grow |
 | values by their keys | [`SharedDictionary`](shared-collections.md#shareddictionary-values-by-key) | a transaction for each change | hold an object that belongs to one process |
 | results that can be computed again | [`SharedCache`](shared-collections.md#sharedcache-what-can-be-computed-again) | less than the dictionary | promise that a result is still there |
-| work or results on their way from one process to another | [`SharedQueue`](shared-collections.md#sharedqueue-one-after-the-other) | a worker, while somebody waits at it | hold more than you said at the beginning |
+| work or results on their way from one process to another | [`SharedQueue`](shared-collections.md#sharedqueue-one-after-the-other) | a transaction for each element, unless there is one process on each side | hold more than you said at the beginning |
 | objects with methods of their own, a few of which change together | [a `SharedRegion` and a transaction](transactions.md#what-can-be-shared) | the work again, if somebody else was faster | send a message to an actor, write a file or start a process inside |
 | a state that lives long, with a behaviour of its own | [an actor](actors.md) | each message waits for those before it | do two things at once, or answer with an object of its own |
 

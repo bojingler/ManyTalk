@@ -75,5 +75,5 @@ increment := [ Transaction atomic: [ shared at: 1 put: (shared at: 1) + 1 ] ] as
 ```
 
 The kernel's `SharedDictionary` updates its buckets so and takes any number of writers. A
-`SharedQueue` made with `new:` serves one producer and one consumer without a transaction; one made
-with `new:producers:consumers:` takes several on the sides it names.
+`SharedQueue` made with `new:` takes any number on each side in the same way. One made with
+`new: 16 producers: #one consumers: #one` serves one of each, without a transaction.

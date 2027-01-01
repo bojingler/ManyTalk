@@ -128,8 +128,14 @@ fn is_watched(heap: &SharedHeap, storage: Oop) -> bool {
 /// exists already is kept as it is. The storage's [`so::WATCHED`] bit is set before the lock goes;
 /// the caller looks at the cell after this returns, never before: a value published meanwhile is
 /// then either seen there or signalled (the store's load of the bit, sequentially consistent,
-/// after its value's own sequentially consistent store or release).
-pub fn watch(heap: &SharedHeap, storage: Oop, index: usize, pid: u64, sink: Weak<dyn EventSink>) {
+/// after its value's own sequentially consistent store or release). Whether the registration is new.
+pub fn watch(
+    heap: &SharedHeap,
+    storage: Oop,
+    index: usize,
+    pid: u64,
+    sink: Weak<dyn EventSink>,
+) -> bool {
     let key = heap_key(heap);
     let hash = heap.ident_hash(storage);
     let mut entries = entries();
@@ -149,6 +155,7 @@ pub fn watch(heap: &SharedHeap, storage: Oop, index: usize, pid: u64, sink: Weak
         });
     }
     mark_watched(heap, storage, true);
+    !exists
 }
 
 /// Withdraws process `pid`'s registration of cell `index` of `storage` (in `sink`'s session); none
