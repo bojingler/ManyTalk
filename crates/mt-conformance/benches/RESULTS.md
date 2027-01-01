@@ -61508,7 +61508,30 @@ timed number, with the sentence "kept whatever it says".
 
 **Geometric mean of the twelve programs of "Are We Fast Yet": 18.9.** \* Richards and DeltaBlue are other texts than that comparison's and not in the mean.
 
-**What is missing:** a control with that comparison's own Smalltalk programs on Pharo, which would show whether our texts cost Pharo time that its own would not.
+**The control: our text and the comparison's own, both on Pharo 14** (2027-01-01, 11:13 to 11:20; its rule was written before the two were set beside each other). Source: `smarr/are-we-fast-yet`
+at commit `18be3568b637`, archive SHA-256 `a02690cad4f0279c…`, its folder `benchmarks/Smalltalk`, loaded by its own loader into the same Pharo. Three methods of that loader are left out, which nothing calls and Pharo 14
+refuses (`fakeMgenc`, `mgenc`, `mgenc:`); the programs are untouched. The second Mac (M3 Ultra), quiet: before each of the 84 processes its load was 0.7 % (median), 4.5 % at the highest. Sizes, rounds and
+iterations as above; 8 processes ran again with 20 iterations.
+
+| Program | our text, ms: median (lowest to highest) | its own, ms: median (lowest to highest) | ours to its own |
+|---|---:|---:|---:|
+| DeltaBlue\* | 51.6 (46.3 to 99.6) | 58.3 (54.5 to 95.7) | 0.88 |
+| Richards\* | 280.4 (278.6 to 292.8) | 279.1 (272.5 to 285.1) | 1.00 |
+| Json | 661.6 (639.9 to 681.0) | 619.7 (609.2 to 661.4) | 1.07 |
+| CD | 280.8 (278.0 to 293.0) | 360.5 (358.1 to 367.5) | 0.78 |
+| Havlak | 282.7 (258.5 to 316.9) | 334.9 (320.8 to 382.5) | 0.84 |
+| Bounce | 104.6 (101.8 to 106.0) | 106.7 (102.9 to 107.9) | 0.98 |
+| List | 120.7 (120.5 to 122.3) | 99.9 (99.4 to 104.5) | 1.21 |
+| Mandelbrot | 282.8 (282.7 to 282.9) | 283.0 (282.8 to 283.4) | 1.00 |
+| NBody | 273.8 (272.9 to 274.9) | 280.0 (272.0 to 281.8) | 0.98 |
+| Permute | 124.2 (123.1 to 126.1) | 125.8 (123.9 to 128.0) | 0.99 |
+| Queens | 83.0 (82.4 to 85.8) | 84.0 (82.3 to 85.4) | 0.99 |
+| Sieve | 170.2 (169.6 to 174.8) | 170.8 (170.1 to 174.7) | 1.00 |
+| Storage | 113.1 (109.7 to 115.5) | 133.2 (131.0 to 140.7) | 0.85 |
+| Towers | 86.4 (84.1 to 86.6) | 86.1 (82.7 to 86.6) | 1.00 |
+
+**Geometric mean of the twelve: 0.97.** The rule calls 0.95 to 1.05 equally fast, so 18.9 stands as it is. Four of the twelve differ by more than 10 %: `List` 1.21, `Storage` 0.85, `Havlak` 0.84 and `CD` 0.78. Beside the
+comparison's own text, ManyTalk's ratio would be higher for `List` and lower for the other three. We have not looked for the reasons.
 
 **What it says about the cause** is from samples and rough trials on a machine in use, and no measurement: 40 to 50 % of the time leaves compiled code for primitives and finds the
 method again. Four improvements built roughly lowered the mean from about 18 to 7.5 in processor cycles.

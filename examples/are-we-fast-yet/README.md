@@ -30,9 +30,13 @@ case takes 5 times as long, the worst 35. Measured on 2027-01-01 on a Mac with a
 | `Permute` | 3,689 ms | 106 ms | 34.9 |
 
 Each figure is the median of at least 21 runs that were counted. \* These two aren't that comparison's own programs ([below](#richards-and-deltablue-are-other-texts)), and
-not in the mean. We have not yet run its own Smalltalk programs on Pharo beside ours, which would show whether our texts are fair to Pharo. The
+not in the mean. The
 [record](../../crates/mt-conformance/benches/RESULTS.md) has the lowest and highest figures, the versions, and the rule that was written before the first
 number.
+
+**Is our text fair to Pharo?** We ran the comparison's own Smalltalk programs on Pharo beside ours, on another Mac. Over the twelve, Pharo needs 0.97 times as long
+for our text as for theirs, so the figure above isn't made by our port. Single programs differ: our `List` takes Pharo 21 % longer than theirs, and our
+`CD` 22 % less.
 
 **Why so much?** Mostly because ManyTalk's compiler is young. By samples and by rough trials, 40 to 50 % of the time goes into leaving machine code for
 basic operations such as reading an element of an Array, looking the method up again, and coming back. Calculating with floating-point numbers makes an object for each
