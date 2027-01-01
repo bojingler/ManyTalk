@@ -603,7 +603,8 @@ If a class header among them takes values from objects that exist, or has a new 
 has to say what they want: `renamed`, `{ class: { old: new } }`, and `removed`, `{ class: { name: count } }`, mean what they do for
 `code.defineClass`. As long as something is open, nothing of any file is taken in, and the answer is `refused` with `questions`,
 `[{ path, class, text, changes }]`: `changes` as in `code.classify`, its `users` only those that no file corrects, or null where the
-request itself is at fault, and `text` with what to send. `check: true` takes nothing in either, and answers
+request itself is at fault, and `text` with what to send. If a variable's new name has to come into a method whose file differs on
+disk and isn't among `files`, it is a `conflict` that names it in `files`, and nothing is taken in either. `check: true` takes nothing in either, and answers
 `{ plans: [{ path, class, text, taken }] }`, what would become of the objects, or why the header would be left out.
 
 It answers `{ files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings, reports }`, where

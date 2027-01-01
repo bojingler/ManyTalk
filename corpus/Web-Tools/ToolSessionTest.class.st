@@ -5947,6 +5947,62 @@ ToolSessionTest >> testAHeaderOnDiskTakesNoValuesUnasked [
 ]
 
 { #category : #tests }
+ToolSessionTest >> testANewNameReachesEveryFileThatNeedsIt [
+	"ADR-035 K.8, §28.3, D274: a file calls a variable something else, and a method of the class below uses it, whose file has a
+	hand edit in another method. Taken in alone the first is refused conflict, naming the other, and nothing changes; for the new
+	name couldn't be written there, and the files would build no image. Taken in together both files have it. Where the
+	other one's edit can't be taken in, for it doesn't compile, the name is owed to the file, and written as soon as the file is
+	taken in, or its edit undone."
+	| files session package above below path edit load error var result |
+	files := RecordingFiles new.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	package := self scratchPackageIn: session.
+	above := (self freshName: 'DiskNamed') asString.
+	below := (self freshName: 'DiskNamedBelow') asString.
+	path := [ :name | '/sources/', package, '/', name, '.class.st' ].
+	edit := [ :name :old :new | files at: (path value: name) put: (self replace: old with: new in: (files textAt: (path value: name))) ].
+	self define: (self header: above keys: ', #superclass : #IdentityObject, #instVars : [ ''first'' ], #category : ''', package, '''') in: package through: session.
+	self define: (self header: below keys: ', #superclass : #', above, ', #category : ''', package, '''') in: package through: session.
+	#( 'interest ^ first * 2' 'other ^ 1' ) do: [ :source |
+		self ask: session op: 'code.save' args: (self args: { 'class'. below. 'side'. 'instance'. 'source'. source. 'category'. 'accessing' }) ].
+	load := [ :names :renamed |
+		| listed |
+		listed := (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files') select: [ :file | names anySatisfy: [ :name | (file at: 'path') includesSubstring: name, '.class' ] ].
+		self ask: session op: 'code.loadFromDisk' args: (self args: {
+			'files'. (listed collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]) asArray.
+			'renamed'. (renamed isNil ifTrue: [ Dictionary new ] ifFalse: [ self args: { above. self args: renamed } ]) }) ].
+	files takeBases.
+	edit value: above value: '''first''' value: '''second'''.
+	edit value: below value: '^ 1' value: '^ 2'.
+	error := self errorOf: (load value: { above } value: #('first' 'second')).
+	self assert: { 'conflict'. { package, '/', below, '.class.st' } } equals: { error at: 'tag'. error at: 'files' }.
+	self assert: 'a variable''s new name has to come into ', below, '>>interest as well, and ', package, '/', below, '.class.st has other changes on disk that are not taken in. Take that file in together with this. Nothing was taken in' equals: (error at: 'text').
+	self assert: #(#first) asArray equals: ((Smalltalk at: above asSymbol) instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
+	result := (load value: { above. below } value: #('first' 'second')) at: 'result'.
+	self assert: #('adopted' 'adopted') asArray equals: ((result at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+	self assert: { true. true } equals: { (files textAt: (path value: below)) includesSubstring: '^ second * 2'. (files textAt: (path value: below)) includesSubstring: '^ 2' }.
+	"An edit that doesn't compile keeps its file out; the name comes into it with the next one."
+	edit value: above value: '''second''' value: '''third'''.
+	edit value: below value: '^ 2' value: '^ nowhere'.
+	result := (load value: { above. below } value: #('second' 'third')) at: 'result'.
+	self assert: #('adopted' 'remaining') asArray equals: ((result at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+	self assert: 1 equals: (result at: 'warnings') size.
+	self assert: ((files textAt: (path value: below)) includesSubstring: '^ second * 2').
+	edit value: below value: '^ nowhere' value: '^ 3'.
+	result := (load value: { below } value: nil) at: 'result'.
+	self assert: { { package, '/', below, '.class.st' }. true } equals: { result at: 'written'. (files textAt: (path value: below)) includesSubstring: '^ third * 2' }.
+	self assert: 3 equals: (Smalltalk at: below asSymbol) new other.
+	"And where the edit is undone."
+	edit value: above value: '''third''' value: '''fourth'''.
+	edit value: below value: '^ 3' value: '^ nowhere'.
+	load value: { above. below } value: #('third' 'fourth').
+	edit value: below value: '^ nowhere' value: '^ 3'.
+	self assert: #() asArray equals: (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files').
+	self assert: ((files textAt: (path value: below)) includesSubstring: '^ fourth * 2')
+]
+
+{ #category : #tests }
 ToolSessionTest >> testAVariableMovesToTheClassAboveOnDisk [
 	"ADR-035 K.8, §28.3: two class files of one load of which the class above gets the variable that the one below leaves out. The
 	first, in the order of the files, clashes with the class below as it still is, and is taken in once the other one is. The values

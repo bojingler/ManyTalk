@@ -9954,6 +9954,9 @@ answer; slice WS-LY6).
   class, answer them; the page asks a person, and `adopt_changes` is refused before the user is asked for the files. The header is applied with the files'
   versions of the methods that use the variable, in one event, and is tried again after the others where it clashes with them. A method
   that no file corrects keeps it out. Where a method gets the new name by itself, its file is written, the one thing that taking files in writes.
+  If that file differs on disk and isn't taken in too, nothing is, as a save is refused then: the method is no change on disk, so nothing would show
+  that the file has the old name still, and no image could be built from it. One that stays out for another reason, a method that doesn't compile,
+  is owed the name, and the `SourcesWriter` writes it when the file is taken in or is back at its base (`writeNewNames:`).
 
 Left out: a name in a string, as in `instVarNamed: 'ceiling'`, or in a comment stays.
 
@@ -9964,4 +9967,4 @@ For what was agreed: `LayoutChangeTest >> testMoreValuesThanAgreedRefuseTheChang
 testValuesGoOnlyAsManyAsSomebodyWasTold`, `ToolSessionTest >> testAMethodThatComesAlongReplacesNoNewerOne`, `McpEndpointTest >>
 testValuesGoOnTheUsersWord`; for the writer `testWhatNobodyTypedKeepsItsWriter` of `McpEndpointTest` and of `SystemChangeNotifierTest`, and the
 journal's `the_methods_of_a_header_change_are_the_tools`. In the browser the removing check's `meanwhile`. For the files `ToolSessionTest >>
-testAHeaderOnDiskTakesNoValuesUnasked`, `McpEndpointTest >> testAHeaderOnDiskIsTakenInOnTheUsersWordAlone` and the disk check's `header`.
+testAHeaderOnDiskTakesNoValuesUnasked` and `testANewNameReachesEveryFileThatNeedsIt`, `McpEndpointTest >> testAHeaderOnDiskIsTakenInOnTheUsersWordAlone` and the disk check's `header`.

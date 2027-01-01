@@ -393,7 +393,8 @@ has it.
 What a header does to the instance variables of a class that exists is a `DiskHeaders`' matter. It classifies each before anything is taken in, has a
 question where values would go or a name is open, and knows the files' versions of the methods that use such a variable, which go
 along with the header in one change (`adoptClass:path:application:headers:`). The methods that got the new name by themselves are
-written once the files are taken in (`writeNewNamesOf:`).
+written once the files are taken in (`writeNewNamesOf:`). Where a file that needs it differs on disk and isn't taken in with them, nothing is
+(`refusesNewNames:taking:except:id:`); what can't be written for another reason the sources writer owes the file, and writes it later.
 
 Left as they are, each with a sentence that says why:
 

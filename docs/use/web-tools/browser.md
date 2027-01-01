@@ -221,7 +221,8 @@ them, saving to these classes is refused, so that neither side is lost.
 3. Press **Load**.
 4. If a file leaves out a variable in which objects have a value, or has a new name in the place of an old one, the page asks what **Save**
    [would ask](#remove-or-rename-a-variable), one file after the other, and loads nothing before you have answered. **Cancel** leaves this file out:
-   it stays listed, and the others are loaded.
+   it stays listed, and the others are loaded. If a new name also has to come into a method of another file that has changed, the page says which
+   file you have to load together with it.
 
 If a change can't be taken in while the image runs, the page says why. Start the server again then: it reads all files anew.
 So it is with a file that can't be read as code, with a package that is new or gone, and with a change of a class that would

@@ -228,6 +228,16 @@ DiskHeaders >> refusalOf: aName [
 ]
 
 { #category : #accessing }
+DiskHeaders >> newNames [
+	"The methods into which a variable's new name comes by itself, for the headers that can be taken in: { className. side. selector } each."
+	| found |
+	found := OrderedCollection new.
+	headers keysAndValuesDo: [ :name :header |
+		((header at: 4) notNil and: [ (self refusalOf: name) isNil ]) ifTrue: [ found addAll: (header at: 4) methods ] ].
+	^ found asArray
+]
+
+{ #category : #accessing }
 DiskHeaders >> plans [
 	"What taking the headers in does to the objects, for somebody who is asked about the files: { path. className. sentence.
 	whether it is taken in } for each that changes the variables."

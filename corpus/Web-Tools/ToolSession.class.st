@@ -6676,6 +6676,7 @@ ToolSession >> loadFromDisk: args id: id [
 		^ self replyError: id tag: 'badRequest' text: 'renamed and removed name classes whose headers are taken in here, and no file has the one of ', (headers strangers inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]) ].
 	questions := headers questions.
 	questions isEmpty ifFalse: [ ^ self replyQuestions: questions id: id ].
+	(self refusesNewNames: headers newNames taking: (requested collect: [ :each | each at: 1 ]) except: states id: id) ifTrue: [ ^ self ].
 	check ifTrue: [
 		^ self reply: id result: (Dictionary new at: 'plans' put: (headers plans collect: [ :each |
 			Dictionary new at: 'path' put: (each at: 1); at: 'class' put: (each at: 2); at: 'text' put: (each at: 3); at: 'taken' put: (each at: 4); yourself ]) asArray; yourself) ].
@@ -6753,14 +6754,28 @@ ToolSession >> writeNewNamesOf: aCodeChangeResult [
 	"The files of the methods into which a variable's new name came by itself when its class's header was taken in: they have the old one still, and no image could be built from them. Once the files themselves are taken in (SourcesWriter >> adopted:hash:keep:taken:), so that this writes over the version that was read. The report { written, warnings }."
 	| report |
 	report := Dictionary new.
-	aCodeChangeResult changes methods do: [ :each |
-		self askSourcesWriter: #syncMethod:side:className:categories: with: {
-			(each at: 3) asString.
-			(each at: 2) asString.
-			(each at: 1) asString.
-			self extensionCategoriesOf: (self boundClassNamed: (each at: 1) asString) } into: report ].
+	aCodeChangeResult changes methods isEmpty ifFalse: [
+		self askSourcesWriter: #writeNewNames: with: { (aCodeChangeResult changes methods collect: [ :each | each asArray asReadOnlyCopy ]) asArray asReadOnlyCopy } into: report ].
 	self journalFilesOfResult: report change: aCodeChangeResult.
 	^ report
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> refusesNewNames: someMethods taking: somePaths except: states id: id [
+	"Whether the files at somePaths, but those that states has an answer for already, can't be taken in as they are, and say so: a method among someMethods would get a variable's new name by itself, and a file of its class differs on disk and isn't taken in with them. The new name couldn't be written there, the method would keep the old one in the file without differing from what the image read, and no image could be built from the files. A save is refused conflict for the same reason (refusesChange:args:id:)."
+	| files taken |
+	someMethods isEmpty ifTrue: [ ^ false ].
+	taken := somePaths reject: [ :path | states includesKey: path ].
+	files := ((someMethods collect: [ :each | (each at: 1) asString ]) asSet asArray sorted collect: [ :name | | refusal |
+		refusal := self askSourcesWriter: #refusalForTargets: with: { { { #class. name } asReadOnlyCopy } asReadOnlyCopy }.
+		(refusal isNil or: [ (refusal at: 1) ~~ #conflict ]) ifTrue: [ #() ] ifFalse: [ (refusal at: 2) reject: [ :path | taken includes: path ] ] ]) inject: #() into: [ :all :each | all, each asArray ].
+	files isEmpty ifTrue: [ ^ false ].
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'conflict';
+		at: 'text' put: 'a variable''s new name has to come into ', (VariableChanges textOfMethods: someMethods), ' as well, and ', (VariableChanges textOf: files), (files size = 1 ifTrue: [ ' has' ] ifFalse: [ ' have' ]), ' other changes on disk that are not taken in. Take ', (files size = 1 ifTrue: [ 'that file' ] ifFalse: [ 'those files' ]), ' in together with this. Nothing was taken in';
+		at: 'files' put: files;
+		yourself).
+	^ true
 ]
 
 { #category : #'operations - disk' }

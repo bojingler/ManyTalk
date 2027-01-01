@@ -353,7 +353,8 @@ with the version that has built it, or with a later one that has the same image 
     listed. `adopt_changes` is refused with the numbers until Claude says with `renamed` and `removed` what you want, and the dialog that asks you for
     the files says what becomes of the objects. Where no object has a value and no name is open, nothing is asked. The header brings along what the
     files have of the methods that use the variable; until now it was refused because of their old versions. Afterwards the page and the answer say
-    what has happened to how many objects.
+    what has happened to how many objects. If a new name has to come into a method whose file has other changes on disk, both files are taken in
+    together or none is, and the refusal names the one that is missing.
   - Code that runs while its variable is removed gets a `FieldRemoved` error at the access, and nothing else happens to it.
   - An exception class that has an escape schema still needs a new version. The classes of the packages `Kernel-…`, `System` and `SUnit` get no variable, nor does a
     subclass of `RemoteObject`, whose sentence says what to do.

@@ -14,7 +14,7 @@ What I never do: write outside the directory or any file but those three kinds (
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed' ],
 	#category : 'Web-Tools'
 }
 
@@ -27,7 +27,7 @@ SourcesWriter class >> actorName [
 { #category : #constants }
 SourcesWriter class >> writerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
-	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #hostFloor #refloor #yourself #returnedOf:)
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #writeNewNames: #hostFloor #refloor #yourself #returnedOf:)
 ]
 
 { #category : #'instance creation' }
@@ -78,7 +78,8 @@ SourcesWriter >> setDirectory: aDirectoryString files: aFileAccess [
 	published := 0.
 	compareSteps := 0.
 	directories := Set new.
-	returned := Set new
+	returned := Set new.
+	owed := OrderedCollection new
 ]
 
 { #category : #initialization }
@@ -1012,7 +1013,8 @@ SourcesWriter >> forgetReturned: aPath [
 			SystemChangeNotifier notify: (self changeOfTarget: (self returnOf: target) in: aPath returned: true) ] ].
 	"Kept until the file differs again, so that a load naming it says it came back (returnedOf:; the review of slice WS-K45b, 2)."
 	entry isNil ifFalse: [ returned add: aPath ].
-	self forget: aPath
+	self forget: aPath.
+	entry isNil ifFalse: [ self writeOwedIn: aPath ]
 ]
 
 { #category : #requests }
@@ -1356,9 +1358,8 @@ SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys taken: someTaken
 	entry := diverged at: aPath ifAbsent: [ nil ].
 	entry isNil ifTrue: [
 		"Every difference taken in, which the poll found: the file taken in all the same."
-		^ (self adopt: aPath hash: aHashOrNil)
-			ifTrue: [ { #adopted. #(). #(). #() } asReadOnlyCopy ]
-			ifFalse: [ { #changedAgain. #(). #(). #() } asReadOnlyCopy ] ].
+		(self adopt: aPath hash: aHashOrNil) ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].
+		^ [ :report | { #adopted. report at: 1. report at: 2. #() } asReadOnlyCopy ] value: (self writeOwedIn: aPath) ].
 	(entry at: 1) = aHashOrNil ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].
 	remaining := ((entry at: 2) reject: [ :target | (someKeys includes: (target at: 1)) or: [ someTakenKeys includes: (target at: 1) ] ]) collect: [ :target | target at: 1 ].
 	remaining isEmpty ifFalse: [ ^ { #remaining. #(). #(). remaining asArray asReadOnlyCopy } asReadOnlyCopy ].
@@ -1366,12 +1367,38 @@ SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys taken: someTaken
 	self forget: aPath.
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
+	[ :report |
+		written addAll: (report at: 1).
+		warnings addAll: (report at: 2) ] value: (self writeOwedIn: aPath).
 	(entry at: 2) do: [ :target |
 		(someKeys includes: (target at: 1)) ifTrue: [ | report |
 			report := self syncTarget: target.
 			written addAll: (report at: 1).
 			warnings addAll: (report at: 2) ] ].
 	^ { #adopted. written asArray asReadOnlyCopy. warnings asArray asReadOnlyCopy. #() } asReadOnlyCopy
+]
+
+{ #category : #requests }
+SourcesWriter >> writeNewNames: someMethods [
+	"Write someMethods, { className. side. selector } each, whose sources got a variable's new name by themselves when its class's header was taken in from the disk. The files have the old name still, and no image could be built from them; and since the disk changed nothing in these methods, they are no targets that anybody would take in or write. So one that can't be written now, its file differing in something else that wasn't taken in, is owed, and written as soon as the file is (adopted:hash:keep:taken:) or is back at its base. Answers a read-only { written. warnings }."
+	| written warnings |
+	(self isPlain: someMethods) ifFalse: [ ^ self notPlainAnswer ].
+	written := OrderedCollection new.
+	warnings := OrderedCollection new.
+	someMethods do: [ :each | | class report |
+		class := Smalltalk classNamed: (each at: 1) asSymbol.
+		report := self syncMethod: (each at: 3) side: (each at: 2) className: (each at: 1) categories: (class == nil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: class ]).
+		owed := owed reject: [ :one | one = each ].
+		(report at: 2) isEmpty ifFalse: [ owed add: each ].
+		(report at: 1) do: [ :path | (written includes: path) ifFalse: [ written add: path ] ].
+		warnings addAll: (report at: 2) ].
+	^ self answerWritten: written asArray warnings: warnings asArray
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> writeOwedIn: aPath [
+	"Write what is owed to the files of the classes that aPath is one of (writeNewNames:)."
+	^ self writeNewNames: (owed select: [ :each | (self pathsOfTarget: { #class. each at: 1 }) includes: aPath ]) asArray asReadOnlyCopy
 ]
 
 { #category : #requests }
