@@ -141,14 +141,15 @@ ConformanceProgressTest class >> disturb: aFlag with: aBlock [
 ConformanceProgressTest class >> increment: anObject whenHeldBack: aBlock [
 	"The transaction: add one to element 1 of anObject. Each attempt waits, between its read and its
 	write, for the disturber's change; in the attempt in which the disturber waits instead, aBlock is
-	evaluated with the attempt's number. Answer the number of the attempt that was published."
+	evaluated with the attempt's number. Answer the number of the attempt that was published, as the runtime counts
+	them: an attempt may be discarded before it notes anything, by a change of a layout for one."
 	^ Transaction atomic: [ | old k |
 		old := anObject at: 1.
 		self note: #attempt.
 		k := self passesOf: #attempt.
 		(self awaitChange: k) ifTrue: [ aBlock value: k ].
 		anObject at: 1 put: old + 1.
-		k ]
+		self discards + 1 ]
 ]
 
 { #category : #tasks }
@@ -325,6 +326,35 @@ ConformanceProgressTest >> testAChangeOfCodeIsHeldBack [
 	self assert: 1 equals: (cell at: 1).
 	self assert: disturber observation value equals: (Smalltalk at: #ConformanceProgressProbe).
 	Smalltalk removeKey: #ConformanceProgressProbe
+]
+
+{ #category : #tests }
+ConformanceProgressTest >> testAChangeOfALayoutIsHeldBack [
+	"§16.8.2, §28.3: so does a change of a class's variables, though the transaction touches nothing of the
+	class. Without a pause one after the other, they would never let a transaction through that takes longer
+	than one of them."
+	| cell done disturber published class changes |
+	class := Behavior primDefine: {
+		#name -> ('ProgressLayout', (Array new: 1) identityHash printString) asSymbol.
+		#superclass -> #IdentityObject.
+		#instVars -> #(#first #second).
+		#category -> #'Progress-Tests'.
+		#package -> #'Progress-Tests' }.
+	cell := self newFlag.
+	done := self newFlag.
+	disturber := self start: [
+		ConformanceProgressTest disturb: done with: [ :k |
+			Behavior primReshape: {
+				#layoutEpoch -> RuntimeDiagnostics layoutEpoch.
+				#classes -> { { class. (k odd ifTrue: [ #(#second #first) ] ifFalse: [ #(#first #second) ]) } } } ] ].
+	published := [ ConformanceProgressTest increment: cell whenHeldBack: [ :k | ] ]
+		ensure: [ done at: 1 put: 1 ].
+	self assert: published >= 18.
+	self assert: 1 equals: (cell at: 1).
+	changes := disturber observation value.
+	self
+		assert: (changes odd ifTrue: [ #(#second #first) ] ifFalse: [ #(#first #second) ]) asArray
+		equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray
 ]
 
 { #category : #tests }
