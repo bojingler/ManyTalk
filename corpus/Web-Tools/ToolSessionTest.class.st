@@ -2212,6 +2212,41 @@ ToolSessionTest >> testChangesAHeaderInPlaceOrRefusesItWithItsClassification [
 ]
 
 { #category : #'tests - class editing' }
+ToolSessionTest >> testAMethodThatComesAlongReplacesNoNewerOne [
+	"ADR-035 K.3, §28.3: a method that code.defineClass brings names as its base the source that the person saw. Where
+	somebody else saved it meanwhile nothing changes, and stale has theirs, or that it is gone; on the base of now
+	it is taken. What goes with a variable is refused by its number, with the classification, where the request
+	says less."
+	| session package name class kept define var error |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	name := (self freshName: 'E82Along') asString.
+	self define: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''owner'', ''limit'' ], #category : ''E82''') in: package through: session.
+	class := Smalltalk at: name asSymbol.
+	kept := class new instVarNamed: #limit put: 1; yourself.
+	self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'fee ^ limit'. 'category'. 'accessing' }).
+	define := [ :source :base :removed |
+		self ask: session op: 'code.defineClass' args: (self args: {
+			'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''owner'' ], #category : ''E82'''.
+			'methods'. { self args: { 'side'. 'instance'. 'source'. source. 'category'. 'accessing'. 'base'. base } }. 'removed'. removed }) ].
+	self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'fee ^ limit + 1'. 'category'. 'money' }).
+	error := self errorOf: (define value: 'fee ^ 2' value: 'fee ^ limit' value: (self args: { 'limit'. 1 })).
+	self assert: 'stale' equals: (error at: 'tag').
+	self assert: { { name. 'instance'. 'fee'. 'fee ^ limit + 1'. 'money' } } equals: ((error at: 'methods') collect: [ :each | #('class' 'side' 'selector' 'source' 'category') collect: [ :key | each at: key ] ]) asArray.
+	self assert: { 2. 'fee ^ limit + 1' } equals: { class instSize. (class >> #fee) sourceCode }.
+	error := self errorOf: (define value: 'fee ^ 2' value: 'gone ^ limit' value: (self args: { 'limit'. 1 })).
+	self assert: { 'stale'. nil } equals: { error at: 'tag'. (error at: 'methods') first at: 'source' }.
+	error := self errorOf: (define value: 'fee ^ 2' value: 'fee ^ limit + 1' value: nil).
+	self assert: { 'refused'. 'layoutChanging' } equals: { error at: 'tag'. (error at: 'classification') at: 'kind' }.
+	self assert: 1 equals: ((((error at: 'classification') at: 'changes') at: 'removed') first at: 'objects').
+	self assert: 'badRequest' equals: ((self errorOf: (define value: 'fee ^ 2' value: 7 value: nil)) at: 'tag').
+	self assert: 'badRequest' equals: ((self errorOf: (define value: 'fee ^ 2' value: nil value: (self args: { 'limit'. 'all' }))) at: 'tag').
+	self assert: 2 equals: class instSize.
+	self assert: 'classChanged' equals: (((define value: 'fee ^ 2' value: 'fee ^ limit + 1' value: (self args: { 'limit'. 1 })) at: 'result') at: 'change').
+	self assert: { 1. 2 } equals: { class instSize. kept fee }
+]
+
+{ #category : #'tests - class editing' }
 ToolSessionTest >> testCreatesANewVersionAndListsTheRetiredOne [
 	"code.defineClass with newVersion (ADR-021 C.5, D.1, D.9; section 28.6.2, 28.6.6, 1.10; slice WS-E8.2): a value class whose #fields change gets a new version — change classVersioned, version 2 —, its method recompiled from its source; the old class is retired, its instances keeping their class, fields and descriptor. code.classes lists both under the name — the bound version 2 first, then version 1 retired with its identityHash —, code.class and code.protocols reach the retired one through that hash, and a save addressed to it is refused (read-only: properties retired); inspect.object marks an old instance retired and tells the two descriptors apart by their nominal domains."
 	| session package name keys old result entries retired described protocols refusal oldView newView |

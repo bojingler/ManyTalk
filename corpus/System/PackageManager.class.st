@@ -887,6 +887,25 @@ PackageManager class >> textOfOpen: changes [
 ]
 
 { #category : #classifying }
+PackageManager class >> textOfLosses: somePairs [
+	"Why values don't go before somebody has said that they may, and what to send then, word for word.
+	somePairs are { name. count } (VariableChanges lossesBeyond:)."
+	^ (VariableChanges textOfLosses: somePairs)
+		, ((somePairs size = 1 and: [ (somePairs first at: 2) = 1 ])
+			ifTrue: [ ', and it goes with the variable. Ask the user whether it may go.' ]
+			ifFalse: [ ', and they go with the ', (somePairs size = 1 ifTrue: [ 'variable' ] ifFalse: [ 'variables' ]), '. Ask the user whether they may go.' ])
+		, ' If so, send this again with "removed": {', (self textOfPairs: somePairs format: [ :name :count | '"', name, '": ', count ])
+		, '} (a ClassUpdate: removed: { ', (self textOfPairs: somePairs format: [ :name :count | '#', name, ' -> ', count ]), ' })'
+]
+
+{ #category : #classifying }
+PackageManager class >> textOfPairs: somePairs format: aBlock [
+	"What aBlock makes of each name and count, both Strings, separated by commas."
+	^ somePairs inject: '' into: [ :text :pair |
+		(text isEmpty ifTrue: [ '' ] ifFalse: [ text, ', ' ]), (aBlock value: (pair at: 1) asString value: ((pair at: 2) ifNil: [ 0 ]) printString) ]
+]
+
+{ #category : #classifying }
 PackageManager class >> renamedEntries: pairsOrNil of: aClass [
 	"What a layout change (Behavior class >> privateReshape:) says in #renamed of aClass's variables."
 	^ ((pairsOrNil ifNil: [ #() ]) collect: [ :pair | { aClass. pair at: 1. pair at: 2 } ]) asArray
@@ -1824,11 +1843,15 @@ PackageManager >> reshape: aClass by: aClassUpdate to: aDefinition from: aLayout
 		ifFalse: [ VariableChanges of: (Behavior nameOf: aClass) from: old to: aDefinition instanceVariables asArray renamed: aClassUpdate renamed ].
 	users := changes isNil ifTrue: [ #() ] ifFalse: [ self usersOf: changes in: aClass but: installed ].
 	(users anySatisfy: [ :each | changes removed includes: (each at: 3) ]) ifTrue: [
-		^ CodeChangeRefusal
-			tag: #compileFailed
-			text: (self textOfUsers: ((users select: [ :each | changes removed includes: (each at: 3) ]) collect: [ :each | self userFor: each why: nil ])) ].
+		^ self
+			refusalOf: aClassUpdate
+			users: ((users select: [ :each | changes removed includes: (each at: 3) ]) collect: [ :each | self userFor: each why: nil ])
+			for: aClass
+			to: aDefinition
+			from: aLayoutEpoch ].
 	renamed := self renamedMethods: users by: changes in: aClass to: aDefinition.
-	(renamed at: 2) isEmpty ifFalse: [ ^ CodeChangeRefusal tag: #compileFailed text: (self textOfUsers: (renamed at: 2)) ].
+	(renamed at: 2) isEmpty ifFalse: [
+		^ self refusalOf: aClassUpdate users: (renamed at: 2) for: aClass to: aDefinition from: aLayoutEpoch ].
 	renamed := renamed at: 1.
 	installed addAll: renamed.
 	others := self methodsThatMean: aDefinition in: aClass but: installed.
@@ -1838,13 +1861,16 @@ PackageManager >> reshape: aClass by: aClassUpdate to: aDefinition from: aLayout
 	change := OrderedCollection new.
 	changes isNil ifFalse: [
 		change add: #classes -> { { aClass. aDefinition instanceVariables asArray } }.
-		change add: #renamed -> (self class renamedEntries: aClassUpdate renamed of: aClass) ].
+		change add: #renamed -> (self class renamedEntries: aClassUpdate renamed of: aClass).
+		(aClassUpdate removed isNil or: [ changes removed isEmpty ]) ifFalse: [
+			change add: #agreed -> ((changes removed collect: [ :name |
+				(aClassUpdate removed detect: [ :pair | (pair at: 1) == name ] ifNone: [ { name. 0 } ]) at: 2 ]) asArray) ] ].
 	change add: #layoutEpoch -> aLayoutEpoch.
 	methods isEmpty ifFalse: [ change add: #methods -> methods ].
 	update isEmpty ifFalse: [ change add: #update -> { { aClass. update } } ].
 	properties := self ordered: (changes isNil ifTrue: [ #() ] ifFalse: [ #(#instanceVariables) ]), (self propertiesOfUpdate: update).
 	Checkpoint reach: #packageManagerCompiled.
-	replaced := installed collect: [ :each | { each at: 1. (each at: 2) selector. Behavior methodOf: (each at: 1) at: (each at: 2) selector } ].
+	replaced := installed collect: [ :each | { each at: 1. (each at: 2) selector. Behavior methodOf: (each at: 1) at: (each at: 2) selector. renamed includes: each } ].
 	named := (renamed collect: [ :each | self keyOfMethod: (each at: 2) selector in: (each at: 1) ]) asArray.
 	before := RuntimeDiagnostics codeModificationEpoch.
 	answer := [ Behavior privateReshape: change asArray ]
@@ -1855,7 +1881,11 @@ PackageManager >> reshape: aClass by: aClassUpdate to: aDefinition from: aLayout
 				reason: (Behavior nameOf: error class) asSymbol
 				properties: properties) ]
 		on: CodeChangeConflict do: [ :error | error return: nil ].
-	(answer isNil or: [ answer isKindOf: CodeChangeRefusal ]) ifTrue: [ ^ answer ].
+	answer isNil ifTrue: [ ^ nil ].
+	(answer isKindOf: CodeChangeRefusal) ifTrue: [
+		"The event itself counts, so that nothing comes between the number and the change."
+		(answer reason == #InvalidDeclaration and: [ changes notNil and: [ aClassUpdate removed notNil and: [ changes removed notEmpty ] ] ]) ifFalse: [ ^ answer ].
+		^ (self refusalOf: aClassUpdate users: #() for: aClass to: aDefinition from: aLayoutEpoch) ifNil: [ answer ] ].
 	self
 		index: [
 			self enterClass: aClass.
@@ -1872,6 +1902,42 @@ PackageManager >> reshape: aClass by: aClassUpdate to: aDefinition from: aLayout
 		warnings: (others collect: [ :each | each at: 3 ])
 		changes: (changes ifNotNil: [ :each | each objects: (self objectsIn: answer of: aClass) held: nil users: #() methods: named ])
 		methods: replaced
+]
+
+{ #category : #applying }
+PackageManager >> refusalOf: aClassUpdate users: someUsers for: aClass to: aDefinition from: aLayoutEpoch [
+	"Why the instance variables of aClass aren't changed as aClassUpdate has it, with the Classification, which
+	has the numbers and the methods of now: #compileFailed where someUsers (VariableChanges users), which
+	don't come along, have to be corrected, #refused where more objects have a value in a variable that goes
+	than somebody was told (ClassUpdate removed). nil where neither is so."
+	| counted changes losses texts |
+	counted := self
+		counted: (self classificationOf: aDefinition package: nil comment: aClassUpdate comment renamed: aClassUpdate renamed against: aClass)
+		of: aClass
+		to: aDefinition
+		renamed: aClassUpdate renamed
+		from: aLayoutEpoch.
+	counted isLayoutChanging ifFalse: [ ^ someUsers isEmpty ifTrue: [ nil ] ifFalse: [ CodeChangeRefusal tag: #compileFailed text: (self textOfUsers: someUsers) ] ].
+	changes := counted changes users: someUsers.
+	losses := aClassUpdate removed isNil ifTrue: [ #() ] ifFalse: [ changes lossesBeyond: aClassUpdate removed ].
+	texts := OrderedCollection new.
+	someUsers isEmpty ifFalse: [ texts add: (self textOfUsers: someUsers) ].
+	losses isEmpty ifFalse: [ texts add: (self class textOfLosses: losses) ].
+	texts isEmpty ifTrue: [ ^ nil ].
+	^ CodeChangeRefusal
+		tag: (someUsers isEmpty ifTrue: [ #refused ] ifFalse: [ #compileFailed ])
+		text: (texts inject: '' into: [ :text :each | text isEmpty ifTrue: [ each ] ifFalse: [ text, '. ', each ] ])
+		reason: nil
+		epoch: nil
+		properties: #(#instanceVariables)
+		classification: (Classification
+			kind: counted kind
+			properties: counted properties
+			newVersionPossible: counted newVersionPossible
+			subclasses: counted subclasses
+			text: counted text
+			reason: counted reason
+			changes: changes)
 ]
 
 { #category : #applying }
@@ -1902,7 +1968,7 @@ PackageManager >> methods: someMethods for: aClass to: aDefinition package: aPac
 					(self isGenerated: model selector in: behavior) ifTrue: [
 						^ self refused: 'initializeDeclaredBindings is generated from the class header: declare the class-side variables with their forms instead' properties: #(#initializeDeclaredBindings) ].
 					installed add: { behavior. model. each at: 2. self categorySymbolOf: (each at: 3) } ]
-				ifFalse: [ failures add: 'a method of ', (Behavior nameOf: class) asString, ((each at: 1) == #class ifTrue: [ ' class' ] ifFalse: [ '' ]), ': ', model ] ] ].
+				ifFalse: [ failures add: (self describe: each selector: nil inClassNamed: (Behavior nameOf: class) asString), ': ', model ] ] ].
 	failures isEmpty ifTrue: [ ^ installed ].
 	^ CodeChangeRefusal
 		tag: #compileFailed
@@ -2258,9 +2324,20 @@ PackageManager >> compiled: triples for: aDefinition superclass: aSuperclass pac
 
 { #category : #defining }
 PackageManager >> describe: aTriple selector: aSelectorOrNil in: aDefinition [
-	"Foo>>bar or Foo class>>bar for a failure's report; the method's position when it did not parse."
-	^ aDefinition name asString , ((aTriple at: 1) == #class ifTrue: [ ' class' ] ifFalse: [ '' ]) , '>>'
-		, (aSelectorOrNil isNil ifTrue: [ '(a method that does not parse)' ] ifFalse: [ aSelectorOrNil asString ])
+	"Foo>>bar or Foo class>>bar for a failure's report."
+	^ self describe: aTriple selector: aSelectorOrNil inClassNamed: aDefinition name asString
+]
+
+{ #category : #defining }
+PackageManager >> describe: aTriple selector: aSelectorOrNil inClassNamed: aString [
+	"The same of a method of the class aString names. One that doesn't parse is told by how it begins."
+	| selector beginning |
+	selector := aSelectorOrNil ifNil: [ [ (Parser parseMethod: (aTriple at: 2)) selector ] on: Error do: [ :error | error return: nil ] ].
+	beginning := (aTriple at: 2) asString lines inject: '' into: [ :first :each | first isEmpty ifTrue: [ each trimBoth ] ifFalse: [ first ] ].
+	^ aString , ((aTriple at: 1) == #class ifTrue: [ ' class' ] ifFalse: [ '' ]) , '>>'
+		, (selector isNil
+			ifTrue: [ '(the method that begins with "' , (beginning copyFrom: 1 to: (beginning size min: 60)) , '" and does not parse)' ]
+			ifFalse: [ selector asString ])
 ]
 
 { #category : #defining }
@@ -2913,19 +2990,21 @@ PackageManager >> publishClass: aKind of: aClass replacing: anOldClassOrNil sinc
 { #category : #private }
 PackageManager >> publishChangeOf: aClass properties: someSymbols lists: someAspects since: anEpoch warnings: someStrings changes: aVariableChangesOrNil methods: installed [
 	"Publish a change of aClass in place, one advance of the epoch from anEpoch, and answer its result.
-	The methods that came along, each { behavior. selector. the method it replaced or nil }, have a
-	record of their own, which advances nothing, so that whoever shows, lists or wrote such a method
-	hears of it as of any other save."
+	The methods that came along, each { behavior. selector. the method it replaced or nil. whether I wrote
+	it anew for a variable's new name }, have a record of their own, which advances nothing, so that whoever
+	shows, lists or wrote such a method hears of it as of any other save."
 	| change |
 	change := SystemChangeNotifier notify: (SystemChange changeOfClass: aClass properties: someSymbols lists: someAspects since: anEpoch advances: 1).
 	installed do: [ :each |
-		SystemChangeNotifier notify: (SystemChange
+		| record |
+		record := SystemChange
 			installed: (Behavior methodOf: (each at: 1) at: (each at: 2))
 			in: (each at: 1)
 			selector: (each at: 2)
 			replacing: (each at: 3)
 			since: anEpoch + 1
-			advances: 0) ].
+			advances: 0.
+		SystemChangeNotifier notify: ((each at: 4) ifTrue: [ record asRewritten ] ifFalse: [ record ]) ].
 	^ CodeChangeResult
 		kind: #classChanged
 		className: (Behavior nameOf: aClass) asSymbol

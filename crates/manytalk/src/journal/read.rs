@@ -911,7 +911,9 @@ pub struct Walk {
 /// <side> <selector>`, `class <Class>`, `package <name>`), the client the Claude Code session the
 /// line names or null (slice WS-MV7: the session is the writer, D144), the kind a change record's
 /// (`methodChanged`, `methodRemoved`, `classChanged`, `classRemoved`, `packageDefined`,
-/// `packageChanged` — a package's record redefined in place, slice WS-K42 —, `packageRemoved`).
+/// `packageChanged` — a package's record redefined in place, slice WS-K42 —, `packageRemoved`). The
+/// methods that somebody corrected together with the class's instance variables are theirs as well. Those
+/// that only got a variable's new name are not in the line, and stay the one's who wrote them.
 pub fn last_writers(reading: &Reading, upto: usize) -> Vec<Value> {
     let mut latest: BTreeMap<String, Value> = BTreeMap::new();
     for line in reading.lines.iter().take(upto) {
@@ -937,7 +939,12 @@ pub fn last_writers(reading: &Reading, upto: usize) -> Vec<Value> {
             Kind::Installed => record_target(change),
             _ => None,
         };
-        let Some((key, kind)) = target else { continue };
+        let Some(target) = target else { continue };
+        let mut targets = vec![target];
+        if line.kind == Kind::CodeChange {
+            let methods = methods_of_update(change);
+            targets.extend(methods.map(|key| (method_key(&key), "methodChanged")));
+        }
         let writer = line
             .value
             .get("writer")
@@ -949,17 +956,17 @@ pub fn last_writers(reading: &Reading, upto: usize) -> Vec<Value> {
             .and_then(Value::as_str)
             .map_or(Value::Null, Value::str);
         let time = line.value.get("time").cloned().unwrap_or(Value::Null);
-        latest.insert(
-            key.clone(),
-            Value::object([
-                ("key", Value::str(key)),
-                ("writer", writer),
-                ("client", client),
+        for (key, kind) in targets {
+            let entry = Value::object([
+                ("key", Value::str(key.clone())),
+                ("writer", writer.clone()),
+                ("client", client.clone()),
                 ("seq", Value::count(line.seq)),
-                ("time", time),
+                ("time", time.clone()),
                 ("kind", Value::str(kind)),
-            ]),
-        );
+            ]);
+            latest.insert(key, entry);
+        }
     }
     latest.into_values().collect()
 }
@@ -1073,6 +1080,21 @@ fn side_and_selector(method: &Value) -> Option<(String, String)> {
     Some((side, selector_of(method.get("source")?.as_str()?)?))
 }
 
+/// The methods that came with a change of a class's instance variables (`classUpdate`). One of a class below
+/// the changed one names its own.
+fn methods_of_update(change: &Value) -> impl Iterator<Item = MethodKey> {
+    let update = change.get("kind").and_then(Value::as_str) == Some("classUpdate");
+    let methods = change.get("methods").filter(|_| update);
+    let methods = methods.and_then(Value::as_array).unwrap_or(&[]);
+    let changed = class_of_change(change);
+    methods.iter().filter_map(move |method| {
+        let own = method.get("class").and_then(Value::as_str);
+        let class = own.map(str::to_string).or_else(|| changed.clone())?;
+        let (side, selector) = side_and_selector(method)?;
+        Some((class, side, selector))
+    })
+}
+
 /// The class a class change names: its `className`, or the name in a `ClassSave`'s header.
 fn class_of_change(change: &Value) -> Option<String> {
     if let Some(name) = change.get("className").and_then(Value::as_str) {
@@ -1106,21 +1128,8 @@ impl State {
                 // Methods that came with new instance variables: in the files, as a method's own save
                 // is, whatever an evaluation had installed under their selectors before.
                 Some("classUpdate") => {
-                    let changed = class_of_change(change);
-                    for method in change
-                        .get("methods")
-                        .and_then(Value::as_array)
-                        .unwrap_or(&[])
-                    {
-                        // One of a class below the changed one names its own.
-                        let own = method.get("class").and_then(Value::as_str);
-                        let class = own.map(str::to_string).or_else(|| changed.clone());
-                        if let (Some(class), Some((side, selector))) =
-                            (class, side_and_selector(method))
-                        {
-                            self.methods
-                                .insert((class, side, selector), MethodState::Tools);
-                        }
+                    for key in methods_of_update(change) {
+                        self.methods.insert(key, MethodState::Tools);
                     }
                 }
                 _ => {}
@@ -1851,6 +1860,18 @@ pub(crate) mod tests {
         assert!(installed(of("Shape", "other")));
         assert!(matches!(of("Square", "other"), Some(MethodState::Tools)));
         assert!(installed(of("Square", "area")));
+        // Who corrected a method there is its last writer after a restart. A renaming writes none.
+        let seq_of = |key: &str| {
+            let writers = last_writers(&reading, reading.lines.len());
+            let entry = |each: &&Value| each.get("key").and_then(Value::as_str) == Some(key);
+            let seq = writers.iter().find(entry).and_then(|each| each.get("seq"));
+            seq.and_then(Value::as_int)
+        };
+        assert_eq!(seq_of("method Shape instance area"), Some(4));
+        assert_eq!(seq_of("method Shape instance other"), Some(3));
+        assert_eq!(seq_of("method Square instance other"), Some(10));
+        assert_eq!(seq_of("method Square instance area"), Some(8));
+        assert_eq!(seq_of("class Shape"), Some(10));
         for bad in [
             r#","methods":{}"#,
             r#","methods":[{"side":"both","source":"x ^ 1"}]"#,

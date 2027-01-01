@@ -175,8 +175,9 @@ the subclasses included), `changes`, and `report`, which says it in a sentence: 
 changed, every value stays". Tell it to the user.
 
 - **Before values go, ask the user.** A variable left out of the header is gone with the values in it, and
-  nothing brings them back. `define_class` doesn't ask: `classify_class` says how many objects have one
-  ("412 objects have a value in `limit`. Remove it, and the values are gone.").
+  nothing brings them back. `classify_class` says how many objects have one ("412 objects have a value in `limit`.
+  Remove it, and the values are gone."), and `removed: { "limit": 412 }` tells `define_class` what the user has agreed
+  to. It is refused without that, and if more objects have a value by then: ask again with the new number.
 - **Another name is said, never guessed.** `renamed: { "ceiling": "limit" }` keeps the values, and the new name comes
   into the source of each method that uses the variable, in the subclasses too; their files are written.
   `{}` says that none is the same. Without it the header is refused, with the words to send. A
@@ -186,7 +187,7 @@ changed, every value stays". Tell it to the user.
   instance runs. A transaction that runs begins again with the new layout;
 - `methods` come along, each that exists with its `base`, and one of a subclass with its `class`: compiled for the
   new layout first, a failure refuses everything (`compileFailed`, each listed). So does a method that uses a
-  variable which goes and isn't among them. The comment, the category and a class
+  variable which goes and isn't among them: the refusal has its source and its `base`. The comment, the category and a class
   variable may change in the same call. Any other header change takes no methods (`save_method`);
 - a method of the class or of one below it that used a class variable or a global by a new
   variable's name is compiled anew and means the variable; `warnings` names it;

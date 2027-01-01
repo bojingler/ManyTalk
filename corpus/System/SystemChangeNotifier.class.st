@@ -19,7 +19,7 @@ Since slice WS-MV6 (the audit of WS-MV3b's second review; the administrator's de
 Class {
 	#name : #SystemChangeNotifier,
 	#superclass : #IdentityObject,
-	#instVars : [ 'subscribers', 'published', 'methodChanges', 'methodWriters', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'life', 'checkEpoch', 'lastEpoch', 'gapped', 'applicationPackages', 'writerClients', 'applicationNamed', 'absentKeys' ],
+	#instVars : [ 'subscribers', 'published', 'methodChanges', 'methodWriters', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'life', 'checkEpoch', 'lastEpoch', 'gapped', 'applicationPackages', 'writerClients', 'applicationNamed', 'absentKeys', 'replacedNames' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -303,7 +303,7 @@ SystemChangeNotifier class >> imageWriter [
 
 { #category : #'image code' }
 SystemChangeNotifier class >> isImageMethod: aClassName side: aSide selector: aSelector [
-	"Whether the method is the image's own code (D143): it exists, no change of it — nor of its class — was published, and it belongs to a package the image was built with that is not the application's (isImagePackage:); a request, false while the service is not active."
+	"Whether the method is the image's own code (D143): it exists, no change of it was published, nor one that replaced its class — a changed header leaves the methods as they are —, and it belongs to a package the image was built with that is not the application's (isImagePackage:); a request, false while the service is not active."
 	self isActive ifFalse: [ ^ false ].
 	^ (Service request: #isImageMethod:side:selector: withArguments: (Array with: aClassName asSymbol with: aSide with: aSelector asSymbol)) value
 ]
@@ -436,6 +436,7 @@ SystemChangeNotifier >> initialize [
 	registry := CodeRegistry new.
 	writerClients := Dictionary new.
 	absentKeys := OrderedCollection new.
+	replacedNames := Set new.
 	self rebase
 ]
 
@@ -517,7 +518,11 @@ SystemChangeNotifier >> changed: aSystemChange [
 		methodChanges
 			at: { change className. change side. change selector }
 			put: change epoch.
-		self remember: change writer at: { change className. change side. change selector } kind: change kind ].
+		"A method that the system wrote anew for a variable's new name, or a recovery installed again, stays
+		the one's who wrote it."
+		(change isRewritten or: [ change origin = 'recovery' and: [ (methodWriters at: { change className. change side. change selector } ifAbsent: [ nil ]) notNil ] ]) ifFalse: [
+			self remember: change writer at: { change className. change side. change selector } kind: change kind ] ].
+	((self class nameChangeKinds includes: change kind) and: [ change kind ~~ #classChanged ]) ifTrue: [ replacedNames add: change className ].
 	(self class replacesMethods: change) ifTrue: [
 		methodChanges
 			at: { change className. nil. nil }
@@ -844,11 +849,12 @@ SystemChangeNotifier >> isImagePackage: aPackageName [
 
 { #category : #'image code' }
 SystemChangeNotifier >> isImageMethod: aClassName side: aSide selector: aSelector [
-	"A request (the class side's): whether the method exists, no writer of it or of its class is recorded, and its package — the one its extension category names, else its class's — is an image package. Since slice WS-MV6 a method that does not exist is noted absent (noteAbsent:): the install point asks before an evaluation adds it."
+	"A request (the class side's): whether the method exists, no writer of it is recorded, its class is the one the build loaded, its header changed or not (replacedNames), and its package — the one its extension category names, else its class's — is an image package. Since slice WS-MV6 a method that does not exist is noted absent (noteAbsent:): the install point asks before an evaluation adds it."
 	| class behavior method |
 	((self isPlainSymbol: aClassName) and: [ (self isPlainSymbol: aSide) and: [ self isPlainSymbol: aSelector ] ]) ifFalse: [ ^ false ].
 	(methodWriters includesKey: { aClassName. aSide. aSelector }) ifTrue: [ ^ false ].
-	(methodWriters includesKey: { aClassName. nil. nil }) ifTrue: [ ^ false ].
+	"A header that changed in place left the class its methods: whoever changed it wrote none of them."
+	(replacedNames includes: aClassName) ifTrue: [ ^ false ].
 	class := Smalltalk at: aClassName ifAbsent: [ nil ].
 	(class ~~ nil and: [ (Behavior isClass: class) ]) ifFalse: [ self noteAbsent: { aClassName. aSide. aSelector }. ^ false ].
 	behavior := aSide == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].

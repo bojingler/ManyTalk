@@ -4597,7 +4597,7 @@ ToolSession >> reply: id refusal: aCodeChangeRefusal [
 	"PackageManager's refusal (ADR-021 C.2, D.1, D.2) as D.1's error reply: compileFailed { line, column, text } (the compiler's position parsed from its message — a class header's that does not read; null for a class definition's methods, which its text lists, ADR-021's notes of slice C8.2), stale { epoch } (the epoch of the method's last change: the new base a deliberate replacement names), stale with the refusal's own text alone where the change expected its target's state and not an epoch — a replay's, an MCP write's: the text names the class, the method or the package —, refused { reason, properties } (the refusing exception's class name and what the refusal concerns: the selectors, a header's deciding properties, the subclasses that keep a class) and, for a refused header change or new version, classification { kind, properties, newVersionPossible, subclasses, text } (describeClassification:; slice WS-E8.2), and the other tags — notFound, unavailable — with their text."
 	| tag |
 	tag := aCodeChangeRefusal tag.
-	tag == #compileFailed ifTrue: [ ^ self replyCompileFailed: id text: aCodeChangeRefusal text ].
+	tag == #compileFailed ifTrue: [ ^ self replyCompileFailed: id text: aCodeChangeRefusal text classification: aCodeChangeRefusal classification ].
 	tag == #stale ifTrue: [
 		^ aCodeChangeRefusal epoch isNil
 			ifTrue: [ self replyError: id tag: 'stale' text: aCodeChangeRefusal text ]
@@ -4620,15 +4620,23 @@ ToolSession >> reply: id refusal: aCodeChangeRefusal [
 
 { #category : #'operations - editing' }
 ToolSession >> replyCompileFailed: id text: aString [
-	"compileFailed { line, column, text } (D.1): the compiler's message names its position as line:column: (Compiler compile:in:classified:, mt-boot's LiveError::Compile); line and column are null when it does not, and text is then the whole message."
-	| parsed |
+	"replyCompileFailed:text:classification: of a source, which has none."
+	self replyCompileFailed: id text: aString classification: nil
+]
+
+{ #category : #'operations - editing' }
+ToolSession >> replyCompileFailed: id text: aString classification: aClassificationOrNil [
+	"compileFailed { line, column, text, classification? } (D.1): the compiler's message names its position as line:column: (Compiler compile:in:classified:, mt-boot's LiveError::Compile); line and column are null when it does not, and text is then the whole message. Where methods have to come along with a change of the instance variables, the classification's changes says which, and how many objects have a value in what goes."
+	| parsed details |
 	parsed := self parsePosition: aString asString.
-	self replyError: id details: (Dictionary new
+	details := Dictionary new
 		at: 'tag' put: 'compileFailed';
 		at: 'text' put: (parsed at: 3);
 		at: 'line' put: (parsed at: 1);
 		at: 'column' put: (parsed at: 2);
-		yourself)
+		yourself.
+	aClassificationOrNil ifNotNil: [ :classification | details at: 'classification' put: (self describeClassification: classification) ].
+	self replyError: id details: details
 ]
 
 { #category : #'operations - editing' }
@@ -4783,8 +4791,8 @@ ToolSession >> describeMethodKey: anArray [
 
 { #category : #'operations - class editing' }
 ToolSession >> defineClass: args id: id [
-	"code.defineClass { package, definition, comment?, newVersion?, methods?, renamed?, absent? | base? } → { name, kind, version, epoch, change, package } (ADR-021 D.1, C.3–C.6; section 28.3, 28.6.1, 28.6.2; slice WS-E8.2; since slice WS-MV2, ADR-035 K.3, the editor's base: absent for a New class pane, refused stale { exists: true } when a class is bound to the header's name by the manager's turn — replyClassExists:name: —, base { definition, comment, state? } for the class pane over an existing class, refused stale { definition, comment, state } when the class's header or comment is no longer what the pane loaded — the header compared here, the deciding parts (state, which code.class answered) and the comment again in PackageManager's turn (classBaseOf:class:) — and stale { removed: true } when no class is bound to the name any more (replyClassStale:class:), so that none overwrites another writer's class unseen or makes a removed one again), one PackageManager apply: — the header read first (readHeader:id:), so that the session knows which change it is: a name bound to no class, or newVersion true, is a ClassSave package:definition:comment:newVersion:methods: — a new class of any kind defined into the package with its methods, every one compiled before anything is defined, or a new version of the class bound to the header's name, its methods recompiled from their sources against the new definition, the name rebound and the old class retired with its descriptor, domain and values (C.5) —; a name bound to a class without newVersion is the header change in place, a ClassUpdate (updateClass:header:definition:package:comment:methods:renamed:id:), which changes the instance variables of the objects that exist too and then takes methods, and renamed, { old: new } of the variables that only get another name, {} for none. methods are [{ side, source, category }] (methodTriplesOf:id:), side instance or class; comment null keeps the header's leading comment or the class's. The answer is D.1's { name, kind, version, epoch } — the class's name and kind (identity, value, abstract), its number among the versions of its name and the code-modification epoch after the change — with change, the change's kind (classDefined, classVersioned; classChanged or noChange for a header change), and package. Every refusal before effect, as reply:refusal: maps the manager's: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text), notFound (no such package, no class bound to a new version's name, no superclass), refused { reason, properties } (the kernel's packages, a bound name, the subclasses that keep a class from a new version — named as the properties —, a protected selector of a value class, a definition whose class-side initialize was abandoned with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration) with the classification of a refused header change or new version; refused inside a transaction; badRequest for a missing or mistyped argument. Under manytalk serve --sources-dir the class's Tonel files are rewritten afterwards (syncClass:categories:): the reply gains written and the writer's warnings, and a class moved to another package warns that its old file stays to be deleted by hand. Since slice WS-K43 a definition or a new version warns of a class side that defines name — since the slice's review any of the ownStateSelectors — and of the methods that still hold a retired binding of the name, with their count and the fix (addClassWarningsOf:into:). ADR-035 B.5."
-	| package text comment newVersion methods renamed absent base definition bound categories oldPackage outcome result |
+	"code.defineClass { package, definition, comment?, newVersion?, methods?, renamed?, removed?, absent? | base? } → { name, kind, version, epoch, change, package } (ADR-021 D.1, C.3–C.6; section 28.3, 28.6.1, 28.6.2; slice WS-E8.2; since slice WS-MV2, ADR-035 K.3, the editor's base: absent for a New class pane, refused stale { exists: true } when a class is bound to the header's name by the manager's turn — replyClassExists:name: —, base { definition, comment, state? } for the class pane over an existing class, refused stale { definition, comment, state } when the class's header or comment is no longer what the pane loaded — the header compared here, the deciding parts (state, which code.class answered) and the comment again in PackageManager's turn (classBaseOf:class:) — and stale { removed: true } when no class is bound to the name any more (replyClassStale:class:), so that none overwrites another writer's class unseen or makes a removed one again), one PackageManager apply: — the header read first (readHeader:id:), so that the session knows which change it is: a name bound to no class, or newVersion true, is a ClassSave package:definition:comment:newVersion:methods: — a new class of any kind defined into the package with its methods, every one compiled before anything is defined, or a new version of the class bound to the header's name, its methods recompiled from their sources against the new definition, the name rebound and the old class retired with its descriptor, domain and values (C.5) —; a name bound to a class without newVersion is the header change in place, a ClassUpdate (updateClass:header:definition:package:comment:methods:renamed:id:), which changes the instance variables of the objects that exist too and then takes methods, and renamed, { old: new } of the variables that only get another name, {} for none. methods are [{ side, source, category }] (methodTriplesOf:id:), side instance or class; comment null keeps the header's leading comment or the class's. The answer is D.1's { name, kind, version, epoch } — the class's name and kind (identity, value, abstract), its number among the versions of its name and the code-modification epoch after the change — with change, the change's kind (classDefined, classVersioned; classChanged or noChange for a header change), and package. Every refusal before effect, as reply:refusal: maps the manager's: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text), notFound (no such package, no class bound to a new version's name, no superclass), refused { reason, properties } (the kernel's packages, a bound name, the subclasses that keep a class from a new version — named as the properties —, a protected selector of a value class, a definition whose class-side initialize was abandoned with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration) with the classification of a refused header change or new version; refused inside a transaction; badRequest for a missing or mistyped argument. Under manytalk serve --sources-dir the class's Tonel files are rewritten afterwards (syncClass:categories:): the reply gains written and the writer's warnings, and a class moved to another package warns that its old file stays to be deleted by hand. Since slice WS-K43 a definition or a new version warns of a class side that defines name — since the slice's review any of the ownStateSelectors — and of the methods that still hold a retired binding of the name, with their count and the fix (addClassWarningsOf:into:). ADR-035 B.5."
+	| package text comment newVersion methods renamed removed absent base definition bound categories oldPackage outcome result |
 	package := self stringArgument: 'package' of: args.
 	package isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.defineClass needs a package string: the package the class is in' ].
 	text := self stringArgument: 'definition' of: args.
@@ -4797,6 +4805,8 @@ ToolSession >> defineClass: args id: id [
 	methods isNil ifTrue: [ ^ self ].
 	renamed := self renamedOf: args id: id.
 	renamed == #refused ifTrue: [ ^ self ].
+	removed := self removedOf: args id: id.
+	removed isNil ifTrue: [ ^ self ].
 	absent := self absentArgumentOf: args id: id.
 	absent isNil ifTrue: [ ^ self ].
 	(absent and: [ newVersion ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'a new version replaces a class that exists: absent names a new class' ].
@@ -4828,10 +4838,10 @@ ToolSession >> defineClass: args id: id [
 							ifNil: [ self kernelRefusalOfPackage: (definition extraAt: #package) change: 'defining ', definition name asString application: application ] ] ] ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { definition name } ].
 	(bound ~~ nil and: [ newVersion not ]) ifTrue: [
-		^ base isNil
-			ifTrue: [ self updateClass: bound header: text definition: definition package: package comment: comment methods: methods renamed: renamed id: id ]
-			ifFalse: [ self expecting: (self classBaseOf: base class: bound) during: [
-				self updateClass: bound header: text definition: definition package: package comment: comment methods: methods renamed: renamed id: id ] ] ].
+		| expected |
+		expected := (base isNil ifTrue: [ #() ] ifFalse: [ self classBaseOf: base class: bound ]), (self methodBasesOf: args class: definition name).
+		^ self expecting: (expected isEmpty ifTrue: [ expecting ] ifFalse: [ expected asReadOnlyCopy ]) during: [
+			self updateClass: bound header: text definition: definition package: package comment: comment methods: methods renamed: renamed removed: removed id: id ] ].
 	categories := (sourcesWriter isNil or: [ bound == nil ]) ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: bound ].
 	oldPackage := bound == nil ifTrue: [ nil ] ifFalse: [ (Behavior packageOf: bound) ].
 	outcome := [ base isNil
@@ -4884,7 +4894,7 @@ ToolSession >> overrideWarningsOf: aSelector in: aBehavior [
 ]
 
 { #category : #'operations - class editing' }
-ToolSession >> updateClass: aClass header: aString definition: aDefinition package: aPackageName comment: aCommentOrNil methods: triples renamed: pairsOrNil id: id [
+ToolSession >> updateClass: aClass header: aString definition: aDefinition package: aPackageName comment: aCommentOrNil methods: triples renamed: pairsOrNil removed: otherPairs id: id [
 	"code.defineClass of a header whose name is bound to aClass, without newVersion (ADR-021 C.4; slice WS-E8.2): the header change in place, one PackageManager apply: of a ClassUpdate className:definition:comment:, which classifies the header first — #noChange answers without a change record, #ordinary (the comment, the category, the package under equal policies, an added class variable) goes through Class >> primUpdate: and publishes #classChanged, a layoutChanging one changes the instance variables of the class and of the objects that exist in one event with the methods triples (section 28.3; the answer's objects says how many), and a descriptor-changing or refused header is refused with its classification: never applied to the existing class (section 28.6.1); a new version (newVersion: true) is how a descriptor-changing one applies. Any other header change takes no methods (refused: save them with code.save). It moves the class to another package through the header's #package key, which is how PackageManager reads it: a package argument naming another package than the class's or the header's is a badRequest."
 	| headerPackage categories oldPackage outcome result |
 	headerPackage := aDefinition extraAt: #package.
@@ -4892,11 +4902,15 @@ ToolSession >> updateClass: aClass header: aString definition: aDefinition packa
 		^ self replyError: id tag: 'badRequest' text: 'a header change of ', (Behavior nameOf: aClass), ' (code.defineClass without newVersion) keeps the class in its package ', (self packageNameOf: aClass), ' unless its header names another with #package: package names the class''s package or the header''s' ].
 	categories := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: aClass ].
 	oldPackage := Behavior packageOf: aClass.
-	outcome := [ self applyCodeChange: (ClassUpdate className: (Behavior nameOf: aClass) asSymbol definition: aString comment: aCommentOrNil methods: triples renamed: pairsOrNil) ]
+	outcome := [ self applyCodeChange: (ClassUpdate className: (Behavior nameOf: aClass) asSymbol definition: aString comment: aCommentOrNil methods: triples renamed: pairsOrNil removed: otherPairs) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
 	(outcome isRefusal and: [ outcome tag == #stale and: [ expecting isArray ] ]) ifTrue: [
-		^ self replyClassStale: id class: (self boundClassNamed: (Behavior nameOf: aClass)) ].
+		| changed |
+		changed := self changedMethodsIn: expecting.
+		^ changed isEmpty
+			ifTrue: [ self replyClassStale: id class: (self boundClassNamed: (Behavior nameOf: aClass)) ]
+			ifFalse: [ self replyMethodsStale: id methods: changed ] ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := self describeClassChange: outcome.
 	outcome kind == #noChange ifFalse: [
@@ -4941,21 +4955,87 @@ ToolSession >> renamedOf: args id: id [
 ]
 
 { #category : #'operations - class editing' }
+ToolSession >> removedOf: args id: id [
+	"The instance variables whose values may go and how many objects somebody was told to have one (ClassUpdate removed), which a request gives as { name: count }: { name. count } pairs, none where it says nothing, so that no value goes that nobody knows of; nil after a badRequest reply."
+	| removed |
+	removed := args at: 'removed' ifAbsent: [ nil ].
+	removed isNil ifTrue: [ ^ #() ].
+	((removed isKindOf: Dictionary) and: [ removed values allSatisfy: [ :each | each isInteger and: [ each >= 0 ] ] ]) ifFalse: [
+		self replyError: id tag: 'badRequest' text: 'removed must be an object of numbers: { name: count } for each instance variable that goes, the number of objects that have a value in it as somebody was told'.
+		^ nil ].
+	^ (removed associations collect: [ :each | { each key. each value } ]) asArray
+]
+
+{ #category : #'operations - class editing' }
+ToolSession >> methodBasesOf: args class: aClassName [
+	"What PackageManager's turn expects of the methods that code.defineClass brings (an expectation list's entries, as classBaseOf:class: has the class's): one for each that has a base, the source that whoever wrote the new one saw, under the selector that it defines."
+	| entries |
+	entries := OrderedCollection new.
+	(args at: 'methods' ifAbsent: [ nil ]) ifNotNil: [ :methods |
+		methods do: [ :each |
+			(each at: 'base' ifAbsent: [ nil ]) ifNotNil: [ :base |
+				| selector |
+				selector := [ (Parser parseMethod: base) selector ] on: Error do: [ :error | error return: nil ].
+				selector isNil ifFalse: [
+					entries add: {
+						'method ', ((each at: 'class' ifAbsent: [ nil ]) ifNil: [ aClassName ]) asString, ' ', (each at: 'side' ifAbsent: [ 'instance' ]), ' ', selector asString.
+						ChangeJournal textOfState: base } asReadOnlyCopy ] ] ] ].
+	^ entries asArray
+]
+
+{ #category : #'operations - class editing' }
+ToolSession >> changedMethodsIn: someExpectations [
+	"The methods of an expectation list (methodBasesOf:class:) that are no longer as it has them, each as { class, side, selector, source, category }, source null for one that is gone."
+	| changed |
+	changed := OrderedCollection new.
+	someExpectations do: [ :entry |
+		((entry at: 1) beginsWith: 'method ') ifTrue: [
+			(ChangeJournal state: ((PackageManager expectationOf: (entry at: 1)) at: 2) matches: (entry at: 2)) ifFalse: [
+				| parts class method |
+				parts := (entry at: 1) substrings: ' '.
+				class := self boundClassNamed: (parts at: 2).
+				method := class == nil ifTrue: [ nil ] ifFalse: [ Behavior methodOf: ((parts at: 3) = 'class' ifTrue: [ Behavior classOf: class ] ifFalse: [ class ]) at: (parts at: 4) asSymbol ].
+				changed add: (Dictionary new
+					at: 'class' put: (parts at: 2);
+					at: 'side' put: (parts at: 3);
+					at: 'selector' put: (parts at: 4);
+					at: 'source' put: (method isNil ifTrue: [ nil ] ifFalse: [ method sourceCode ]);
+					at: 'category' put: ((method isNil or: [ method category isNil ]) ifTrue: [ nil ] ifFalse: [ method category asString ]);
+					yourself) ] ] ].
+	^ changed asArray
+]
+
+{ #category : #'operations - class editing' }
+ToolSession >> replyMethodsStale: id methods: someMethods [
+	"stale { methods }: another writer saved a method that comes with a class's change since its base was read (changedMethodsIn:), and nothing changed. The error carries theirs, for whoever wrote a new one to look at."
+	| names |
+	names := VariableChanges textOfMethods: (someMethods collect: [ :each | { each at: 'class'. (each at: 'side') asSymbol. each at: 'selector' } ]).
+	self replyError: id details: (Dictionary new
+		at: 'tag' put: 'stale';
+		at: 'text' put: names, (someMethods size = 1 ifTrue: [ ' was' ] ifFalse: [ ' were' ]), ' saved by somebody else meanwhile: read what is there now and correct that. Nothing changed';
+		at: 'methods' put: someMethods;
+		yourself)
+]
+
+{ #category : #'operations - class editing' }
 ToolSession >> methodTriplesOf: args id: id [
-	"code.defineClass's methods — [{ class, side, source, category }], class the name of a class below the changed one whose method it is (the changed class when absent), side instance or class (instance when absent), source a string, category a string or null (as yet unclassified) — as CodeChange class >> methodTriples: takes them, { #instance or #class. source. category Symbol or nil } with the class's name behind them where one is given, #() without methods, or nil after a badRequest reply: a key that has another name is refused, for whoever wrote it would believe that it was heard."
+	"code.defineClass's methods — [{ class, side, source, category, base }], base the source that whoever wrote the new one saw (methodBasesOf:class:) or null, class the name of a class below the changed one whose method it is (the changed class when absent), side instance or class (instance when absent), source a string, category a string or null (as yet unclassified) — as CodeChange class >> methodTriples: takes them, { #instance or #class. source. category Symbol or nil } with the class's name behind them where one is given, #() without methods, or nil after a badRequest reply: a key that has another name is refused, for whoever wrote it would believe that it was heard."
 	| methods |
 	methods := args at: 'methods' ifAbsent: [ nil ].
 	methods isNil ifTrue: [ ^ #() ].
 	methods isArray ifFalse: [
-		self replyError: id tag: 'badRequest' text: 'methods must be an array of { class, side, source, category }'.
+		self replyError: id tag: 'badRequest' text: 'methods must be an array of { class, side, source, category, base }'.
 		^ nil ].
 	^ methods collect: [ :each |
 		| class side source category |
 		(each isKindOf: Dictionary) ifFalse: [
-			self replyError: id tag: 'badRequest' text: 'a method of code.defineClass is an object { class, side, source, category }'.
+			self replyError: id tag: 'badRequest' text: 'a method of code.defineClass is an object { class, side, source, category, base }'.
 			^ nil ].
-		(each keys detect: [ :key | (#('class' 'side' 'source' 'category') includes: key) not ] ifNone: [ nil ]) ifNotNil: [ :key |
-			self replyError: id tag: 'badRequest' text: 'a method of code.defineClass has class, side, source and category, and no ', key asString printString.
+		(each keys detect: [ :key | (#('class' 'side' 'source' 'category' 'base') includes: key) not ] ifNone: [ nil ]) ifNotNil: [ :key |
+			self replyError: id tag: 'badRequest' text: 'a method of code.defineClass has class, side, source, category and base, and no ', key asString printString.
+			^ nil ].
+		((each at: 'base' ifAbsent: [ nil ]) isNil or: [ (each at: 'base') isKindOf: String ]) ifFalse: [
+			self replyError: id tag: 'badRequest' text: 'the base of a method of code.defineClass is the source that you read, a string, or null'.
 			^ nil ].
 		class := each at: 'class' ifAbsent: [ nil ].
 		side := each at: 'side' ifAbsent: [ 'instance' ].

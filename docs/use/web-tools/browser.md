@@ -147,15 +147,19 @@ name, with your definition and all its methods. Objects made before keep the old
 ### Remove or rename a variable
 
 When objects would lose something, or ManyTalk can't know what you mean, **Save** asks under the definition. Nothing is saved until you
-answer. **Cancel** and the Escape key change nothing, and your text stays.
+answer. **Cancel** and the Escape key change nothing. Your text stays, also what you have written into the methods: it is there again when you
+press Save the next time, until the class is saved or you close the page.
 
 - **You have left a variable out.** *412 objects have a value in `limit`. Remove it, and the values are gone.* **Remove** saves the class. If no
   object has a value in it, the page doesn't ask.
 - **Methods use a variable that you have left out.** The page shows each of them, also those of classes below. Correct them there: they are
   saved together with the class. As long as one doesn't compile, nothing is saved, and the page says which.
+- **Something has changed while you were writing.** Nothing is saved then. If more objects have a value by now, the page asks again with the new
+  number. If somebody else has saved one of the methods, theirs stands beneath yours: correct yours to fit, or press **Take theirs**.
 - **You have written a new name in the place of an old one.** *Is `limit` the new name of `ceiling`?* **Yes, its values stay** also puts the
   new name into every method that uses the variable. **No, remove ceiling and add limit** makes it another variable; if objects have a value
-  in the old one, the first question follows. With several variables at once you choose for each one what becomes of it.
+  in the old one, the first question follows. With several variables at once you choose for each one what becomes of it, and can save when
+  none is left open.
 
 If classes below have objects, the line after it counts them for each class: *412 objects no longer have limit (400 of Account, 12 of
 Savings)*. Values that are gone don't come back with the variable: write it into the definition again, and it holds `nil`.

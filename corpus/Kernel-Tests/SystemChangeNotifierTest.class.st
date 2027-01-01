@@ -373,6 +373,33 @@ SystemChangeNotifierTest >> testAnEvaluationClaimsNoImageCodeByARecord [
 ]
 
 { #category : #'tests - plain data' }
+SystemChangeNotifierTest >> testWhatNobodyTypedKeepsItsWriter [
+	"§28.3, D274, ADR-035 K.4 item 6: a method that the system wrote anew for a variable's new name
+	(SystemChange >> asRewritten) and one that a recovery installs again stay the one's who wrote them, though their
+	epoch goes on; the image's own methods stay its own where only the header of their class changes, and not
+	where another class has the name. The mark goes with the record as plain data."
+	| plain record |
+	plain := SystemChangeNotifier new.
+	record := [ :kind :writer :selector | ChangeJournal writer: writer during: [
+		SystemChange kind: kind className: #SystemChangeNotifier side: (selector isNil ifTrue: [ nil ] ifFalse: [ #instance ]) selector: selector epoch: RuntimeDiagnostics codeModificationEpoch ] ].
+	plain changed: (record value: #methodChanged value: 'browser session 99' value: #typed).
+	self deny: (record value: #methodChanged value: 'workspace w1' value: #typed) isRewritten.
+	self assert: (SystemChange plainRecordOf: (record value: #methodChanged value: 'workspace w1' value: #typed) asRewritten) isRewritten.
+	plain changed: (record value: #methodChanged value: 'workspace w1' value: #typed) asRewritten.
+	self assert: 'browser session 99' equals: (plain lastWriterOf: #SystemChangeNotifier side: #instance selector: #typed).
+	self assert: plain ring last writer equals: 'workspace w1'.
+	plain changed: (ChangeJournal origin: 'recovery' during: [ record value: #methodChanged value: nil value: #typed ]).
+	self assert: 'browser session 99' equals: (plain lastWriterOf: #SystemChangeNotifier side: #instance selector: #typed).
+	plain changed: (record value: #methodChanged value: 'workspace w1' value: #typed).
+	self assert: 'workspace w1' equals: (plain lastWriterOf: #SystemChangeNotifier side: #instance selector: #typed).
+	plain changed: (record value: #methodChanged value: 'workspace w1' value: #changed:) asRewritten.
+	plain changed: (record value: #classChanged value: 'workspace w1' value: nil).
+	self assert: { false. true } equals: { plain isImageName: #SystemChangeNotifier. plain isImageMethod: #SystemChangeNotifier side: #instance selector: #changed: }.
+	plain changed: (record value: #classVersioned value: 'workspace w1' value: nil).
+	self deny: (plain isImageMethod: #SystemChangeNotifier side: #instance selector: #changed:)
+]
+
+{ #category : #'tests - plain data' }
 SystemChangeNotifierTest >> testTheServiceTakesItsProtocolAndPlainDataAlone [
 	"Slice WS-MV6, groups 2 and 3: the service's reference is a class variable any evaluation reads (classVarNamed: 'Service'); a turn of anything outside the class side's protocol — a private method that writes the writers' table, instVarAt:put:, perform:with: — fails before it runs (ActorMessage >> runOn:, acceptsActorMessage:), and a request's argument of a program's own class runs none of its methods in the service's turn, told by class and refused; the class side's own requests go on (the control)."
 	| service odd |

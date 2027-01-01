@@ -2412,7 +2412,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 254350 bytes, in 32 literals of at most 8192 bytes."
+	"web/mt-browser.js, 261646 bytes, in 33 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -2550,6 +2550,15 @@ function unreadFile(file) {
   return (file.targets ?? []).some((target) => target.kind === ''file'');
 }
 
+/**
+ * What becomes of the instance variables by now (code.classify''s changes), where a save of a class was refused
+ * because more would go than it says, or another method has to be corrected; null for any other refusal.
+ */
+function changesOfRefusal(error) {
+  const classification = error?.details?.classification;
+  return classification?.kind === ''layoutChanging'' ? classification.changes ?? null : null;
+}
+
 /** " — wrote a, b" for a reply''s written files (manytalk serve --sources-dir), or nothing. */
 function writtenNote(result) {
   const written = result && Array.isArray(result.written) ? result.written : [];
@@ -2618,7 +2627,8 @@ const NO_SELECTION = { package: null, klass: null, side: ''instance'', protocol:
  * protocol, selector, classHash }, every unknown or mistyped key left at its default.
  */
 export function rememberedSelection() {
-  let kept = null;
+'.
+		'  let kept = null;
   try {
     kept = JSON.parse(sessionStorage.getItem(SELECTION_KEY) || ''null'');
   } catch {
@@ -2632,8 +2642,7 @@ export function rememberedSelection() {
       }
     }
     if (kept.side === ''class'') {
-'.
-		'      selection.side = ''class'';
+      selection.side = ''class'';
     }
     if (Number.isInteger(kept.classHash)) {
       selection.classHash = kept.classHash;
@@ -2833,7 +2842,8 @@ function forgetUnsavedPackage() {
   storeObject(UNSAVED_PACKAGE_KEY, null);
 }
 
-/** The text Take theirs set aside (manytalk.browser.undo), or null. */
+'.
+		'/** The text Take theirs set aside (manytalk.browser.undo), or null. */
 function rememberedUndo() {
   return storedObject(UNDO_KEY);
 }
@@ -2848,8 +2858,7 @@ function forgetUndo() {
 
 /**
  * What a code.changed event asks the browser to refresh, given its selection (ADR-021 C.7): the
-'.
-		' * lists (''protocols'' of the shown class and side for a method change there; ''tree'' — the packages,
+ * lists (''protocols'' of the shown class and side for a method change there; ''tree'' — the packages,
  * the selected package''s classes and the shown class''s protocols, keeping the pane — for a class or
  * package change; null otherwise) and the source pane (''reload'' when the shown method changed under
  * an unmodified editor, ''mark'' when the editor holds unsaved text, ''removed'' when the shown method
@@ -2990,12 +2999,12 @@ export function lossText(removed) {
   if (held.length === 0) {
     return null;
   }
-  const parts = held.map(({ name, objects }) => (Number.isInteger(objects)
+'.
+		'  const parts = held.map(({ name, objects }) => (Number.isInteger(objects)
     ? `${countText(objects)} ${objects === 1 ? ''has'' : ''have''} a value in \`${name}\``
     : `objects may have a value in \`${name}\``));
   const text = parts.length > 1 ? `${parts.slice(0, -1).join('', '')} and ${parts[parts.length - 1]}` : parts[0];
-'.
-		'  const value = held.length === 1 && held[0].objects === 1 ? ''value is'' : ''values are'';
+  const value = held.length === 1 && held[0].objects === 1 ? ''value is'' : ''values are'';
   return `${text.slice(0, 1).toUpperCase()}${text.slice(1)}. Remove ${held.length === 1 ? ''it'' : ''them''}, and the ${value} gone.`;
 }
 
@@ -3172,7 +3181,8 @@ export function menuEnabled(action, state) {
     case ''senders'':
       return state.selector !== null;
     case ''removeMethod'':
-      return boundClass && state.selector !== null && state.readOnly !== true;
+'.
+		'      return boundClass && state.selector !== null && state.readOnly !== true;
     default:
       return false;
   }
@@ -3181,8 +3191,7 @@ export function menuEnabled(action, state) {
 /**
  * Why a pane menu''s entry is disabled for the selection, the entry''s title, or null when it applies
  * or says nothing more than its being disabled (slice WS-K45): Edit package… for no package,
-'.
-		' * (unpackaged) and a package of the kernel under a project. Pure: mirrored and tested by
+ * (unpackaged) and a package of the kernel under a project. Pure: mirrored and tested by
  * tools/tests/test_browser_check.py.
  */
 export function menuReason(action, state) {
@@ -3331,7 +3340,10 @@ class MtBrowser extends HTMLElement {
   #classificationBox = null;
   // The question before a save, under the pane''s buttons: its box, and while one is open { settle, saving }.
   #questionBox = null;
-  #question = null;
+  /** Where a question about the class pane''s class is asked (#ask), and the one that is open, if any. */
+  #classPlace = null;
+  /** What was written into the questions'' methods and isn''t saved yet: a class''s name to { method: { source, base } }. */
+  #corrections = new Map();
   #classFailure = null;
   #classNotes = null;
   #packagePane = null;
@@ -3396,7 +3408,8 @@ class MtBrowser extends HTMLElement {
   #comparePane = null;
   #compareHeading = null;
   #compareNote = null;
-  #compareColumns = null;
+'.
+		'  #compareColumns = null;
   #compareButtons = {};
   #conflict = null;
   #undoButtons = [];
@@ -3422,8 +3435,7 @@ class MtBrowser extends HTMLElement {
   #loadDialog = null;
   #loadList = null;
   #loadStatus = null;
-'.
-		'  #loadApply = null;
+  #loadApply = null;
   #loadFiles = [];
   #noticesRunning = false;
   #gapsHeard = 0;
@@ -3525,7 +3537,7 @@ class MtBrowser extends HTMLElement {
 
   /** Whether a question waits for its answer before the class is saved. */
   get isAsking() {
-    return this.#question !== null;
+    return this.#classPlace.question !== null;
   }
 
   /** Whether the classes pane shows the hierarchy (true) or the flat list (slice WS-E10.1). */
@@ -3606,7 +3618,8 @@ class MtBrowser extends HTMLElement {
   }
 
   /**
-   * Load from disk… (ADR-035 K.8; slice WS-MV5): the dialog that shows what changed on disk — each
+'.
+		'   * Load from disk… (ADR-035 K.8; slice WS-MV5): the dialog that shows what changed on disk — each
    * file''s targets with the difference from the image''s version to the disk''s, a target changed in
    * both with Keep the image''s version, which is then written over the file — and takes the disk''s
    * versions into the image (code.loadFromDisk), writing nothing; a file that changed again since
@@ -3616,8 +3629,7 @@ class MtBrowser extends HTMLElement {
     this.#closeMenu(false);
     this.#loadStatus.textContent = ''Reading the files…'';
     this.#loadList.replaceChildren();
-'.
-		'    this.#loadFiles = [];
+    this.#loadFiles = [];
     this.#loadApply.disabled = true;
     if (!this.#loadDialog.open) {
       this.#loadDialog.showModal();
@@ -3763,7 +3775,8 @@ class MtBrowser extends HTMLElement {
       this.#fillPackages(packages, previous.package);
       this.#setStatus('''', ''idle'');
       if (previous.package !== null && names.includes(previous.package)) {
-        await this.selectPackage(previous.package, previous);
+'.
+		'        await this.selectPackage(previous.package, previous);
         if (!this.#newPaneRestored && generation === this.#generation) {
           this.#newPaneRestored = true;
           this.#restoreUnsavedNewPane();
@@ -3779,8 +3792,7 @@ class MtBrowser extends HTMLElement {
     } catch (error) {
       this.#showError(error);
     }
-'.
-		'    this.#updateTools();
+    this.#updateTools();
   }
 
   /**
@@ -3959,7 +3971,8 @@ class MtBrowser extends HTMLElement {
     if (editing === null || editing.readOnly) {
       return false;
     }
-    const source = this.#editor.value;
+'.
+		'    const source = this.#editor.value;
     const category = this.#protocolInput.value.trim();
     const args = { class: editing.klass, side: editing.side, source, category: category || null };
     if (editing.selector === null) {
@@ -3976,8 +3989,7 @@ class MtBrowser extends HTMLElement {
       if (this.#conflict !== null && this.#conflict.mode === ''merge'') {
         this.closeCompare();
       }
-'.
-		'      const warnings = Array.isArray(result.warnings) ? result.warnings : [];
+      const warnings = Array.isArray(result.warnings) ? result.warnings : [];
       this.#setWarnings(warnings);
       this.#setStatus(`Saved ${editing.klass}${editing.side === ''class'' ? '' class'' : ''''} >> ${selector}${writtenNote(result)}`, ''result'');
       await this.#reloadMethod(editing.klass, editing.side, selector, result.category ?? UNCLASSIFIED);
@@ -4112,22 +4124,54 @@ class MtBrowser extends HTMLElement {
       this.#setStatus(classificationStatus(view), view.kind === ''noChange'' ? ''idle'' : view.offer ? ''changed'' : ''error'');
       return false;
     }
-    const save = (methods) => this.#defineClass(editing, definition, comment, false, view, { renamed: names.renamed, methods });
-    const { removed = [], users = [] } = classification.changes ?? {};
-    const loss = names.told ? null : lossText(removed);
-    if (loss === null && users.length === 0) {
-      return save([]);
+    return this.#saveTold(editing, definition, comment, view, names, classification.changes);
+  }
+
+  /**
+   * Saves the class pane''s header, once the person knows what goes with it: how many objects have a value in
+   * a variable that goes, and which methods have to be corrected. The save says what they were told, and is
+   * refused where more goes by then, or another method uses the variable: then it is asked again with what is
+   * so now. Answers whether the class was saved.
+   */
+  async #saveTold(editing, definition, comment, view, names, changes) {
+    let { removed = [], users = [] } = changes ?? {};
+    let told = names.told;
+    let more = false;
+    for (;;) {
+      const loss = told ? null : lossText(removed);
+      const numbers = Object.fromEntries(removed.map(({ name, objects }) => [name, objects ?? 0]));
+      const save = (methods) => this.#defineClass(editing, definition, comment, false, view, { renamed: names.renamed, removed: numbers, methods });
+      const asks = loss !== null || users.length > 0;
+      const saved = asks
+        ? await this.#askRemoval({ klass: editing.klass, loss, more, users, removes: removed.length > 0 }, save)
+        : await save([]);
+      if (saved === true) {
+        this.#corrections.delete(editing.klass);
+        if (asks) {
+          this.#headerEditor.focus({ preventScroll: true });
+        }
+        return true;
+      }
+      const now = this.#classEditing === editing ? changesOfRefusal(this.#classFailure) : null;
+      if (saved === null || now === null) {
+        return false;
+      }
+'.
+		'      more = removed.some(({ name, objects }) => now.removed.some((each) => each.name === name && each.objects > (objects ?? 0)));
+      told = told && !more;
+      removed = now.removed;
+      const known = new Set(users.map(nameOfUser));
+      users = [...users, ...now.users.filter((each) => !known.has(nameOfUser(each)))];
     }
-    return this.#askRemoval({ loss, users, removes: removed.length > 0 }, save);
   }
 
   /**
    * Asks whether a new variable is an old one under another name, where the header leaves one out and
    * has another: { renamed: { old: new }, told }, or null when the person cancels. One of each is a question
    * with Yes and No; several are one question with a choice for each that is missing, which also says what
-   * would be gone (told).
+   * would be gone (told), and has none made beforehand: a pairing by position would be taken for a proposal.
    */
-  #askNames(changes) {
+  #askNames(changes, place = this.#classPlace) {
     const removed = changes.removed;
     const added = changes.added;
     const users = [...new Set((changes.users ?? []).map(nameOfUser))];
@@ -4141,9 +4185,10 @@ class MtBrowser extends HTMLElement {
           this.#button(''Yes, its values stay'', `Call ${old} ${name} from now on, in every object and in every method`, () => settle({ renamed: { [old]: name }, told: false })),
           this.#button(`No, remove ${old} and add ${name}`, `${name} is another variable and holds nil`, () => settle({ renamed: {}, told: false })),
         ],
-      }));
+      }), place);
     }
-    const choices = removed.map(({ name, objects }, index) => {
+    const open = ''?'';
+    const choices = removed.map(({ name, objects }) => {
       const row = document.createElement(''tr'');
       const head = document.createElement(''th'');
       head.scope = ''row'';
@@ -4151,12 +4196,11 @@ class MtBrowser extends HTMLElement {
       const select = document.createElement(''select'');
       select.className = ''mt-browser-question-choice'';
       select.setAttribute(''aria-label'', `What becomes of ${name}`);
+      select.add(new Option(''choose…'', open));
       for (const each of added) {
-'.
-		'        select.add(new Option(`is called ${each} now`, each));
+        select.add(new Option(`is called ${each} now`, each));
       }
       select.add(new Option(''is removed'', ''''));
-      select.value = added[index] ?? '''';
       const note = document.createElement(''td'');
       const cell = document.createElement(''td'');
       cell.append(select);
@@ -4164,20 +4208,26 @@ class MtBrowser extends HTMLElement {
       return { name, objects, select, note, row };
     });
     const fresh = document.createElement(''p'');
+    const save = this.#button(''Save'', ''Save the class so'', () => settled({
+      renamed: Object.fromEntries(choices.filter(({ select }) => select.value !== '''').map(({ name, select }) => [name, select.value])), told: true,
+    }));
+    let settled = null;
     const show = () => {
       for (const { name, objects, select, note } of choices) {
-        note.replaceChildren(...withNames(select.value !== '''' ? ''its values stay'' : lossText([{ name, objects }]) ?? ''no object has a value in it''));
+        const text = select.value === open ? '''' : select.value !== '''' ? ''its values stay'' : lossText([{ name, objects }]) ?? ''no object has a value in it'';
+        note.replaceChildren(...withNames(text));
       }
       const left = added.filter((name) => !choices.some(({ select }) => select.value === name));
-      fresh.hidden = left.length === 0;
+      save.disabled = choices.some(({ select }) => select.value === open);
+      fresh.hidden = left.length === 0 || save.disabled;
       fresh.replaceChildren(...withNames(`${namesText(left)} ${left.length === 1 ? ''is new and holds'' : ''are new and hold''} nil.`));
     };
     for (const { select } of choices) {
       select.addEventListener(''change'', () => {
-        // A name has one variable: the one that had it until now is removed, which its row says.
+        // A name has one variable: of the one that had it until now it is open again.
         for (const other of choices) {
           if (other.select !== select && select.value !== '''' && other.select.value === select.value) {
-            other.select.value = '''';
+            other.select.value = open;
           }
         }
         show();
@@ -4190,23 +4240,30 @@ class MtBrowser extends HTMLElement {
     body.append(...choices.map(({ row }) => row));
     table.append(body);
     const note = `${count} ${users.length === 1 ? ''uses'' : ''use''} what is missing, and get${users.length === 1 ? ''s'' : ''''} the new name of each variable that has one: ${users.join('', '')}.`;
-    return this.#ask((settle) => ({
-      text: [`${namesText(removed.map(({ name }) => name))} ${removed.length === 1 ? ''is'' : ''are''} missing in the header, and ${namesText(added)} ${added.length === 1 ? ''is'' : ''are''} new. What becomes of ${removed.length === 1 ? ''it'' : ''each''}?`],
-      content: [table, fresh, ...(users.length === 0 ? [] : [this.#questionText(note)])],
-      buttons: [this.#button(''Save'', ''Save the class so'', () => settle({
-        renamed: Object.fromEntries(choices.filter(({ select }) => select.value !== '''').map(({ name, select }) => [name, select.value])), told: true,
-      }))],
-    }));
+    return this.#ask((settle) => {
+      settled = settle;
+      return {
+        text: [`${namesText(removed.map(({ name }) => name))} ${removed.length === 1 ? ''is'' : ''are''} missing in the header, and ${namesText(added)} ${added.length === 1 ? ''is'' : ''are''} new. What becomes of ${removed.length === 1 ? ''it'' : ''each''}?`],
+        content: [table, fresh, ...(users.length === 0 ? [] : [this.#questionText(note)])],
+        buttons: [save],
+      };
+    }, place);
   }
 
   /**
    * Asks before a save that takes values away, or that needs methods corrected: `loss`, the sentence about
-   * the values, or null, and `users`, the methods to correct, each with its source to edit here. `save` is
-   * sent with them, and the question stays open with what was written while they don''t compile. Answers
-   * whether the class was saved.
+   * the values, or null, with `more` where there are more than it was asked about before, and `users`, the
+   * methods to correct, each with its source to edit here. What is written there is kept for the class
+   * `klass` until it is saved or the page is closed (#corrections). `save` is sent with the methods, each with
+   * the source that the person saw as its base: one that somebody else saved meanwhile is replaced by none,
+   * and theirs is shown beneath. The question stays open while the save is refused for a method, or nobody
+   * answers. Answers true when the class was saved, false when it has to be asked anew or another question is
+   * open, null when the person cancels.
    */
-  async #askRemoval({ loss, users, removes }, save) {
+  async #askRemoval({ klass, loss, more = false, users, removes }, save) {
     const methods = [...new Map(users.map((each) => [nameOfUser(each), each])).values()];
+    const kept = this.#corrections.get(klass) ?? new Map();
+    let again = false;
     const editors = [];
     for (const each of methods) {
       let found = {};
@@ -4215,66 +4272,129 @@ class MtBrowser extends HTMLElement {
       } catch {
         // Gone meanwhile, or without a source here: written anew.
       }
+      const name = nameOfUser(each);
+      const before = kept.get(name);
+      again ||= before !== undefined;
       const label = document.createElement(''label'');
-      label.append(...withNames(`\`${nameOfUser(each)}\`${each.why ? ` ${each.why}` : ''''}`));
+      label.append(...withNames(`\`${name}\`${each.why ? ` ${each.why}` : ''''}`));
       const editor = document.createElement(''textarea'');
       editor.className = ''mt-browser-question-source'';
       editor.spellcheck = false;
-      editor.value = typeof found.source === ''string'' ? found.source : '''';
-      editor.rows = Math.min(10, editor.value.split(''\n'').length + 1);
+      const fit = () => {
+        editor.rows = Math.min(10, editor.value.split(''\n'').length);
+      };
       label.append(editor);
-      editors.push({ ...each, editor, label, category: found.category ?? null });
+      const entry = { ...each, editor, label, block: document.createElement(''div''), category: found.category ?? null, base: null };
+      // `source`, what the method is now, is the base of what is written from here on; where it differs from
+      // the one that a text of theirs was written over, it is shown beneath.
+      entry.take = (source, over) => {
+        entry.base = source;
+        entry.theirs?.remove();
+        if (over !== undefined && over !== source) {
+          entry.theirs = this.#theirMethod(name, source, () => {
+            editor.value = source;
+            keep();
+            entry.theirs.remove();
+            editor.focus();
+          });
+          entry.block.append(entry.theirs);
+        }
+      };
+      const keep = () => {
+        fit();
+        kept.set(name, { source: editor.value, base: entry.base });
+        this.#corrections.set(klass, kept);
+      };
+      const source = typeof found.source === ''string'' ? found.source : null;
+      editor.value = before?.source ?? source ?? '''';
+      editor.addEventListener(''input'', keep);
+      entry.block.append(label);
+      entry.take(source, before?.base);
+      fit();
+      editors.push(entry);
     }
     const problem = this.#questionText('''');
     problem.className = ''mt-browser-question-problem'';
     problem.setAttribute(''role'', ''alert'');
-    problem.hidden = true;
-    return (await this.#ask((settle, question) => ({
-      text: [...(loss === null ? [] : [loss]), ...(methods.length === 0 ? [] : [usersText(users)])],
-      content: [...editors.map(({ label }) => label), problem],
+'.
+		'    problem.hidden = true;
+
+    return this.#ask((settle, question) => ({
+      text: [
+        ...(loss === null ? [] : [more ? `There are more values by now. ${loss}` : loss]),
+        ...(methods.length === 0 ? [] : [usersText(users)]),
+        ...(again ? [''What you wrote here before is still here.''] : []),
+      ],
+      content: editors.map(({ block }) => block),
+      problem,
       danger: loss !== null,
+      kept: () => kept.size > 0,
       buttons: [this.#button(removes ? ''Remove'' : ''Save'', removes ? ''Save the class without it'' : ''Save the class with these methods'', async () => {
         question.saving = true;
         this.#questionBox.inert = true;
-        const saved = await save(editors.map(({ class: klass, side, editor, category }) => ({ class: klass, side, source: editor.value, category })));
+        const saved = await save(editors.map(({ class: owner, side, editor, category, base }) => ({ class: owner, side, source: editor.value, category, base })));
         this.#questionBox.inert = false;
         question.saving = false;
-        if (!saved && editors.length > 0 && this.#question === question && this.#classFailure?.tag === ''compileFailed'') {
-          problem.replaceChildren(...withNames(this.#classFailure.message));
-          problem.hidden = false;
+        const failure = this.#classFailure;
+        if (saved || this.#classPlace.question !== question || changesOfRefusal(failure) !== null || failure?.details?.definition !== undefined) {
+          settle(saved);
           return;
         }
-        settle(saved);
+        problem.replaceChildren(...withNames(failure?.message ?? ''The class was not saved.''));
+        problem.hidden = false;
+        for (const now of failure?.details?.methods ?? []) {
+          const entry = editors.find((each) => nameOfUser(each) === nameOfUser(now));
+          entry?.take(now.source, entry.base);
+          entry?.block.scrollIntoView({ block: ''nearest'' });
+        }
+        question.button.focus({ preventScroll: true });
       })],
-    }))) === true;
+    }));
+  }
+
+  /** What somebody else has saved as the method `name` meanwhile, or that it is gone, beneath the person''s own text. */
+  #theirMethod(name, source, take) {
+    const box = document.createElement(''div'');
+    box.className = ''mt-browser-question-theirs'';
+    if (source === null) {
+      box.append(this.#questionText(`Somebody has removed \`${name}\` meanwhile. Saved here, yours is there again.`));
+      return box;
+    }
+    const text = document.createElement(''pre'');
+    text.textContent = source;
+    box.append(this.#questionText(`Somebody else has saved \`${name}\` meanwhile. Theirs is now:`), text,
+      this.#button(''Take theirs'', `Put their ${name} into the field`, take));
+    return box;
   }
 
   /**
-   * Opens the question box with what `build` answers for the function that settles it: { text, paragraphs in
-   * which names stand in backticks; content, nodes; buttons; danger }, and a Cancel. Answers what the question
-   * was settled with, null for Cancel, Escape, an edit of the header and another class shown meanwhile.
+   * Opens the question box of `place` (the class pane''s, #classPlace) with what `build` answers for the function
+   * that settles it: { text, paragraphs in which names stand in backticks; content, nodes; problem, one that is
+   * always in sight; buttons; danger; kept, whether something that was written there is kept }, and a Cancel. Answers what the question was settled
+   * with, null for Cancel, Escape, an edit of the header and another class shown meanwhile.
    */
-  #ask(build) {
-    this.#closeQuestion();
+  #ask(build, place = this.#classPlace) {
+    this.#closeQuestion(null, place);
     return new Promise((resolve) => {
-      const question = { saving: false, settle: resolve };
-      this.#question = question;
+      const question = { saving: false, settle: resolve, kept: () => false, button: null };
+      place.question = question;
       const settle = (answer) => {
-        if (this.#question === question) {
-          this.#closeQuestion(answer);
+        if (place.question === question) {
+          this.#closeQuestion(answer, place);
         } else {
           resolve(answer);
         }
       };
-      const { text, content = [], buttons, danger = false } = build(settle, question);
+      const { text, content = [], problem = null, buttons, danger = false, kept } = build(settle, question);
+      question.kept = kept ?? question.kept;
+      question.button = buttons[0];
       const paragraphs = text.map((each) => this.#questionText(each));
-      paragraphs[0].id = ''browser-class-question'';
+      paragraphs[0].id = place.box.getAttribute(''aria-labelledby'');
       const bar = document.createElement(''div'');
       bar.className = ''mt-browser-question-buttons'';
-      const cancel = this.#button(''Cancel'', ''Change nothing and go on with the header'', () => {
+      const cancel = this.#button(''Cancel'', place.cancelTitle, () => {
         settle(null);
-        this.#setStatus(''Not saved: the header is as you wrote it.'', ''idle'');
-        this.#headerEditor.focus();
+        place.cancelled(question);
       });
       if (danger) {
         buttons[0].classList.add(''mt-button-danger'');
@@ -4283,18 +4403,28 @@ class MtBrowser extends HTMLElement {
       const body = document.createElement(''div'');
       body.className = ''mt-browser-question-body'';
       body.append(...paragraphs, ...content);
-      this.#questionBox.replaceChildren(body, bar);
-      this.#questionBox.onkeydown = (event) => {
+      place.box.replaceChildren(body, ...(problem === null ? [] : [problem]), bar);
+      place.box.onkeydown = (event) => {
         if (event.key === ''Escape'') {
+          event.preventDefault();
           event.stopPropagation();
           cancel.click();
+        } else if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === ''s'') {
+          event.preventDefault();
+          event.stopPropagation();
+          // What takes values away is pressed, and not saved in passing.
+          if (danger) {
+            buttons[0].focus();
+          } else {
+            buttons[0].click();
+          }
         }
       };
-      this.#questionBox.hidden = false;
-      this.#classPane.dataset.asking = '''';
-      this.#setStatus(''Not saved yet: answer the question under the header.'', ''changed'');
+      place.box.hidden = false;
+      place.pane.dataset.asking = '''';
+      place.opened();
       // Where something would be gone, Enter takes nothing away.
-      (danger ? cancel : this.#questionBox.querySelector(''textarea, select'') ?? buttons[0]).focus({ preventScroll: true });
+      (danger ? cancel : place.box.querySelector(''textarea, select'') ?? buttons[0]).focus({ preventScroll: true });
     });
   }
 
@@ -4304,19 +4434,24 @@ class MtBrowser extends HTMLElement {
     return paragraph;
   }
 
-  /** Closes the question, if one is open, with `answer`. One whose save is under way settles itself. */
-  #closeQuestion(answer = null) {
-    const question = this.#question;
+  /** Closes the question of `place`, if one is open, with `answer`. One whose save is under way settles itself. */
+  #closeQuestion(answer = null, place = this.#classPlace) {
+    const { question } = place;
     if (question === null) {
       return;
     }
-    this.#question = null;
-    this.#questionBox.hidden = true;
-    delete this.#classPane.dataset.asking;
-    this.#questionBox.replaceChildren();
+    place.question = null;
+    place.box.hidden = true;
+    delete place.pane.dataset.asking;
+    place.box.replaceChildren();
     if (!question.saving) {
       question.settle(answer);
     }
+  }
+
+  /** What the status line says after a question about the class: that the corrected methods are kept, if any was. */
+  #keptNote(question) {
+    return question.kept() ? '' Your corrected methods are kept for the next Save.'' : '''';
   }
 
   /** Create new version: the class pane''s header defined as a new version of the class (code.defineClass newVersion: true; ADR-021 C.5). */
@@ -4330,8 +4465,7 @@ class MtBrowser extends HTMLElement {
     await this.#defineClass(editing, this.#headerEditor.value, this.#commentEditor.value, true);
   }
 
-'.
-		'  /** Reloads the class pane from the image (or the template of a new class), dropping the edits. */
+  /** Reloads the class pane from the image (or the template of a new class), dropping the edits. */
   async revertClass() {
     const editing = this.#classEditing;
     if (editing === null) {
@@ -4384,7 +4518,8 @@ class MtBrowser extends HTMLElement {
     if (klass === null || classHash !== null) {
       return;
     }
-    if (!window.confirm(`Remove the class ${klass} from the image? Its name is unbound; its instances and the code that names it keep it, and it stays listed, retired.`)) {
+'.
+		'    if (!window.confirm(`Remove the class ${klass} from the image? Its name is unbound; its instances and the code that names it keep it, and it stays listed, retired.`)) {
       return;
     }
     this.#setStatus(`Removing ${klass}`, ''busy'');
@@ -4530,8 +4665,7 @@ class MtBrowser extends HTMLElement {
   #noteUnsavedPackage() {
     if (this.isPackageDirty) {
       const { name, base } = this.#packageForm;
-'.
-		'      storeObject(UNSAVED_PACKAGE_KEY, { name, base, requires: this.#packageRequires.value, comment: this.#packageComment.value });
+      storeObject(UNSAVED_PACKAGE_KEY, { name, base, requires: this.#packageRequires.value, comment: this.#packageComment.value });
     } else if (this.#packageEditing && this.#packageForm !== null) {
       forgetUnsavedPackage();
     }
@@ -4570,7 +4704,8 @@ class MtBrowser extends HTMLElement {
     if (!this.#packageEditing || form === null) {
       return false;
     }
-    return requiresOf(this.#packageRequires.value).join('' '') !== form.base.requires.join('' '') || this.#packageComment.value !== form.base.comment;
+'.
+		'    return requiresOf(this.#packageRequires.value).join('' '') !== form.base.requires.join('' '') || this.#packageComment.value !== form.base.comment;
   }
 
   /**
@@ -4707,8 +4842,7 @@ class MtBrowser extends HTMLElement {
     }
     this.#setStatus(`Exporting ${subject}`, ''busy'');
     try {
-'.
-		'      const result = await client.request(''code.export'', args);
+      const result = await client.request(''code.export'', args);
       const files = Array.isArray(result.files) ? result.files : [{ path: subject, tonel: result.tonel }];
       this.#exporting = { subject, files, all: typeof result.tonel === ''string'' ? result.tonel : files.map((f) => f.tonel).join(''\n'') };
       this.#showExport();
@@ -4758,7 +4892,8 @@ class MtBrowser extends HTMLElement {
     }
     const result = await this.#evaluate(selection.text);
     if (result) {
-      this.#setStatus(result.printString, ''result'');
+'.
+		'      this.#setStatus(result.printString, ''result'');
     }
   }
 
@@ -4902,8 +5037,7 @@ class MtBrowser extends HTMLElement {
     shown.selected = index;
     this.#markReference(index);
     if (row.package === null || row.protocol === null) {
-'.
-		'      this.#setStatus(`${referenceLabel(row).label} is no longer in the image: reopen the list.`, ''error'');
+      this.#setStatus(`${referenceLabel(row).label} is no longer in the image: reopen the list.`, ''error'');
       return;
     }
     const side = row.side === ''class'' ? ''class'' : ''instance'';
@@ -4945,7 +5079,8 @@ class MtBrowser extends HTMLElement {
    * Adds the empty protocol `name` to the selected class and side and selects it: the tab keeps it
    * (sessionStorage) until a method is saved into it — a protocol exists through its methods''
    * categories (ADR-005) and Tonel stores no empty protocol —, and New method… opens a template in
-   * it. A name the side already has selects that protocol. Answers whether a protocol is selected.
+'.
+		'   * it. A name the side already has selects that protocol. Answers whether a protocol is selected.
    */
   addProtocol(name) {
     const { klass, side, classHash } = this.#selection;
@@ -5071,8 +5206,7 @@ class MtBrowser extends HTMLElement {
     }
     const references = this.#referencesWanted ?? this.#references;
     if (references !== null) {
-'.
-		'      if (references.operation === ''code.references'') {
+      if (references.operation === ''code.references'') {
         items.push({ kind: ''references'', class: references.name });
       } else {
         items.push({ kind: references.operation === ''code.senders'' ? ''senders'' : ''implementors'', selector: references.selector });
@@ -5125,7 +5259,8 @@ class MtBrowser extends HTMLElement {
           await this.#resync(`${count} changes came at once`);
           continue;
         }
-        await this.#onChanged(this.#notices.shift());
+'.
+		'        await this.#onChanged(this.#notices.shift());
       }
     } finally {
       this.#noticesRunning = false;
@@ -5272,8 +5407,7 @@ class MtBrowser extends HTMLElement {
       await this.#openPackageConflict(data.kind === ''packageRemoved'' ? null : undefined);
       return;
     }
-'.
-		'    if (data.kind === ''packageRemoved'') {
+    if (data.kind === ''packageRemoved'') {
       this.#packageEditing = false;
       this.#packageForm = null;
       this.#packagePane.hidden = true;
@@ -5314,7 +5448,8 @@ class MtBrowser extends HTMLElement {
     const { protocol, selector } = this.#selection;
     if (plan.source === ''mark'') {
       this.#setStatus(`${data.class} >> ${data.selector} changed by ${who} while you edited it: compare the two above.`, ''changed'');
-      this.#heading.dataset.changed = ''elsewhere'';
+'.
+		'      this.#heading.dataset.changed = ''elsewhere'';
     } else if (plan.source === ''removed'') {
       this.#setStatus(`${data.class} >> ${data.selector} was removed by ${who}${this.isDirty ? '' while you edited it: compare above — Keep mine adds yours again'' : ''''}.`, ''changed'');
       this.#heading.dataset.changed = ''elsewhere'';
@@ -5441,8 +5576,7 @@ class MtBrowser extends HTMLElement {
 
   /**
    * Shows the open Implementors or Senders list: its heading, the note on a special or inlined selector, its methods, More while
-'.
-		'   * some are not shown. Class references shows after its methods those still bound to a removed class of the name, marked
+   * some are not shown. Class references shows after its methods those still bound to a removed class of the name, marked
    * retired, with the answer''s retiredText as the note (slice WS-K43): saving one again with its source rebinds it.
    */
   #showReferences() {
@@ -5481,7 +5615,8 @@ class MtBrowser extends HTMLElement {
     this.#referencesList.dataset.retired = String(retired.length);
     const left = this.#referencesLeft(this.#references);
     this.#referencesMore.hidden = left <= 0;
-    this.#referencesMore.title = `The next ${Math.min(left, REFERENCES_PAGE)} of the ${left} methods not listed yet`;
+'.
+		'    this.#referencesMore.title = `The next ${Math.min(left, REFERENCES_PAGE)} of the ${left} methods not listed yet`;
     this.#referencesPane.dataset.operation = operation;
     this.#referencesPane.hidden = false;
   }
@@ -5629,8 +5764,7 @@ class MtBrowser extends HTMLElement {
       }
     } else if (event.key === ''Escape'') {
       event.preventDefault();
-'.
-		'      this.#closeMenu(true);
+      this.#closeMenu(true);
     } else if (event.key === ''Tab'') {
       this.#closeMenu(false);
     } else if (event.key.length === 1 && /\S/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -5673,7 +5807,8 @@ class MtBrowser extends HTMLElement {
 
   /** A menu entry chosen: a disabled one does nothing; otherwise the menu closes, the focus goes back where it was opened from, and the entry''s action runs. */
   #chooseMenuEntry(item) {
-    if (item.getAttribute(''aria-disabled'') === ''true'') {
+'.
+		'    if (item.getAttribute(''aria-disabled'') === ''true'') {
       return;
     }
     this.#closeMenu(true);
@@ -5809,8 +5944,7 @@ class MtBrowser extends HTMLElement {
         selector = this.#selection.selector;
       }
       const shown = this.#fillProtocols(protocols);
-'.
-		'      const found = shown.find((entry) => entry.name === protocol);
+      const found = shown.find((entry) => entry.name === protocol);
       if (found) {
         this.#selection = { ...this.#selection, protocol, selector: null };
         this.#markSelected(''protocols'', protocol);
@@ -5855,16 +5989,21 @@ class MtBrowser extends HTMLElement {
   }
 
   /**
-   * code.defineClass of the class pane''s header: a new class, a header change in place, or with `newVersion` a new version;
+'.
+		'   * code.defineClass of the class pane''s header: a new class, a header change in place, or with `newVersion` a new version;
    * the tree refreshed and the class selected. `answers` are what was asked before: { renamed, the variables that only get
-   * another name, or null; methods, those that come along }.
+   * another name, or null; removed, those that go, each with the number of objects that the person was told; methods, those
+   * that come along }.
    */
-  async #defineClass(editing, definition, comment, newVersion, view = null, { renamed = null, methods = [] } = {}) {
+  async #defineClass(editing, definition, comment, newVersion, view = null, { renamed = null, removed = {}, methods = [] } = {}) {
     // A comment that was never written is none, not an empty one.
     const blank = comment.trim() === '''' && String(editing.comment ?? '''').trim() === '''';
     const args = { package: editing.package, definition, comment: blank ? null : comment };
     if (renamed !== null) {
       args.renamed = renamed;
+    }
+    if (Object.keys(removed).length > 0) {
+      args.removed = removed;
     }
     if (methods.length > 0) {
       args.methods = methods;
@@ -5889,7 +6028,12 @@ class MtBrowser extends HTMLElement {
       result = await client.request(''code.defineClass'', args);
     } catch (error) {
       this.#classFailure = error;
-      await this.#showClassError(error, definition);
+      if (changesOfRefusal(error) !== null || Array.isArray(error.details?.methods)) {
+        // The question says what is so now.
+        this.#setStatus(''Not saved yet: something has changed meanwhile.'', ''changed'');
+      } else {
+        await this.#showClassError(error, definition);
+      }
       return false;
     }
     forgetUnsaved();
@@ -5989,8 +6133,7 @@ class MtBrowser extends HTMLElement {
     }
     const start = value.lastIndexOf(''\n'', selectionStart - 1) + 1;
     const nextBreak = value.indexOf(''\n'', selectionStart);
-'.
-		'    const end = nextBreak === -1 ? value.length : nextBreak;
+    const end = nextBreak === -1 ? value.length : nextBreak;
     return { text: value.slice(start, end), start, end };
   }
 
@@ -6026,7 +6169,8 @@ class MtBrowser extends HTMLElement {
         theirs = null;
       }
     }
-    if (theirs !== null && theirs.retired === true) {
+'.
+		'    if (theirs !== null && theirs.retired === true) {
       theirs = null; // the name finds a retired version only: the class was removed
     }
     if (this.#editing !== editing) {
@@ -6158,8 +6302,7 @@ class MtBrowser extends HTMLElement {
     this.#compareColumns.replaceChildren(
       column(''base'', view.titles.base, conflict.base === null ? plain(''(absent: a new one)'') : plain(conflict.base)),
       column(''theirs'', view.titles.theirs, conflict.theirs === null ? plain(''(absent: removed, or not there)'') : diffElement(lineDiff(conflict.base, conflict.theirs))),
-'.
-		'      column(''yours'', view.titles.yours, diffElement(lineDiff(conflict.base, yours))),
+      column(''yours'', view.titles.yours, diffElement(lineDiff(conflict.base, yours))),
     );
     this.#comparePane.dataset.mode = conflict.mode;
     this.#comparePane.hidden = false;
@@ -6196,7 +6339,8 @@ class MtBrowser extends HTMLElement {
     }
     if (conflict.kind === ''method'') {
       this.#editing = { ...this.#editing, epoch: conflict.theirsEpoch, source: conflict.theirs ?? this.#editing.source,
-        selector: conflict.theirs === null ? null : conflict.selector };
+'.
+		'        selector: conflict.theirs === null ? null : conflict.selector };
       const saved = await this.save();
       if (saved && this.#conflict === conflict) {
         this.#conflict = { ...conflict, mode: ''kept'' };
@@ -6328,8 +6472,7 @@ class MtBrowser extends HTMLElement {
       return;
     }
     if (undo.kind === ''method'' && this.#editing !== null && this.#editing.klass === undo.klass && this.#editing.side === undo.side
-'.
-		'      && (this.#editing.selector === undo.selector || this.#editing.selector === null)) {
+      && (this.#editing.selector === undo.selector || this.#editing.selector === null)) {
       this.#editor.value = undo.text;
       this.#protocolInput.value = undo.category ?? UNCLASSIFIED;
     } else if (undo.kind === ''class'' && this.#classEditing !== null && this.#classEditing.klass === undo.klass) {
@@ -6360,7 +6503,8 @@ class MtBrowser extends HTMLElement {
     }
   }
 
-  // ---- unsaved text across a reload (ADR-035 K.3, as the workspace''s, D42) ----------------------
+'.
+		'  // ---- unsaved text across a reload (ADR-035 K.3, as the workspace''s, D42) ----------------------
 
   /** Keeps the shown editor''s unsaved text in the tab''s storage (or forgets it when there is none), a moment after the typing. */
   #noteUnsaved() {
@@ -6481,8 +6625,7 @@ class MtBrowser extends HTMLElement {
     if (this.#following === null || writerOf(data.origin) !== this.#following) {
       return;
     }
-'.
-		'    if (data.kind !== ''methodAdded'' && data.kind !== ''methodChanged'') {
+    if (data.kind !== ''methodAdded'' && data.kind !== ''methodChanged'') {
       return;
     }
     // One at a time, the latest save waiting (the review of slice WS-MV2, m4): a burst of saves
@@ -6516,7 +6659,8 @@ class MtBrowser extends HTMLElement {
   /**
    * Opens what a change of the stream names: its method (package, class, side, protocol and
    * selector selected) or its class. `proceed`, asked again after each read, may stop it before it
-   * moves the selection — Follow''s, when the user began to type meanwhile.
+'.
+		'   * moves the selection — Follow''s, when the user began to type meanwhile.
    */
   async browseChange(change, proceed = () => true) {
     const klass = change.class;
@@ -6687,8 +6831,7 @@ class MtBrowser extends HTMLElement {
       button.setAttribute(''aria-pressed'', String((button.dataset.view === ''hierarchy'') === this.#hierarchy));
     }
     this.#fillClasses(this.#classEntries);
-'.
-		'    this.#markSelected(''classes'', this.#selection.klass === null ? null : classKey(this.#selection.klass, this.#selection.classHash));
+    this.#markSelected(''classes'', this.#selection.klass === null ? null : classKey(this.#selection.klass, this.#selection.classHash));
     this.#updateTools();
   }
 
@@ -6720,7 +6863,8 @@ class MtBrowser extends HTMLElement {
     return shown;
   }
 
-  /** Sets the empty protocols kept for one side of a class (none: the key goes) and keeps them in sessionStorage. */
+'.
+		'  /** Sets the empty protocols kept for one side of a class (none: the key goes) and keeps them in sessionStorage. */
   #keepEmptyProtocols(key, names) {
     if (names.length === 0) {
       this.#emptyProtocols.delete(key);
@@ -6886,8 +7030,7 @@ class MtBrowser extends HTMLElement {
     this.#classificationBox.textContent = view.label;
     this.#classificationBox.dataset.kind = view.kind;
     this.#classificationBox.hidden = false;
-'.
-		'    this.#newVersionButton.hidden = !view.offer;
+    this.#newVersionButton.hidden = !view.offer;
   }
 
   #showExport() {
@@ -6934,7 +7077,8 @@ class MtBrowser extends HTMLElement {
   }
 
   #setWarnings(warnings) {
-    this.#warnings.replaceChildren(...warnings.map((text) => {
+'.
+		'    this.#warnings.replaceChildren(...warnings.map((text) => {
       const item = document.createElement(''li'');
       item.textContent = `warning: ${text}`;
       return item;
@@ -7124,8 +7268,7 @@ class MtBrowser extends HTMLElement {
     }
   }
 
-'.
-		'  /** The class pane''s two text areas as laid out — each one''s height, minimum and base (padding and border) — with their total; null while they are not laid out (the pane or its view hidden). */
+  /** The class pane''s two text areas as laid out — each one''s height, minimum and base (padding and border) — with their total; null while they are not laid out (the pane or its view hidden). */
   #dividerPanes() {
     const measure = (textarea) => {
       const style = getComputedStyle(textarea);
@@ -7153,7 +7296,8 @@ class MtBrowser extends HTMLElement {
   #setSplit(split) {
     this.#classPane.style.setProperty(''--mt-browser-split'', split.toFixed(3));
     this.#classPane.style.setProperty(''--mt-browser-rest'', (100 - split).toFixed(3));
-    this.#updateDivider();
+'.
+		'    this.#updateDivider();
   }
 
   /** The divider''s ARIA values (the window splitter): the class definition''s per cent of the two panes'' height, now and at either pane''s minimum. */
@@ -7309,8 +7453,7 @@ class MtBrowser extends HTMLElement {
     const methodUndo = this.#button(''Put mine back'', ''Put back the text Take theirs set aside, unsaved, over the image\''s version'', () => this.putMineBack());
     methodUndo.hidden = true;
     this.#undoButtons.push(methodUndo);
-'.
-		'    this.#editBar.append(this.#saveButton, this.#revertButton, methodUndo, this.#editNote, protocolLabel);
+    this.#editBar.append(this.#saveButton, this.#revertButton, methodUndo, this.#editNote, protocolLabel);
 
     this.#classPane = this.#buildClassPane();
     this.#packagePane = this.#buildPackagePane();
@@ -7343,7 +7486,8 @@ class MtBrowser extends HTMLElement {
       this.#button(''Copy all'', ''Copy every file to the clipboard'', () => this.copyExport(true)),
       this.#button(''Close'', ''Back to the class or method'', () => this.closeExport()),
     );
-    this.#exportText = this.#textarea(''mt-browser-export-text'', ''Tonel text'', 14);
+'.
+		'    this.#exportText = this.#textarea(''mt-browser-export-text'', ''Tonel text'', 14);
     this.#exportText.readOnly = true;
     this.#exportText.hidden = false;
     this.#exportPane.append(exportBar, this.#exportText);
@@ -7469,8 +7613,7 @@ class MtBrowser extends HTMLElement {
     this.#dialogAccept.title = find ? ''Browse the class chosen (Enter)'' : ''Add the empty protocol (Enter)'';
     this.#dialogStatus.textContent = find ? ''No class yet: type part of its name.'' : '''';
     this.#dialog.dataset.mode = mode;
-'.
-		'    this.#dialog.showModal();
+    this.#dialog.showModal();
     this.#dialogInput.focus();
   }
 
@@ -7514,7 +7657,8 @@ class MtBrowser extends HTMLElement {
       this.#dialogActive = this.#dialogRows.length > 0 ? 0 : -1;
       this.#renderDialogRows();
       const shown = this.#dialogRows.length;
-      this.#dialogStatus.textContent = answer.total === 0 ? `No class matches ${answer.pattern}.`
+'.
+		'      this.#dialogStatus.textContent = answer.total === 0 ? `No class matches ${answer.pattern}.`
         : shown < answer.total ? `${shown} of ${answer.total} classes — type more to narrow them.`
           : `${answer.total} class${answer.total === 1 ? '''' : ''es''}.`;
     } catch (error) {
@@ -7617,10 +7761,11 @@ class MtBrowser extends HTMLElement {
       textarea.addEventListener(''keydown'', (event) => this.#onClassKeyDown(textarea, event));
       textarea.addEventListener(''input'', () => {
         this.#noteUnsaved();
-        if (this.#question !== null) {
+        const { question } = this.#classPlace;
+        if (question !== null) {
           // It was about the header as it was.
           this.#closeQuestion();
-          this.#setStatus(''The header has changed: Save asks again.'', ''idle'');
+          this.#setStatus(`The header has changed: Save asks again.${this.#keptNote(question)}`, ''idle'');
         }
       });
     }
@@ -7648,6 +7793,14 @@ class MtBrowser extends HTMLElement {
     this.#questionBox.setAttribute(''aria-modal'', ''false'');
     this.#questionBox.setAttribute(''aria-labelledby'', ''browser-class-question'');
     this.#questionBox.hidden = true;
+    this.#classPlace = {
+      box: this.#questionBox, pane, question: null, cancelTitle: ''Change nothing and go on with the header'',
+      opened: () => this.#setStatus(''Not saved yet: answer the question under the header.'', ''changed''),
+      cancelled: (question) => {
+        this.#setStatus(`Not saved: the header is as you wrote it.${this.#keptNote(question)}`, ''idle'');
+        this.#headerEditor.focus();
+      },
+    };
     this.#classNotes = document.createElement(''pre'');
     this.#classNotes.className = ''mt-browser-notes'';
     this.#classNotes.hidden = true;
@@ -7656,8 +7809,7 @@ class MtBrowser extends HTMLElement {
   }
 
   /**
-'.
-		'   * The compare view (ADR-035 K.3): who changed what the editor holds and when, Keep mine, Take
+   * The compare view (ADR-035 K.3): who changed what the editor holds and when, Keep mine, Take
    * theirs, Merge and Close, and three columns — the base the editor started from, theirs and yours,
    * the latter two as differences to the base.
    */
@@ -7675,7 +7827,8 @@ class MtBrowser extends HTMLElement {
     this.#compareButtons = {
       keep: this.#button(''Keep mine'', ''Save yours over theirs, theirs as the base: their text stays in view here'', () => this.keepMine()),
       theirs: this.#button(''Take theirs'', ''Show theirs in the editor; yours is kept in this tab, and Put mine back restores it'', () => this.takeTheirs()),
-      merge: this.#button(''Merge'', ''Edit yours against theirs, theirs as the base; Save saves the merge over theirs'', () => this.merge()),
+'.
+		'      merge: this.#button(''Merge'', ''Edit yours against theirs, theirs as the base; Save saves the merge over theirs'', () => this.merge()),
       close: this.#button(''Close'', ''Close the compare view'', () => this.closeCompare()),
     };
     bar.append(this.#compareHeading, ...Object.values(this.#compareButtons));
@@ -7809,8 +7962,7 @@ class MtBrowser extends HTMLElement {
     menu.className = ''mt-browser-menu'';
     menu.id = `browser-${name}-menu`;
     menu.dataset.menu = name;
-'.
-		'    menu.setAttribute(''role'', ''menu'');
+    menu.setAttribute(''role'', ''menu'');
     menu.setAttribute(''aria-label'', MENU_BUTTONS[name].replace('' ▾'', ''''));
     menu.hidden = true;
     for (const entry of MENU_ENTRIES[name]) {
@@ -7837,7 +7989,8 @@ class MtBrowser extends HTMLElement {
    * The Implementors or Senders list above the source pane (slice WS-E9.1): a heading with what it
    * lists and how many, More while methods are not shown, Close, the note of a special or inlined
    * selector, and the methods as a list box that browses the one chosen; it stays open while its
-   * methods are browsed.
+'.
+		'   * methods are browsed.
    */
   #buildReferencesPane() {
     const pane = document.createElement(''div'');
@@ -7991,8 +8144,7 @@ function classificationStatus(view) {
   if (view.kind === ''descriptorChanging'') {
     return view.offer
       ? `Not saved: the existing class can''t take this change (${properties}). Create new version makes a new class with it.`
-'.
-		'      : `Not saved: the existing class can''t take this change (${properties}), and there is no new version. The reason is above.`;
+      : `Not saved: the existing class can''t take this change (${properties}), and there is no new version. The reason is above.`;
   }
   return `Not saved (${properties}). The reason is above.`;
 }
@@ -8015,7 +8167,8 @@ function tagOf(error) {
 
 /** `<conforms: ''F-34.3-047''>` from { selector, arguments }; keyword parts interleave the arguments. */
 function formatPragma(pragma) {
-  const selector = String(pragma.selector ?? '''');
+'.
+		'  const selector = String(pragma.selector ?? '''');
   const args = Array.isArray(pragma.arguments) ? pragma.arguments : [];
   if (!selector.endsWith('':'') || args.length === 0) {
     return `<${selector}${args.length ? ` ${args.join('' '')}` : ''''}>`;
@@ -14049,7 +14202,7 @@ customElements.define(''mt-system'', MtSystem);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 47856 bytes, in 6 literals of at most 8192 bytes."
+	"web/style.css, 48469 bytes, in 6 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -14954,7 +15107,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
 .mt-browser-packagepane[hidden],
 .mt-browser-classification[hidden],
 .mt-browser-question[hidden],
-.mt-browser-question-problem[hidden],
+.mt-browser-question .mt-browser-question-problem[hidden],
 .mt-browser-notes[hidden],
 .mt-browser-editnote[hidden] {
   display: none;
@@ -15089,14 +15242,15 @@ mt-workspace .mt-button[aria-disabled="true"] {
   line-height: 1.5;
 }
 
-/* While it is open, the pane is the header that it is about and the question. */
+/* While it is open, the pane is the question, as high as its text and its methods need, and above it what it
+   leaves of the header that it is about. */
 .mt-browser-classpane[data-asking] .mt-browser-header {
-  flex: 0 1 9.5em;
-  min-height: 5em;
+  flex: 1 1 0%;
+  min-height: 4.2em;
 }
 
 .mt-browser-classpane[data-asking] .mt-browser-question {
-  flex: 1 1 0%;
+  flex: 0 1 auto;
   min-height: 9em;
 }
 
@@ -15134,9 +15288,34 @@ mt-workspace .mt-button[aria-disabled="true"] {
   font: 12px/1.5 var(--mt-mono);
   tab-size: 4;
   resize: none;
+  /* As high as what is written there, where the browser can. */
+  field-sizing: content;
+  max-height: 16em;
 }
 
-.mt-browser-question-problem {
+.mt-browser-question-theirs {
+  margin: 0 0 10px;
+  padding-left: 10px;
+  border-left: 2px solid var(--mt-border);
+}
+
+.mt-browser-question-theirs p {
+  margin: 0 0 4px;
+}
+
+.mt-browser-question-theirs pre {
+  max-height: 12em;
+  margin: 0 0 6px;
+  overflow: auto;
+  font: 12px/1.5 var(--mt-mono);
+  tab-size: 4;
+}
+
+.mt-browser-question .mt-browser-question-problem {
+  flex: none;
+  max-height: 6em;
+  margin: 6px 12px 0;
+  overflow: auto;
   color: var(--mt-error);
 }
 
@@ -15195,7 +15374,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+'.
+		'  font-size: 12px;
   color: var(--mt-muted);
 }
 
@@ -15219,8 +15399,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
 
 .mt-list-item[data-retired="true"] .mt-list-label {
   font-style: italic;
-'.
-		'  opacity: 0.7;
+  opacity: 0.7;
 }
 
 /* The pane menus (slice WS-E10.1; the method menu of slice WS-E9.1 for every list) and the
@@ -15585,7 +15764,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
 .mt-cancel-connection {
   color: var(--mt-error);
 }
-
+'.
+		'
 .mt-button-danger:hover {
   border-color: var(--mt-error);
 }
@@ -15609,8 +15789,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 /* Provisional attempts (ADR-019 N): a process that runs a transaction is marked in the processes
-'.
-		'   table; the attempts table shares the generic .mt-table rules of the region inspector. */
+   table; the attempts table shares the generic .mt-table rules of the region inspector. */
 
 .mt-table-rows tr[data-transaction="true"] .mt-table-inTransaction {
   color: var(--mt-warn);
@@ -16006,7 +16185,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 @media (max-width: 900px) {
-  .mt-browser-lists {
+'.
+		'  .mt-browser-lists {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     height: auto;
   }
@@ -16028,8 +16208,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
 .mt-browser-follow[hidden],
 .mt-changes-detail[hidden],
 .mt-browser-compare .mt-button[hidden] {
-'.
-		'  display: none;
+  display: none;
 }
 
 /* The compare view sits between the heading and the editor: the conflict''s sentence and its

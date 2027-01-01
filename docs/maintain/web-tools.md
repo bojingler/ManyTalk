@@ -620,13 +620,20 @@ says what doesn't compile, and what was written stays (`refused`); with both it 
 have lost the variable (`removed`). A variable that holds `nil` everywhere goes without a question (`unasked`), a new one says so
 (`added`), and another order says that every value stays (`moved`).
 
+Then comes what happens while the question is open (`meanwhile`), with another such class. What was written into a method is there after Escape and
+after an edit of the header, and the question says so (`escape`, `edited`, `kept`). Each of the next steps presses Remove, which changes nothing:
+nobody answers, and the question stays (`cut`); a third object has a value, and the question has the new number (`more`); `fee` was saved
+by somebody else, and theirs stands beneath (`theirs`, `<name>-theirs.png`; `taken`); a new method uses the variable and is there too (`method`). At 400
+pixels the field can be written in, and Ctrl-S there goes to Remove without pressing it (`narrow`, `<name>-narrow.png`). At last all three
+methods are saved, the header has the focus (`saved`), and nothing is kept any more (`fresh`).
+
 ### The renaming check
 
 The renaming check (`--renaming`; D274) writes `limit` in the place of `ceiling` in such a class. Save asks whether it is the new name, and names
 the methods that get it (`renaming.asked`, the picture). Cancel changes nothing (`cancel`). Yes keeps the values, and both sources have the new name (`yes`).
 No leads to the question about the values, with Cancel (`no_cancel`) and Remove (`no`). Two variables that go and three that come are one question
-with a choice for each (`several`, `<name>-several.png`, and `several_cancel`); a name that is chosen twice leaves the other variable to be
-removed, which its row says (`several_saved`). A method with an argument of the new name is shown with the reason, and saved corrected (`corrected`).
+with a choice for each, and none is made beforehand: Save can't be pressed yet (`several`, `<name>-several.png`, and `several_cancel`). A name that
+is chosen twice leaves the other variable open again (`several_twice`), which then is removed (`several_saved`). A method with an argument of the new name is shown with the reason, and saved corrected (`corrected`).
 
 ### The menus check
 

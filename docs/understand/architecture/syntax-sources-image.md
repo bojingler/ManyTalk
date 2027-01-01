@@ -431,7 +431,9 @@ the saved image.
 - **The requests.** `CodeChange` is a value hierarchy: `MethodSave`, `MethodRemoval`,
   `PackageDefinition`, `PackageRemoval`, `ClassSave`, `ClassUpdate` and `ClassRemoval` (the class
   changes WS-C8.2's). A `ClassUpdate` that adds instance variables reaches the objects that exist, and
-  brings methods along ([part 10](web-tools-and-mcp.md#classes-definition-the-classifier-and-new-versions)).
+  brings methods along ([part 10](web-tools-and-mcp.md#classes-definition-the-classifier-and-new-versions)). Its `removed` is what
+  somebody was told of the values that go; the event refuses more. The change record of a method that got a variable's new name by itself
+  says so (`SystemChange >> isRewritten`), and its last writer stays who it was.
 - **One writer.** The manager's turn is ADR-011's structured-op lock: one writer, non-reentrant
   turns in acceptance order, so two tools' changes never interleave.
 - **Inside a transaction** the request is refused before effect (ADR-019 H.4).

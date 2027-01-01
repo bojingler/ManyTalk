@@ -291,6 +291,11 @@ one that has the same image format and runtime layout.
     - Leave a variable out: "412 objects have a value in `limit`. Remove it, and the values are gone." The browser asks this before it saves, and
       not where no object has a value. Methods that use the variable, those of classes below too, come along corrected: the browser
       shows them under the question, and `define_class` takes each in `methods`, with its `class` if it isn't the changed one. Otherwise the change is refused with their names.
+    - What you agree to is what goes. If more objects have a value by the time of the save, the browser asks again with the new number, and if
+      somebody else has saved one of the methods, it shows theirs beneath yours and replaces nothing. What you have written into the question is
+      kept for the class until it is saved, also when you cancel. Claude says with `removed`, `{ "limit": 412 }`, what it has told you. Without it
+      `define_class` is refused, and the refusal has the number, and the source and the base of each method to correct. A program isn't asked, unless
+      it says what was agreed: `ClassUpdate …removed: { #limit -> 412 }`.
     - Write a new name in the place of an old one: "Is `limit` the new name of `ceiling`?" Yes keeps the values, and the new name comes
       into the source of every method that uses the variable. Nobody guesses. `define_class` and `classify_class` take `renamed`, `{ "ceiling": "limit" }` or
       `{}`, a program `ClassUpdate className:definition:comment:methods:renamed:`; without it the header is refused, and the sentence shows what to send. Nor
@@ -560,6 +565,10 @@ one that has the same image format and runtime layout.
 - **`adopt_changes` no longer says that the files differ** when it has just taken them in.
 - **`cancel_evaluation` of a process that runs no evaluation** answers `notFound` and where the right number stands, over standard input and output as
   over HTTP. It spoke of a listener that the session lacked.
+- **Claude needs your approval again for some methods that it didn't write.** When Claude changed the header of a class that came with the image,
+  the class's methods counted as nobody's afterwards, and it could replace them without asking you. So could it after a `rewind_image`, with a
+  method that one of your evaluations had installed, and after `replay_entry` of such an entry. A method that you had corrected together with a
+  class's variables was nobody's after a restart. Who wrote a method last stays that now, also where a variable's new name came into it by itself.
 - **A page that is still open when ManyTalk is started again says so.** It said "Disconnected, reconnecting" for ever, since each start
   has a new token. Within seconds of the new start it now says what has happened and stops trying. A running evaluation is given up, so that
   everything that was typed can be selected and copied, and a field takes the new address and opens a fresh page in a tab of its own, with the

@@ -9925,9 +9925,17 @@ answer; slice WS-LY6).
 - **The dry run counts the values.** `#check` answers for each variable that goes how many objects hold something. Where any does, it
   collects garbage first, for a person is asked about objects that are alive. The event itself counts nothing more than before.
 - **Who asks.** The browser asks a person, before the save: whether values may go, and whether a new variable is an old one. Where no object
-  has a value it doesn't ask about values. The tools for Claude and a `ClassUpdate` are not asked: a variable that is left out of the
-  header is meant to go. The tool's description tells Claude to ask the user. But silence about a name is refused, and the refusal has
-  the words to send, for both.
+  has a value it doesn't ask about values. `define_class` is refused instead, and the refusal says what the user is to be asked and
+  has the words to send. A `ClassUpdate` of a program is refused for a name alone: a variable that is left out of its header is meant to go.
+- **What was agreed goes along with the change.** `ClassUpdate removed` has, for each variable that goes, the number of objects that somebody
+  was told. The event itself compares (`#agreed`): it counts on its own walk, in the stop in which it takes the variable away, so nothing lies
+  between the number and the change. Are there more, nothing has happened, and the refusal has the `Classification` of now. The walk counts
+  objects too that nothing reaches any more, never too few: only where it finds too many, or under `--low-latency`, does a collection come before
+  a second look. `code.defineClass` always says a number, 0 where nobody was asked.
+- **A method goes with the source that was seen.** In `methods`, `base` is the source that whoever wrote the new one had before them, compared in the
+  manager's turn like a class's. A newer one is `stale`, with its source, and the browser keeps both.
+- **Nobody becomes the writer of what nobody typed.** A method into which a variable's new name came has a change record with the mark `#rewritten`:
+  its views and its base are told of the change, and its last writer stays. ADR-035, K.4 item 6 rests on that.
 - **Silence is `#refused`, no longer `#descriptorChanging`.** A new version is no answer to the question, and was offered as one. Who asks for a
   new version in so many words still gets it, without having to say anything of names: the objects keep the old class.
 - **A new name comes into the sources by itself.** `VariableRenamer` replaces the name where the method means the variable, the
@@ -9946,3 +9954,7 @@ sentence; made in the browser or by a tool, it reaches the file. A name in a str
 Tests: `VariableChangesTest`, `VariableRenamerTest`, `LayoutChangeTest >> testACheckCountsWhatWouldBeLost`, `ClassDefinitionTest >>
 testVariablesGoAndMoveAndGetOtherNames` and `testANewNameThatAMethodCannotTakeByItself`, `McpEndpointTest >>
 testANewVariableReachesTheObjectsWithItsMethods`, the journal's `every_field_of_every_kind_of_change_is_read_by_the_next_start`.
+For what was agreed: `LayoutChangeTest >> testMoreValuesThanAgreedRefuseTheChange`, `ClassDefinitionTest >>
+testValuesGoOnlyAsManyAsSomebodyWasTold`, `ToolSessionTest >> testAMethodThatComesAlongReplacesNoNewerOne`, `McpEndpointTest >>
+testValuesGoOnTheUsersWord`; for the writer `testWhatNobodyTypedKeepsItsWriter` of `McpEndpointTest` and of `SystemChangeNotifierTest`, and the
+journal's `the_methods_of_a_header_change_are_the_tools`. In the browser the removing check's `meanwhile`.

@@ -2334,12 +2334,43 @@ McpEndpoint >> defineClass: aCall [
 				(self refusesBase: (each at: 'base' ifAbsent: [ nil ]) of: target for: aCall) ifTrue: [ ^ self ].
 				targets add: target ] ].
 		(self approves: aCall targets: targets asArray yours: (aCall argument: 'definition')) ifFalse: [ ^ self ] ].
-	args := self args: aCall keys: #(#('package' 'package') #('definition' 'definition') #('comment' 'comment') #('newVersion' 'newVersion') #('renamed' 'renamed')).
+	args := self args: aCall keys: #(#('package' 'package') #('definition' 'definition') #('comment' 'comment') #('newVersion' 'newVersion') #('renamed' 'renamed') #('removed' 'removed')).
 	(aCall argument: 'methods') ifNotNil: [ :methods | args at: 'methods' put: (self methodsWithoutBases: methods) ].
-	reply := self expecting: expected ask: 'code.defineClass' args: args for: aCall.
+	reply := self withBases: (self expecting: expected ask: 'code.defineClass' args: args for: aCall).
 	(name notNil and: [ reply includesKey: 'result' ]) ifTrue: [ (reply at: 'result') at: 'base' put: (self tokenOf: (self classTarget: name)) ].
 	(self finish: aCall reply: reply wrap: nil)
 		ifTrue: [ name ifNotNil: [ :each | deletions remove: { #class. each } ifAbsent: [ nil ] ] ]
+]
+
+{ #category : #tools }
+McpEndpoint >> withBases: aReply [
+	"aReply of code.defineClass, and where it says which methods have to come along corrected (its classification's changes), each of them with its source and its base, in the error's text too: what the next call wants with the corrected one."
+	| error classification changes text known |
+	error := aReply at: 'error' ifAbsent: [ ^ aReply ].
+	classification := (error isKindOf: Dictionary) ifTrue: [ error at: 'classification' ifAbsent: [ nil ] ] ifFalse: [ nil ].
+	changes := classification isNil ifTrue: [ nil ] ifFalse: [ classification at: 'changes' ifAbsent: [ nil ] ].
+	changes isNil ifTrue: [ ^ aReply ].
+	text := StringBuilder new.
+	text nextPutAll: (error at: 'text').
+	known := Set new.
+	(changes at: 'users') do: [ :each |
+		| target |
+		target := self methodTarget: (each at: 'class') side: (each at: 'side') selector: (each at: 'selector').
+		each at: 'base' put: (self tokenOf: target); at: 'source' put: ((self stateOf: target) at: 'text').
+		(known includes: (target at: 'key')) ifFalse: [
+			known add: (target at: 'key').
+			known size > self class basesInText ifFalse: [
+				text lf; nextPutAll: (self wordsOfTarget: target); nextPutAll: ', base '; nextPutAll: (each at: 'base'); nextPutAll: ':'; lf; nextPutAll: ((each at: 'source') ifNil: [ '' ]) ] ] ].
+	known size > self class basesInText ifTrue: [
+		text lf; nextPutAll: 'and '; nextPutAll: (known size - self class basesInText) printString; nextPutAll: ' more, with their bases and sources in the structured content (classification, changes, users)' ].
+	error at: 'text' put: text contents.
+	^ aReply
+]
+
+{ #category : #constants }
+McpEndpoint class >> basesInText [
+	"How many methods a refusal of define_class shows with their sources in its text (withBases:)."
+	^ 12
 ]
 
 { #category : #tools }
@@ -3569,7 +3600,9 @@ McpEndpoint >> replayInstalled: aLine seq: aSeq for: aCall into: aResult [
 		^ aResult at: 'outcome' put: 'refused'; at: 'text' put: 'only a method''s installation is made again'; yourself ].
 	item := Dictionary new.
 	change keysAndValuesDo: [ :key :value | item at: key put: value ].
-	why := ChangeJournal origin: (aCall workspace ifNotNil: [ :workspace | workspace handle ]) during: [
+	"Under the entry's own writer, as a code change's replay is (replayChange:seq:for:into:): whoever asks for it has written nothing."
+	self noteClientOfLine: aLine.
+	why := ChangeJournal origin: (aCall workspace ifNotNil: [ :workspace | workspace handle ]) writer: (aLine at: 'writer' ifAbsent: [ nil ]) throughTools: false during: [
 		[ self reinstallOne: item ] on: Error do: [ :error | error return: (session failureText: error) ] ].
 	why isNil ifFalse: [ ^ aResult at: 'outcome' put: 'refused'; at: 'text' put: why; yourself ].
 	replayed add: aSeq.
@@ -4336,16 +4369,18 @@ McpEndpoint >> refusesBase: aTokenOrNil of: aTarget for: aCall [
 		^ true ].
 	entry := lastWriters at: (aTarget at: 'key') ifAbsent: [ nil ].
 	((parsed at: 'hash') = (state at: 'hash') and: [ entry isNil or: [ (entry at: 'epoch') <= (parsed at: 'epoch') ] ]) ifTrue: [ ^ false ].
-	self fail: aCall tag: 'stale' text: what, ' changed since your base', (entry isNil ifTrue: [ '' ] ifFalse: [ ' (', (entry at: 'by'), ' at ', (McpTask clockOf: (entry at: 'at')), ')' ]), ': read it again (', (self readerOf: aTarget), ') and write on the new base'.
+	self fail: aCall tag: 'stale' text: what, ' changed since your base', ((entry isNil or: [ (entry at: 'epoch') <= (parsed at: 'epoch') ]) ifTrue: [ '' ] ifFalse: [ ' (', (entry at: 'by'), ' at ', (McpTask clockOf: (entry at: 'at')), ')' ]), ': read it again (', (self readerOf: aTarget), ') and write on the new base'.
 	^ true
 ]
 
 { #category : #bases }
 McpEndpoint >> noteWriterOf: aSystemChange [
-	"The record of latest writers (K.4 item 6: the writer of a target's latest change decides whether a write of it asks the user; K.4 item 3: a change after a base's epoch makes it stale): a method change under its method, a class change under its class, a package change under its package — its writer word, its session word, since slice WS-MV7 the writer it names (writerNameOf:, D144: a workspace's Claude Code session), seq, epoch, when I took it and who in words."
+	"A method that the system wrote anew for a variable's new name (SystemChange >> isRewritten), or that a recovery installed again, stays the one's who wrote it, and a write of it asks as before.
+	The record of latest writers (K.4 item 6: the writer of a target's latest change decides whether a write of it asks the user; K.4 item 3: a change after a base's epoch makes it stale): a method change under its method, a class change under its class, a package change under its package — its writer word, its session word, since slice WS-MV7 the writer it names (writerNameOf:, D144: a workspace's Claude Code session), seq, epoch, when I took it and who in words."
 	| key |
 	key := self keyOfRecord: aSystemChange.
 	key isNil ifTrue: [ ^ self ].
+	(aSystemChange isRewritten or: [ aSystemChange origin = 'recovery' and: [ lastWriters includesKey: key ] ]) ifTrue: [ ^ self ].
 	lastWriters at: key put: (Dictionary new
 		at: 'writer' put: aSystemChange writer;
 		at: 'session' put: aSystemChange sessionWord;

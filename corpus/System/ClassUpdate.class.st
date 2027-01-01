@@ -11,7 +11,10 @@ the methods that come with the change. The manager classifies the header first (
   be the same under another name: renamed says so, { #amount -> #balance }, or that none is, #(). Until
   it says something, the change is refused. The methods that use a variable which goes come along; those
   whose variable gets another name have it in their sources afterwards, by themselves. And a method of a
-  class below the changed one comes along too, with its class's name as a fourth element;
+  class below the changed one comes along too, with its class's name as a fourth element. What the
+  objects have in a variable that goes, goes with it. Where somebody was asked, removed says what they
+  were told: { #limit -> 412 } for at most 412 objects with a value in it, #() where nobody has one. Are there
+  more by the time of the change, it is refused. nil, which a program's change has, asks for no number;
 - any other is refused with its Classification, and nothing changes.
 Each change applied is published as #classChanged, and my methods as #methodAdded or #methodChanged.
 Only a change of the instance variables takes methods: any other saves them one by one (MethodSave).
@@ -20,7 +23,7 @@ Class {
 	#name : #ClassUpdate,
 	#superclass : #CodeChange,
 	#kind : #value,
-	#fields : [ #className, #definition, #comment, #methods, #renamed ],
+	#fields : [ #className, #definition, #comment, #methods, #renamed, #removed ],
 	#category : 'System'
 }
 
@@ -43,6 +46,13 @@ ClassUpdate class >> className: aName definition: aHeaderString comment: aString
 ClassUpdate class >> className: aName definition: aHeaderString comment: aStringOrNil methods: aCollectionOfTriples renamed: aCollectionOrNil [
 	"The same with the instance variables that only get another name, each old -> new or { old. new }:
 	what the objects have in them stays. #() says that none does, nil that nobody has said it."
+	^ self className: aName definition: aHeaderString comment: aStringOrNil methods: aCollectionOfTriples renamed: aCollectionOrNil removed: nil
+]
+
+{ #category : #'instance creation' }
+ClassUpdate class >> className: aName definition: aHeaderString comment: aStringOrNil methods: aCollectionOfTriples renamed: aCollectionOrNil removed: anotherCollectionOrNil [
+	"The same with what somebody was told of the variables that go, each name -> count or { name. count }: at
+	most so many objects have a value in it. One that isn't named may have none. nil compares nothing."
 	(aName isSymbol or: [ aName isString ]) ifFalse: [ ^ InvalidArgument signal: 'a class is named by a Symbol' ].
 	aHeaderString isString ifFalse: [ ^ InvalidArgument signal: 'a class definition is its Tonel header text, a String' ].
 	^ self basicNew
@@ -50,8 +60,21 @@ ClassUpdate class >> className: aName definition: aHeaderString comment: aString
 		definition: aHeaderString
 		comment: aStringOrNil
 		methods: (self methodTriples: aCollectionOfTriples)
-		renamed: (self renamedPairs: aCollectionOrNil);
+		renamed: (self renamedPairs: aCollectionOrNil)
+		removed: (self removedPairs: anotherCollectionOrNil);
 		complete
+]
+
+{ #category : #'instance creation' }
+ClassUpdate class >> removedPairs: aCollectionOrNil [
+	"aCollectionOrNil as a read-only Array of { name. count }, a Symbol and an Integer, or nil."
+	aCollectionOrNil isNil ifTrue: [ ^ nil ].
+	^ (aCollectionOrNil asArray collect: [ :each |
+		| pair |
+		pair := (each isKindOf: Association) ifTrue: [ { each key. each value } ] ifFalse: [ each ].
+		(pair isArray and: [ pair size = 2 and: [ ((pair at: 1) isSymbol or: [ (pair at: 1) isString ]) and: [ (pair at: 2) isInteger and: [ (pair at: 2) >= 0 ] ] ] ])
+			ifFalse: [ ^ InvalidArgument signal: 'a variable that goes is given as name -> the number of objects that have a value in it' ].
+		{ (pair at: 1) asSymbol. pair at: 2 } asReadOnlyCopy ]) asReadOnlyCopy
 ]
 
 { #category : #'instance creation' }
@@ -67,12 +90,13 @@ ClassUpdate class >> renamedPairs: aCollectionOrNil [
 ]
 
 { #category : #initialization }
-ClassUpdate >> setClassName: aName definition: aHeaderString comment: aStringOrNil methods: anArray renamed: anArrayOrNil [
+ClassUpdate >> setClassName: aName definition: aHeaderString comment: aStringOrNil methods: anArray renamed: anArrayOrNil removed: anotherArrayOrNil [
 	className := aName.
 	definition := aHeaderString.
 	comment := aStringOrNil.
 	methods := anArray.
-	renamed := anArrayOrNil
+	renamed := anArrayOrNil.
+	removed := anotherArrayOrNil
 ]
 
 { #category : #accessing }
@@ -109,6 +133,13 @@ ClassUpdate >> renamed [
 	"The instance variables that only get another name, a read-only Array of { old. new }, or nil where
 	nobody has said whether any does."
 	^ renamed
+]
+
+{ #category : #accessing }
+ClassUpdate >> removed [
+	"The instance variables that go and how many objects somebody was told to have a value in each, a read-only
+	Array of { name. count }, or nil where nobody was asked."
+	^ removed
 ]
 
 { #category : #applying }

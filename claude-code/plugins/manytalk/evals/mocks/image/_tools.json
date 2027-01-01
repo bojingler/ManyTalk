@@ -785,7 +785,7 @@
     "readOnlyHint": false,
     "title": "Define a class"
    },
-   "description": "Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. Other instance variables reach every object that exists at once: a new one holds nil, one that is gone takes its values along (classify_class says how many objects have one: ask the user first), and the values of the others stay, in whatever order. A variable that goes while another comes may be the same under another name: renamed says so, its values stay, and its new name comes into the methods that use it by itself. The methods that use a variable which goes come along corrected, those of classes below too. All of it or nothing, in one stop as long as a collection of the whole memory; report in the answer says what has happened, to how many objects. base is the class's base describe_class answered, or the string \"absent\" for a new class (never left out); a method of methods that exists carries the base method_source answered, a new one none. Answers the class's new base.",
+   "description": "Define a class from its Tonel header with its methods, change a header in place, or make a new version; the files are written. Other instance variables reach every object that exists at once: a new one holds nil, one that is gone takes its values along, once removed says that the user knows how many objects have one (refused before, with the number), and the values of the others stay, in whatever order. A variable that goes while another comes may be the same under another name: renamed says so, its values stay, and its new name comes into the methods that use it by itself. The methods that use a variable which goes come along corrected, those of classes below too; the refusal without them has their sources and bases. All of it or nothing, in one stop as long as a collection of the whole memory; report in the answer says what has happened, to how many objects. base is the class's base describe_class answered, or the string \"absent\" for a new class (never left out); a method of methods that exists carries the base method_source answered, a new one none. Answers the class's new base.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -840,6 +840,13 @@
      "package": {
       "description": "The package.",
       "type": "string"
+     },
+     "removed": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "description": "Optional: the instance variables whose values may go, { \"name\": 412 }, each with the number of objects that the user was told, from classify_class or a refusal. More objects with a value by then, and it is refused again.",
+      "type": "object"
      },
      "renamed": {
       "additionalProperties": {

@@ -899,7 +899,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
 .mt-browser-packagepane[hidden],
 .mt-browser-classification[hidden],
 .mt-browser-question[hidden],
-.mt-browser-question-problem[hidden],
+.mt-browser-question .mt-browser-question-problem[hidden],
 .mt-browser-notes[hidden],
 .mt-browser-editnote[hidden] {
   display: none;
@@ -1034,14 +1034,15 @@ mt-workspace .mt-button[aria-disabled="true"] {
   line-height: 1.5;
 }
 
-/* While it is open, the pane is the header that it is about and the question. */
+/* While it is open, the pane is the question, as high as its text and its methods need, and above it what it
+   leaves of the header that it is about. */
 .mt-browser-classpane[data-asking] .mt-browser-header {
-  flex: 0 1 9.5em;
-  min-height: 5em;
+  flex: 1 1 0%;
+  min-height: 4.2em;
 }
 
 .mt-browser-classpane[data-asking] .mt-browser-question {
-  flex: 1 1 0%;
+  flex: 0 1 auto;
   min-height: 9em;
 }
 
@@ -1079,9 +1080,34 @@ mt-workspace .mt-button[aria-disabled="true"] {
   font: 12px/1.5 var(--mt-mono);
   tab-size: 4;
   resize: none;
+  /* As high as what is written there, where the browser can. */
+  field-sizing: content;
+  max-height: 16em;
 }
 
-.mt-browser-question-problem {
+.mt-browser-question-theirs {
+  margin: 0 0 10px;
+  padding-left: 10px;
+  border-left: 2px solid var(--mt-border);
+}
+
+.mt-browser-question-theirs p {
+  margin: 0 0 4px;
+}
+
+.mt-browser-question-theirs pre {
+  max-height: 12em;
+  margin: 0 0 6px;
+  overflow: auto;
+  font: 12px/1.5 var(--mt-mono);
+  tab-size: 4;
+}
+
+.mt-browser-question .mt-browser-question-problem {
+  flex: none;
+  max-height: 6em;
+  margin: 6px 12px 0;
+  overflow: auto;
   color: var(--mt-error);
 }
 

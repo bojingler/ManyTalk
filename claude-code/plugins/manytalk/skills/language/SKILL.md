@@ -363,8 +363,10 @@ Before changing a header, ask `classify_class` (a dry run) what the change is:
   in an `evaluate`.
   - **Left out**, a variable is gone with its values. `changes.removed` says how many objects have one:
     if any does, **ask the user before you save** ("412 objects have a value in `limit`. Remove it, and
-    the values are gone."). `changes.users` are the methods to correct: send them in `methods`, one of a
-    class below with its `class`.
+    the values are gone."), and say what you told them: `removed: { "limit": 412 }`. Without it, or if more
+    have one by then, `define_class` is refused with the number. `changes.users` are the methods to
+    correct: send them in `methods`, one of a class below with its `class`. The refusal without them has
+    the source and the `base` of each.
   - **Renamed:** where one goes and another comes, `changes.open` is true and the kind is `refused` until
     `renamed` says whether they are one: `{ "ceiling": "limit" }`, and the values stay and the new name
     comes into the methods by itself, or `{}`. Ask the user if you don't know.

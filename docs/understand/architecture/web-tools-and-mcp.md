@@ -184,7 +184,9 @@ The tools reach the manager's class changes through `ToolSession`, one `apply:` 
 - **`<mt-browser>`** edits a class's header and comment in its source pane and classifies before it
   saves. Where a change of the instance variables leaves something open, it asks first, in the question box under the header
   (`#askNames`, `#askRemoval`): whether a new variable is an old one under another name, whether values may go, and for the methods that have to
-  come along corrected, with their sources to edit. Afterwards it shows the image's `report`. It offers Create new version
+  come along corrected, with their sources to edit. The save says what was answered (`removed`, each method's `base`), and where the image
+  refuses it because more would go by then, `#saveTold` asks again with what is so now. What was written into the methods stays in
+  `#corrections` until the class is saved. Afterwards it shows the image's `report`. It offers Create new version
   for a descriptor-changing header and says why there is none otherwise (the subclasses named), lists
   retired classes marked and shows them read-only, and shows the generated
   `initializeDeclaredBindings` derived. `<mt-inspector>` asks for the object it shows again when the
@@ -595,7 +597,11 @@ so a change stays its writer's across a restart. What stays the workspace's alon
 it (`CodeChangeConflict`, from the notifier's record of each method's last writer; what the build loaded and nobody has
 changed is the image's own, and refused as well). Nor can it rebind the change journal's writer or origin to pose as another
 (`ChangeJournalBinding`). The class-level and global changes of a workspace's evaluation are checked as its method installs
-are (the notifier keeps each name's last writer).
+are (the notifier keeps each name's last writer). A method's last writer is whoever wrote its source: not who changed the
+header of its class, gave a variable another name that came into it (a record with the mark `#rewritten`), rewound the
+image, or had an entry of the journal made again. The notifier and the endpoint (`noteWriterOf:`) hold to the same rule,
+and after a restart so does the journal's reader (`last_writers`), for which the methods in a class's change belong to
+whoever sent them.
 
 **Bases.** Every write carries a base: the target's kind, the epoch it was read at and the image's
 hash of its text. It is checked against the target now and against the endpoint's record of each

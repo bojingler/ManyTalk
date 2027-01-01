@@ -133,6 +133,15 @@ function unreadFile(file) {
   return (file.targets ?? []).some((target) => target.kind === 'file');
 }
 
+/**
+ * What becomes of the instance variables by now (code.classify's changes), where a save of a class was refused
+ * because more would go than it says, or another method has to be corrected; null for any other refusal.
+ */
+function changesOfRefusal(error) {
+  const classification = error?.details?.classification;
+  return classification?.kind === 'layoutChanging' ? classification.changes ?? null : null;
+}
+
 /** " — wrote a, b" for a reply's written files (manytalk serve --sources-dir), or nothing. */
 function writtenNote(result) {
   const written = result && Array.isArray(result.written) ? result.written : [];
@@ -910,7 +919,10 @@ class MtBrowser extends HTMLElement {
   #classificationBox = null;
   // The question before a save, under the pane's buttons: its box, and while one is open { settle, saving }.
   #questionBox = null;
-  #question = null;
+  /** Where a question about the class pane's class is asked (#ask), and the one that is open, if any. */
+  #classPlace = null;
+  /** What was written into the questions' methods and isn't saved yet: a class's name to { method: { source, base } }. */
+  #corrections = new Map();
   #classFailure = null;
   #classNotes = null;
   #packagePane = null;
@@ -1103,7 +1115,7 @@ class MtBrowser extends HTMLElement {
 
   /** Whether a question waits for its answer before the class is saved. */
   get isAsking() {
-    return this.#question !== null;
+    return this.#classPlace.question !== null;
   }
 
   /** Whether the classes pane shows the hierarchy (true) or the flat list (slice WS-E10.1). */
@@ -1687,22 +1699,53 @@ class MtBrowser extends HTMLElement {
       this.#setStatus(classificationStatus(view), view.kind === 'noChange' ? 'idle' : view.offer ? 'changed' : 'error');
       return false;
     }
-    const save = (methods) => this.#defineClass(editing, definition, comment, false, view, { renamed: names.renamed, methods });
-    const { removed = [], users = [] } = classification.changes ?? {};
-    const loss = names.told ? null : lossText(removed);
-    if (loss === null && users.length === 0) {
-      return save([]);
+    return this.#saveTold(editing, definition, comment, view, names, classification.changes);
+  }
+
+  /**
+   * Saves the class pane's header, once the person knows what goes with it: how many objects have a value in
+   * a variable that goes, and which methods have to be corrected. The save says what they were told, and is
+   * refused where more goes by then, or another method uses the variable: then it is asked again with what is
+   * so now. Answers whether the class was saved.
+   */
+  async #saveTold(editing, definition, comment, view, names, changes) {
+    let { removed = [], users = [] } = changes ?? {};
+    let told = names.told;
+    let more = false;
+    for (;;) {
+      const loss = told ? null : lossText(removed);
+      const numbers = Object.fromEntries(removed.map(({ name, objects }) => [name, objects ?? 0]));
+      const save = (methods) => this.#defineClass(editing, definition, comment, false, view, { renamed: names.renamed, removed: numbers, methods });
+      const asks = loss !== null || users.length > 0;
+      const saved = asks
+        ? await this.#askRemoval({ klass: editing.klass, loss, more, users, removes: removed.length > 0 }, save)
+        : await save([]);
+      if (saved === true) {
+        this.#corrections.delete(editing.klass);
+        if (asks) {
+          this.#headerEditor.focus({ preventScroll: true });
+        }
+        return true;
+      }
+      const now = this.#classEditing === editing ? changesOfRefusal(this.#classFailure) : null;
+      if (saved === null || now === null) {
+        return false;
+      }
+      more = removed.some(({ name, objects }) => now.removed.some((each) => each.name === name && each.objects > (objects ?? 0)));
+      told = told && !more;
+      removed = now.removed;
+      const known = new Set(users.map(nameOfUser));
+      users = [...users, ...now.users.filter((each) => !known.has(nameOfUser(each)))];
     }
-    return this.#askRemoval({ loss, users, removes: removed.length > 0 }, save);
   }
 
   /**
    * Asks whether a new variable is an old one under another name, where the header leaves one out and
    * has another: { renamed: { old: new }, told }, or null when the person cancels. One of each is a question
    * with Yes and No; several are one question with a choice for each that is missing, which also says what
-   * would be gone (told).
+   * would be gone (told), and has none made beforehand: a pairing by position would be taken for a proposal.
    */
-  #askNames(changes) {
+  #askNames(changes, place = this.#classPlace) {
     const removed = changes.removed;
     const added = changes.added;
     const users = [...new Set((changes.users ?? []).map(nameOfUser))];
@@ -1716,9 +1759,10 @@ class MtBrowser extends HTMLElement {
           this.#button('Yes, its values stay', `Call ${old} ${name} from now on, in every object and in every method`, () => settle({ renamed: { [old]: name }, told: false })),
           this.#button(`No, remove ${old} and add ${name}`, `${name} is another variable and holds nil`, () => settle({ renamed: {}, told: false })),
         ],
-      }));
+      }), place);
     }
-    const choices = removed.map(({ name, objects }, index) => {
+    const open = '?';
+    const choices = removed.map(({ name, objects }) => {
       const row = document.createElement('tr');
       const head = document.createElement('th');
       head.scope = 'row';
@@ -1726,11 +1770,11 @@ class MtBrowser extends HTMLElement {
       const select = document.createElement('select');
       select.className = 'mt-browser-question-choice';
       select.setAttribute('aria-label', `What becomes of ${name}`);
+      select.add(new Option('choose…', open));
       for (const each of added) {
         select.add(new Option(`is called ${each} now`, each));
       }
       select.add(new Option('is removed', ''));
-      select.value = added[index] ?? '';
       const note = document.createElement('td');
       const cell = document.createElement('td');
       cell.append(select);
@@ -1738,20 +1782,26 @@ class MtBrowser extends HTMLElement {
       return { name, objects, select, note, row };
     });
     const fresh = document.createElement('p');
+    const save = this.#button('Save', 'Save the class so', () => settled({
+      renamed: Object.fromEntries(choices.filter(({ select }) => select.value !== '').map(({ name, select }) => [name, select.value])), told: true,
+    }));
+    let settled = null;
     const show = () => {
       for (const { name, objects, select, note } of choices) {
-        note.replaceChildren(...withNames(select.value !== '' ? 'its values stay' : lossText([{ name, objects }]) ?? 'no object has a value in it'));
+        const text = select.value === open ? '' : select.value !== '' ? 'its values stay' : lossText([{ name, objects }]) ?? 'no object has a value in it';
+        note.replaceChildren(...withNames(text));
       }
       const left = added.filter((name) => !choices.some(({ select }) => select.value === name));
-      fresh.hidden = left.length === 0;
+      save.disabled = choices.some(({ select }) => select.value === open);
+      fresh.hidden = left.length === 0 || save.disabled;
       fresh.replaceChildren(...withNames(`${namesText(left)} ${left.length === 1 ? 'is new and holds' : 'are new and hold'} nil.`));
     };
     for (const { select } of choices) {
       select.addEventListener('change', () => {
-        // A name has one variable: the one that had it until now is removed, which its row says.
+        // A name has one variable: of the one that had it until now it is open again.
         for (const other of choices) {
           if (other.select !== select && select.value !== '' && other.select.value === select.value) {
-            other.select.value = '';
+            other.select.value = open;
           }
         }
         show();
@@ -1764,23 +1814,30 @@ class MtBrowser extends HTMLElement {
     body.append(...choices.map(({ row }) => row));
     table.append(body);
     const note = `${count} ${users.length === 1 ? 'uses' : 'use'} what is missing, and get${users.length === 1 ? 's' : ''} the new name of each variable that has one: ${users.join(', ')}.`;
-    return this.#ask((settle) => ({
-      text: [`${namesText(removed.map(({ name }) => name))} ${removed.length === 1 ? 'is' : 'are'} missing in the header, and ${namesText(added)} ${added.length === 1 ? 'is' : 'are'} new. What becomes of ${removed.length === 1 ? 'it' : 'each'}?`],
-      content: [table, fresh, ...(users.length === 0 ? [] : [this.#questionText(note)])],
-      buttons: [this.#button('Save', 'Save the class so', () => settle({
-        renamed: Object.fromEntries(choices.filter(({ select }) => select.value !== '').map(({ name, select }) => [name, select.value])), told: true,
-      }))],
-    }));
+    return this.#ask((settle) => {
+      settled = settle;
+      return {
+        text: [`${namesText(removed.map(({ name }) => name))} ${removed.length === 1 ? 'is' : 'are'} missing in the header, and ${namesText(added)} ${added.length === 1 ? 'is' : 'are'} new. What becomes of ${removed.length === 1 ? 'it' : 'each'}?`],
+        content: [table, fresh, ...(users.length === 0 ? [] : [this.#questionText(note)])],
+        buttons: [save],
+      };
+    }, place);
   }
 
   /**
    * Asks before a save that takes values away, or that needs methods corrected: `loss`, the sentence about
-   * the values, or null, and `users`, the methods to correct, each with its source to edit here. `save` is
-   * sent with them, and the question stays open with what was written while they don't compile. Answers
-   * whether the class was saved.
+   * the values, or null, with `more` where there are more than it was asked about before, and `users`, the
+   * methods to correct, each with its source to edit here. What is written there is kept for the class
+   * `klass` until it is saved or the page is closed (#corrections). `save` is sent with the methods, each with
+   * the source that the person saw as its base: one that somebody else saved meanwhile is replaced by none,
+   * and theirs is shown beneath. The question stays open while the save is refused for a method, or nobody
+   * answers. Answers true when the class was saved, false when it has to be asked anew or another question is
+   * open, null when the person cancels.
    */
-  async #askRemoval({ loss, users, removes }, save) {
+  async #askRemoval({ klass, loss, more = false, users, removes }, save) {
     const methods = [...new Map(users.map((each) => [nameOfUser(each), each])).values()];
+    const kept = this.#corrections.get(klass) ?? new Map();
+    let again = false;
     const editors = [];
     for (const each of methods) {
       let found = {};
@@ -1789,66 +1846,128 @@ class MtBrowser extends HTMLElement {
       } catch {
         // Gone meanwhile, or without a source here: written anew.
       }
+      const name = nameOfUser(each);
+      const before = kept.get(name);
+      again ||= before !== undefined;
       const label = document.createElement('label');
-      label.append(...withNames(`\`${nameOfUser(each)}\`${each.why ? ` ${each.why}` : ''}`));
+      label.append(...withNames(`\`${name}\`${each.why ? ` ${each.why}` : ''}`));
       const editor = document.createElement('textarea');
       editor.className = 'mt-browser-question-source';
       editor.spellcheck = false;
-      editor.value = typeof found.source === 'string' ? found.source : '';
-      editor.rows = Math.min(10, editor.value.split('\n').length + 1);
+      const fit = () => {
+        editor.rows = Math.min(10, editor.value.split('\n').length);
+      };
       label.append(editor);
-      editors.push({ ...each, editor, label, category: found.category ?? null });
+      const entry = { ...each, editor, label, block: document.createElement('div'), category: found.category ?? null, base: null };
+      // `source`, what the method is now, is the base of what is written from here on; where it differs from
+      // the one that a text of theirs was written over, it is shown beneath.
+      entry.take = (source, over) => {
+        entry.base = source;
+        entry.theirs?.remove();
+        if (over !== undefined && over !== source) {
+          entry.theirs = this.#theirMethod(name, source, () => {
+            editor.value = source;
+            keep();
+            entry.theirs.remove();
+            editor.focus();
+          });
+          entry.block.append(entry.theirs);
+        }
+      };
+      const keep = () => {
+        fit();
+        kept.set(name, { source: editor.value, base: entry.base });
+        this.#corrections.set(klass, kept);
+      };
+      const source = typeof found.source === 'string' ? found.source : null;
+      editor.value = before?.source ?? source ?? '';
+      editor.addEventListener('input', keep);
+      entry.block.append(label);
+      entry.take(source, before?.base);
+      fit();
+      editors.push(entry);
     }
     const problem = this.#questionText('');
     problem.className = 'mt-browser-question-problem';
     problem.setAttribute('role', 'alert');
     problem.hidden = true;
-    return (await this.#ask((settle, question) => ({
-      text: [...(loss === null ? [] : [loss]), ...(methods.length === 0 ? [] : [usersText(users)])],
-      content: [...editors.map(({ label }) => label), problem],
+
+    return this.#ask((settle, question) => ({
+      text: [
+        ...(loss === null ? [] : [more ? `There are more values by now. ${loss}` : loss]),
+        ...(methods.length === 0 ? [] : [usersText(users)]),
+        ...(again ? ['What you wrote here before is still here.'] : []),
+      ],
+      content: editors.map(({ block }) => block),
+      problem,
       danger: loss !== null,
+      kept: () => kept.size > 0,
       buttons: [this.#button(removes ? 'Remove' : 'Save', removes ? 'Save the class without it' : 'Save the class with these methods', async () => {
         question.saving = true;
         this.#questionBox.inert = true;
-        const saved = await save(editors.map(({ class: klass, side, editor, category }) => ({ class: klass, side, source: editor.value, category })));
+        const saved = await save(editors.map(({ class: owner, side, editor, category, base }) => ({ class: owner, side, source: editor.value, category, base })));
         this.#questionBox.inert = false;
         question.saving = false;
-        if (!saved && editors.length > 0 && this.#question === question && this.#classFailure?.tag === 'compileFailed') {
-          problem.replaceChildren(...withNames(this.#classFailure.message));
-          problem.hidden = false;
+        const failure = this.#classFailure;
+        if (saved || this.#classPlace.question !== question || changesOfRefusal(failure) !== null || failure?.details?.definition !== undefined) {
+          settle(saved);
           return;
         }
-        settle(saved);
+        problem.replaceChildren(...withNames(failure?.message ?? 'The class was not saved.'));
+        problem.hidden = false;
+        for (const now of failure?.details?.methods ?? []) {
+          const entry = editors.find((each) => nameOfUser(each) === nameOfUser(now));
+          entry?.take(now.source, entry.base);
+          entry?.block.scrollIntoView({ block: 'nearest' });
+        }
+        question.button.focus({ preventScroll: true });
       })],
-    }))) === true;
+    }));
+  }
+
+  /** What somebody else has saved as the method `name` meanwhile, or that it is gone, beneath the person's own text. */
+  #theirMethod(name, source, take) {
+    const box = document.createElement('div');
+    box.className = 'mt-browser-question-theirs';
+    if (source === null) {
+      box.append(this.#questionText(`Somebody has removed \`${name}\` meanwhile. Saved here, yours is there again.`));
+      return box;
+    }
+    const text = document.createElement('pre');
+    text.textContent = source;
+    box.append(this.#questionText(`Somebody else has saved \`${name}\` meanwhile. Theirs is now:`), text,
+      this.#button('Take theirs', `Put their ${name} into the field`, take));
+    return box;
   }
 
   /**
-   * Opens the question box with what `build` answers for the function that settles it: { text, paragraphs in
-   * which names stand in backticks; content, nodes; buttons; danger }, and a Cancel. Answers what the question
-   * was settled with, null for Cancel, Escape, an edit of the header and another class shown meanwhile.
+   * Opens the question box of `place` (the class pane's, #classPlace) with what `build` answers for the function
+   * that settles it: { text, paragraphs in which names stand in backticks; content, nodes; problem, one that is
+   * always in sight; buttons; danger; kept, whether something that was written there is kept }, and a Cancel. Answers what the question was settled
+   * with, null for Cancel, Escape, an edit of the header and another class shown meanwhile.
    */
-  #ask(build) {
-    this.#closeQuestion();
+  #ask(build, place = this.#classPlace) {
+    this.#closeQuestion(null, place);
     return new Promise((resolve) => {
-      const question = { saving: false, settle: resolve };
-      this.#question = question;
+      const question = { saving: false, settle: resolve, kept: () => false, button: null };
+      place.question = question;
       const settle = (answer) => {
-        if (this.#question === question) {
-          this.#closeQuestion(answer);
+        if (place.question === question) {
+          this.#closeQuestion(answer, place);
         } else {
           resolve(answer);
         }
       };
-      const { text, content = [], buttons, danger = false } = build(settle, question);
+      const { text, content = [], problem = null, buttons, danger = false, kept } = build(settle, question);
+      question.kept = kept ?? question.kept;
+      question.button = buttons[0];
       const paragraphs = text.map((each) => this.#questionText(each));
-      paragraphs[0].id = 'browser-class-question';
+      paragraphs[0].id = place.box.getAttribute('aria-labelledby');
       const bar = document.createElement('div');
       bar.className = 'mt-browser-question-buttons';
-      const cancel = this.#button('Cancel', 'Change nothing and go on with the header', () => {
+      const cancel = this.#button('Cancel', place.cancelTitle, () => {
         settle(null);
-        this.#setStatus('Not saved: the header is as you wrote it.', 'idle');
-        this.#headerEditor.focus();
+        place.cancelled(question);
       });
       if (danger) {
         buttons[0].classList.add('mt-button-danger');
@@ -1857,18 +1976,28 @@ class MtBrowser extends HTMLElement {
       const body = document.createElement('div');
       body.className = 'mt-browser-question-body';
       body.append(...paragraphs, ...content);
-      this.#questionBox.replaceChildren(body, bar);
-      this.#questionBox.onkeydown = (event) => {
+      place.box.replaceChildren(body, ...(problem === null ? [] : [problem]), bar);
+      place.box.onkeydown = (event) => {
         if (event.key === 'Escape') {
+          event.preventDefault();
           event.stopPropagation();
           cancel.click();
+        } else if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') {
+          event.preventDefault();
+          event.stopPropagation();
+          // What takes values away is pressed, and not saved in passing.
+          if (danger) {
+            buttons[0].focus();
+          } else {
+            buttons[0].click();
+          }
         }
       };
-      this.#questionBox.hidden = false;
-      this.#classPane.dataset.asking = '';
-      this.#setStatus('Not saved yet: answer the question under the header.', 'changed');
+      place.box.hidden = false;
+      place.pane.dataset.asking = '';
+      place.opened();
       // Where something would be gone, Enter takes nothing away.
-      (danger ? cancel : this.#questionBox.querySelector('textarea, select') ?? buttons[0]).focus({ preventScroll: true });
+      (danger ? cancel : place.box.querySelector('textarea, select') ?? buttons[0]).focus({ preventScroll: true });
     });
   }
 
@@ -1878,19 +2007,24 @@ class MtBrowser extends HTMLElement {
     return paragraph;
   }
 
-  /** Closes the question, if one is open, with `answer`. One whose save is under way settles itself. */
-  #closeQuestion(answer = null) {
-    const question = this.#question;
+  /** Closes the question of `place`, if one is open, with `answer`. One whose save is under way settles itself. */
+  #closeQuestion(answer = null, place = this.#classPlace) {
+    const { question } = place;
     if (question === null) {
       return;
     }
-    this.#question = null;
-    this.#questionBox.hidden = true;
-    delete this.#classPane.dataset.asking;
-    this.#questionBox.replaceChildren();
+    place.question = null;
+    place.box.hidden = true;
+    delete place.pane.dataset.asking;
+    place.box.replaceChildren();
     if (!question.saving) {
       question.settle(answer);
     }
+  }
+
+  /** What the status line says after a question about the class: that the corrected methods are kept, if any was. */
+  #keptNote(question) {
+    return question.kept() ? ' Your corrected methods are kept for the next Save.' : '';
   }
 
   /** Create new version: the class pane's header defined as a new version of the class (code.defineClass newVersion: true; ADR-021 C.5). */
@@ -3422,14 +3556,18 @@ class MtBrowser extends HTMLElement {
   /**
    * code.defineClass of the class pane's header: a new class, a header change in place, or with `newVersion` a new version;
    * the tree refreshed and the class selected. `answers` are what was asked before: { renamed, the variables that only get
-   * another name, or null; methods, those that come along }.
+   * another name, or null; removed, those that go, each with the number of objects that the person was told; methods, those
+   * that come along }.
    */
-  async #defineClass(editing, definition, comment, newVersion, view = null, { renamed = null, methods = [] } = {}) {
+  async #defineClass(editing, definition, comment, newVersion, view = null, { renamed = null, removed = {}, methods = [] } = {}) {
     // A comment that was never written is none, not an empty one.
     const blank = comment.trim() === '' && String(editing.comment ?? '').trim() === '';
     const args = { package: editing.package, definition, comment: blank ? null : comment };
     if (renamed !== null) {
       args.renamed = renamed;
+    }
+    if (Object.keys(removed).length > 0) {
+      args.removed = removed;
     }
     if (methods.length > 0) {
       args.methods = methods;
@@ -3454,7 +3592,12 @@ class MtBrowser extends HTMLElement {
       result = await client.request('code.defineClass', args);
     } catch (error) {
       this.#classFailure = error;
-      await this.#showClassError(error, definition);
+      if (changesOfRefusal(error) !== null || Array.isArray(error.details?.methods)) {
+        // The question says what is so now.
+        this.#setStatus('Not saved yet: something has changed meanwhile.', 'changed');
+      } else {
+        await this.#showClassError(error, definition);
+      }
       return false;
     }
     forgetUnsaved();
@@ -5173,10 +5316,11 @@ class MtBrowser extends HTMLElement {
       textarea.addEventListener('keydown', (event) => this.#onClassKeyDown(textarea, event));
       textarea.addEventListener('input', () => {
         this.#noteUnsaved();
-        if (this.#question !== null) {
+        const { question } = this.#classPlace;
+        if (question !== null) {
           // It was about the header as it was.
           this.#closeQuestion();
-          this.#setStatus('The header has changed: Save asks again.', 'idle');
+          this.#setStatus(`The header has changed: Save asks again.${this.#keptNote(question)}`, 'idle');
         }
       });
     }
@@ -5204,6 +5348,14 @@ class MtBrowser extends HTMLElement {
     this.#questionBox.setAttribute('aria-modal', 'false');
     this.#questionBox.setAttribute('aria-labelledby', 'browser-class-question');
     this.#questionBox.hidden = true;
+    this.#classPlace = {
+      box: this.#questionBox, pane, question: null, cancelTitle: 'Change nothing and go on with the header',
+      opened: () => this.#setStatus('Not saved yet: answer the question under the header.', 'changed'),
+      cancelled: (question) => {
+        this.#setStatus(`Not saved: the header is as you wrote it.${this.#keptNote(question)}`, 'idle');
+        this.#headerEditor.focus();
+      },
+    };
     this.#classNotes = document.createElement('pre');
     this.#classNotes.className = 'mt-browser-notes';
     this.#classNotes.hidden = true;

@@ -200,7 +200,7 @@ Which tool for what:
   `define_class` with `newVersion: true`; the old version stays alive for the objects that have
   it (`manytalk:language`). Other instance variables are made in place (`layoutChanging`) and reach every
   object that exists. **If `changes.removed` says that objects have a value in a variable that goes, ask
-  the user before you save.** If one goes and another comes, say with `renamed` whether they are the same:
+  the user before you save, and send what you told them: `removed: { "limit": 412 }`.** If one goes and another comes, say with `renamed` whether they are the same:
   then the values stay, and the methods get the new name by themselves. Send the methods that use a
   variable which goes, or a new one, in the same `define_class` (`methods`), and tell the user what `report` says. Tonel arrays separate their elements with commas:
   `#fields : [ #side, #colour ]`.

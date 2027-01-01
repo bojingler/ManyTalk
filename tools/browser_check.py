@@ -312,12 +312,17 @@ both with methods that use the variable `limit`. Save without it asks: how many 
 methods to correct (<name>.png). Cancel and Escape change nothing, and neither does Remove as long as a method
 doesn't compile, whose error the question shows; corrected, both methods are saved with the class. A variable
 that holds nil everywhere goes without a question, another order says what it is, and an edit of the header
-closes an open question.
+closes an open question. What was written into a method is there again after Escape, and after an edit of the
+header, and the question says so. While it is open the image goes on: another object gets a value, somebody else
+saves one of the methods, and a new one uses the variable. Each time Remove changes nothing, and the question has
+the new number, their text beneath one's own (<name>-theirs.png), or the method more. It stays open as well where
+nobody answers. At 400 pixels the field is there to be written in (<name>-narrow.png), Ctrl-S in it goes to
+Remove and doesn't press it, and after Remove the header has the focus.
 
 Renaming (--renaming; the same slice): `limit` in the place of `ceiling`: Save asks whether it is the new name.
 Cancel changes nothing; Yes keeps the values, and the methods of both classes have the new name
 (<name>.png); No asks about the values, with Cancel and Remove. Two that go and three that come are one
-question with a choice for each (<name>-several.png). A method that can't take the name by itself is shown
+question with a choice for each (<name>-several.png), none of which is made beforehand. A method that can't take the name by itself is shown
 to be corrected.
 
 Menus (--menus; slice WS-E10.1, ADR-021 D): one tab, a package BrowserMenus<n> of the run's own
@@ -4490,7 +4495,9 @@ def question_state(cdp):
                  text: text(box.querySelectorAll('p:not(.mt-browser-question-problem)')), codes: text(box.querySelectorAll('p code')),
                  problem: text(box.querySelectorAll('.mt-browser-question-problem'))[0] ?? null, buttons: text(box.querySelectorAll('button')),
                  methods: [...box.querySelectorAll('label')].map((label) => ({ name: label.firstElementChild.textContent,
-                   label: [...label.childNodes].slice(0, -1).map((node) => node.textContent).join(''), source: label.querySelector('textarea').value })),
+                   label: [...label.childNodes].slice(0, -1).map((node) => node.textContent).join(''), source: label.querySelector('textarea').value,
+                   theirs: label.parentElement.querySelector('.mt-browser-question-theirs pre')?.textContent ?? null })),
+                 off: [...box.querySelectorAll('button')].filter((button) => button.disabled).map((button) => button.textContent),
                  rows: [...box.querySelectorAll('tr')].map((row) => ({ name: row.cells[0].textContent, value: row.querySelector('select').value,
                    options: [...row.querySelectorAll('option')].map((option) => option.textContent), note: row.cells[2].textContent })),
                  focus: box.contains(document.activeElement) ? document.activeElement.textContent || document.activeElement.tagName : null }); })()
@@ -4504,7 +4511,8 @@ def correct_method(cdp, name, source):
     """Writes a method's source into the question, as typing would."""
     cdp.evaluate("""
       (() => { const label = [...%s.querySelectorAll('label')].find((each) => each.firstElementChild.textContent === %s);
-               label.querySelector('textarea').value = %s; return 'set'; })()
+               const field = label.querySelector('textarea');
+               field.value = %s; field.dispatchEvent(new Event('input', { bubbles: true })); return 'set'; })()
     """ % (QUESTION, json.dumps(name), json.dumps(source)))
 
 def class_with_objects(cdp, suffix, names, methods, below):
@@ -4576,6 +4584,103 @@ def remove_what_was_made(cdp, made):
         request_through_client(cdp, "code.removeClass", {"name": name})
     request_through_client(cdp, "code.removePackage", {"name": made["package"]})
 
+def asked_again(cdp, text):
+    """Waits until the question says `text` somewhere; its state."""
+    wait_until(cdp, f"!{QUESTION}.inert && {QUESTION}.textContent.includes({json.dumps(text)})", 20.0)
+    return question_state(cdp)
+
+def removing_meanwhile(cdp, suffix, shot_path):
+    """--removing's second half: what was written is kept, and what happens while the question is open is in it
+    before anything is removed."""
+    out = {}
+    stem, ext = os.path.splitext(shot_path)
+    theirs_shot, narrow_shot = f"{stem}-theirs{ext or '.png'}", f"{stem}-narrow{ext or '.png'}"
+    made = class_with_objects(cdp, f"Meanwhile{suffix}", ["owner", "limit"], ["fee\n\t^ limit * 2"], ["interest\n\t^ limit * rate"])
+    klass, fee, interest = made["klass"], f"{made['klass']} >> fee", f"{made['lower']} >> interest"
+    kept = " Your corrected methods are kept for the next Save."
+    still = "What you wrote here before is still here."
+    untouched = lambda: nothing_changed(cdp, made, ["owner", "limit"], "Not saved: the header is as you wrote it." + kept)
+    try:
+        # 1. what was written is there again, after Escape and after an edit of the header
+        save_and_ask(cdp, made, ["owner"])
+        correct_method(cdp, fee, "fee\n\t^ 2")
+        press_key(cdp, "Escape", "Escape", 27, modifiers=0)
+        out["escape"] = untouched()
+        asked = save_and_ask(cdp, made, ["owner"])
+        cdp.evaluate("document.querySelector('mt-browser .mt-browser-header').dispatchEvent(new Event('input', { bubbles: true })); 'typed'")
+        out["edited"] = nothing_changed(cdp, made, ["owner", "limit"], "The header has changed: Save asks again." + kept)
+        again = save_and_ask(cdp, made, ["owner"])
+        out["kept"] = {"questions": [asked, again],
+                       "ok": all(each is not None and still in each["text"] and [m["source"] for m in each["methods"] if m["name"] == fee] == ["fee\n\t^ 2"]
+                                 for each in (asked, again))}
+        # 2. nobody answers: the question stays, and what was written with it
+        correct_method(cdp, interest, "interest\n\t^ rate")
+        cdp.evaluate("""(async () => { const { client, MtError } = await import('/web/app.js'); const request = client.request;
+                         client.request = async (op, ...rest) => { if (op !== 'code.defineClass') { return request.call(client, op, ...rest); }
+                           delete client.request; throw new MtError('disconnected', 'the connection is closed'); }; return 'cut'; })()""", await_promise=True)
+        answer_question(cdp, "Remove")
+        cut = asked_again(cdp, "the connection is closed")
+        out["cut"] = {"question": cut, "ok": cut is not None and [m["source"] for m in cut["methods"]] == ["fee\n\t^ 2", "interest\n\t^ rate"]}
+        # 3. one object more with a value
+        evaluate_through_client(cdp, "[ :all | (all at: 2) instVarNamed: 'limit' put: 9. 1 ]", [made["objects"]])
+        answer_question(cdp, "Remove")
+        more = asked_again(cdp, "There are more values by now.")
+        out["more"] = {"question": more, "objects": variables_of(cdp, made, ["limit"]),
+                       "ok": more is not None and more["text"][0] == "There are more values by now. 3 objects have a value in limit. Remove it, and the values are gone."
+                             and [m["source"] for m in more["methods"]] == ["fee\n\t^ 2", "interest\n\t^ rate"] and more["buttons"] == ["Remove", "Cancel"]}
+        out["more"]["ok"] = out["more"]["ok"] and out["more"]["objects"] == "5, 9, 5"
+        # 4. somebody else saves one of the methods: theirs stays, and is shown
+        save_through_client(cdp, klass, "fee\n\t^ limit * 3", "money")
+        answer_question(cdp, "Remove")
+        stale = asked_again(cdp, "Somebody else has saved")
+        screenshot(cdp, theirs_shot)
+        methods = {m["name"]: m for m in (stale or {}).get("methods", [])}
+        out["theirs"] = {"question": stale, "screenshot": theirs_shot, "source": method_source_of(cdp, klass, "fee").get("source"),
+                         "ok": stale is not None and methods[fee]["source"] == "fee\n\t^ 2" and methods[fee]["theirs"] == "fee\n\t^ limit * 3"
+                               and methods[interest]["theirs"] is None and stale["focus"] == "Remove" and "was saved by somebody else meanwhile" in (stale["problem"] or "")}
+        out["theirs"]["ok"] = out["theirs"]["ok"] and out["theirs"]["source"] == "fee\n\t^ limit * 3"
+        answer_question(cdp, "Take theirs")
+        taken = question_state(cdp)
+        out["taken"] = {"question": taken, "ok": [m["source"] for m in taken["methods"] if m["name"] == fee] == ["fee\n\t^ limit * 3"] and taken["methods"][0]["theirs"] is None}
+        correct_method(cdp, fee, "fee\n\t^ 3")
+        # 5. one method more that uses it
+        save_through_client(cdp, klass, "most\n\t^ limit", "money")
+        answer_question(cdp, "Remove")
+        most = asked_again(cdp, f"{klass} >> most")
+        out["method"] = {"question": most, "ok": most is not None and [m["source"] for m in most["methods"]] == ["fee\n\t^ 3", "interest\n\t^ rate", "most\n\t^ limit"]}
+        correct_method(cdp, f"{klass} >> most", "most\n\t^ 4")
+        # 6. a narrow window, and the keys
+        cdp.call("Emulation.setDeviceMetricsOverride", width=400, height=800, deviceScaleFactor=1, mobile=False)
+        try:
+            field = f"{QUESTION}.querySelector('textarea')"
+            cdp.evaluate(f"{field}.focus(); 'focused'")
+            place = json.loads(cdp.evaluate(f"(() => {{ const r = {field}.getBoundingClientRect(); const seen = document.elementFromPoint(r.left + r.width / 2, r.top + 8);"
+                                            f" return JSON.stringify({{ top: r.top, height: r.height, width: r.width, seen: seen === {field} }}); }})()"))
+            screenshot(cdp, narrow_shot)
+        finally:
+            cdp.call("Emulation.clearDeviceMetricsOverride")
+        press_key(cdp, "s", "KeyS", 83)
+        keys = question_state(cdp)
+        out["narrow"] = {"field": place, "screenshot": narrow_shot, "focus": keys["focus"] if keys else None,
+                         "ok": place["seen"] and place["height"] >= 24 and keys is not None and keys["focus"] == "Remove"}
+        hear_gaps(cdp)
+        answer_question(cdp, "Remove")
+        out["saved"] = saved_with(cdp, made, f"3 objects no longer have limit (2 of {klass}, 1 of {made['lower']})")
+        sources = [method_source_of(cdp, name, selector).get("source") for name, selector in ((klass, "fee"), (made["lower"], "interest"), (klass, "most"))]
+        focus = cdp.evaluate("document.activeElement.className")
+        out["saved"].update({"sources": sources, "focus": focus})
+        out["saved"]["ok"] = out["saved"]["ok"] and sources == ["fee\n\t^ 3", "interest\n\t^ rate", "most\n\t^ 4"] and "mt-browser-header" in focus
+        # 7. saved, so nothing is kept any more
+        save_through_client(cdp, klass, "most\n\t^ owner", "money")
+        fresh = save_and_ask(cdp, made, [])
+        out["fresh"] = {"question": fresh, "ok": fresh is not None and still not in fresh["text"] and [m["source"] for m in fresh["methods"]] == ["most\n\t^ owner"]}
+        answer_question(cdp, "Cancel")
+        out["fresh"]["ok"] = out["fresh"]["ok"] and nothing_changed(cdp, made, ["owner"])["ok"]
+        out["ok"] = all(step["ok"] for step in list(out.values()))
+    finally:
+        remove_what_was_made(cdp, made)
+    return out
+
 def removing_leg(page_url, shot_path):
     """--removing (§28.3, D274; slice WS-LY6): see the module documentation."""
     summary = {"removing": {}}
@@ -4632,7 +4737,8 @@ def removing_leg(page_url, shot_path):
         asked = save_and_ask(cdp, made, ["amount", "owner"])
         out["moved"] = dict(saved_with(cdp, made, "the order of the variables has changed, every value stays; 3 objects have it"), question=asked)
         out["moved"]["ok"] = out["moved"]["ok"] and asked is None and variables_of(cdp, made, ["owner"]) == "5, nil, 5"
-        steps = ("asked", "cancel", "escape", "edited", "refused", "removed", "unasked", "added", "moved")
+        out["meanwhile"] = removing_meanwhile(cdp, suffix, shot_path)
+        steps = ("asked", "cancel", "escape", "edited", "refused", "removed", "unasked", "added", "moved", "meanwhile")
         out["ok"] = all(out[step]["ok"] for step in steps)
     finally:
         remove_what_was_made(cdp, made)
@@ -4690,15 +4796,21 @@ def renaming_leg(page_url, shot_path):
         screenshot(cdp, several_shot)
         rows = (asked or {}).get("rows") or []
         out["several"] = {"question": asked, "screenshot": several_shot,
-                          "ok": [(row["name"], row["value"], row["note"]) for row in rows] == [("owner", "holder", "its values stay"), ("currency", "unit", "its values stay")]
-                                and rows[0]["options"] == ["is called holder now", "is called unit now", "is called note now", "is removed"]
-                                and asked["buttons"] == ["Save", "Cancel"] and "note is new and holds nil." in asked["text"]}
+                          "ok": [(row["name"], row["value"], row["note"]) for row in rows] == [("owner", "?", ""), ("currency", "?", "")]
+                                and rows[0]["options"] == ["choose…", "is called holder now", "is called unit now", "is called note now", "is removed"]
+                                and asked["buttons"] == ["Save", "Cancel"] and asked["off"] == ["Save"] and len(asked["text"]) == 1}
         answer_question(cdp, "Cancel")
         out["several_cancel"] = nothing_changed(cdp, made, ["owner", "currency"])
         save_and_ask(cdp, made, ["holder", "unit", "note"])
-        cdp.evaluate("""(() => { const [owner, currency] = %s.querySelectorAll('select');
-                                 currency.value = 'holder'; currency.dispatchEvent(new Event('change', { bubbles: true })); return owner.value; })()""" % QUESTION)
+        choose = lambda index, value: cdp.evaluate("""(() => { const select = %s.querySelectorAll('select')[%d];
+            select.value = %s; select.dispatchEvent(new Event('change', { bubbles: true })); return 'chosen'; })()""" % (QUESTION, index, json.dumps(value)))
+        choose(0, "holder")
+        choose(1, "holder")
+        twice = question_state(cdp)
+        choose(0, "")
         chosen = question_state(cdp)
+        out["several_twice"] = {"question": twice, "ok": [row["value"] for row in twice["rows"]] == ["?", "holder"] and twice["off"] == ["Save"]
+                                                         and chosen["off"] == [] and "unit and note are new and hold nil." in chosen["text"]}
         answer_question(cdp, "Save")
         out["several_saved"] = saved_with(cdp, made, "3 objects changed")
         out["several_saved"].update({"chosen": chosen["rows"], "objects": variables_of(cdp, made, ["holder", "unit", "note"])})
@@ -4719,7 +4831,7 @@ def renaming_leg(page_url, shot_path):
                                   and "has an argument or a temporary that is called owner" in asked["methods"][0]["label"]
                                   and method_source_of(cdp, klass, "holds:").get("source") == "holds: anObject\n\t^ owner = anObject"
                                   and variables_of(cdp, made, ["owner"]) == "#euro, nil, nil")
-        steps = ("asked", "cancel", "yes", "no_cancel", "no", "several", "several_cancel", "several_saved", "corrected")
+        steps = ("asked", "cancel", "yes", "no_cancel", "no", "several", "several_cancel", "several_twice", "several_saved", "corrected")
         out["ok"] = all(out[step]["ok"] for step in steps)
     finally:
         remove_what_was_made(cdp, made)

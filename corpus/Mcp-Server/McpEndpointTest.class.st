@@ -1096,6 +1096,111 @@ McpEndpointTest >> testANewVariableReachesTheObjectsWithItsMethods [
 			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
 ]
 
+{ #category : #'tests - writers' }
+McpEndpointTest >> testWhatNobodyTypedKeepsItsWriter [
+	"ADR-035 K.4 item 6, §28.3, D274: Claude becomes the last writer of what it has written, and of nothing else.
+	A user's methods which define_class's renamed rewrites, and which a new class variable compiles anew, and the
+	image's own methods of a class whose header Claude changed, are replaced on the user's word alone; and so is a
+	method that a recovery installs again, or that Claude has made again from the journal."
+	| a name package asks |
+	a := self open: 'writer'.
+	package := self freshName: 'McpKeepsPackage'.
+	name := self freshName: 'McpKeeps'.
+	asks := [ :class :selector |
+		| base |
+		base := (self structured: (self call: 'method_source' arguments: (Dictionary new at: 'workspace' put: a; at: 'class' put: class asString; at: 'side' put: 'instance'; at: 'selector' put: selector asString; yourself))) at: 'base'.
+		self tagOf: (self call: 'save_method' arguments: (Dictionary new at: 'workspace' put: a; at: 'class' put: class asString; at: 'side' put: 'instance'; at: 'source' put: selector, ' ^ nil'; at: 'base' put: base; yourself)) ].
+	[ | define header var base var reply theirs item line |
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
+	header := [ :keys | 'Class { #name : #', name, ', #superclass : #IdentityObject, ', keys, ', #category : ''', package, ''' }' ].
+	define := [ :keys :more |
+		reply := self call: 'define_class' arguments: (more
+			at: 'workspace' put: a; at: 'package' put: package asString; at: 'definition' put: (header value: keys); at: 'base' put: base; yourself).
+		self deny: (reply at: 'isError') description: (self text: reply).
+		base := (self structured: reply) at: 'base' ].
+	base := 'absent'.
+	define value: '#instVars : [ ''ceiling'' ]' value: Dictionary new.
+	theirs := [ :source |
+		PackageManager apply: (MethodSave className: name side: #instance source: source category: nil epoch: nil)
+			origin: nil writer: 'browser session 99' filesFollow: false expecting: nil ifRefused: [ :refusal | self fail: refusal text ].
+		SystemChangeNotifier flush ].
+	theirs value: 'interest ^ ceiling'.
+	theirs value: 'shape ^ McpEndpointFixture'.
+	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself).
+	define value: '#instVars : [ ''limit'' ]' value: (Dictionary new at: 'renamed' put: (Dictionary new at: 'ceiling' put: 'limit'; yourself); yourself).
+	self assert: 'interest ^ limit' equals: ((Smalltalk at: name) >> #interest) sourceCode.
+	self assert: 'approvalUnavailable' equals: (asks value: name value: 'interest').
+	define value: '#instVars : [ ''limit'' ], #classVars : [ ''McpEndpointFixture'' ]' value: Dictionary new.
+	self assert: (Smalltalk at: name) new shape isNil.
+	self assert: 'approvalUnavailable' equals: (asks value: name value: 'shape').
+	"The image's own, with the header changed by Claude."
+	self assert: 'approvalUnavailable' equals: (asks value: #McpEndpointFixture value: 'fixed').
+	endpoint noteWriterOf: (ChangeJournal writer: 'workspace ', a during: [ SystemChange kind: #classChanged named: #McpEndpointFixture ]).
+	self assert: 'approvalUnavailable' equals: (asks value: #McpEndpointFixture value: 'fixed').
+	"Installed again by a recovery, and made again by Claude from the user's entry."
+	self browserChange: 'mcpKeeps ^ 1'.
+	item := Dictionary new at: 'kind' put: 'methodChanged'; at: 'className' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: 'mcpKeeps'; at: 'source' put: 'mcpKeeps ^ 2'; at: 'category' put: nil; yourself.
+	self assert: 1 equals: (endpoint reinstall: { item }) first size.
+	SystemChangeNotifier flush.
+	self assert: 2 equals: McpEndpointFixture new mcpKeeps.
+	self assert: 'approvalUnavailable' equals: (asks value: #McpEndpointFixture value: 'mcpKeeps').
+	line := Dictionary new at: 'change' put: item; at: 'writer' put: 'evaluation in browser session 99'; yourself.
+	item at: 'source' put: 'mcpKeeps ^ 3'.
+	self assert: 'applied' equals: ((endpoint replayInstalled: line seq: 1 for: McpCall new into: Dictionary new) at: 'outcome').
+	SystemChangeNotifier flush.
+	self assert: 3 equals: McpEndpointFixture new mcpKeeps.
+	self assert: 'approvalUnavailable' equals: (asks value: #McpEndpointFixture value: 'mcpKeeps').
+	self assert: 'evaluation in browser session 99' equals: (SystemChangeNotifier lastWriterOf: #McpEndpointFixture side: #instance selector: #mcpKeeps) ]
+		ensure: [
+			self removeFixtureSelector: #mcpKeeps.
+			PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'tests - code' }
+McpEndpointTest >> testValuesGoOnTheUsersWord [
+	"§28.3, D274 over MCP: define_class that leaves out a variable is refused as long as Claude doesn't say what the
+	user was told: how many objects have a value, that the user is to be asked, what to send, and for each method
+	that has to come along its source and its base, with which the next call is taken. Too small a number is
+	refused with the one of now."
+	| a name package |
+	a := self open: 'writer'.
+	package := self freshName: 'McpTellsPackage'.
+	name := self freshName: 'McpTells'.
+	[ | header var arguments define var reply base objects error user corrected |
+	PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
+	header := [ :variables | 'Class { #name : #', name, ', #superclass : #IdentityObject, #instVars : [ ', variables, ' ], #category : ''', package, ''' }' ].
+	define := [ :variables :others |
+		arguments := Dictionary new at: 'workspace' put: a; at: 'package' put: package asString; at: 'definition' put: (header value: variables); yourself.
+		others do: [ :each | arguments at: each key put: each value ].
+		self call: 'define_class' arguments: arguments ].
+	reply := define value: '''owner'', ''limit''' value: { 'base' -> 'absent'. 'methods' -> { self method: 'fee ^ limit' base: nil } }.
+	base := (self structured: reply) at: 'base'.
+	objects := (1 to: 3) collect: [ :each | (Smalltalk at: name) new instVarNamed: #limit put: each; yourself ].
+	reply := define value: '''owner''' value: { 'base' -> base }.
+	error := (self structured: reply) at: 'error'.
+	self assert: 'compileFailed' equals: (error at: 'tag').
+	self assert: ((self text: reply) includesSubstring: '1 method uses `limit`, which goes') description: (self text: reply).
+	self assert: ((self text: reply) includesSubstring: '3 objects have a value in `limit`, and they go with the variable. Ask the user whether they may go. If so, send this again with "removed": {"limit": 3}') description: (self text: reply).
+	user := ((error at: 'classification') at: 'changes') at: 'users'.
+	self assert: 1 equals: user size.
+	self assert: ((self text: reply) includesSubstring: name, ' >> fee, base ', (user first at: 'base'), ':') description: (self text: reply).
+	self assert: 'fee ^ limit' equals: (user first at: 'source').
+	corrected := 'methods' -> { self method: 'fee ^ 2' base: (user first at: 'base') }.
+	reply := define value: '''owner''' value: { 'base' -> base. corrected. 'removed' -> (Dictionary new at: 'limit' put: 2; yourself) }.
+	self assert: 'refused' equals: (self tagOf: reply).
+	self assert: ((self text: reply) includesSubstring: '"removed": {"limit": 3}') description: (self text: reply).
+	self assert: 3 equals: (objects last instVarNamed: #limit).
+	reply := define value: '''owner''' value: { 'base' -> base. corrected. 'removed' -> (Dictionary new at: 'limit' put: -1; yourself) }.
+	self assert: ((self text: reply) includesSubstring: 'an object of numbers') description: (self text: reply).
+	reply := define value: '''owner''' value: { 'base' -> base. corrected. 'removed' -> (Dictionary new at: 'limit' put: 3; yourself) }.
+	self deny: (reply at: 'isError') description: (self text: reply).
+	self assert: { 1. 2 } equals: { (Smalltalk at: name) instSize. objects last fee } ]
+		ensure: [
+			PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
+]
+
 { #category : #support }
 McpEndpointTest >> method: aSource base: aBaseOrNil [
 	"An instance method as an item of define_class's methods."

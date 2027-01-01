@@ -1673,6 +1673,43 @@ ClassDefinitionTest >> testANewNameThatAMethodCannotTakeByItself [
 ]
 
 { #category : #'tests - layout' }
+ClassDefinitionTest >> testValuesGoOnlyAsManyAsSomebodyWasTold [
+	"§28.3, D274: a ClassUpdate that says what somebody was told of the values that go is refused as soon as
+	there are more, with the number of now, what to send and the Classification; with the methods to correct
+	where those are missing too. Nothing has changed then. One that says nothing, a program's, isn't held up. A
+	method that doesn't parse is told by how it begins."
+	| package name class below kept header var refusal epoch |
+	package := self scratchPackage.
+	name := self freshName: 'LyTold'.
+	class := self define: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''owner'', ''limit'', ''note'' ]') in: package methods: {
+		{ #instance. 'fee ^ limit'. nil } }.
+	below := self define: (self header: (self freshName: 'LyToldBelow') keys: ', #superclass : #' , name) in: package methods: #().
+	kept := { class new. class new. below new }.
+	kept do: [ :each | each instVarNamed: #limit put: 1 ].
+	kept first instVarNamed: #note put: 1.
+	header := self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''owner'' ]'.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	refusal := self refusalOf: (ClassUpdate className: name definition: header comment: nil methods: { { #instance. 'fee ^ 2'. nil } } renamed: nil removed: { #limit -> 2 }).
+	self assert: { #refused. #layoutChanging. #(3 1) asArray } equals: { refusal tag. refusal classification kind. refusal classification changes held asArray }.
+	self assert: '3 objects have a value in `limit` and 1 object has a value in `note`, and they go with the variables. Ask the user whether they may go. If so, send this again with "removed": {"limit": 3, "note": 1} (a ClassUpdate: removed: { #limit -> 3, #note -> 1 })' equals: refusal text.
+	refusal := self refusalOf: (ClassUpdate className: name definition: header comment: nil methods: #() renamed: nil removed: #(#(#limit 3))).
+	self assert: { #compileFailed. #fee. 1 } equals: { refusal tag. refusal classification changes users first at: 3. refusal classification changes users size }.
+	self assert: (refusal text includesSubstring: '1 method uses `limit`, which goes: ' , name , '>>fee.') description: refusal text.
+	self assert: (refusal text endsWith: '1 object has a value in `note`, and it goes with the variable. Ask the user whether it may go. If so, send this again with "removed": {"note": 1} (a ClassUpdate: removed: { #note -> 1 })') description: refusal text.
+	refusal := self refusalOf: (ClassUpdate className: name definition: header comment: nil methods: { { #instance. '
+	fee ^ ('. nil }. { #instance. 'more ^ )'. nil. below name } } renamed: nil removed: nil).
+	self assert: #compileFailed equals: refusal tag.
+	self assert: (refusal text includesSubstring: name , '>>(the method that begins with "fee ^ (" and does not parse)') description: refusal text.
+	self assert: { epoch. 3 } equals: { RuntimeDiagnostics codeModificationEpoch. class instSize }.
+	self should: [ ClassUpdate className: name definition: header comment: nil methods: #() renamed: nil removed: { #limit -> nil } ] raise: InvalidArgument.
+	PackageManager apply: (ClassUpdate className: name definition: header comment: nil methods: { { #instance. 'fee ^ 2'. nil } } renamed: nil removed: { #limit -> 3. #note -> 7 }).
+	self assert: { 1. 2 } equals: { class instSize. kept last fee }.
+	kept do: [ :each | each instVarNamed: #owner put: 1 ].
+	PackageManager apply: (ClassUpdate className: name definition: (self header: name keys: ', #superclass : #IdentityObject') comment: nil).
+	self assert: 0 equals: class instSize
+]
+
+{ #category : #'tests - layout' }
 ClassDefinitionTest >> testALayoutChangeIsMadeWholeOrNotAtAll [
 	"§28.3, D274: a method that does not compile, a selector that a class may not have and a class variable
 	declared above refuse the whole save, and nothing of it is there. A header that changes no

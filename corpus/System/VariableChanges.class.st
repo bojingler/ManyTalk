@@ -171,6 +171,37 @@ VariableChanges >> count [
 	^ objects ifNotNil: [ :counts | counts inject: 0 into: [ :sum :each | sum + (each at: 2) ] ]
 ]
 
+{ #category : #accessing }
+VariableChanges >> lossesBeyond: somePairs [
+	"{ name. count } for each variable that goes in which more objects have a value than somePairs, { name. count }
+	too, says: what somebody has to be told. count is nil where nobody counted."
+	| losses |
+	losses := OrderedCollection new.
+	removed doWithIndex: [ :each :index |
+		| count said |
+		count := held ifNotNil: [ :counts | counts at: index ].
+		said := (somePairs detect: [ :pair | (pair at: 1) == each ] ifNone: [ { each. 0 } ]) at: 2.
+		(count isNil or: [ count > said ]) ifTrue: [ losses add: { each. count } ] ].
+	^ losses asArray
+]
+
+{ #category : #accessing }
+VariableChanges >> users: someUsers [
+	"The same change where only someUsers have to come along corrected."
+	^ self objects: objects held: held users: someUsers methods: methods
+]
+
+{ #category : #text }
+VariableChanges class >> textOfLosses: somePairs [
+	"Who has a value in what goes, as a sentence's beginning: '412 objects have a value in `limit` and 1 object has
+	a value in `note`'."
+	^ self textOf: (somePairs collect: [ :pair |
+		| count |
+		count := pair at: 2.
+		(count isNil ifTrue: [ 'objects may have' ] ifFalse: [ (self textOfCount: count) , (count = 1 ifTrue: [ ' object has' ] ifFalse: [ ' objects have' ]) ])
+			, ' a value in `' , (pair at: 1) asString , '`' ]) asArray
+]
+
 { #category : #text }
 VariableChanges >> report [
 	"What has happened, as the end of a sentence about the class: '412 objects have the new variable

@@ -293,7 +293,8 @@ Write the variables into the header as they shall be, in any order. Each object 
 objects of the classes below follow, whatever variables these have of their own.
 
 - **A variable that you leave out is gone, and the values that the objects have in it are gone too.** The browser asks first, if any object has
-  one. A program isn't asked. Methods that use the variable have to come along corrected, those of classes below too, or go first. Otherwise
+  one. A program isn't asked, and the values go. If yours asks somebody, it says what it has told them:
+  `className:definition:comment:methods:renamed:removed:` with `{ #items -> 3 }` is refused if more than 3 objects have a value by then. Methods that use the variable have to come along corrected, those of classes below too, or go first. Otherwise
   nothing happens, and the sentence names them. Code that runs at that moment gets a `FieldRemoved` error if it still reaches for the variable.
 - **If one goes and another one comes, say whether the new one is the old one under another name.** ManyTalk doesn't guess: a wrong guess would
   lose the values, or leave them under a name that they were not meant for. The browser asks, and a program says it with `renamed`.

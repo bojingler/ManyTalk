@@ -432,7 +432,7 @@ Each of these is one change that the package manager applies or refuses in its t
 | `code.removeMethod { class, side?, selector }` | `{ epoch }` |
 | `code.removeProtocol { class, side?, protocol, selectors? }` | `{ protocol, removed, epoch }`: removes every method of the protocol, in the order of their selectors. `selectors` are the methods that the user confirmed |
 | `code.classify { definition, package?, class?, renamed? }` | `{ kind, properties, newVersionPossible, subclasses, text, reason, objects, changes }`: what a header would change. Changes nothing |
-| `code.defineClass { package, definition, comment?, methods?, renamed?, newVersion?, absent? \| base? }` | `{ name, kind, version, epoch, change, package, variables?, objects?, changes?, report?, warnings? }` |
+| `code.defineClass { package, definition, comment?, methods?, renamed?, removed?, newVersion?, absent? \| base? }` | `{ name, kind, version, epoch, change, package, variables?, objects?, changes?, report?, warnings? }` |
 | `code.removeClass { name }` | `{ epoch, retiredReferences, warnings? }`. `retiredReferences` counts the methods that still name the class |
 | `code.definePackage { name, requires?, comment? }` | `{ name, epoch }` |
 | `code.definePackage { name, redefine: true, requires?, comment?, base? }` | `{ name, epoch, change }`, `change` being `packageChanged` or `noChange`. A missing argument keeps what the record has; null requires nothing, or removes the comment |
@@ -516,8 +516,12 @@ these numbers before values go.
   `class` names a class below the changed one whose method it is. The answer has the names of the new ones, `variables`, how many
   objects changed, `objects`, `changes`, and `report`, the same as the end of a sentence about the class, in which names stand in
   backticks. `renamed`, `{ old: new }`, names the variables that only get another name, and is `{}` where none does; it has to be
-  there where one goes and another comes. The methods that use such a variable get the new name by themselves. Any
-  other change in place takes no `methods`. A key of a method that isn't one of the four is a `badRequest`.
+  there where one goes and another comes. The methods that use such a variable get the new name by themselves.
+  `removed`, `{ name: count }`, names those whose values may go, each with the number of objects that somebody was told. If more have a value, the
+  change is `refused`, and if a method has to come along that isn't there, it is `compileFailed`; both have the `classification` of now,
+  with its `changes`, and nothing has changed. `base`, in an entry of `methods`, is the source that whoever wrote it has seen
+  ([bases](#bases-nothing-is-overwritten-unseen)). Any
+  other change in place takes no `methods`. A key of a method that isn't one of the five is a `badRequest`.
 
 `change` is `classDefined`, `classVersioned`, `classChanged` or `noChange`. `compileFailed` has the header's line and column;
 for methods both are null and `text` lists each one that doesn't compile. `refused` has the property `package` for a kernel
@@ -551,6 +555,7 @@ and answers what stands there now:
 | a new method | `absent: true` | `exists: true` |
 | a new class | `absent: true` | `exists: true` |
 | a class | `base: { definition, comment, state }`, as `code.class` answered them | `definition`, `comment` and `state` now; or `removed: true`, and the first two null |
+| a method that comes with a class | `base` in its entry of `methods`, its source as `code.source` answered it | `methods`, `[{ class, side, selector, source, category }]`, those that are another one now; `source` is null for one that is gone |
 | a package | `base: { requires, comment, state }`, as `code.package` answered them | `requires`, `comment` and `state` now; or `removed: true`, and the first two null |
 
 The image compares in the manager's turn, so that a change which comes in between is found too. A new version of a class, its
