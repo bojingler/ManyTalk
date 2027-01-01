@@ -51,9 +51,14 @@
 //! element's address, the length, the capacity — is `#[repr(C)]`, so that the JIT's compiled
 //! code can be lent its raw parts.
 //!
-//! Apart from [`Stack`], which allocates its storage as a `Vec` does, this crate performs no
-//! allocation, no I/O and no `unsafe` operations; it only names bits (the xorshift generator is
-//! integer arithmetic; [`sync::lock`] only calls `std`'s mutex).
+//! The plan of a changed class layout (§28.3; slice WS-LY0) is here as well, [`reshape`]: which slot
+//! of an instance goes where, as plain data that the heap, the bytecodes and the authority tables
+//! read alike.
+//!
+//! Apart from [`Stack`], which allocates its storage as a `Vec` does, and [`reshape`], whose plans are
+//! `std` collections, this crate performs no allocation, no I/O and no `unsafe` operations; it only
+//! names bits (the xorshift generator is integer arithmetic; [`sync::lock`] only calls `std`'s
+//! mutex).
 // The workspace denies `unsafe_code`; this crate is one of the crates allowed to opt in (ADR-007),
 // and since slice WS-J1a uses the allowance in one module alone, `stack` (ADR-036 B.10; ADR-007's
 // amendment of that slice), whose every block carries its `// SAFETY:` comment.
@@ -64,6 +69,7 @@ mod ids;
 pub mod layout;
 pub mod no_alloc;
 mod oop;
+pub mod reshape;
 pub mod rng;
 pub mod stack;
 pub mod sync;

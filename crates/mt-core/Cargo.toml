@@ -5,10 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Oop tagging, object header layout, object IDs and error categories; no logic"
+description = "Oop tagging, object header layout, object IDs, error categories and the plan of a changed class layout"
 
 [lints]
 workspace = true
+
+[features]
+# Seeded hierarchies of classes and changes of their layouts, for the tests of the crates that use a
+# plan (`reshape::testing`; slice WS-LY0): a dev-dependency's feature, never the program's.
+testing = []
 
 [dependencies]
 # The storage of large stacks (`stack.rs`): the system's own mappings, behind a safe type.
