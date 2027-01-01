@@ -714,6 +714,9 @@ them now: rename yours.
   longer than the storage. Its number was then free for the storage of another process, and the late note took away what the runtime knew of
   that. By reading, a program would have got `OwnershipError` for storage of its own; no run has shown it. A build that checks itself stopped.
   Since 0.2.0.
+- **A limit on steps holds in the rule of a write-once binding too** (ADR-019 B.12). The first read of such a binding evaluates
+  its rule in the process that reads, and inside `Transaction stepLimit:during:` the steps of the rule counted, but nothing
+  ended it: an endless one went on for ever. The transaction ends at its limit now, and the next read evaluates the rule.
 - **A cancelled consumer leaves the element in the queue.** With several consumers at a `SharedQueue`, one that was cancelled could take an
   element with it that `next` had not answered yet. Now it has the element or hasn't taken it. Whoever is cancelled with an element in its hand
   still loses that: [what to do](docs/use/library/shared-collections.md#sharedqueue-one-after-the-other).

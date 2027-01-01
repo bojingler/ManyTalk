@@ -1995,12 +1995,7 @@ impl Interpreter {
             let step = if process.kind != ProcessKind::Logical {
                 self.run_unusual(heap, process, left)
             } else if process.txn.is_some() {
-                // ADR-019 B.12 as amended for ADR-T01 H3 (TESSERA): a live step limit clamps
-                // the steps `run_in_attempt` is given — one load and one compare without one.
-                match process.step_limit() {
-                    None => self.run_in_attempt(heap, process, left),
-                    Some(limit) => self.run_metered(heap, process, left, limit),
-                }
+                self.run_attempt(heap, process, left)
             } else if self.world.level0() {
                 self.run_level0(heap, process, left)
             } else if heap.low_latency() {
@@ -2022,6 +2017,18 @@ impl Interpreter {
                 Step::ModeSwitch => {}
                 other => return other,
             }
+        }
+    }
+
+    /// The steps of a process inside a transaction's attempt, under its limits (ADR-019 B.12 as amended for
+    /// ADR-T01 H3, TESSERA): a live step limit clamps the steps that
+    /// [`run_in_attempt`](Self::run_in_attempt) is given — one load and one compare without one. A write-once
+    /// rule's evaluation inside the attempt is under them too.
+    #[inline(always)]
+    fn run_attempt(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        match process.step_limit() {
+            None => self.run_in_attempt(heap, process, left),
+            Some(limit) => self.run_metered(heap, process, left, limit),
         }
     }
 
@@ -2122,7 +2129,7 @@ impl Interpreter {
         if process.kind.is_shell() {
             self.run_speculative(heap, process, left)
         } else if process.txn.is_some() {
-            self.run_in_attempt(heap, process, left)
+            self.run_attempt(heap, process, left)
         } else if heap.low_latency() {
             self.run_low_latency::<InRule<transactions::PlainLowLatency>>(heap, process, left)
         } else if self.world.jit() && !self.world.level0() {

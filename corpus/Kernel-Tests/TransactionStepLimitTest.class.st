@@ -171,6 +171,21 @@ TransactionStepLimitTest >> testALimitReachedInsideAtomicNestedEndsTheWholeTrans
 ]
 
 { #category : #tests }
+TransactionStepLimitTest >> testTheRuleOfAWriteOnceBindingIsInsideTheLimit [
+	"The rule is evaluated in the process that reads the binding first, in its transaction: one that never ends is
+	ended by the limit, which leaves the binding as it was."
+	| tries binding failure |
+	tries := SharedStorage size: 1 initial: 0.
+	binding := WriteOnce rule: [ (tries at: 1) = 0 ifTrue: [ [ true ] whileTrue: [ ] ]. #bound ].
+	failure := self failureOf: [
+		Transaction atomic: [ Transaction stepLimit: 2000 during: [ binding value ] ] ].
+	self assert: failure isStepLimit.
+	self deny: binding isBound.
+	tries at: 1 put: 1.
+	self assert: #bound equals: binding value
+]
+
+{ #category : #tests }
 TransactionStepLimitTest >> testFlattenedAtomicSharesTheLimit [
 	"A nested atomic: is flattened and runs under the enclosing limit."
 	| failure |
