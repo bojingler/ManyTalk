@@ -2198,7 +2198,9 @@ pub fn prim_transaction_step_limit(
 ///
 /// The limit is a number of bytes, of which whole words of eight count. The heap compares
 /// (`mt_heap::Heap::limit_allocation`) where a chunk has no room left, so a large request is refused before it is
-/// served, and the attempt may be up to `mt_heap::RUN_LIMIT_OVERSHOOT_WORDS` words past its limit when it ends. Since
+/// served, and the attempt may be up to `mt_heap::RUN_LIMIT_OVERSHOOT_WORDS` words past its limit when it ends. What the
+/// process's two stacks grow above their height here is charged as well, after each stretch of steps
+/// (`mt_process::Attempt::charge_stacks`). Since
 /// it does not ask at each allocation, whose block has ended has to be seen in time: the sender's `ensure:` block asks
 /// for that ([`prim_transaction_limits_read`]), and until then the meter stands.
 ///
@@ -2250,8 +2252,9 @@ pub fn prim_transaction_allocation_limit(
         .map_or(0, |attempt| attempt.words);
     let words = taken.saturating_add(bytes / 8);
     let (step, frame, key) = limited_block(interp, heap, process, call, block, key);
+    let stacks = process.stack_bytes();
     if let (Some(frame), Some(attempt)) = (frame, process.attempt.as_deref_mut()) {
-        attempt.push_meter(mt_process::StepMeter::of_words(frame, words, key));
+        attempt.push_meter(mt_process::StepMeter::of_words(frame, words, key, stacks));
     }
     Ok(PrimResult::Control(switched(step)))
 }
@@ -4186,6 +4189,8 @@ impl Interpreter {
                 "a limit outside an outer attempt (ADR-019 B.12)",
             ));
         };
+        // A run that is ended for what it takes does not leave its process the storage of a deep recursion.
+        process.gives_storage_back |= process.has_large_stacks();
         process.drop_frames_above(index);
         let operand_base = process.frames[index].operand_base();
         process.stack.truncate(operand_base);

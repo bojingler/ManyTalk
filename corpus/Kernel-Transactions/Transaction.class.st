@@ -189,10 +189,10 @@ referenced or not. One request that is larger than what is left, such as Array n
 it is served. Smaller ones are counted in chunks: the transaction may be up to 1 MiB past the limit when it ends, but
 aBlock never answers once it has passed it. Both limits may be in force at once, the one message inside the
 other's block; allocationLimit: aByteCount key: aKey during: aBlock has its limit paused by uncounted:key:, as that of the
-steps is, and keeps what privateKeep:key: kept. Collections and reductions are refused inside it too. What a
-transaction keeps outside the heap does not count: its log of writes, and the stack of its process. So no limit on
-allocation ends an endless recursion, which allocates next to nothing. A limit on steps does, and without one the
-bound of the stack, 1 GiB or less, with a ResourceExhausted that a handler inside may take.
+steps is, and keeps what privateKeep:key: kept. Collections and reductions are refused inside it too. The
+stack of the process counts as well, by its greatest height above the one where the limit began, less 1 MiB that is free:
+so an endless recursion ends at the limit, and a deep one that ends is paid once. Nothing else outside the heap
+counts, such as the transaction's log of writes.
 
 Shared state (ADR-019 D, J). SharedStorage cells, a shared region's objects and region 0's var
 slots — a var class variable, a class-side var slot, a slot of an object the boot process
@@ -469,8 +469,9 @@ Transaction class >> allocationLimit: aByteCount during: aBlock [
 	Every object counts with its header, whether it is still referenced or not, and so does what the runtime allocates
 	for the process, such as the contexts of activations; eight bytes are a word, and a part of one counts for nothing.
 	A request larger than what is left is refused before it is served. The transaction may be up to 1 MiB past the
-	limit when it ends, but aBlock never answers after it has passed it. The stack does not count, so set a
-	stepLimit:during: too, which ends an endless recursion. An inner limit only lowers an
+	limit when it ends, but aBlock never answers after it has passed it. The process's stack counts by its greatest
+	height, but for the first MiB above the one it has now, so that an endless recursion ends here too; it is looked at
+	every 1,024 steps. An inner limit only lowers an
 	outer one. A transaction-compatible collection or reduction inside is refused with TransactionEffectError, since
 	what its members allocate would not count, and so is this message inside such a member."
 	^ [ self privateAllocationLimit: aByteCount key: nil during: aBlock ] ensure: [ self privateLimitsRead ]

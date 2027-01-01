@@ -83,7 +83,8 @@
 //!
 //! **A limit on what a run allocates** (B.12's amendment of that name): a meter may count words in place of
 //! steps ([`StepMeter::of_words`]), with the same key, pauses and floor. The heap counts ([`Attempt::words`] is
-//! what it has counted), and refuses what would pass the limit (`mt_heap::Heap::limit_allocation`).
+//! what it has counted), and refuses what would pass the limit (`mt_heap::Heap::limit_allocation`). The growth of
+//! the process's stacks lowers the limit ([`Attempt::charge_stacks`]).
 //!
 //! **TESSERA's slice tessera-hood-readset** (ADR-T01 F row H14; ADR-019 B.3 and C.12 as amended)
 //! adds [`Attempt::owned_reads`] ([`OwnedReads`]): once `Transaction recordReads` asked, the
@@ -144,7 +145,16 @@ pub struct StepMeter {
     pub words_paused_at: u64,
     /// The least `words` of this meter and the meters before it that count, or `NONE`.
     pub words_floor: u64,
+    /// The height of the process's two stacks, in bytes, above which a meter of words charges their growth: the most
+    /// that it has seen while it counted, and [`STACKS_FREE`] above their height at its beginning before that
+    /// ([`Attempt::charge_stacks`]).
+    pub stacks: usize,
 }
+
+/// What the stacks of a process may grow for nothing under a limit of words: the height of a stack is looked at between
+/// steps, so what they charge depends a little on where the looks fall. An ordinary run stays below this, and whether
+/// it ends at its limit depends on what it allocates alone.
+pub const STACKS_FREE: usize = 1 << 20;
 
 impl StepMeter {
     /// No limit, of steps or of words: a count that nothing reaches.
@@ -163,6 +173,7 @@ impl StepMeter {
             words: Self::NONE,
             words_paused_at: 0,
             words_floor: Self::NONE,
+            stacks: 0,
         }
     }
 
@@ -170,10 +181,12 @@ impl StepMeter {
     /// ([`Attempt::words`]), carrying `key` as [`new`](Self::new)'s does. It stands until
     /// [`crate::Process::end_word_meters`] is asked with the frame gone: its block's wrapper does so
     /// (`allocationLimit:during:`), and where a run has passed the limit in its last steps
-    /// it still ends there.
-    pub fn of_words(frame: FrameRef, words: u64, key: Oop) -> StepMeter {
+    /// it still ends there. `stacks` is the height of the process's stacks where it begins
+    /// (`crate::Process::stack_bytes`), which is not charged, nor are the [`STACKS_FREE`] bytes above it.
+    pub fn of_words(frame: FrameRef, words: u64, key: Oop, stacks: usize) -> StepMeter {
         StepMeter {
             words: words.min(Self::NONE - 1),
+            stacks: stacks.saturating_add(STACKS_FREE),
             ..StepMeter::new(frame, Self::NONE, key)
         }
     }
@@ -1843,6 +1856,30 @@ impl Attempt {
     /// Counts `words` more words, which the heap counted under the limit in force.
     pub fn count_words(&mut self, words: u64) {
         self.words = self.words.saturating_add(words);
+    }
+
+    /// Charges the meters of words that count for the process's stacks, which hold `bytes` now: each for what they
+    /// have grown above the most that it has seen. So a recursion is paid once, however often it is as deep again,
+    /// and what the stacks give back is not. A paused meter sees nothing; what still stands when it counts again,
+    /// counts. One compare for each meter where nothing has grown.
+    pub fn charge_stacks(&mut self, bytes: usize) {
+        let (mut charged, mut passed) = (false, false);
+        for meter in &mut self.meters {
+            if bytes > meter.stacks && meter.limits_words() && meter.counts() {
+                let words = (bytes - meter.stacks).div_ceil(size_of::<Oop>()) as u64;
+                // More than the whole limit: no number of words on the clock would say so.
+                passed |= words > meter.words;
+                meter.words = meter.words.saturating_sub(words);
+                meter.stacks = bytes;
+                charged = true;
+            }
+        }
+        if charged {
+            self.refloor();
+        }
+        if passed {
+            self.words = u64::MAX;
+        }
     }
 
     /// The heap has refused the attempt a request, so that it ends where its next stretch of steps

@@ -399,6 +399,8 @@ dispatch takes a refused step for the end of the attempt. Its rollback takes the
 delivery of the failure is no part of the run. When it ends, the attempt may have allocated up to 131,072
 words (1 MiB) more than its limit, the rest of the two chunks in hand. A block that has passed its limit never
 answers: `allocationLimit:during:` has the limits read again where its block ends, and the exact count decides there.
+The process's stacks count as well, by their greatest height, which the dispatch looks at after at most 1,024 steps
+(`Attempt::charge_stacks`); the first MiB is free.
 
 ## Grants, suspension and waiting
 

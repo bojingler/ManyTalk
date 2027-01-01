@@ -3076,6 +3076,134 @@ fn no_handler_inside_takes_a_large_refusal_however_many_steps_it_has() {
     }
 }
 
+/// A block `deep` that calls itself with `arguments` arguments, and for ever: what it is before `value`, and its call.
+fn endless(arguments: usize) -> (String, String) {
+    let names = |sep: &str| {
+        (1..=arguments)
+            .map(|i| format!("{sep}a{i}"))
+            .collect::<String>()
+    };
+    match arguments {
+        0 => ("[ deep value ]".into(), "deep value".into()),
+        1..=4 => {
+            let call = " value: 1".repeat(arguments);
+            (
+                format!("[ {} | deep{call} ]", names(" :")),
+                format!("deep{call}"),
+            )
+        }
+        _ => (
+            format!("[ {} | deep valueWithArguments: all ]", names(" :")),
+            "deep valueWithArguments: all".into(),
+        ),
+    }
+}
+
+/// Runs `process` in quanta of `quantum` and answers what it ends with, and the most bytes that its stacks held where a
+/// quantum ended, above those at the beginning of its limit.
+fn deepest(s: &mut Session, process: &mut Process, quantum: u32) -> (Oop, usize) {
+    step_until(s, process, limited);
+    let (from, mut most) = (process.stack_bytes(), 0);
+    loop {
+        let step = s.interp.run_for(&mut s.heap, process, quantum);
+        most = most.max(process.stack_bytes().saturating_sub(from));
+        match step {
+            Step::Yield => {}
+            Step::Done(answer) => return (answer, most),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn an_endless_recursion_ends_at_the_allocation_limit() {
+    // It allocates nothing, and its stacks count: the end and its reason are the limit's, no handler inside has run, and the
+    // process has given the storage back. A stretch of steps is bounded too, so it ends under a quantum without end as
+    // well. How late it can be: what is free, and as many activations as the stretch has steps.
+    const LIMIT: usize = 8 << 20;
+    for form in [Level0Form::Off, Level0Form::Broad] {
+        for arguments in [0, 3, 250] {
+            let (block, call) = endless(arguments);
+            for quantum in [13, 1_024, u32::MAX] {
+                let mut s = Session::open(1);
+                s.interp.world.set_level0_form(form);
+                let mut process = s.spawn(&format!(
+                    "| var deep all cell | deep := nil. all := Array new: {arguments}. deep := {block}. \
+                     cell := SharedStorage size: 1 initial: 0. \
+                     [ Transaction atomic: [ Transaction allocationLimit: {LIMIT} during: [ \
+                         [ [ {call} ] on: ResourceExhausted, Error do: [ :e | Checkpoint reach: #tmDeep ] ] \
+                           ensure: [ Checkpoint reach: #tmDeep ] ] ] ] \
+                       on: TransactionFailure do: [ :e | \
+                         (RuntimeDiagnostics checkpointTrace includes: #tmDeep) ifTrue: [ 2 ] \
+                           ifFalse: [ e isAllocationLimit ifTrue: [ 0 ] ifFalse: [ 1 ] ] ]"
+                ));
+                let (answer, most) = deepest(&mut s, &mut process, quantum);
+                assert_eq!(
+                    answer,
+                    int(0),
+                    "{form:?}, {arguments} arguments, quanta of {quantum}"
+                );
+                let activation = size_of::<mt_process::Frame>() + 8 * (arguments + 8);
+                let late = mt_interp::LIMITED_STEPS as usize * activation;
+                assert!(
+                    most <= LIMIT + mt_process::attempt::STACKS_FREE + late,
+                    "{arguments} arguments: {most}"
+                );
+                if quantum < u32::MAX {
+                    assert!(most > LIMIT / 2, "{arguments} arguments: {most}");
+                }
+                assert!(!process.has_large_stacks(), "{arguments} arguments");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_recursion_that_ends_is_paid_once_and_answers_below_the_limit() {
+    // The least limit under which it answers is what its stacks grow above what is free, to within the steps between two looks
+    // at them, and
+    // forty of them one after another need no more than the first. Heap and stacks count together.
+    let source = |times: u32, slots: u32, bytes: usize| {
+        format!(
+            "| var deep | deep := nil. \
+             deep := [ :n :a :b :c | n = 0 ifTrue: [ 0 ] ifFalse: [ 1 + (deep value: n - 1 value: a value: b value: c) ] ]. \
+             [ Transaction atomic: [ Transaction allocationLimit: {bytes} during: [ | var sum | sum := 0. \
+                 Array new: {slots}. \
+                 {times} timesRepeat: [ sum := sum + (deep value: 9000 value: 1 value: 2 value: 3) ]. \
+                 sum ] ] ] on: TransactionFailure do: [ :e | e isAllocationLimit ifTrue: [ 0 ] ifFalse: [ 1 ] ]"
+        )
+    };
+    let mut s = Session::open(1);
+    // What it needs, looked at after every step.
+    let mut process = s.spawn(&source(1, 0, 1 << 30));
+    let (answer, need) = deepest(&mut s, &mut process, 1);
+    assert_eq!(answer, int(9_000));
+    assert!(need > 9_000 * size_of::<mt_process::Frame>(), "{need}");
+    for (times, slots, quantum) in [
+        (1, 0, 1_024),
+        (1, 0, 7),
+        (40, 0, 1_024),
+        (1, 100_000, 1_024),
+    ] {
+        let (mut refused, mut answered) = (1_000, 4 * need);
+        while answered - refused > 8 {
+            let bytes = refused.midpoint(answered);
+            let mut process = s.spawn(&source(times, slots, bytes));
+            match deepest(&mut s, &mut process, quantum).0 {
+                answer if answer == int(0) => refused = bytes,
+                answer if answer == int(9_000 * i64::from(times)) => answered = bytes,
+                other => panic!("{other:?}"),
+            }
+        }
+        let need = need - mt_process::attempt::STACKS_FREE + 8 * slots as usize;
+        let between = quantum as usize * (size_of::<mt_process::Frame>() + 8 * 12);
+        assert!(
+            (need.saturating_sub(between)..need + 2_000).contains(&answered),
+            "{times} times, {slots} slots, quanta of {quantum}: {answered} of {need}"
+        );
+    }
+}
+
 /// Ends of a transaction, each a block of its own, whose failure a handler outside receives: what the blocks answer is
 /// never an exception. `limit` is the bytes of an allocation limit.
 fn ends_of_a_transaction(limit: u32) -> Vec<String> {

@@ -830,10 +830,26 @@ with `key: aKey`, is a second bound beside the one on steps, with no default. Th
   (contexts, an interned Symbol), and so do those of an `atomicNested:` layer that is discarded. What the session's tables take
   when one of them grows just then, those of the Symbols and of compiled code, is nobody's
   (`Heap::outside_run_limit`). The limit is a number of bytes, as `--heap-limit` is, of which whole words of eight count. Memory
-  outside the heap does not: the logs, the stacks, the working memory of large Integers, what `privateKeep:key:` keeps. An
-  endless recursion is so ended by the limit on steps: after 1,000,000 steps its stack had taken 66 MiB, and 620 MiB where
-  each activation had 250 arguments, out of an Array in one step. Without that limit the bound of the stacks ends it (1 GiB;
-  ADR-003), with a `ResourceExhausted` that a handler inside may take.
+  outside the heap does not, but for the stacks: the logs, the working memory of large Integers, what `privateKeep:key:` keeps.
+- **The process's two stacks** count by their greatest height (`Attempt::charge_stacks`). An endless recursion allocates
+  nothing, and nothing but a limit on steps or the stacks' own bound (1 GiB; ADR-003) ended it: after 1,000,000 steps they held 66
+  MiB, and 620 where each activation had 250 arguments, out of an Array in one step. A meter of words keeps the most bytes in
+  use that it has seen, and what they grow above that lowers its limit. So a recursion that ends is paid for once, however
+  often it is made, and each limit, one inside another too, pays from its own beginning. What the stacks give back is not
+  given back.
+  - *When.* After each dispatch of a limited attempt, one compare for a meter; a push asks nothing, and where the storage
+    lies, how large it is and who runs, the interpreter or compiled code, makes no difference. Without a limit nobody looks.
+  - *How late.* `run_within_allocation` makes a dispatch of at most 1,024 steps (`LIMITED_STEPS`, the executors' longest quantum),
+    whatever the quantum is. An activation takes two steps at least and has 160 bytes and its slots, so it is 512 activations
+    late at most: 1.1 MB with 250 slots, and TESSERA's code has 256 at most. The compiler allows 65,535, half a megabyte each,
+    and a recursion of 60,000 took 512 MiB under a limit of 192. The stacks' own growth, to four times their length at
+    most, ends a dispatch as well, and bounds that.
+  - *What is free.* The first MiB above the height at the beginning (`STACKS_FREE`). A look between steps falls where the quanta
+    end, so without that the end of an ordinary run near its limit would depend on them.
+  - *A pause.* What the stacks grow in `uncounted:key:` does not count, but what still stands when the limit counts again does.
+  - *TESSERA's largest turn.* With 10,000 closures in contexts of 250 slots, 309,000 Integers of 4,096 bits and 4,096 activations of
+    250 slots at once it needs 185.8 MiB, 7.4 of them for the stacks, of the 192 that its homes allow.
+  - *The storage* goes back to the system when a run ends at either limit, as after the signal for the stacks' bound.
 - **Where it is compared.** Never at an allocation that finds room in its chunk, in the runtime or from compiled code, whose
   sequences are as they were. `Interpreter::run_within_allocation` gives the heap the words left before a dispatch
   (`Heap::limit_allocation`) and takes the count back after it. In between the heap compares where `reserve` has to open a
@@ -846,7 +862,8 @@ with `key: aKey`, is a second bound beside the one on steps, with no default. Th
   dispatch there is only what was left of the attempt's chunk and of the committed one below it, each at most
   `CHUNK_WORDS`: 131,072 words, 1 MiB (`RUN_LIMIT_OVERSHOOT_WORDS`). A block that has passed its limit never answers, for
   its end is compared too. So *whether* a run ends at its limit depends on what it allocates alone, and not on chunks,
-  quanta, workers or collections; only *when* does.
+  quanta, workers or collections; only *when* does. Of a run whose stacks grow by more than a MiB that holds to within what
+  they grow in a dispatch.
 - **The refusal** is `AllocError::RunLimit`, and in the interpreter an error of its own, `VmError::AllocationLimit`: the places
   that answer a want of room themselves (a failure's export, the delivery of a minimal failure, a lease's
   `ResourceExhausted`) match `VmError::Allocation` and pass this one on. The dispatch turns it into the end, cuts the scratch

@@ -1776,6 +1776,11 @@ fn an_allocation_limit_ends_an_attempt_that_runs_compiled_code() {
         run("| var sum | sum := 1.0e300. [ true ] whileTrue: [ sum := sum + 1.0e290 ]"),
         run("1 to: 3000 do: [ :i | n := n + (Array new: 4) size ]. Array new: 2000000"),
         run("1 to: 3000 do: [ :i | n := n + (Array new: 4) size ]. 5"),
+        // The stacks grow under compiled frames too, and may move meanwhile.
+        run("| var deep | deep := nil. deep := [ :a | 1 + (deep value: a) ]. deep value: 2"),
+        run("| var deep | deep := nil. \
+             deep := [ :a | a = 0 ifTrue: [ 0 ] ifFalse: [ 1 + (deep value: a - 1) ] ]. \
+             (deep value: 30000) + (deep value: 30000)"),
     ];
     let mut session = open(Mode::Parallel { workers: 1 }, JIT_OFF);
     let off: Vec<String> = doits.iter().map(|d| session.eval(d)).collect();
@@ -1783,6 +1788,8 @@ fn an_allocation_limit_ends_an_attempt_that_runs_compiled_code() {
         assert_eq!(ended, "#(#allocationLimit #entry 0)");
     }
     assert_eq!(off[3], "#(5 #tentative 12000)");
+    assert_eq!(off[4], "#(#allocationLimit #entry 0)");
+    assert_eq!(off[5], "#(60000 #tentative 0)");
     mt_interp::jit::collect_stats(true);
     let _ = mt_interp::jit::take_totals();
     for setting in [JIT_ON, JIT_STRESS] {

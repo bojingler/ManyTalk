@@ -4752,7 +4752,7 @@ mod tests {
         let (mut p, f) = metered_process(3);
         let record = p.attempt.as_deref_mut().unwrap();
         record.push_meter(StepMeter::new(f[0], 500, key));
-        record.push_meter(StepMeter::of_words(f[1], 1_000, key));
+        record.push_meter(StepMeter::of_words(f[1], 1_000, key, 0));
         assert_eq!((p.step_limit(), p.has_live_meter()), (Some(500), true));
         let record = p.attempt.as_deref_mut().unwrap();
         assert_eq!(record.words_floor(), 1_000);
@@ -4763,7 +4763,7 @@ mod tests {
         // In a pause neither counts; a meter of another key does, and moves the clock.
         assert!(record.pause_meters(key, f[2], 40));
         assert_eq!(record.words_floor(), StepMeter::NONE);
-        record.push_meter(StepMeter::of_words(f[2], record.words + 50, Oop::NULL));
+        record.push_meter(StepMeter::of_words(f[2], record.words + 50, Oop::NULL, 0));
         assert_eq!(record.words_floor(), 350);
         record.count_words(20);
         p.steps = 60;
@@ -4787,8 +4787,51 @@ mod tests {
         let record = p.attempt.as_deref_mut().unwrap();
         record.refused_words();
         assert_eq!(record.words, 1_020);
-        record.push_meter(StepMeter::of_words(f[0], u64::MAX, key));
+        record.push_meter(StepMeter::of_words(f[0], u64::MAX, key, 0));
         record.refused_words();
+        assert!(record.words > record.words_floor());
+    }
+
+    #[test]
+    fn the_stacks_are_charged_once_for_each_height() {
+        let key = Oop::from_address(0x4_0000);
+        let (mut p, f) = metered_process(3);
+        let record = p.attempt.as_deref_mut().unwrap();
+        // The outer one began at 1,000 bytes, and the stacks had reached 9,000 when the inner one began at 2,000, each of
+        // these above what is free.
+        const FREE: usize = attempt::STACKS_FREE;
+        record.push_meter(StepMeter::new(f[0], 700, key));
+        record.push_meter(StepMeter::of_words(f[0], 10_000, key, 1_000));
+        let words = |p: &Process| {
+            let meters = &p.attempt.as_ref().unwrap().meters;
+            meters.iter().map(|m| m.words).collect::<Vec<_>>()
+        };
+        record.charge_stacks(FREE + 1_000);
+        record.charge_stacks(FREE + 9_000);
+        record.push_meter(StepMeter::of_words(f[1], 5_000, Oop::NULL, 2_000));
+        record.charge_stacks(FREE + 2_000);
+        assert_eq!(words(&p), [StepMeter::NONE, 9_000, 5_000]);
+        // The same height again costs the outer one nothing, the inner one what it has not seen; the next both.
+        let record = p.attempt.as_deref_mut().unwrap();
+        record.charge_stacks(FREE + 9_000);
+        record.charge_stacks(FREE + 3_000);
+        assert_eq!(record.words_floor(), 4_125);
+        record.charge_stacks(FREE + 9_800);
+        assert_eq!(words(&p), [StepMeter::NONE, 8_900, 4_025]);
+        // A paused one sees nothing, and pays for what still stands when it counts again.
+        let record = p.attempt.as_deref_mut().unwrap();
+        assert!(record.pause_meters(key, f[2], 0));
+        record.charge_stacks(FREE + 17_800);
+        assert!(record.resume_pauses(0, 0));
+        assert_eq!(words(&p), [StepMeter::NONE, 8_900, 3_025]);
+        let record = p.attempt.as_deref_mut().unwrap();
+        record.charge_stacks(FREE + 10_600);
+        assert_eq!(words(&p), [StepMeter::NONE, 8_800, 3_025]);
+        // All that is left is within the limit, and a word more is not, whatever the attempt has allocated.
+        let record = p.attempt.as_deref_mut().unwrap();
+        record.charge_stacks(FREE + 17_800 + 8 * 3_025);
+        assert_eq!((record.words_floor(), record.words), (0, 0));
+        record.charge_stacks(FREE + 17_801 + 8 * 3_025);
         assert!(record.words > record.words_floor());
     }
 

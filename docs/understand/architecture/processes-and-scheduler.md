@@ -154,7 +154,7 @@ one load and one compare without a meter —, dropping those whose activations a
 a pause ends it there (`Process::end_pauses_above`), as an unwinding through it would, so that
 nothing outside the pause runs uncounted. The meters and pauses are the record's
 ([part 6](transactions.md#conflicts-and-retry)). A meter may count the words that the process allocates
-in place of its steps (`StepMeter::of_words`). Nothing ends such a one with its activation but
+in place of its steps, and what the process's two stacks grow (`StepMeter::of_words`). Nothing ends such a one with its activation but
 `Process::end_word_meters`, which `allocationLimit:during:` asks for where its block ends.
 `Process.kept` holds what the attempt that a limit ended last had kept (`Attempt.kept`, `mt_process::Kept`: a
 key, traced, and a number or bytes outside the heap), until the key's holder asks for it.

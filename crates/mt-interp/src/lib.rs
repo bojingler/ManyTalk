@@ -580,6 +580,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The most steps that a run with a limit on what it allocates takes before its stacks are looked at: as many as
+/// the executors' longest quantum has (`mt_sched::DEFAULT_QUANTUM`). A step begins one activation at most, so this is how
+/// many a recursion can be past its limit when it ends.
+pub const LIMITED_STEPS: u64 = mt_sched::DEFAULT_QUANTUM as u64;
+
 /// The bytes that the two stacks of a process may use, unless the heap's ceiling is lower: 1 GiB
 /// ([`World::stack_bound`]).
 pub const DEFAULT_STACK_BOUND: usize = 1 << 30;
@@ -1999,12 +2004,14 @@ impl Interpreter {
         };
         let mark = self.scratch.len();
         heap.limit_allocation(rest);
+        // The stacks are looked at after these steps alone, so there are not many of them, whatever the quantum.
+        let limit = limit.min(process.steps.saturating_add(LIMITED_STEPS));
         let step = self.run_clamped(heap, process, left, limit);
         self.after_limited_allocation(heap, process, mark, step)
     }
 
     /// Takes the heap's limit away after steps that ended in `step`, and counts for the attempt what they
-    /// have allocated. `mark` is the scratch's length before them, which a refused step leaves behind it.
+    /// have allocated and what the process's stacks have grown. `mark` is the scratch's length before them, which a refused step leaves behind it.
     fn after_limited_allocation(
         &mut self,
         heap: &mut Heap,
@@ -2013,8 +2020,10 @@ impl Interpreter {
         step: Step,
     ) -> Step {
         let (words, refused) = heap.end_allocation_limit();
+        let stacks = process.stack_bytes();
         let limited = process.attempt.as_deref_mut().is_some_and(|attempt| {
             attempt.count_words(words);
+            attempt.charge_stacks(stacks);
             if refused {
                 attempt.refused_words();
             }
