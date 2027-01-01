@@ -403,10 +403,13 @@ gc_soak_filters=(
 # on a busy Mac the classes NetConnectTest, whose connections are ready at once or after a wait, and
 # NetSecureTest, whose handshakes draw random keys: alone and with a collection every 300 steps they
 # parted from themselves in some of 60 runs, and their neighbours in Web-Server in none.
+# Since 2027-01-01 the class EvaluationWaitTest, whose evaluations wait at an error by the clock: with it
+# the oracle's two runs parted at collection 2793 of 2941, without it they agreed over every one.
 gc_aligned_excluded=(
     --exclude 'Kernel-Compiler-Tests.MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime'
     --exclude 'Kernel-Compiler-Tests.ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength'
     --exclude Web-Server.HttpServerTest --exclude Web-Tools.ToolSessionTest
+    --exclude Web-Tools.EvaluationWaitTest
     --exclude Mcp-Server.McpEndpointTest --exclude Mcp-Server.McpHttpTest
     --exclude 'Kernel-Tests.InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange'
     --exclude 'Kernel-Tests.RandomTest>>testNewDrawsFromTheSystemsEntropy'
