@@ -140,7 +140,8 @@
 #      tools/spec_matrix.py --check (the statement's rows); and since slice WS-J5a jit-default, the
 #      JIT's default as it ships: manytalk run without an option (D269) and with --parallel
 #      counts, under MANYTALK_JIT_STATS, methods compiled, entries and entries into attempts' code
-#      where the JIT compiles (rustc's host aarch64-apple-darwin or x86_64-pc-windows-msvc;
+#      where the JIT compiles (rustc's host aarch64-apple-darwin, x86_64-pc-windows-msvc or
+#      x86_64-unknown-linux-gnu;
 #      elsewhere none, and no notice), with --reference and with --jit off none;
 #   4. the browser checks (D.9): python3 tools/browser_legs.py runs every leg of
 #      tools/browser_check.py — (none), --two-tabs, --actor-cycle, --regions, --attempts, --edit,
@@ -633,7 +634,7 @@ jit_default_sh='
 release=$1; image=$2; dir=$3
 host=$(rustc -vV 2> /dev/null | sed -n "s/^host: //p" | tr -d "\r")
 case $host in
-    aarch64-apple-darwin | x86_64-pc-windows-msvc) built=1 ;;
+    aarch64-apple-darwin | x86_64-pc-windows-msvc | x86_64-unknown-linux-gnu) built=1 ;;
     *) built= ;;
 esac
 doit="| var s | s := 0. 1 to: 3000 do: [ :i | s := s + i ]. { s. Transaction atomic: [ | var t | t := 0. 1 to: 3000 do: [ :i | t := t + i ]. t ] }"

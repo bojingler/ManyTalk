@@ -170,7 +170,7 @@ yours.
 If `readOnly` names a process instead, the image from before still runs and has the project: [what to
 do](troubleshooting.md#the-project-is-read-only).
 
-Compiled code runs on macOS with Apple Silicon and on Windows with x86-64; elsewhere the same program is interpreted.
+Compiled code runs on macOS with Apple Silicon and on Windows and Linux with x86-64; elsewhere the same program is interpreted.
 `"--jit", "off"` turns it off. [What the options mean](../cli.md#2-the-runtime-options).
 
 **Back to the plugin's image**: turn `manytalk` off in `/mcp`, remove the entry and the copied hooks, turn

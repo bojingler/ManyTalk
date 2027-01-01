@@ -136,17 +136,17 @@ const WAYS: [Way; 7] = [
     },
 ];
 
-/// Whether the system gives the JIT an executable region: not on Linux. Where the JIT compiles, it must
-/// (ADR-036 C.2, C.3).
+/// Whether the system gives the JIT an executable region. Where the JIT compiles, it must
+/// (ADR-036 C.2, C.3, C.6).
 fn region_available() -> bool {
     let given = mt_jit::Region::new(mt_jit::REGION_BYTES, false).is_ok();
     assert!(
         given
             || !cfg!(any(
                 all(target_os = "macos", target_arch = "aarch64"),
-                all(windows, target_arch = "x86_64")
+                all(any(windows, target_os = "linux"), target_arch = "x86_64")
             )),
-        "macOS on arm64 and Windows on x86-64 give the JIT its region (ADR-036 C.2, C.3)"
+        "macOS on arm64, Windows and Linux on x86-64 give the JIT its region (ADR-036 C.2, C.3, C.6)"
     );
     given
 }

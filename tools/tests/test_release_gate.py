@@ -588,7 +588,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
                 argv = [BASH, "-c", program, "release-gate-jit-default", str(binary), "image", str(root)]
                 return subprocess.run(proctree.args(argv), capture_output=True, text=True, cwd=root, env=env)
 
-            for host in ("aarch64-apple-darwin", "x86_64-pc-windows-msvc"):
+            for host in ("aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"):
                 with self.subTest(host=host):
                     result = attempt(host, "")
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -603,10 +603,10 @@ class ReleaseGateScriptTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 1, result.stdout)
                     for run in ("plain", "parallel"):
                         self.assertIn(f"{run} ran no compiled code on {host}, where the JIT compiles", result.stderr)
-            result = attempt("x86_64-unknown-linux-gnu", "dead")
+            result = attempt("aarch64-unknown-linux-gnu", "dead")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("on by default for run and under the parallel executor, off under", result.stdout)
-            result = attempt("x86_64-unknown-linux-gnu", "")
+            result = attempt("aarch64-unknown-linux-gnu", "")
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("jit-default: plain counted compiled code", result.stderr)
             self.assertIn("jit-default: parallel counted compiled code", result.stderr)

@@ -563,11 +563,14 @@ them now: rename yours.
 
 - **An archive for Linux on x86-64** (decision D269; ADR-021's amendment). `scripts/package.sh` makes
   `manytalk-<version>-linux-x86_64.tar.gz` for every distribution with glibc 2.28 or later. The program is linked in an older system for
-  that, and a check refuses one that asks for more. `scripts/try-package.sh` tries the archive on a clean system. ManyTalk still makes no
-  machine code on Linux. [What else is missing there](docs/use/installing.md#the-archive-for-linux).
+  that, and a check refuses one that asks for more. `scripts/try-package.sh` tries the archive on a clean system.
+  [What is missing on Linux](docs/use/installing.md#the-archive-for-linux).
+- **Compiled code on Linux on x86-64** (ADR-036's amendment). Methods are compiled there as on macOS and Windows, and by default with `run` and
+  `serve`. Until now ManyTalk interpreted on Linux, and a loop took ten to eighteen times as long. Where the system forbids code that is made while a
+  program runs, `--jit on` says which call it refused, and the program is interpreted.
 - **Checks that run at GitHub, on Linux, macOS and Windows** (decision D269). Every push to `main` and every pull
-  request runs `scripts/check.sh` in parts on GitHub's machines, where everybody sees the result: everything but the
-  JIT's gates on Linux, and those with the image suite on macOS and Windows. Nothing is measured there, and a green run is
+  request runs `scripts/check.sh` in parts on GitHub's machines, where everybody sees the result: everything on
+  Linux, the image suite on macOS and Windows too, and the JIT's gates on Windows. Nothing is measured there, and a green run is
   no release gate.
   `scripts/check.sh --part NAME` runs the same part on your machine
   ([the development guide](docs/maintain/development.md#the-checks-at-github)).

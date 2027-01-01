@@ -95,15 +95,17 @@ has another C library, and the program doesn't start there.
 
 **What is missing on Linux:**
 
-- **Compiled code.** ManyTalk makes machine code on macOS and Windows alone. On Linux it interprets, and a loop that only
-  calculates takes ten to eighteen times as long. Programs that mostly send messages and make objects lose less.
-  They use all cores as elsewhere.
-- **ARM processors.** ManyTalk may build there from source; nobody has tested it.
+- **ARM processors.** ManyTalk may build there from source; nobody has tested it. It makes no machine code there and interprets, so that a
+  loop that only calculates takes many times as long.
 - **`serve --open`** opens the browser only where the system has a command `/usr/bin/open`, as Ubuntu's desktop does. Elsewhere
   it says that it couldn't: open the printed address yourself.
 - **The long tests before a release.** They run on macOS and Windows. On Linux the
   [checks at GitHub](../maintain/development.md#the-checks-at-github) run for every change, and the archive is tried in four
   distributions.
+
+**Does your program run compiled?** `./manytalk run --jit on --eval '3 + 4'` prints a line that begins with `the JIT is off` if the system
+forbids it. SELinux can do that for a service, and so can a container with rules of its own. Docker's and systemd's usual ones allow it. ManyTalk then
+interprets.
 
 Then go on with [the first expression](../learn/01-the-first-expression.md).
 

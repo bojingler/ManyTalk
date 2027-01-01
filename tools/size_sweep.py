@@ -74,7 +74,7 @@ The legs (``--legs``, comma-separated; all six by default):
     suite-par-jit-on    test --parallel --jit on
     suite-ref           test                        (the reference executor; not by default)
 
-The JIT compiles on macOS on arm64 and Windows on x86-64 only; elsewhere ``--jit on`` runs
+The JIT compiles on macOS on arm64, Windows and Linux on x86-64 only; elsewhere ``--jit on`` runs
 interpreted with a notice, and ``suite-par-jit-on`` is a second ``suite-par-jit-off``.
 
 ``--workers N`` runs the parallel legs with ``--workers N`` instead of ``--parallel``, so that

@@ -212,10 +212,10 @@ fn compiled_sends_and_returns_answer_as_the_reference_executor() {
         ANSWERS,
         "--jit on"
     );
-    // Where the JIT compiles: macOS on arm64, Windows on x86-64 (slice WS-J2a).
+    // Where the JIT compiles: macOS on arm64, Windows and Linux on x86-64 (slices WS-J2a, WS-JL).
     if cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(any(windows, target_os = "linux"), target_arch = "x86_64")
     )) {
         let line = std::fs::read_to_string(&stats).unwrap();
         let count = |name: &str| -> u64 {
@@ -306,7 +306,7 @@ fn compiled_allocation_is_refused_under_a_sealed_and_a_handed_over_region() {
     assert_eq!(answer, want, "--jit on");
     if cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(any(windows, target_os = "linux"), target_arch = "x86_64")
     )) {
         let line = std::fs::read_to_string(&stats).unwrap();
         assert!(
@@ -339,7 +339,7 @@ fn stat(line: &str, name: &str) -> Option<u64> {
 /// on` and, since slice WS-J5a, under the default; since WS-J5a's review such a session makes no
 /// code region either (`RuntimeOptions::jit`), `run_for`'s order staying `mt-interp`'s
 /// `a_level0_session_runs_no_compiled_code`'s to prove. `--jit on` alone compiles the same doit
-/// where the JIT compiles (macOS on arm64, Windows on x86-64), the attempt's `InAttempt` code with
+/// where the JIT compiles (macOS on arm64, Windows and Linux on x86-64), the attempt's `InAttempt` code with
 /// it (slices WS-J3b1 and WS-J3b2).
 #[test]
 fn a_level0_session_with_the_jit_on_runs_no_compiled_code() {
@@ -378,7 +378,7 @@ fn a_level0_session_with_the_jit_on_runs_no_compiled_code() {
     }
     if cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(any(windows, target_os = "linux"), target_arch = "x86_64")
     )) {
         let (answer, line) = with_stats(&["--workers", "1", "--jit", "on"]);
         assert_eq!(answer, want, "--jit on alone");
@@ -497,18 +497,25 @@ fn session(command: &str, args: &[&str], env: &[(&str, &str)]) -> (String, Strin
     )
 }
 
-/// Where the system refuses executable memory — a sandbox that forbids generated code here, a virtual
-/// machine elsewhere — a plain `run` runs interpreted without a word, since nobody asked for compiled
+/// Where the system refuses executable memory — here a sandbox that forbids generated code, or on Linux a
+/// limit on the size of files, which the region's file in memory passes; elsewhere a virtual machine, or a
+/// rule of SELinux's — a plain `run` runs interpreted without a word, since nobody asked for compiled
 /// code. `--jit on` and `MANYTALK_JIT=on` ask, and are told. `RuntimeDiagnostics jit` answers `#off`
 /// in each case.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
 #[test]
 fn a_system_that_refuses_code_is_named_to_those_who_asked_for_it() {
-    const SANDBOX: &str = "/usr/bin/sandbox-exec";
-    const PROFILE: &str = "(version 1)(allow default)(deny dynamic-code-generation)";
+    #[cfg(target_os = "macos")]
     let sandboxed = |program: &str| {
-        let mut command = std::process::Command::new(SANDBOX);
-        command.args(["-p", PROFILE, program]);
+        let profile = "(version 1)(allow default)(deny dynamic-code-generation)";
+        let mut command = std::process::Command::new("/usr/bin/sandbox-exec");
+        command.args(["-p", profile, program]);
+        command
+    };
+    #[cfg(target_os = "linux")]
+    let sandboxed = |program: &str| {
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", r#"ulimit -f 1024 && exec "$0" "$@""#, program]);
         command
     };
     if !sandboxed("/usr/bin/true")
@@ -555,7 +562,7 @@ fn a_system_that_refuses_code_is_named_to_those_who_asked_for_it() {
 /// ADR-036 F, the administrator's decision D164 (2) (slice WS-J5a, the candidate J5's go/no-go
 /// reads): with neither `--jit` nor `MANYTALK_JIT`, the parallel executor — `run`'s default too
 /// (D269) — runs the JIT — a loop and an attempt compiled and entered, where the JIT compiles (macOS
-/// on arm64, Windows on x86-64) —, while the reference executor runs none, with no error and no
+/// on arm64, Windows and Linux on x86-64) —, while the reference executor runs none, with no error and no
 /// notice; `--jit off` and `MANYTALK_JIT=off` are the opt-outs, the option before the environment;
 /// `MANYTALK_JIT=on` beside the reference executor is ignored, as before. Where the JIT is not
 /// built the default runs interpreted without a word (D164 (5)), and an explicit `--jit on` gives
@@ -566,7 +573,7 @@ fn the_default_compiles_under_the_parallel_executor_alone() {
                 { s. Transaction atomic: [ | var t | t := 0. 1 to: 3000 do: [ :i | t := t + i ]. t ] }";
     let built = cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(any(windows, target_os = "linux"), target_arch = "x86_64")
     ));
     let want = "#(4501500 4501500)";
     let eval = |args: &[&str], env: &[(&str, &str)]| {

@@ -2148,7 +2148,7 @@ pub(crate) fn compile_as(
     test,
     any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(any(windows, target_os = "linux"), target_arch = "x86_64")
     )
 ))]
 /// The interpreter's `special_fast_path` (`mt-interp`'s `exec.rs`), as the model: `None` for
@@ -2248,7 +2248,7 @@ pub(crate) fn special_model(
     test,
     any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(any(windows, target_os = "linux"), target_arch = "x86_64")
     )
 ))]
 pub(crate) const SPECIAL_NIL: Oop = Oop::from_raw(0x1_0010);
@@ -2260,7 +2260,7 @@ pub(crate) const SPECIAL_NIL: Oop = Oop::from_raw(0x1_0010);
     test,
     any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(any(windows, target_os = "linux"), target_arch = "x86_64")
     )
 ))]
 pub(crate) fn special_values() -> Vec<Oop> {

@@ -1133,7 +1133,7 @@ impl Region {
         test,
         any(
             all(target_os = "macos", target_arch = "aarch64"),
-            all(windows, target_arch = "x86_64")
+            all(any(windows, target_os = "linux"), target_arch = "x86_64")
         )
     ))]
     pub(crate) fn grow_for_test(&self) -> bool {
@@ -1154,7 +1154,7 @@ impl Region {
         test,
         any(
             all(target_os = "macos", target_arch = "aarch64"),
-            all(windows, target_arch = "x86_64")
+            all(any(windows, target_os = "linux"), target_arch = "x86_64")
         )
     ))]
     pub(crate) fn write_for_test(&self, offset: usize) -> bool {

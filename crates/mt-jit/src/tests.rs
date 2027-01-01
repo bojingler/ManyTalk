@@ -1,5 +1,5 @@
 //! The crate's tests: the region's W^X and coherence (C.5's items 2 to 4 in the test binary, on
-//! macOS on arm64 and on Windows on x86-64), the frame record's tag bytes as compiled code reads
+//! macOS on arm64 and on Windows and Linux on x86-64), the frame record's tag bytes as compiled code reads
 //! them, the trampolines and both architectures' entry points, continuations and refusals — the
 //! same for every method on both (slice WS-J2a) —, and the x86-64 golden listing. The templates'
 //! behaviour on real frames is tested through `mt-interp` with the image (doits with the JIT on,
@@ -10,7 +10,7 @@ use mt_core::Oop;
 use mt_process::{Frame, FrameKind, Marker, NativeKind};
 
 use super::compile::{self, MethodInfo, Output};
-use super::compile_x64;
+use super::compile_x64::{self, Convention};
 use super::{CodeMode, CompileError, Helpers};
 
 /// A template set's compiler (`compile.rs`'s and `compile_x64.rs`'s `compile`).
@@ -167,9 +167,13 @@ fn the_trampolines_assemble() {
     assert!(prefix.exit > 0 && prefix.exit < prefix.helper && prefix.helper < prefix.bytes.len());
     assert_eq!(prefix.bytes.len() % 4, 0);
     assert!(prefix.bytes.len() <= super::PREFIX);
-    let prefix = compile_x64::prefix();
-    assert!(prefix.exit > 0 && prefix.exit < prefix.helper && prefix.helper < prefix.bytes.len());
-    assert!(prefix.bytes.len() <= super::PREFIX);
+    for convention in [Convention::Microsoft, Convention::SystemV] {
+        let prefix = compile_x64::prefix_for(convention);
+        assert!(
+            prefix.exit > 0 && prefix.exit < prefix.helper && prefix.helper < prefix.bytes.len()
+        );
+        assert!(prefix.bytes.len() <= super::PREFIX);
+    }
 }
 
 /// Windows' unwind data for the x86-64 trampolines and code (ADR-036's notes of slice WS-J2b),
@@ -180,7 +184,7 @@ fn the_trampolines_assemble() {
 /// every system; registered on Windows on x86-64.
 #[test]
 fn the_x64_unwind_data_describes_the_trampolines_frames() {
-    let prefix = compile_x64::prefix();
+    let prefix = compile_x64::prefix_for(Convention::Microsoft);
     let at = prefix.bytes.len().next_multiple_of(16);
     let (code, end) = (super::PREFIX, super::PREFIX + (1 << 20));
     let u = compile_x64::unwind_data(at, code, end);
@@ -1871,11 +1875,11 @@ fn a_flush_count_never_carries_the_mode_bit() {
     assert_eq!(CodeMode::InAttempt.bit(), MODE_BIT);
 }
 
-/// The tests that run compiled code: where the JIT compiles, macOS on arm64 and Windows on
-/// x86-64 (slice WS-J2a).
+/// The tests that run compiled code: where the JIT compiles, macOS on arm64, Windows and Linux on
+/// x86-64 (slices WS-J2a, WS-JL).
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(windows, target_arch = "x86_64")
+    all(any(windows, target_os = "linux"), target_arch = "x86_64")
 ))]
 mod running {
     use mt_authority::{AuthorityContext, RegionId, SubdivisionId};
@@ -2145,6 +2149,57 @@ mod running {
         assert_eq!(careless_run(false, 2, 64), (EXIT_STEP_CONTEXT, 1 + 1 + 64));
         assert_eq!(careless_run(true, 2, 64), (EXIT_STEP_CONTEXT, 1 + 1 + 64));
         assert_eq!(careless_run(true, 1, 64), (EXIT_RESULT, 1 + 1));
+    }
+
+    /// A backtrace taken in a helper that compiled code called, as a panic there prints one: it names the
+    /// helper and comes to an end. Windows knows the region's frames and goes on to the Rust code below
+    /// (`unwinding`). Nobody has told Linux of them, where the walk ends at the helper's trampoline
+    /// (ADR-036 C.6).
+    #[test]
+    fn a_backtrace_from_a_helper_comes_to_an_end() {
+        struct Traced(Careless, String);
+        impl Runtime for Traced {
+            fn view(&mut self) -> Option<View<'_>> {
+                self.0.view()
+            }
+
+            fn create_block(&mut self, process: &mut Process, literal: u32) -> bool {
+                self.1 = std::backtrace::Backtrace::force_capture().to_string();
+                self.0.create_block(process, literal)
+            }
+        }
+        let mut jit = Jit::new(Region::new(1 << 20, false).expect("a code region"));
+        let mut code = Vec::new();
+        Instruction::CreateBlock {
+            block: 0,
+            copied: 0,
+        }
+        .encode(&mut code);
+        Instruction::PushThisContext.encode(&mut code);
+        let idx = add(&mut jit, 4321);
+        compile_into(&mut jit, idx, &code);
+        let at = jit.entry(idx, 0, false).expect("an entry at pc 0");
+        let receiver = Oop::small_integer(1).unwrap();
+        let mut process = Process::new(
+            1,
+            receiver,
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        );
+        process.stack.push(receiver);
+        process
+            .frames
+            .push(Frame::new(FrameKind::Method, Oop::NULL, 1, 0, receiver));
+        let careless = Careless {
+            heap: Heap::new(HeapConfig::default()),
+            epoch: AtomicU64::new(0),
+            clone_stack: false,
+            views: 2,
+            views_given: 0,
+        };
+        let mut rt = Traced(careless, String::new());
+        let (cause, _) = jit.run(&mut process, &mut rt, at, 1_000_000).unwrap();
+        assert_eq!(cause, EXIT_STEP_CONTEXT, "compiled code went on after it");
+        assert!(rt.1.contains("create_block"), "{}", rt.1);
     }
 
     /// A safe runtime whose send leaves the frames otherwise than any send does (slice WS-J1b): it

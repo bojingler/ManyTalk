@@ -126,7 +126,7 @@ grants are [part 4](processes-and-scheduler.md#system-services-and-the-web-liste
 ## The JIT
 
 `mt-jit` compiles a method's or block's bytecodes into arm64 code on macOS and x86-64 code on
-Windows, by templates that run on the interpreter's own frame records and value stack. Every exit
+Windows and Linux, by templates that run on the interpreter's own frame records and value stack. Every exit
 therefore leaves an interpreter frame at a `pc`, and the interpreter takes over there (ADR-036
 B.1; WS-J1a, WS-J1b, WS-J1c, WS-J2a, WS-J3b1, WS-J3b2, WS-J3b3, WS-J5a).
 
@@ -136,6 +136,10 @@ B.1; WS-J1a, WS-J1b, WS-J1c, WS-J2a, WS-J3b1, WS-J3b2, WS-J3b3, WS-J5a).
   (`session::DEFAULT_JIT`; WS-J5a), which `run` and `serve` take without an option.
 - **The reference executor**, the default of `test`, `mcp` and `verify --fixpoint`, never compiles. It is
   the JIT's oracle (B.8; see [the oracle](#the-oracle-and-the-gates) below).
+- **Two calling conventions.** The code of a method knows none: it jumps. Between it and Rust stand the entry and the helper
+  trampoline alone, and for x86-64 there are two of each, for Windows and for Linux (`compile_x64::Convention`). Every system tests both as bytes.
+- **Memory that runs** (`mt_platform::CodeRegion`). No page is writable and executable at once for any thread: on macOS a thread switches its own right to
+  write, and on Windows and Linux the region is mapped twice, once to write and once to run.
 - **No region.** Where this build makes no region (`mt_platform::JIT_BUILT` false) or the system
   refuses one, the default runs interpreted without C.1's notice, which only a session that asked for the
   JIT gets. A

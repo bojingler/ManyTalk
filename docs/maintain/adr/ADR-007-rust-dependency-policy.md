@@ -394,6 +394,10 @@ would write ourselves.
   ADR-T01's notes of the slice hold what a pass over 1,024 idle connections costs. No `Send` or
   `Sync` and no dependency is added.*
 
+  *Amended 2027-01-01 (ADR-036 C.6; slice WS-JL):* the JIT's region on Linux on x86-64, in `code_region.rs` beside macOS's and Windows'. Six functions of the C
+  library join `mt-platform` there: `memfd_create`, `ftruncate`, `fallocate`, `getrlimit`, `mmap` and `munmap`, each in one `unsafe` block with its `// SAFETY:` comment; the file's
+  descriptor is `std`'s `OwnedFd`. Where one fails, the region is refused and the session runs interpreted. No `Send` or `Sync` and no dependency is added.*
+
   *Note 2026-12-02 (ADR-036 B.10, C.4; the administrator's decision D164, questions 1 and 5; slice
   WS-J1a):* the JIT adds `unsafe` in three places, and no dependency:
   - **`mt-jit`**, a fourth crate that opts in at crate level (a runtime crate, std only, over

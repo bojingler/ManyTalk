@@ -88,7 +88,7 @@ Without an option every check of the repository. The parts, which together are t
             the programs of examples/are-we-fast-yet
   verify    the image suite under the verifying binary, interpreted
   tessera   TESSERA's suite and its two peers
-  jit       the JIT's gates (macOS on arm64, Windows on x86-64)
+  jit       the JIT's gates (macOS on arm64, Windows and Linux on x86-64)
 END
 }
 parts=(lint tools tests solo features level0 suite verify tessera jit)
@@ -418,13 +418,13 @@ name_not_run() {
 }
 
 # Where the JIT runs is the system's, not the binary's word (the review of ee8c30a9, finding 2): on
-# macOS on arm64 and, since slice WS-J2a, on Windows on x86-64 the gates never skip, and C.1's
-# notice there fails the step; elsewhere they skip. Since slice WS-J2b (the review of b404578b,
-# note 5) rustc's host triple decides, the target the gates' binaries are built for: x64 Git
+# macOS on arm64, since slice WS-J2a on Windows on x86-64 and since slice WS-JL on Linux on x86-64 the
+# gates never skip, and C.1's notice there fails the step; elsewhere they skip. Since slice WS-J2b
+# (the review of b404578b, note 5) rustc's host triple decides, the target the gates' binaries are built for: x64 Git
 # emulated on Windows on arm64 says MINGW64_NT-… x86_64 over an arm64 toolchain.
 jit_system=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
 case $jit_system in
-    aarch64-apple-darwin | x86_64-pc-windows-msvc) jit_compiles=1 ;;
+    aarch64-apple-darwin | x86_64-pc-windows-msvc | x86_64-unknown-linux-gnu) jit_compiles=1 ;;
     *) jit_compiles=0 ;;
 esac
 # The systems that a release archive is made for, which are those of the third-party notice's list
@@ -434,7 +434,7 @@ case $jit_system in
     *) released=0 ;;
 esac
 if [[ $part == jit && $jit_compiles -eq 0 ]]; then
-    echo "check.sh: nothing of the part jit runs on $jit_system: the JIT compiles for macOS on arm64 and Windows on x86-64" >&2
+    echo "check.sh: nothing of the part jit runs on $jit_system: the JIT compiles for macOS on arm64, Windows and Linux on x86-64" >&2
     exit 1
 fi
 image=target/check-level0/kernel.mtimage
@@ -1090,7 +1090,7 @@ tail_low_latency_stress() {
 # the region's write guard (frozen-verify), B.2's GC stress, --gc-compact always and the heap
 # verifier after every collection. Each suite runs its tests one at a time, a core or two, so they
 # run side by side with the tail's other runs. Where the system gives no executable
-# memory — anything but macOS on arm64 and Windows on x86-64 (slice WS-J2a) — `--jit on` runs
+# memory — anything but macOS on arm64, Windows and Linux on x86-64 — `--jit on` runs
 # interpreted with one notice
 # (C.1): the step prints it and skips, its runs being the parallel executor's again. The soak's
 # selection is the stage-6 gate's verbatim (tools/tests/test_level0_diff.py keeps the two equal).
@@ -1130,7 +1130,7 @@ if on jit; then
         | grep 'the JIT is off' || true)
     if [[ $jit_compiles -eq 0 ]]; then
         not_run "the JIT's gates (ADR-036 B.8, B.11)" \
-            "on $jit_system --jit on runs interpreted (the JIT compiles for macOS on arm64 and Windows on x86-64): ${jit_off:-no notice}"
+            "on $jit_system --jit on runs interpreted (the JIT compiles for macOS on arm64, Windows and Linux on x86-64): ${jit_off:-no notice}"
     elif [[ -n $jit_off ]]; then
         echo "check.sh: the JIT's gates FAILED: on $jit_system the JIT must run, and --jit on said: $jit_off"
         exit 1

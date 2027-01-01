@@ -1,17 +1,20 @@
 //! The x86-64 templates (ADR-036 A.5 as slices J1a and J1b build them on arm64, slice WS-J2a's
 //! x86-64 half): one method's or block's bytecodes to x86-64 code over the interpreter's frame
-//! record and value stack, for Microsoft's x64 calling convention (`x86_64-pc-windows-msvc`).
+//! record and value stack. The code of a method knows no calling convention: it jumps, and the two
+//! trampolines alone stand between it and Rust, in Microsoft's x64 convention on Windows and in System V's
+//! on Linux ([`Convention`]; slice WS-JL).
 //! Every method gets the entry points, depths and continuations `compile.rs`'s shared analysis
 //! gives it ([`analyse`], [`tables`]), as on arm64; the templates compute what arm64's compute,
 //! instruction for instruction, in this architecture's forms. Compiled on every system and tested
-//! as bytes everywhere (the golden listing, `crates/mt-jit/golden/x64.lst`); run on Windows on
-//! x86-64 alone.
+//! as bytes everywhere (the golden listing, `crates/mt-jit/golden/x64.lst`); run on Windows and Linux on
+//! x86-64.
 //!
 //! **Registers** (ADR-036's notes of slice WS-J2a): `rbx` the context ([`Ctx`]), `r12` the value
 //! stack's base, `r14` its top (the next free slot), `r15` the top frame record, `rsi` its
 //! temporaries (`&stack[frame.base]`), `rdi` the quantum's budget left, `r13` the worker's
 //! attention word's address — all callee-saved under Microsoft's convention, which the entry
-//! trampoline saves. `rax`, `rcx`, `rdx`, `r8`–`r11` and `rbp` are scratch; `rsp` stays where the
+//! trampoline saves. System V's lets a helper change `rsi` and `rdi`; compiled code loads both again after
+//! every helper's call, as it does all of these but `rbx`, which both conventions keep. `rax`, `rcx`, `rdx`, `r8`–`r11` and `rbp` are scratch; `rsp` stays where the
 //! entry put it, 16-aligned. A helper call writes the value stack's length, the budget and the
 //! code's reserve back first and reloads every pinned register after; no oop lives in a register
 //! across a helper call or an exit (B.2).
@@ -93,9 +96,30 @@ fn imm(v: impl TryInto<i32>) -> i32 {
         .unwrap_or_else(|_| panic!("an immediate beyond 32 bits"))
 }
 
+/// How Rust calls the entry trampoline and how the helper trampoline calls Rust: what `extern "C"` means on
+/// the system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Convention {
+    /// Windows: the arguments in `rcx`, `rdx`, `r8`, `r9` and on the stack above 32 bytes that belong to the
+    /// callee; an answer of two words through a pointer that comes first.
+    Microsoft,
+    /// Linux: the arguments in `rdi`, `rsi`, `rdx`, `rcx`, `r8`; an answer of two words in `rax` and `rdx`.
+    SystemV,
+}
+
+impl Convention {
+    /// This system's.
+    const HERE: Convention = if cfg!(windows) {
+        Convention::Microsoft
+    } else {
+        Convention::SystemV
+    };
+}
+
 /// The trampolines (B.1, B.6), the region's first bytes, never flushed:
 ///
-/// - **the entry** `enter(ctx, target)` (Microsoft's convention: `rcx`, `rdx`), which saves the
+/// - **the entry** `enter(ctx, target)` (Microsoft's convention: `rcx`, `rdx`; System V's: `rdi`, `rsi`),
+///   which saves the
 ///   eight callee-saved registers it uses, keeps `rsp` 16-aligned below them, executes `cpuid`
 ///   when the context asks (B.6), loads the pinned registers and jumps to `target`;
 /// - **the exit**, which compiled code jumps to with the cause in `rax`: it writes the value
@@ -103,14 +127,21 @@ fn imm(v: impl TryInto<i32>) -> i32 {
 ///   cause;
 /// - **the helper trampoline**, which compiled code jumps to with the helper's address in `r10`,
 ///   its return point in `r11` and the helper's arguments after the context in `r8`, `r9`, `rax`
-///   and `rdx`: it calls the helper — the 16-byte answer through the hidden pointer in `rcx`, the
-///   context in `rdx`, the third and fourth arguments above the shadow space — and jumps back to
+///   and `rdx`: it calls the helper — under Microsoft's convention the 16-byte answer through the hidden
+///   pointer in `rcx`, the
+///   context in `rdx`, the third and fourth arguments above the shadow space; under System V's all in
+///   registers — and jumps back to
 ///   the return point with the answer's first word in `rax`, after `cpuid` when its second word
 ///   asks — unless the answer is `ABORT`: then it leaves through the exit's restoring half with
 ///   the cause the second word names, never returning into compiled code.
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(crate) fn prefix() -> Prefix {
-    prefix_with(Asm::new()).0
+    prefix_for(Convention::HERE)
+}
+
+/// [`prefix`] for `convention`.
+pub(crate) fn prefix_for(convention: Convention) -> Prefix {
+    prefix_with(Asm::new(), convention).0
 }
 
 /// The bytes the entry trampoline takes below its pushes, so that `rsp` is 16-aligned.
@@ -118,6 +149,8 @@ const ENTRY_ALLOC: u8 = 40;
 /// The bytes the helper trampoline takes: shadow space, two arguments, the answer, its return
 /// point.
 const HELPER_ALLOC: u8 = 80;
+/// And System V's: the return point, and 8 bytes that keep `rsp` 16-aligned.
+const HELPER_ALLOC_SYSTEM_V: u8 = 16;
 
 /// Where Windows' unwind data looks in the trampolines ([`unwind_data`]): the end of each
 /// instruction of the entry's prologue with the register it saves (`None` for the allocation), and
@@ -212,7 +245,7 @@ fn float_routine(a: &mut Asm, s: SpecialSelector) {
     a.jmp_reg(R11);
 }
 
-fn prefix_with(mut a: Asm) -> (Prefix, Asm, Marks) {
+fn prefix_with(mut a: Asm, convention: Convention) -> (Prefix, Asm, Marks) {
     let mut prologue = Vec::new();
     for r in [RBX, RBP, RDI, RSI, R12, R13, R14, R15] {
         a.push(r);
@@ -220,8 +253,12 @@ fn prefix_with(mut a: Asm) -> (Prefix, Asm, Marks) {
     }
     a.alu_imm(Alu::Sub, Size::Q, RSP, i32::from(ENTRY_ALLOC));
     prologue.push((a.pos(), None));
-    a.mov(RBP, RDX);
-    a.mov(R10, RCX);
+    let (ctx, target) = match convention {
+        Convention::Microsoft => (RCX, RDX),
+        Convention::SystemV => (RDI, RSI),
+    };
+    a.mov(RBP, target);
+    a.mov(R10, ctx);
     let go = a.label();
     a.alu_mem_imm(Alu::Cmp, Size::Q, m(R10, ctx!(isb)), 0);
     a.jcc(Cond::E, go);
@@ -250,18 +287,37 @@ fn prefix_with(mut a: Asm) -> (Prefix, Asm, Marks) {
     let helper = a.pos() as usize;
     let abort = a.label();
     let done = a.label();
-    a.alu_imm(Alu::Sub, Size::Q, RSP, i32::from(HELPER_ALLOC));
-    let helper_alloc_end = a.pos();
-    a.store(Size::Q, m(RSP, 64), R11);
-    a.store(Size::Q, m(RSP, 32), RAX);
-    a.store(Size::Q, m(RSP, 40), RDX);
-    a.lea(RCX, m(RSP, 48));
-    a.mov(RDX, CTX);
-    a.call_reg(R10);
-    a.load(Size::Q, RAX, m(RSP, 48));
-    a.load(Size::Q, RDX, m(RSP, 56));
-    a.load(Size::Q, R11, m(RSP, 64));
-    a.alu_imm(Alu::Add, Size::Q, RSP, i32::from(HELPER_ALLOC));
+    let helper_alloc_end;
+    match convention {
+        Convention::Microsoft => {
+            a.alu_imm(Alu::Sub, Size::Q, RSP, i32::from(HELPER_ALLOC));
+            helper_alloc_end = a.pos();
+            a.store(Size::Q, m(RSP, 64), R11);
+            a.store(Size::Q, m(RSP, 32), RAX);
+            a.store(Size::Q, m(RSP, 40), RDX);
+            a.lea(RCX, m(RSP, 48));
+            a.mov(RDX, CTX);
+            a.call_reg(R10);
+            a.load(Size::Q, RAX, m(RSP, 48));
+            a.load(Size::Q, RDX, m(RSP, 56));
+            a.load(Size::Q, R11, m(RSP, 64));
+            a.alu_imm(Alu::Add, Size::Q, RSP, i32::from(HELPER_ALLOC));
+        }
+        Convention::SystemV => {
+            a.alu_imm(Alu::Sub, Size::Q, RSP, i32::from(HELPER_ALLOC_SYSTEM_V));
+            helper_alloc_end = a.pos();
+            a.store(Size::Q, m(RSP, 0), R11);
+            // `r8`, `r9`, `rax` and `rdx` to `rsi`, `rdx`, `rcx` and `r8`, each read before it is written.
+            a.mov(RSI, R8);
+            a.mov(R8, RDX);
+            a.mov(RDX, R9);
+            a.mov(RCX, RAX);
+            a.mov(RDI, CTX);
+            a.call_reg(R10);
+            a.load(Size::Q, R11, m(RSP, 0));
+            a.alu_imm(Alu::Add, Size::Q, RSP, i32::from(HELPER_ALLOC_SYSTEM_V));
+        }
+    }
     let helper_free_end = a.pos();
     // The answer is `ABORT` (all ones).
     a.alu_imm(Alu::Cmp, Size::Q, RAX, -1);
@@ -350,7 +406,7 @@ pub(crate) const INT3: u8 = 0xCC;
 /// primary it is (the synthetic unwinding test of slice WS-J2c unwinds from each of them).
 #[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
 pub(crate) fn unwind_data(at: usize, code: usize, end: usize) -> Unwind {
-    let (prefix, _, marks) = prefix_with(Asm::new());
+    let (prefix, _, marks) = prefix_with(Asm::new(), Convention::Microsoft);
     let helper = prefix.helper;
     let trampolines = prefix.bytes.len();
     assert!(
@@ -1945,8 +2001,13 @@ pub(crate) fn listing_as(
          # mt-jit's test the_x64_golden_listing_holds (MANYTALK_UPDATE_GOLDEN=1 rewrites it),\n\
          # checked against the system's assembler by tools/x64_golden_check.py.\n",
     );
-    let (_, a, _) = prefix_with(Asm::with_listing());
-    section(&mut out, "trampolines", &a);
+    for (name, convention) in [
+        ("trampolines", Convention::Microsoft),
+        ("trampolines, System V", Convention::SystemV),
+    ] {
+        let (_, a, _) = prefix_with(Asm::with_listing(), convention);
+        section(&mut out, name, &a);
+    }
     for (name, info, stress, mode) in methods {
         let (_, a) = compile_with(
             Asm::with_listing(),
@@ -1983,7 +2044,7 @@ fn instructions(a: &Asm) -> Vec<(u32, String)> {
 /// The trampolines' bytes and instructions, for the synthetic unwinding test (slice WS-J2c).
 #[cfg(all(test, windows, target_arch = "x86_64"))]
 pub(crate) fn prefix_instructions() -> (Vec<u8>, Vec<(u32, String)>) {
-    let (prefix, a, _) = prefix_with(Asm::with_listing());
+    let (prefix, a, _) = prefix_with(Asm::with_listing(), Convention::HERE);
     (prefix.bytes, instructions(&a))
 }
 
@@ -2065,7 +2126,7 @@ pub(crate) fn predicate_probe(a: Asm) -> Asm {
     cx.a
 }
 
-#[cfg(all(test, windows, target_arch = "x86_64"))]
+#[cfg(all(test, any(windows, target_os = "linux"), target_arch = "x86_64"))]
 mod tests {
     use super::*;
     use crate::Ctx;
@@ -2155,7 +2216,9 @@ mod tests {
             // which does the same and comes back, and reads only `ctx`'s `true_object`,
             // `false_object` and `nil`.
             let fun = unsafe {
-                std::mem::transmute::<usize, unsafe extern "C" fn(u64, u64, *mut Ctx) -> u64>(f_at)
+                std::mem::transmute::<usize, unsafe extern "win64" fn(u64, u64, *mut Ctx) -> u64>(
+                    f_at,
+                )
             };
             for &a in &values {
                 for &b in &values {
@@ -2183,7 +2246,7 @@ mod tests {
         // registers besides and reads only `ctx`'s `local_base`, `spaces[3]`, `local_owner` and
         // `running_domain`, the word `spaces[3][1]` names and the owner table's words.
         let fun = unsafe {
-            std::mem::transmute::<usize, unsafe extern "C" fn(u64, u64, *mut Ctx) -> u64>(
+            std::mem::transmute::<usize, unsafe extern "win64" fn(u64, u64, *mut Ctx) -> u64>(
                 region.base(),
             )
         };

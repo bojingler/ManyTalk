@@ -190,7 +190,7 @@ session they configure; any other command refuses them (a usage error)
                             `mcp`): on by default under the parallel executor (`run`, `serve`,
                             --parallel, --workers), off the opt-out; the reference executor runs no
                             compiled code, and `--jit on` with it is an error;
-                            compiled for arm64 on macOS and x86-64 on Windows, inside a
+                            compiled for arm64 on macOS, x86-64 on Windows and Linux, inside a
                             transaction's attempt too, elsewhere interpreted; a notice that the JIT
                             is off where --jit on or MANYTALK_JIT=on asked for it and there is none;
                             beside --level0 (either form) nothing compiled, no code region and no
@@ -358,7 +358,7 @@ when it says nothing, with the line to write, and nothing is built). An unhandle
 its report to standard error and exits with status 1; so does a deadlock (every process parked),
 with its `deadlock: parked at #x waiting for #y` report.
 
-The program runs on all cores but one, compiled on macOS on arm64 and on Windows on x86-64. Its
+The program runs on all cores but one, compiled on macOS on arm64, Windows and Linux on x86-64. Its
 processes run at the same time, so their order, and that of what they print, may be another one in
 every run. With --reference one worker runs them in turn, in an order that repeats: the one of
 --seed 1, or of the seed that is given.
@@ -536,7 +536,7 @@ from the page's Stop server button (the `server.stop` operation); Ctrl-C ends th
 any other address, and it answers only a request whose Host header names it, 127.0.0.1:<port> or
 localhost:<port>. Transcript output is shown in the browser, not on the terminal.
 
-The image runs on all cores but one, compiled on macOS on arm64 and on Windows on x86-64:
+The image runs on all cores but one, compiled on macOS on arm64, Windows and Linux on x86-64:
 evaluations and the processes of a program run at the same time, in an order that may be another one
 every time. With --reference one worker runs them in turn.
 

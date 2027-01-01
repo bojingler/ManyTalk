@@ -191,12 +191,14 @@ class PartsTests(unittest.TestCase):
         end = done.stdout[done.stdout.index("==> not run on this system"):]
         for what in ("clippy and rustdoc for Windows (ADR-024 A.5): not installed: x86_64-pc-windows-msvc "
                      "aarch64-pc-windows-msvc", "the JIT's arm64 golden encodings: no assembler installed",
-                     "the JIT's x86-64 golden encodings and listing: no assembler installed",
-                     f"the JIT's gates (ADR-036 B.8, B.11): on {LINUX}"):
+                     "the JIT's x86-64 golden encodings and listing: no assembler installed"):
             self.assertIn(f"  {what}", end)
         # Since 0.12 an archive is made for Linux on x86-64 too, so the notice's list has it.
         self.assertNotIn("the third-party notice's list", end)
-        self.assertEqual([call for call in calls if "windows-msvc" in call or "test --jit on" in call], [])
+        # And the JIT compiles there.
+        self.assertNotIn("the JIT's gates", end)
+        self.assertNotEqual([call for call in calls if "--jit on" in call], [])
+        self.assertEqual([call for call in calls if "windows-msvc" in call], [])
 
     def test_with_the_targets_linux_lints_for_windows(self):
         done, calls = self.check("--part", "lint", host=LINUX)
@@ -211,9 +213,10 @@ class PartsTests(unittest.TestCase):
         self.assertIn(f"the target {WINDOWS_TARGETS[1]} is not installed", done.stdout)
 
     def test_the_part_of_the_jit_fails_where_nothing_of_it_runs(self):
-        done, calls = self.check("--part", "jit", host=LINUX)
+        arm = "aarch64-unknown-linux-gnu"
+        done, calls = self.check("--part", "jit", host=arm)
         self.assertEqual((done.returncode, calls), (1, []))
-        self.assertIn(f"nothing of the part jit runs on {LINUX}", done.stdout)
+        self.assertIn(f"nothing of the part jit runs on {arm}", done.stdout)
 
 
 class WorkflowTests(unittest.TestCase):
@@ -235,7 +238,7 @@ class WorkflowTests(unittest.TestCase):
             on.setdefault(job["system"], []).append(job["part"])
             self.assertIn(job["part"], PARTS)
             self.assertLessEqual(int(job["minutes"]), 60, job)
-        self.assertEqual(sorted(on["Linux"]), sorted(set(PARTS) - {"jit"}), "the JIT compiles for the others alone")
+        self.assertEqual(sorted(on["Linux"]), sorted(PARTS))
         self.assertEqual(sorted(on["Windows"]), ["jit", "suite"])
         self.assertEqual(on["macOS"], ["suite"], "the JIT is off on GitHub's Macs, which are virtual machines")
         self.assertIn("scripts/check.sh --part", self.text)

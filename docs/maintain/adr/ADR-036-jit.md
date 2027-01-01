@@ -710,7 +710,7 @@ ADR-034 A.5).
   and J1 reads the guard rows at two layouts, since layout alone can move them (ADR-030 R).
 - *The platforms*: arm64 macOS first, the release machine binding the checks (D39); x86-64 Windows
   second (J2); Windows on arm64 keeps compiling (ADR-024 A.5), with the JIT compiled out or with the
-  arm64 templates over Windows' memory calls, J2's choice; nothing ships for Linux.
+  arm64 templates over Windows' memory calls, J2's choice; nothing ships for Linux (until 0.12: C.6).
 - *Dependencies and `unsafe`* (ADR-007): no dependency (A.2's G1); where the `unsafe` lives and how
   compiled code sees the runtime's records, B.10.
 
@@ -925,6 +925,31 @@ untimed but for item 8):
 RWX, dual mapping, the default mitigation policies of the probe's process and of the 0.7.0
 executable's, its `DllCharacteristics`, Defender's reaction with and without a mark of the web, and
 the costs. J2 repeats the passing form in `manytalk.exe` itself, with the ACG test of C.3.
+
+**C.6 Linux on x86-64** (slice WS-JL, 2027-01-01; built for 0.12, the first release with an archive for Linux).
+
+- *The mapping*: C.3's, in Linux's calls. `memfd_create` makes a file that lives in memory, `ftruncate` gives it the limit's length, which costs
+  nothing yet, and two shared mappings show it: one readable and writable, one readable and executable. C.1's rule holds at every address for every thread.
+- *The pages* come from `fallocate`, a megabyte at a time, before the first write to them. A store into such a mapping for which the system has no
+  memory would end the process with `SIGBUS`; `fallocate` answers instead, and the region counts as full. All 64 MiB at the start would cost
+  every session that memory, however little it compiles.
+- *Who refuses*: a seccomp filter or `vm.memfd_noexec=2` at `memfd_create`, SELinux for a confined service at the executable mapping. Both were tried with a
+  filter that answers so. A limit on the size of files is asked for first, because `ftruncate` beyond it is the signal `SIGXFSZ`. In each case C.1's
+  notice names the call. systemd's `MemoryDenyWriteExecute` allows the two mappings, and was tried too.
+- *Rejected*: one mapping whose pages `mprotect` turns from writable to executable. Each of the two calls for a method interrupts every processor that
+  runs a worker, and no other worker may run code of a page while it is writable, so a method would need pages of its own, or a stop.
+- *The calling convention* is System V's: the entry takes its arguments in `rdi` and `rsi`, the helper trampoline hands them over in registers, and the
+  answer of two words comes back in `rax` and `rdx`. These two trampolines have a second form (`compile_x64.rs`, `Convention`); everything else
+  of the templates is one code, byte for byte, because compiled code jumps and never calls by a convention. System V lets a helper change `rsi`, `rdi` and every `xmm`
+  register. Compiled code loads `rsi` and `rdi` again after each helper's call, as it always did, and keeps nothing in the others.
+- *Rejected*: Rust's `extern "win64"` for the entry and the helpers, which would need no second form. Each helper would save and restore ten `xmm` registers, at every send that
+  goes through the runtime.
+- *Coherence*: B.6's `cpuid`, which the processor asks for and not the system. A publication calls nothing.
+- *Unwinding*: no frames are registered. A panic in a helper ends the process at the helper's `extern "C"`, as elsewhere, and a backtrace ends at the helper trampoline, whose
+  address the unwinder doesn't know (`a_backtrace_from_a_helper_comes_to_an_end`). `__register_frame` could name the Rust frames below it,
+  which are always the scheduler's.
+- *Signals*: none is used for an exit, and none is blocked. A handler runs below compiled code's stack as below any other, which keeps nothing under `rsp`.
+- *By default* the JIT is on there under the parallel executor, as D164 (2) says for a build that makes regions. Linux on arm64 makes none.
 
 ### D. The modes (item 5)
 
@@ -1379,7 +1404,7 @@ were put, the record of what was weighed; the text they settle follows the decis
   own outside the JIT. The scan was removed for completed Strings by WS-K54; WS-K59 (2026-12-02)
   found it none of the ten tests' time since, their zero-floor bound about 6.4× on its samples
   (derived, `RESULTS.md`).
-- A JIT for Linux: nothing ships for Linux.
+- A JIT for Linux: nothing ships for Linux. (Slice WS-JL built it on 2027-01-01 for 0.12: C.6.)
 
 ## Review findings and their resolution (2026-12-01)
 

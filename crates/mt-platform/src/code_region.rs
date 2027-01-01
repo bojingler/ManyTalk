@@ -37,7 +37,17 @@
 //! before the views are unmapped), so that Windows' stack walks pass through compiled code
 //! (ADR-036's notes of slice WS-J2b).
 //!
-//! **Elsewhere** — macOS on x86-64 (no target), Linux (nothing ships for Linux) —
+//! **Linux on x86-64** (ADR-036 C.6; slice WS-JL): a file in memory (`memfd_create`, closed in a child
+//! process), as long as the region (`ftruncate`; it takes no memory yet) and mapped twice and shared:
+//! readable and writable for the compiler, readable and executable for the workers. No view is both, for
+//! any thread, as on Windows. Its pages are taken by `fallocate`, a megabyte at a time,
+//! before the first write to them: a system without memory then refuses the write, and doesn't end the
+//! process with `SIGBUS` at a store. `getrlimit` is asked first whether the process may make a file of that
+//! length, since `ftruncate` past the limit is a signal. x86-64 keeps its instruction caches coherent
+//! itself, and a worker's own instruction stream is B.6's `cpuid`, so a publication calls nothing. The
+//! functions are the C library's.
+//!
+//! **Elsewhere** — macOS on x86-64 (no target), Linux on arm64 —
 //! [`CodeRegion::new`] answers [`Refused`] and the JIT stays off, with one notice where the session
 //! asked for it (C.1; [`JIT_BUILT`] false, slice WS-J5a). A system that refuses the mapping (a
 //! hardened runtime without the `allow-jit` entitlement answers `EINVAL`, C.5 item 6) is refused
@@ -45,15 +55,15 @@
 
 use std::fmt;
 
-/// Whether this build makes code regions at all (ADR-036 C.1, B.9): macOS on arm64 and Windows on
+/// Whether this build makes code regions at all (ADR-036 C.1, B.9): macOS on arm64, Windows and Linux on
 /// x86-64. Elsewhere [`CodeRegion::new`] always answers [`Refused`], a property of the build and
 /// not a system's refusal; where this is true a [`Refused`] is the system's (a hardened runtime
-/// without `allow-jit`, Arbitrary Code Guard). The session's notice that the JIT is off tells the
+/// without `allow-jit`, Arbitrary Code Guard, SELinux). The session's notice that the JIT is off tells the
 /// two apart since the JIT is on by default under the parallel executor (D164 (2), (5); slice
 /// WS-J5a): silent under the default where no region is built, said wherever a system refuses.
 pub const JIT_BUILT: bool = cfg!(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(windows, target_arch = "x86_64")
+    all(any(windows, target_os = "linux"), target_arch = "x86_64")
 ));
 
 /// Why the system gave no executable region: the JIT is off for the session, with one notice
@@ -88,7 +98,7 @@ pub enum RegionError {
 /// - **W^X.** The region is never writable and executable for one thread at once: on macOS
 ///   `write` switches the calling thread's protection off for the copy and on again before it
 ///   returns, and the copy is the standard library's, never code of the region, other threads
-///   executing the region meanwhile, their protection untouched; on Windows `write` copies through
+///   executing the region meanwhile, their protection untouched; on Windows and Linux `write` copies through
 ///   a view that is not executable, and the view that executes is never writable.
 /// - **Write-once.** `write` refuses an offset below the published part, so no byte a thread may
 ///   execute changes.
@@ -98,7 +108,7 @@ pub enum RegionError {
 pub struct CodeRegion {
     /// The region's first byte, where its code executes.
     base: usize,
-    /// Where its bytes are written: `base` on macOS, the writable view's first byte on Windows.
+    /// Where its bytes are written: `base` on macOS, the writable view's first byte on Windows and Linux.
     write_base: usize,
     /// Its size in bytes: the address space reserved.
     len: usize,
@@ -110,6 +120,9 @@ pub struct CodeRegion {
     /// (Windows on x86-64: [`register_unwind`](Self::register_unwind)).
     #[cfg(all(windows, target_arch = "x86_64"))]
     unwind: usize,
+    /// The file that both views show, and how far its pages are there.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    file: imp::File,
 }
 
 impl CodeRegion {
@@ -120,7 +133,7 @@ impl CodeRegion {
     }
 
     /// A region of `len` bytes of address space whose first `commit` bytes are usable (slice
-    /// WS-K80): on macOS the pages are the system's to commit as they are touched, so only the
+    /// WS-K80): on macOS and Linux the pages are taken as they are written, so only the
     /// limit moves; on Windows the reservation is a `SEC_RESERVE` section whose first `commit`
     /// bytes are committed in both views. The rest is made usable by [`commit`](Self::commit),
     /// at the same addresses.
@@ -130,6 +143,11 @@ impl CodeRegion {
                 "no code region of {len} bytes with {commit} usable"
             )));
         }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let file = imp::File::new(len)?;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let (base, write_base) = imp::map(&file, len)?;
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
         let (base, write_base) = imp::map(len)?;
         let mut region = CodeRegion {
             base,
@@ -139,6 +157,8 @@ impl CodeRegion {
             published: 0,
             #[cfg(all(windows, target_arch = "x86_64"))]
             unwind: 0,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            file,
         };
         region
             .commit(commit)
@@ -148,7 +168,7 @@ impl CodeRegion {
 
     /// Makes the region usable up to offset `end` (slice WS-K80: the JIT's region grows, its
     /// code never moving): on Windows the pages from the usable part's end up to `end`, rounded up
-    /// to whole pages, committed in both views; on macOS nothing but the limit. `Err` where `end`
+    /// to whole pages, committed in both views; on macOS and Linux nothing but the limit. `Err` where `end`
     /// lies past the reservation or the system refused the commitment (its commit limit), the
     /// usable part unchanged. Nothing changes where `end` is not above the usable part.
     pub fn commit(&mut self, end: usize) -> Result<(), RegionError> {
@@ -197,8 +217,8 @@ impl CodeRegion {
     }
 
     /// Writes `bytes` at offset `at`, at or above the published part, with the calling thread's
-    /// write protection off for the copy alone on macOS, through the writable view on Windows (the
-    /// contract's W^X).
+    /// write protection off for the copy alone on macOS, through the writable view on Windows and Linux (the
+    /// contract's W^X). On Linux the region is also full where the system has no memory for the bytes.
     pub fn write(&mut self, at: usize, bytes: &[u8]) -> Result<(), RegionError> {
         if at < self.published {
             return Err(RegionError::Published);
@@ -207,6 +227,10 @@ impl CodeRegion {
             .checked_add(bytes.len())
             .is_none_or(|end| end > self.committed)
         {
+            return Err(RegionError::Full);
+        }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if !self.file.back(at + bytes.len(), self.len) {
             return Err(RegionError::Full);
         }
         imp::write(self.write_base + at, bytes);
@@ -715,13 +739,212 @@ mod imp {
     }
 }
 
-#[cfg(not(any(all(target_os = "macos", target_arch = "aarch64"), windows)))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod imp {
+    use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    use super::Refused;
+
+    unsafe extern "C" {
+        /// `int memfd_create(const char *name, unsigned int flags)`: -1 with `errno` set on failure.
+        fn memfd_create(name: *const c_char, flags: c_uint) -> c_int;
+        /// `int ftruncate(int fd, off_t length)`.
+        fn ftruncate(fd: c_int, length: i64) -> c_int;
+        /// `int fallocate(int fd, int mode, off_t offset, off_t len)`.
+        fn fallocate(fd: c_int, mode: c_int, offset: i64, len: i64) -> c_int;
+        /// `int getrlimit(int resource, struct rlimit *rlim)`.
+        fn getrlimit(resource: c_int, rlim: *mut Limit) -> c_int;
+        /// `void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset)`.
+        fn mmap(
+            addr: *mut c_void,
+            len: usize,
+            prot: c_int,
+            flags: c_int,
+            fd: c_int,
+            offset: i64,
+        ) -> *mut c_void;
+        /// `int munmap(void *addr, size_t len)`.
+        fn munmap(addr: *mut c_void, len: usize) -> c_int;
+    }
+
+    /// `struct rlimit`: the limit that holds, and the one it can be raised to.
+    #[repr(C)]
+    struct Limit {
+        current: u64,
+        maximum: u64,
+    }
+
+    /// The name that `/proc/self/maps` shows for both views.
+    const NAME: &CStr = c"manytalk-code";
+    const MFD_CLOEXEC: c_uint = 0x1;
+    /// Since Linux 6.3 a file in memory says whether it may be executed; before, the flag is unknown.
+    const MFD_EXEC: c_uint = 0x10;
+    const EINVAL: i32 = 22;
+    const RLIMIT_FSIZE: c_int = 1;
+    const PROT_READ: c_int = 0x1;
+    const PROT_WRITE: c_int = 0x2;
+    const PROT_EXEC: c_int = 0x4;
+    const MAP_SHARED: c_int = 0x1;
+    /// `(void *)-1`.
+    const MAP_FAILED: *mut c_void = usize::MAX as *mut c_void;
+
+    /// How much of the file gets its pages at once. One call for some hundred methods, and no more than that
+    /// for a program that compiles ten.
+    const BACKING_STEP: usize = 1 << 20;
+
+    /// A refusal for the call `what`, which failed with the thread's last error.
+    fn failed(what: &str) -> Refused {
+        Refused(format!(
+            "the system refused a code region: {what} failed ({})",
+            std::io::Error::last_os_error()
+        ))
+    }
+
+    /// The region's file in memory, kept open for [`back`](Self::back).
+    pub(super) struct File {
+        fd: OwnedFd,
+        /// The bytes from its start whose pages are there.
+        backed: usize,
+    }
+
+    impl File {
+        /// A file of `len` bytes that takes no memory yet.
+        pub(super) fn new(len: usize) -> Result<File, Refused> {
+            let mut limit = Limit {
+                current: u64::MAX,
+                maximum: u64::MAX,
+            };
+            // SAFETY: the call writes the two words of `limit`, a live `struct rlimit` of this frame, and
+            // keeps no pointer to it.
+            let read = unsafe { getrlimit(RLIMIT_FSIZE, &raw mut limit) };
+            if read == 0 && limit.current < len as u64 {
+                return Err(Refused(format!(
+                    "the process may not make a file of {len} bytes (its file size limit, ulimit -f)"
+                )));
+            }
+            // SAFETY: a name that ends with its zero byte, which the call reads and doesn't keep; it makes a
+            // new descriptor and touches nothing else of the process.
+            let mut fd = unsafe { memfd_create(NAME.as_ptr(), MFD_CLOEXEC | MFD_EXEC) };
+            if fd < 0 && std::io::Error::last_os_error().raw_os_error() == Some(EINVAL) {
+                // SAFETY: as above.
+                fd = unsafe { memfd_create(NAME.as_ptr(), MFD_CLOEXEC) };
+            }
+            if fd < 0 {
+                return Err(failed("memfd_create"));
+            }
+            // SAFETY: the descriptor just made, which nothing else owns.
+            let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+            // SAFETY: a call on this descriptor alone, before anything maps the file.
+            if unsafe { ftruncate(fd.as_raw_fd(), len as i64) } != 0 {
+                return Err(failed("ftruncate"));
+            }
+            Ok(File { fd, backed: 0 })
+        }
+
+        /// Whether the file's pages up to offset `end`, at most its length `len`, are there, taken from the
+        /// system now where they are not.
+        pub(super) fn back(&mut self, end: usize, len: usize) -> bool {
+            if end <= self.backed {
+                return true;
+            }
+            let to = end.next_multiple_of(BACKING_STEP).min(len);
+            // SAFETY: a call on the region's own file, inside its length: pages that were not there come to
+            // be, all zero, which is what the views showed before. Pages that are there keep their bytes.
+            let taken = unsafe {
+                fallocate(
+                    self.fd.as_raw_fd(),
+                    0,
+                    self.backed as i64,
+                    (to - self.backed) as i64,
+                )
+            };
+            if taken == 0 {
+                self.backed = to;
+            }
+            taken == 0
+        }
+    }
+
+    fn view(file: &File, len: usize, prot: c_int) -> *mut c_void {
+        // SAFETY: a shared mapping of the region's own file, whole, at an address that the system chooses
+        // (null hint, no `MAP_FIXED`): it replaces no mapping of the process.
+        unsafe {
+            mmap(
+                std::ptr::null_mut(),
+                len,
+                prot,
+                MAP_SHARED,
+                file.fd.as_raw_fd(),
+                0,
+            )
+        }
+    }
+
+    /// The executable view's first byte and the writable view's.
+    pub(super) fn map(file: &File, len: usize) -> Result<(usize, usize), Refused> {
+        let writable = view(file, len, PROT_READ | PROT_WRITE);
+        if writable == MAP_FAILED {
+            return Err(failed("mmap (writable)"));
+        }
+        let executable = view(file, len, PROT_READ | PROT_EXEC);
+        if executable == MAP_FAILED {
+            let refusal = failed("mmap (executable)");
+            // SAFETY: the view just made, which nothing else knows of.
+            let _ = unsafe { munmap(writable, len) };
+            return Err(refusal);
+        }
+        Ok((executable as usize, writable as usize))
+    }
+
+    /// The smallest page of x86-64.
+    pub(super) const PAGE: usize = 1 << 12;
+
+    /// Nothing to do: the pages are taken when code is written ([`File::back`]).
+    pub(super) fn commit(_base: usize, _write_base: usize, _from: usize, _to: usize) -> bool {
+        true
+    }
+
+    /// The refusal of a region's first `bytes` (never made here: [`commit`] cannot fail).
+    pub(super) fn commit_refused(bytes: usize) -> Refused {
+        Refused(format!(
+            "the system refused the code region's first {bytes} bytes"
+        ))
+    }
+
+    pub(super) fn write(at: usize, bytes: &[u8]) {
+        // SAFETY: `CodeRegion::write` checked that the range lies inside the writable view `map` made, above
+        // its published part, whose bytes in the executable view no thread executes, and where the file has
+        // its pages; the source is a borrowed slice of ordinary memory, which cannot overlap the view.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len()) };
+    }
+
+    /// Nothing to do: the processor sees its own caches' stores as instructions, and what a thread has
+    /// already fetched is thrown away by the `cpuid` it executes before it runs new code (ADR-036 B.6).
+    pub(super) fn make_coherent(_at: usize, _len: usize) {}
+
+    pub(super) fn unmap(base: usize, write_base: usize, len: usize) {
+        // SAFETY: the two views `map` made, returned once, from the region's drop; nothing executes, reads or
+        // writes them afterwards (the JIT that owns the region is gone). A failure leaves a view that nothing
+        // reaches: ignored, as the macOS arm's is.
+        unsafe {
+            let _ = munmap(base as *mut c_void, len);
+            let _ = munmap(write_base as *mut c_void, len);
+        }
+    }
+}
+
+#[cfg(not(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    windows,
+    all(target_os = "linux", target_arch = "x86_64")
+)))]
 mod imp {
     use super::Refused;
 
     pub(super) fn map(_len: usize) -> Result<(usize, usize), Refused> {
         Err(Refused(
-            "the JIT compiles for macOS on arm64 and Windows on x86-64 alone".to_string(),
+            "the JIT compiles for macOS on arm64, Windows and Linux on x86-64 alone".to_string(),
         ))
     }
 
@@ -755,7 +978,7 @@ mod tests {
     #[test]
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(any(windows, target_os = "linux"), target_arch = "x86_64")
     ))]
     fn writes_go_above_the_published_part_and_within_the_region() {
         const { assert!(JIT_BUILT, "this build makes regions (slice WS-J5a)") };
@@ -794,7 +1017,7 @@ mod tests {
     #[test]
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(any(windows, target_os = "linux"), target_arch = "x86_64")
     ))]
     fn a_region_grows_within_its_reservation_past_one_gib() {
         let mut region = CodeRegion::reserve(1 << 20, 1 << 16).expect("a reservation");
@@ -836,17 +1059,17 @@ mod tests {
     #[test]
     #[cfg(not(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(any(windows, target_os = "linux"), target_arch = "x86_64")
     )))]
     fn the_region_is_refused_where_the_jit_does_not_compile() {
         const { assert!(!JIT_BUILT, "this build makes no region (slice WS-J5a)") };
         assert!(CodeRegion::new(1 << 16).is_err());
     }
 
-    /// On Windows the two views are distinct, and what is written through the writable one reads
-    /// back through the executable one (C.3's dual mapping; slice WS-J2a).
+    /// On Windows and Linux the two views are distinct, and what is written through the writable one reads
+    /// back through the executable one (C.3's dual mapping, C.6's; slices WS-J2a, WS-JL).
     #[test]
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
     fn the_writable_view_writes_what_the_executable_view_reads() {
         let mut region = CodeRegion::new(1 << 16).expect("a dual-mapped region (ADR-036 C.3)");
         assert_ne!(region.base, region.write_base);

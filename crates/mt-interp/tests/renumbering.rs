@@ -366,7 +366,7 @@ fn open(setting: Setting) -> Session {
         // Elsewhere the JIT compiles nothing, and the same programs run interpreted.
         let compiles = cfg!(any(
             all(target_os = "macos", target_arch = "aarch64"),
-            all(windows, target_arch = "x86_64")
+            all(any(windows, target_os = "linux"), target_arch = "x86_64")
         ));
         if compiles {
             region.expect("a code region on this machine");

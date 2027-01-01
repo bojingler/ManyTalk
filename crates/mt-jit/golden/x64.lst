@@ -688,6 +688,692 @@ L77:
 L76:
 0009cf  48 89 d0                          mov rax, rdx
 0009d2  e9 90 ff ff ff                    {disp32} jmp L75
+## trampolines, System V
+000000  53                                push rbx
+000001  55                                push rbp
+000002  57                                push rdi
+000003  56                                push rsi
+000004  41 54                             push r12
+000006  41 55                             push r13
+000008  41 56                             push r14
+00000a  41 57                             push r15
+00000c  48 83 ec 28                       sub rsp, 40
+000010  48 89 f5                          mov rbp, rsi
+000013  49 89 fa                          mov r10, rdi
+000016  49 83 ba f8 00 00 00 00           cmp qword ptr [r10 + 248], 0
+00001e  0f 84 04 00 00 00                 {disp32} je L0
+000024  31 c0                             xor eax, eax
+000026  0f a2                             cpuid
+L0:
+000028  4c 89 d3                          mov rbx, r10
+00002b  4c 8b 13                          mov r10, qword ptr [rbx]
+00002e  4d 8b 22                          mov r12, qword ptr [r10]
+000031  4d 8b 5a 08                       mov r11, qword ptr [r10 + 8]
+000035  4f 8d 34 dc                       lea r14, [r12 + r11*8]
+000039  4c 8b 7b 08                       mov r15, qword ptr [rbx + 8]
+00003d  48 8b 7b 10                       mov rdi, qword ptr [rbx + 16]
+000041  4c 8b 6b 18                       mov r13, qword ptr [rbx + 24]
+000045  45 8b 97 84 00 00 00              mov r10d, dword ptr [r15 + 132]
+00004c  4b 8d 34 d4                       lea rsi, [r12 + r10*8]
+000050  ff e5                             jmp rbp
+000052  4c 89 c0                          mov rax, r8
+000055  4c 21 c8                          and rax, r9
+000058  a8 01                             test al, 1
+00005a  0f 85 d3 00 00 00                 {disp32} jne L1
+000060  48 ba 00 00 00 00 00 00 00 70     movabs rdx, 0x7000000000000000
+00006a  41 f6 c0 01                       test r8b, 1
+00006e  0f 85 30 00 00 00                 {disp32} jne L2
+000074  4c 89 c0                          mov rax, r8
+000077  83 e0 07                          and eax, 7
+00007a  83 f8 04                          cmp eax, 4
+00007d  0f 85 b0 00 00 00                 {disp32} jne L1
+000083  4c 89 c0                          mov rax, r8
+000086  48 c1 e8 03                       shr rax, 3
+00008a  48 83 f8 01                       cmp rax, 1
+00008e  0f 86 03 00 00 00                 {disp32} jbe L3
+000094  48 01 d0                          add rax, rdx
+L3:
+000097  48 d1 c8                          ror rax, 1
+00009a  66 48 0f 6e c0                    movq xmm0, rax
+00009f  e9 0b 00 00 00                    {disp32} jmp L4
+L2:
+0000a4  4c 89 c0                          mov rax, r8
+0000a7  48 d1 f8                          sar rax, 1
+0000aa  f2 48 0f 2a c0                    cvtsi2sd xmm0, rax
+L4:
+0000af  41 f6 c1 01                       test r9b, 1
+0000b3  0f 85 30 00 00 00                 {disp32} jne L5
+0000b9  4c 89 c8                          mov rax, r9
+0000bc  83 e0 07                          and eax, 7
+0000bf  83 f8 04                          cmp eax, 4
+0000c2  0f 85 6b 00 00 00                 {disp32} jne L1
+0000c8  4c 89 c8                          mov rax, r9
+0000cb  48 c1 e8 03                       shr rax, 3
+0000cf  48 83 f8 01                       cmp rax, 1
+0000d3  0f 86 03 00 00 00                 {disp32} jbe L6
+0000d9  48 01 d0                          add rax, rdx
+L6:
+0000dc  48 d1 c8                          ror rax, 1
+0000df  66 48 0f 6e c8                    movq xmm1, rax
+0000e4  e9 0b 00 00 00                    {disp32} jmp L7
+L5:
+0000e9  4c 89 c8                          mov rax, r9
+0000ec  48 d1 f8                          sar rax, 1
+0000ef  f2 48 0f 2a c8                    cvtsi2sd xmm1, rax
+L7:
+0000f4  f2 0f 58 c1                       addsd xmm0, xmm1
+0000f8  66 48 0f 7e c0                    movq rax, xmm0
+0000fd  48 c1 c8 3f                       ror rax, 63
+000101  48 83 f8 01                       cmp rax, 1
+000105  0f 86 1a 00 00 00                 {disp32} jbe L8
+00010b  48 29 d0                          sub rax, rdx
+00010e  48 89 c1                          mov rcx, rax
+000111  48 c1 e9 3d                       shr rcx, 61
+000115  0f 85 18 00 00 00                 {disp32} jne L1
+00011b  48 83 f8 01                       cmp rax, 1
+00011f  0f 86 0e 00 00 00                 {disp32} jbe L1
+L8:
+000125  49 89 c2                          mov r10, rax
+000128  49 c1 e2 03                       shl r10, 3
+00012c  49 83 ca 04                       or r10, 4
+000130  41 ff e3                          jmp r11
+L1:
+000133  45 31 d2                          xor r10d, r10d
+000136  41 ff e3                          jmp r11
+000139  4c 89 c0                          mov rax, r8
+00013c  4c 21 c8                          and rax, r9
+00013f  a8 01                             test al, 1
+000141  0f 85 d3 00 00 00                 {disp32} jne L9
+000147  48 ba 00 00 00 00 00 00 00 70     movabs rdx, 0x7000000000000000
+000151  41 f6 c0 01                       test r8b, 1
+000155  0f 85 30 00 00 00                 {disp32} jne L10
+00015b  4c 89 c0                          mov rax, r8
+00015e  83 e0 07                          and eax, 7
+000161  83 f8 04                          cmp eax, 4
+000164  0f 85 b0 00 00 00                 {disp32} jne L9
+00016a  4c 89 c0                          mov rax, r8
+00016d  48 c1 e8 03                       shr rax, 3
+000171  48 83 f8 01                       cmp rax, 1
+000175  0f 86 03 00 00 00                 {disp32} jbe L11
+00017b  48 01 d0                          add rax, rdx
+L11:
+00017e  48 d1 c8                          ror rax, 1
+000181  66 48 0f 6e c0                    movq xmm0, rax
+000186  e9 0b 00 00 00                    {disp32} jmp L12
+L10:
+00018b  4c 89 c0                          mov rax, r8
+00018e  48 d1 f8                          sar rax, 1
+000191  f2 48 0f 2a c0                    cvtsi2sd xmm0, rax
+L12:
+000196  41 f6 c1 01                       test r9b, 1
+00019a  0f 85 30 00 00 00                 {disp32} jne L13
+0001a0  4c 89 c8                          mov rax, r9
+0001a3  83 e0 07                          and eax, 7
+0001a6  83 f8 04                          cmp eax, 4
+0001a9  0f 85 6b 00 00 00                 {disp32} jne L9
+0001af  4c 89 c8                          mov rax, r9
+0001b2  48 c1 e8 03                       shr rax, 3
+0001b6  48 83 f8 01                       cmp rax, 1
+0001ba  0f 86 03 00 00 00                 {disp32} jbe L14
+0001c0  48 01 d0                          add rax, rdx
+L14:
+0001c3  48 d1 c8                          ror rax, 1
+0001c6  66 48 0f 6e c8                    movq xmm1, rax
+0001cb  e9 0b 00 00 00                    {disp32} jmp L15
+L13:
+0001d0  4c 89 c8                          mov rax, r9
+0001d3  48 d1 f8                          sar rax, 1
+0001d6  f2 48 0f 2a c8                    cvtsi2sd xmm1, rax
+L15:
+0001db  f2 0f 5c c1                       subsd xmm0, xmm1
+0001df  66 48 0f 7e c0                    movq rax, xmm0
+0001e4  48 c1 c8 3f                       ror rax, 63
+0001e8  48 83 f8 01                       cmp rax, 1
+0001ec  0f 86 1a 00 00 00                 {disp32} jbe L16
+0001f2  48 29 d0                          sub rax, rdx
+0001f5  48 89 c1                          mov rcx, rax
+0001f8  48 c1 e9 3d                       shr rcx, 61
+0001fc  0f 85 18 00 00 00                 {disp32} jne L9
+000202  48 83 f8 01                       cmp rax, 1
+000206  0f 86 0e 00 00 00                 {disp32} jbe L9
+L16:
+00020c  49 89 c2                          mov r10, rax
+00020f  49 c1 e2 03                       shl r10, 3
+000213  49 83 ca 04                       or r10, 4
+000217  41 ff e3                          jmp r11
+L9:
+00021a  45 31 d2                          xor r10d, r10d
+00021d  41 ff e3                          jmp r11
+000220  4c 89 c0                          mov rax, r8
+000223  4c 21 c8                          and rax, r9
+000226  a8 01                             test al, 1
+000228  0f 85 d3 00 00 00                 {disp32} jne L17
+00022e  48 ba 00 00 00 00 00 00 00 70     movabs rdx, 0x7000000000000000
+000238  41 f6 c0 01                       test r8b, 1
+00023c  0f 85 30 00 00 00                 {disp32} jne L18
+000242  4c 89 c0                          mov rax, r8
+000245  83 e0 07                          and eax, 7
+000248  83 f8 04                          cmp eax, 4
+00024b  0f 85 b0 00 00 00                 {disp32} jne L17
+000251  4c 89 c0                          mov rax, r8
+000254  48 c1 e8 03                       shr rax, 3
+000258  48 83 f8 01                       cmp rax, 1
+00025c  0f 86 03 00 00 00                 {disp32} jbe L19
+000262  48 01 d0                          add rax, rdx
+L19:
+000265  48 d1 c8                          ror rax, 1
+000268  66 48 0f 6e c0                    movq xmm0, rax
+00026d  e9 0b 00 00 00                    {disp32} jmp L20
+L18:
+000272  4c 89 c0                          mov rax, r8
+000275  48 d1 f8                          sar rax, 1
+000278  f2 48 0f 2a c0                    cvtsi2sd xmm0, rax
+L20:
+00027d  41 f6 c1 01                       test r9b, 1
+000281  0f 85 30 00 00 00                 {disp32} jne L21
+000287  4c 89 c8                          mov rax, r9
+00028a  83 e0 07                          and eax, 7
+00028d  83 f8 04                          cmp eax, 4
+000290  0f 85 6b 00 00 00                 {disp32} jne L17
+000296  4c 89 c8                          mov rax, r9
+000299  48 c1 e8 03                       shr rax, 3
+00029d  48 83 f8 01                       cmp rax, 1
+0002a1  0f 86 03 00 00 00                 {disp32} jbe L22
+0002a7  48 01 d0                          add rax, rdx
+L22:
+0002aa  48 d1 c8                          ror rax, 1
+0002ad  66 48 0f 6e c8                    movq xmm1, rax
+0002b2  e9 0b 00 00 00                    {disp32} jmp L23
+L21:
+0002b7  4c 89 c8                          mov rax, r9
+0002ba  48 d1 f8                          sar rax, 1
+0002bd  f2 48 0f 2a c8                    cvtsi2sd xmm1, rax
+L23:
+0002c2  f2 0f 59 c1                       mulsd xmm0, xmm1
+0002c6  66 48 0f 7e c0                    movq rax, xmm0
+0002cb  48 c1 c8 3f                       ror rax, 63
+0002cf  48 83 f8 01                       cmp rax, 1
+0002d3  0f 86 1a 00 00 00                 {disp32} jbe L24
+0002d9  48 29 d0                          sub rax, rdx
+0002dc  48 89 c1                          mov rcx, rax
+0002df  48 c1 e9 3d                       shr rcx, 61
+0002e3  0f 85 18 00 00 00                 {disp32} jne L17
+0002e9  48 83 f8 01                       cmp rax, 1
+0002ed  0f 86 0e 00 00 00                 {disp32} jbe L17
+L24:
+0002f3  49 89 c2                          mov r10, rax
+0002f6  49 c1 e2 03                       shl r10, 3
+0002fa  49 83 ca 04                       or r10, 4
+0002fe  41 ff e3                          jmp r11
+L17:
+000301  45 31 d2                          xor r10d, r10d
+000304  41 ff e3                          jmp r11
+000307  4c 89 c0                          mov rax, r8
+00030a  4c 21 c8                          and rax, r9
+00030d  a8 01                             test al, 1
+00030f  0f 85 d3 00 00 00                 {disp32} jne L25
+000315  48 ba 00 00 00 00 00 00 00 70     movabs rdx, 0x7000000000000000
+00031f  41 f6 c0 01                       test r8b, 1
+000323  0f 85 30 00 00 00                 {disp32} jne L26
+000329  4c 89 c0                          mov rax, r8
+00032c  83 e0 07                          and eax, 7
+00032f  83 f8 04                          cmp eax, 4
+000332  0f 85 b0 00 00 00                 {disp32} jne L25
+000338  4c 89 c0                          mov rax, r8
+00033b  48 c1 e8 03                       shr rax, 3
+00033f  48 83 f8 01                       cmp rax, 1
+000343  0f 86 03 00 00 00                 {disp32} jbe L27
+000349  48 01 d0                          add rax, rdx
+L27:
+00034c  48 d1 c8                          ror rax, 1
+00034f  66 48 0f 6e c0                    movq xmm0, rax
+000354  e9 0b 00 00 00                    {disp32} jmp L28
+L26:
+000359  4c 89 c0                          mov rax, r8
+00035c  48 d1 f8                          sar rax, 1
+00035f  f2 48 0f 2a c0                    cvtsi2sd xmm0, rax
+L28:
+000364  41 f6 c1 01                       test r9b, 1
+000368  0f 85 30 00 00 00                 {disp32} jne L29
+00036e  4c 89 c8                          mov rax, r9
+000371  83 e0 07                          and eax, 7
+000374  83 f8 04                          cmp eax, 4
+000377  0f 85 6b 00 00 00                 {disp32} jne L25
+00037d  4c 89 c8                          mov rax, r9
+000380  48 c1 e8 03                       shr rax, 3
+000384  48 83 f8 01                       cmp rax, 1
+000388  0f 86 03 00 00 00                 {disp32} jbe L30
+00038e  48 01 d0                          add rax, rdx
+L30:
+000391  48 d1 c8                          ror rax, 1
+000394  66 48 0f 6e c8                    movq xmm1, rax
+000399  e9 0b 00 00 00                    {disp32} jmp L31
+L29:
+00039e  4c 89 c8                          mov rax, r9
+0003a1  48 d1 f8                          sar rax, 1
+0003a4  f2 48 0f 2a c8                    cvtsi2sd xmm1, rax
+L31:
+0003a9  f2 0f 5e c1                       divsd xmm0, xmm1
+0003ad  66 48 0f 7e c0                    movq rax, xmm0
+0003b2  48 c1 c8 3f                       ror rax, 63
+0003b6  48 83 f8 01                       cmp rax, 1
+0003ba  0f 86 1a 00 00 00                 {disp32} jbe L32
+0003c0  48 29 d0                          sub rax, rdx
+0003c3  48 89 c1                          mov rcx, rax
+0003c6  48 c1 e9 3d                       shr rcx, 61
+0003ca  0f 85 18 00 00 00                 {disp32} jne L25
+0003d0  48 83 f8 01                       cmp rax, 1
+0003d4  0f 86 0e 00 00 00                 {disp32} jbe L25
+L32:
+0003da  49 89 c2                          mov r10, rax
+0003dd  49 c1 e2 03                       shl r10, 3
+0003e1  49 83 ca 04                       or r10, 4
+0003e5  41 ff e3                          jmp r11
+L25:
+0003e8  45 31 d2                          xor r10d, r10d
+0003eb  41 ff e3                          jmp r11
+0003ee  4c 89 c0                          mov rax, r8
+0003f1  4c 21 c8                          and rax, r9
+0003f4  a8 01                             test al, 1
+0003f6  0f 85 d2 00 00 00                 {disp32} jne L33
+0003fc  48 ba 00 00 00 00 00 00 00 70     movabs rdx, 0x7000000000000000
+000406  41 f6 c0 01                       test r8b, 1
+00040a  0f 85 30 00 00 00                 {disp32} jne L34
+000410  4c 89 c0                          mov rax, r8
+000413  83 e0 07                          and eax, 7
+000416  83 f8 04                          cmp eax, 4
+000419  0f 85 af 00 00 00                 {disp32} jne L33
+00041f  4c 89 c0                          mov rax, r8
+000422  48 c1 e8 03                       shr rax, 3
+000426  48 83 f8 01                       cmp rax, 1
+00042a  0f 86 03 00 00 00                 {disp32} jbe L35
+000430  48 01 d0                          add rax, rdx
+L35:
+000433  48 d1 c8                          ror rax, 1
+000436  66 48 0f 6e c0                    movq xmm0, rax
+00043b  e9 22 00 00 00                    {disp32} jmp L36
+L34:
+000440  4c 89 c0                          mov rax, r8
+000443  48 d1 f8                          sar rax, 1
+000446  48 b9 00 00 00 00 00 00 20 00     movabs rcx, 0x20000000000000
+000450  48 01 c1                          add rcx, rax
+000453  48 c1 e9 36                       shr rcx, 54
+000457  0f 85 71 00 00 00                 {disp32} jne L33
+00045d  f2 48 0f 2a c0                    cvtsi2sd xmm0, rax
+L36:
+000462  41 f6 c1 01                       test r9b, 1
+000466  0f 85 30 00 00 00                 {disp32} jne L37
+00046c  4c 89 c8                          mov rax, r9
+00046f  83 e0 07                          and eax, 7
+000472  83 f8 04                          cmp eax, 4
+000475  0f 85 53 00 00 00                 {disp32} jne L33
+00047b  4c 89 c8                          mov rax, r9
+00047e  48 c1 e8 03                       shr rax, 3
+000482  48 83 f8 01                       cmp rax, 1
+000486  0f 86 03 00 00 00                 {disp32} jbe L38
+00048c  48 01 d0                          add rax, rdx
+L38:
+00048f  48 d1 c8                          ror rax, 1
+000492  66 48 0f 6e c8                    movq xmm1, rax
+000497  e9 22 00 00 00                    {disp32} jmp L39
+L37:
+00049c  4c 89 c8                          mov rax, r9
+00049f  48 d1 f8                          sar rax, 1
+0004a2  48 b9 00 00 00 00 00 00 20 00     movabs rcx, 0x20000000000000
+0004ac  48 01 c1                          add rcx, rax
+0004af  48 c1 e9 36                       shr rcx, 54
+0004b3  0f 85 15 00 00 00                 {disp32} jne L33
+0004b9  f2 48 0f 2a c8                    cvtsi2sd xmm1, rax
+L39:
+0004be  66 0f 2e c1                       ucomisd xmm0, xmm1
+0004c2  4c 8b 53 30                       mov r10, qword ptr [rbx + 48]
+0004c6  4c 0f 42 53 28                    cmovb r10, qword ptr [rbx + 40]
+0004cb  41 ff e3                          jmp r11
+L33:
+0004ce  45 31 d2                          xor r10d, r10d
+0004d1  41 ff e3                          jmp r11
+0004d4  4c 89 c0                          mov rax, r8
+0004d7  4c 21 c8                          and rax, r9
+0004da  a8 01                             test al, 1
+0004dc  0f 85 d2 00 00 00                 {disp32} jne L40
+0004e2  48 ba 00 00 00 00 00 00 00 70     movabs rdx, 0x7000000000000000
+0004ec  41 f6 c0 01                       test r8b, 1
+0004f0  0f 85 30 00 00 00                 {disp32} jne L41
+0004f6  4c 89 c0                          mov rax, r8
+0004f9  83 e0 07                          and eax, 7
+0004fc  83 f8 04                          cmp eax, 4
+0004ff  0f 85 af 00 00 00                 {disp32} jne L40
+000505  4c 89 c0                          mov rax, r8
+000508  48 c1 e8 03                       shr rax, 3
+00050c  48 83 f8 01                       cmp rax, 1
+000510  0f 86 03 00 00 00                 {disp32} jbe L42
+000516  48 01 d0                          add rax, rdx
+L42:
+000519  48 d1 c8                          ror rax, 1
+00051c  66 48 0f 6e c0                    movq xmm0, rax
+000521  e9 22 00 00 00                    {disp32} jmp L43
+L41:
+000526  4c 89 c0                          mov rax, r8
+000529  48 d1 f8                          sar rax, 1
+00052c  48 b9 00 00 00 00 00 00 20 00     movabs rcx, 0x20000000000000
+000536  48 01 c1                          add rcx, rax
+000539  48 c1 e9 36                       shr rcx, 54
+00053d  0f 85 71 00 00 00                 {disp32} jne L40
+000543  f2 48 0f 2a c0                    cvtsi2sd xmm0, rax
+L43:
+000548  41 f6 c1 01                       test r9b, 1
+00054c  0f 85 30 00 00 00                 {disp32} jne L44
+000552  4c 89 c8                          mov rax, r9
+000555  83 e0 07                          and eax, 7
+000558  83 f8 04                          cmp eax, 4
+00055b  0f 85 53 00 00 00                 {disp32} jne L40
+000561  4c 89 c8                          mov rax, r9
+000564  48 c1 e8 03                       shr rax, 3
+000568  48 83 f8 01                       cmp rax, 1
+00056c  0f 86 03 00 00 00                 {disp32} jbe L45
+000572  48 01 d0                          add rax, rdx
+L45:
+000575  48 d1 c8                          ror rax, 1
+000578  66 48 0f 6e c8                    movq xmm1, rax
+00057d  e9 22 00 00 00                    {disp32} jmp L46
+L44:
+000582  4c 89 c8                          mov rax, r9
+000585  48 d1 f8                          sar rax, 1
+000588  48 b9 00 00 00 00 00 00 20 00     movabs rcx, 0x20000000000000
+000592  48 01 c1                          add rcx, rax
+000595  48 c1 e9 36                       shr rcx, 54
+000599  0f 85 15 00 00 00                 {disp32} jne L40
+00059f  f2 48 0f 2a c8                    cvtsi2sd xmm1, rax
+L46:
+0005a4  66 0f 2e c1                       ucomisd xmm0, xmm1
+0005a8  4c 8b 53 30                       mov r10, qword ptr [rbx + 48]
+0005ac  4c 0f 47 53 28                    cmova r10, qword ptr [rbx + 40]
+0005b1  41 ff e3                          jmp r11
+L40:
+0005b4  45 31 d2                          xor r10d, r10d
+0005b7  41 ff e3                          jmp r11
+0005ba  4c 89 c0                          mov rax, r8
+0005bd  4c 21 c8                          and rax, r9
+0005c0  a8 01                             test al, 1
+0005c2  0f 85 d2 00 00 00                 {disp32} jne L47
+0005c8  48 ba 00 00 00 00 00 00 00 70     movabs rdx, 0x7000000000000000
+0005d2  41 f6 c0 01                       test r8b, 1
+0005d6  0f 85 30 00 00 00                 {disp32} jne L48
+0005dc  4c 89 c0                          mov rax, r8
+0005df  83 e0 07                          and eax, 7
+0005e2  83 f8 04                          cmp eax, 4
+0005e5  0f 85 af 00 00 00                 {disp32} jne L47
+0005eb  4c 89 c0                          mov rax, r8
+0005ee  48 c1 e8 03                       shr rax, 3
+0005f2  48 83 f8 01                       cmp rax, 1
+0005f6  0f 86 03 00 00 00                 {disp32} jbe L49
+0005fc  48 01 d0                          add rax, rdx
+L49:
+0005ff  48 d1 c8                          ror rax, 1
+000602  66 48 0f 6e c0                    movq xmm0, rax
+000607  e9 22 00 00 00                    {disp32} jmp L50
+L48:
+00060c  4c 89 c0                          mov rax, r8
+00060f  48 d1 f8                          sar rax, 1
+000612  48 b9 00 00 00 00 00 00 20 00     movabs rcx, 0x20000000000000
+00061c  48 01 c1                          add rcx, rax
+00061f  48 c1 e9 36                       shr rcx, 54
+000623  0f 85 71 00 00 00                 {disp32} jne L47
+000629  f2 48 0f 2a c0                    cvtsi2sd xmm0, rax
+L50:
+00062e  41 f6 c1 01                       test r9b, 1
+000632  0f 85 30 00 00 00                 {disp32} jne L51
+000638  4c 89 c8                          mov rax, r9
+00063b  83 e0 07                          and eax, 7
+00063e  83 f8 04                          cmp eax, 4
+000641  0f 85 53 00 00 00                 {disp32} jne L47
+000647  4c 89 c8                          mov rax, r9
+00064a  48 c1 e8 03                       shr rax, 3
+00064e  48 83 f8 01                       cmp rax, 1
+000652  0f 86 03 00 00 00                 {disp32} jbe L52
+000658  48 01 d0                          add rax, rdx
+L52:
+00065b  48 d1 c8                          ror rax, 1
+00065e  66 48 0f 6e c8                    movq xmm1, rax
+000663  e9 22 00 00 00                    {disp32} jmp L53
+L51:
+000668  4c 89 c8                          mov rax, r9
+00066b  48 d1 f8                          sar rax, 1
+00066e  48 b9 00 00 00 00 00 00 20 00     movabs rcx, 0x20000000000000
+000678  48 01 c1                          add rcx, rax
+00067b  48 c1 e9 36                       shr rcx, 54
+00067f  0f 85 15 00 00 00                 {disp32} jne L47
+000685  f2 48 0f 2a c8                    cvtsi2sd xmm1, rax
+L53:
+00068a  66 0f 2e c1                       ucomisd xmm0, xmm1
+00068e  4c 8b 53 30                       mov r10, qword ptr [rbx + 48]
+000692  4c 0f 46 53 28                    cmovbe r10, qword ptr [rbx + 40]
+000697  41 ff e3                          jmp r11
+L47:
+00069a  45 31 d2                          xor r10d, r10d
+00069d  41 ff e3                          jmp r11
+0006a0  4c 89 c0                          mov rax, r8
+0006a3  4c 21 c8                          and rax, r9
+0006a6  a8 01                             test al, 1
+0006a8  0f 85 d2 00 00 00                 {disp32} jne L54
+0006ae  48 ba 00 00 00 00 00 00 00 70     movabs rdx, 0x7000000000000000
+0006b8  41 f6 c0 01                       test r8b, 1
+0006bc  0f 85 30 00 00 00                 {disp32} jne L55
+0006c2  4c 89 c0                          mov rax, r8
+0006c5  83 e0 07                          and eax, 7
+0006c8  83 f8 04                          cmp eax, 4
+0006cb  0f 85 af 00 00 00                 {disp32} jne L54
+0006d1  4c 89 c0                          mov rax, r8
+0006d4  48 c1 e8 03                       shr rax, 3
+0006d8  48 83 f8 01                       cmp rax, 1
+0006dc  0f 86 03 00 00 00                 {disp32} jbe L56
+0006e2  48 01 d0                          add rax, rdx
+L56:
+0006e5  48 d1 c8                          ror rax, 1
+0006e8  66 48 0f 6e c0                    movq xmm0, rax
+0006ed  e9 22 00 00 00                    {disp32} jmp L57
+L55:
+0006f2  4c 89 c0                          mov rax, r8
+0006f5  48 d1 f8                          sar rax, 1
+0006f8  48 b9 00 00 00 00 00 00 20 00     movabs rcx, 0x20000000000000
+000702  48 01 c1                          add rcx, rax
+000705  48 c1 e9 36                       shr rcx, 54
+000709  0f 85 71 00 00 00                 {disp32} jne L54
+00070f  f2 48 0f 2a c0                    cvtsi2sd xmm0, rax
+L57:
+000714  41 f6 c1 01                       test r9b, 1
+000718  0f 85 30 00 00 00                 {disp32} jne L58
+00071e  4c 89 c8                          mov rax, r9
+000721  83 e0 07                          and eax, 7
+000724  83 f8 04                          cmp eax, 4
+000727  0f 85 53 00 00 00                 {disp32} jne L54
+00072d  4c 89 c8                          mov rax, r9
+000730  48 c1 e8 03                       shr rax, 3
+000734  48 83 f8 01                       cmp rax, 1
+000738  0f 86 03 00 00 00                 {disp32} jbe L59
+00073e  48 01 d0                          add rax, rdx
+L59:
+000741  48 d1 c8                          ror rax, 1
+000744  66 48 0f 6e c8                    movq xmm1, rax
+000749  e9 22 00 00 00                    {disp32} jmp L60
+L58:
+00074e  4c 89 c8                          mov rax, r9
+000751  48 d1 f8                          sar rax, 1
+000754  48 b9 00 00 00 00 00 00 20 00     movabs rcx, 0x20000000000000
+00075e  48 01 c1                          add rcx, rax
+000761  48 c1 e9 36                       shr rcx, 54
+000765  0f 85 15 00 00 00                 {disp32} jne L54
+00076b  f2 48 0f 2a c8                    cvtsi2sd xmm1, rax
+L60:
+000770  66 0f 2e c1                       ucomisd xmm0, xmm1
+000774  4c 8b 53 30                       mov r10, qword ptr [rbx + 48]
+000778  4c 0f 43 53 28                    cmovae r10, qword ptr [rbx + 40]
+00077d  41 ff e3                          jmp r11
+L54:
+000780  45 31 d2                          xor r10d, r10d
+000783  41 ff e3                          jmp r11
+000786  4c 89 c0                          mov rax, r8
+000789  4c 21 c8                          and rax, r9
+00078c  a8 01                             test al, 1
+00078e  0f 85 d2 00 00 00                 {disp32} jne L61
+000794  48 ba 00 00 00 00 00 00 00 70     movabs rdx, 0x7000000000000000
+00079e  41 f6 c0 01                       test r8b, 1
+0007a2  0f 85 30 00 00 00                 {disp32} jne L62
+0007a8  4c 89 c0                          mov rax, r8
+0007ab  83 e0 07                          and eax, 7
+0007ae  83 f8 04                          cmp eax, 4
+0007b1  0f 85 af 00 00 00                 {disp32} jne L61
+0007b7  4c 89 c0                          mov rax, r8
+0007ba  48 c1 e8 03                       shr rax, 3
+0007be  48 83 f8 01                       cmp rax, 1
+0007c2  0f 86 03 00 00 00                 {disp32} jbe L63
+0007c8  48 01 d0                          add rax, rdx
+L63:
+0007cb  48 d1 c8                          ror rax, 1
+0007ce  66 48 0f 6e c0                    movq xmm0, rax
+0007d3  e9 22 00 00 00                    {disp32} jmp L64
+L62:
+0007d8  4c 89 c0                          mov rax, r8
+0007db  48 d1 f8                          sar rax, 1
+0007de  48 b9 00 00 00 00 00 00 20 00     movabs rcx, 0x20000000000000
+0007e8  48 01 c1                          add rcx, rax
+0007eb  48 c1 e9 36                       shr rcx, 54
+0007ef  0f 85 71 00 00 00                 {disp32} jne L61
+0007f5  f2 48 0f 2a c0                    cvtsi2sd xmm0, rax
+L64:
+0007fa  41 f6 c1 01                       test r9b, 1
+0007fe  0f 85 30 00 00 00                 {disp32} jne L65
+000804  4c 89 c8                          mov rax, r9
+000807  83 e0 07                          and eax, 7
+00080a  83 f8 04                          cmp eax, 4
+00080d  0f 85 53 00 00 00                 {disp32} jne L61
+000813  4c 89 c8                          mov rax, r9
+000816  48 c1 e8 03                       shr rax, 3
+00081a  48 83 f8 01                       cmp rax, 1
+00081e  0f 86 03 00 00 00                 {disp32} jbe L66
+000824  48 01 d0                          add rax, rdx
+L66:
+000827  48 d1 c8                          ror rax, 1
+00082a  66 48 0f 6e c8                    movq xmm1, rax
+00082f  e9 22 00 00 00                    {disp32} jmp L67
+L65:
+000834  4c 89 c8                          mov rax, r9
+000837  48 d1 f8                          sar rax, 1
+00083a  48 b9 00 00 00 00 00 00 20 00     movabs rcx, 0x20000000000000
+000844  48 01 c1                          add rcx, rax
+000847  48 c1 e9 36                       shr rcx, 54
+00084b  0f 85 15 00 00 00                 {disp32} jne L61
+000851  f2 48 0f 2a c8                    cvtsi2sd xmm1, rax
+L67:
+000856  66 0f 2e c1                       ucomisd xmm0, xmm1
+00085a  4c 8b 53 30                       mov r10, qword ptr [rbx + 48]
+00085e  4c 0f 44 53 28                    cmove r10, qword ptr [rbx + 40]
+000863  41 ff e3                          jmp r11
+L61:
+000866  45 31 d2                          xor r10d, r10d
+000869  41 ff e3                          jmp r11
+00086c  4c 89 c0                          mov rax, r8
+00086f  4c 21 c8                          and rax, r9
+000872  a8 01                             test al, 1
+000874  0f 85 d2 00 00 00                 {disp32} jne L68
+00087a  48 ba 00 00 00 00 00 00 00 70     movabs rdx, 0x7000000000000000
+000884  41 f6 c0 01                       test r8b, 1
+000888  0f 85 30 00 00 00                 {disp32} jne L69
+00088e  4c 89 c0                          mov rax, r8
+000891  83 e0 07                          and eax, 7
+000894  83 f8 04                          cmp eax, 4
+000897  0f 85 af 00 00 00                 {disp32} jne L68
+00089d  4c 89 c0                          mov rax, r8
+0008a0  48 c1 e8 03                       shr rax, 3
+0008a4  48 83 f8 01                       cmp rax, 1
+0008a8  0f 86 03 00 00 00                 {disp32} jbe L70
+0008ae  48 01 d0                          add rax, rdx
+L70:
+0008b1  48 d1 c8                          ror rax, 1
+0008b4  66 48 0f 6e c0                    movq xmm0, rax
+0008b9  e9 22 00 00 00                    {disp32} jmp L71
+L69:
+0008be  4c 89 c0                          mov rax, r8
+0008c1  48 d1 f8                          sar rax, 1
+0008c4  48 b9 00 00 00 00 00 00 20 00     movabs rcx, 0x20000000000000
+0008ce  48 01 c1                          add rcx, rax
+0008d1  48 c1 e9 36                       shr rcx, 54
+0008d5  0f 85 71 00 00 00                 {disp32} jne L68
+0008db  f2 48 0f 2a c0                    cvtsi2sd xmm0, rax
+L71:
+0008e0  41 f6 c1 01                       test r9b, 1
+0008e4  0f 85 30 00 00 00                 {disp32} jne L72
+0008ea  4c 89 c8                          mov rax, r9
+0008ed  83 e0 07                          and eax, 7
+0008f0  83 f8 04                          cmp eax, 4
+0008f3  0f 85 53 00 00 00                 {disp32} jne L68
+0008f9  4c 89 c8                          mov rax, r9
+0008fc  48 c1 e8 03                       shr rax, 3
+000900  48 83 f8 01                       cmp rax, 1
+000904  0f 86 03 00 00 00                 {disp32} jbe L73
+00090a  48 01 d0                          add rax, rdx
+L73:
+00090d  48 d1 c8                          ror rax, 1
+000910  66 48 0f 6e c8                    movq xmm1, rax
+000915  e9 22 00 00 00                    {disp32} jmp L74
+L72:
+00091a  4c 89 c8                          mov rax, r9
+00091d  48 d1 f8                          sar rax, 1
+000920  48 b9 00 00 00 00 00 00 20 00     movabs rcx, 0x20000000000000
+00092a  48 01 c1                          add rcx, rax
+00092d  48 c1 e9 36                       shr rcx, 54
+000931  0f 85 15 00 00 00                 {disp32} jne L68
+000937  f2 48 0f 2a c8                    cvtsi2sd xmm1, rax
+L74:
+00093c  66 0f 2e c1                       ucomisd xmm0, xmm1
+000940  4c 8b 53 30                       mov r10, qword ptr [rbx + 48]
+000944  4c 0f 45 53 28                    cmovne r10, qword ptr [rbx + 40]
+000949  41 ff e3                          jmp r11
+L68:
+00094c  45 31 d2                          xor r10d, r10d
+00094f  41 ff e3                          jmp r11
+000952  4c 8b 13                          mov r10, qword ptr [rbx]
+000955  4d 89 f3                          mov r11, r14
+000958  4d 29 e3                          sub r11, r12
+00095b  49 c1 eb 03                       shr r11, 3
+00095f  4d 89 5a 08                       mov qword ptr [r10 + 8], r11
+000963  48 89 7b 10                       mov qword ptr [rbx + 16], rdi
+L75:
+000967  48 83 c4 28                       add rsp, 40
+00096b  41 5f                             pop r15
+00096d  41 5e                             pop r14
+00096f  41 5d                             pop r13
+000971  41 5c                             pop r12
+000973  5e                                pop rsi
+000974  5f                                pop rdi
+000975  5d                                pop rbp
+000976  5b                                pop rbx
+000977  c3                                ret
+000978  48 83 ec 10                       sub rsp, 16
+00097c  4c 89 1c 24                       mov qword ptr [rsp], r11
+000980  4c 89 c6                          mov rsi, r8
+000983  49 89 d0                          mov r8, rdx
+000986  4c 89 ca                          mov rdx, r9
+000989  48 89 c1                          mov rcx, rax
+00098c  48 89 df                          mov rdi, rbx
+00098f  41 ff d2                          call r10
+000992  4c 8b 1c 24                       mov r11, qword ptr [rsp]
+000996  48 83 c4 10                       add rsp, 16
+00099a  48 83 f8 ff                       cmp rax, -1
+00099e  0f 84 1c 00 00 00                 {disp32} je L76
+0009a4  48 85 d2                          test rdx, rdx
+0009a7  0f 84 10 00 00 00                 {disp32} je L77
+0009ad  49 89 c1                          mov r9, rax
+0009b0  49 89 da                          mov r10, rbx
+0009b3  31 c0                             xor eax, eax
+0009b5  0f a2                             cpuid
+0009b7  4c 89 d3                          mov rbx, r10
+0009ba  4c 89 c8                          mov rax, r9
+L77:
+0009bd  41 ff e3                          jmp r11
+L76:
+0009c0  48 89 d0                          mov rax, rdx
+0009c3  e9 9f ff ff ff                    {disp32} jmp L75
 ## every template
 L2:
 000000  49 8b 47 68                       mov rax, qword ptr [r15 + 104]

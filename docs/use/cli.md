@@ -316,7 +316,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 
 `manytalk run` and `manytalk serve` use the whole machine. Their processes run on several **workers**,
 threads of the operating system over one heap, and methods are compiled to machine code where ManyTalk
-can do that, on macOS on Apple Silicon and on Windows on x86-64. This is the **parallel executor**
+can do that, on macOS on Apple Silicon and on Windows and Linux on x86-64. This is the **parallel executor**
 ([ADR-011 A.2](../maintain/adr/ADR-011-m2-runtime-interfaces.md)). The **reference executor** is for
 finding mistakes: one worker, nothing compiled, and an order of the processes that repeats. Every
 decision of the scheduler — how long a process runs while another one waits for its turn, whose turn
@@ -893,12 +893,13 @@ server. Under either Level 0 form nothing is compiled (below).
   build that makes no JIT as on one that does.
 
 What it changes for a program: nothing it may observe — the answers, the exceptions and the step
-counts are the interpreter's (B.3) — but its speed. The JIT compiles on macOS on arm64 and, since
-slice WS-J2a, on Windows on x86-64. Where the session gets no executable memory it runs
+counts are the interpreter's (B.3) — but its speed. The JIT compiles on macOS on arm64, since
+slice WS-J2a on Windows on x86-64 and since slice WS-JL on Linux on x86-64. Where the session gets no executable memory it runs
 interpreted. That is so where a system refuses it — some virtual machines and sandboxes, a binary
 re-signed with the hardened runtime and no `allow-jit` entitlement (C.5 item 6), a Windows process whose
-Arbitrary Code Guard prohibits dynamic code (C.3) —, and where this release builds no JIT: Windows on arm64,
-macOS on x86-64, Linux. **The notice** `manytalk: the JIT is off: …; the program runs interpreted` (C.1), once
+Arbitrary Code Guard prohibits dynamic code (C.3), a service that SELinux confines on Linux, or a limit on the
+size of files there (`ulimit -f`) below the region's (C.6) —, and where this release builds no JIT: Windows and Linux on arm64,
+macOS on x86-64. **The notice** `manytalk: the JIT is off: …; the program runs interpreted` (C.1), once
 a process on standard error, is for a session that asked for the JIT (`--jit on`, `MANYTALK_JIT=on`). The default
 asks for nothing and runs interpreted without a word. `RuntimeDiagnostics jit first` answers `#off` then, and the
 System view of the browser shows it.
@@ -906,7 +907,8 @@ System view of the browser shows it.
 **Its memory.** A session that runs the JIT — every parallel session by default — makes its code region before anything runs: since slice WS-K80 (the administrator's
 decision D185) the address space of its limit, **`--jit-code-limit <size>`** (1 GiB by default),
 and 4 KiB of trampolines, of which the first 64 MiB are usable. On macOS the pages are committed
-as code is written. On Windows the region is one section backed by the paging file and mapped
+as code is written. So they are on Linux, a megabyte at a time: the region is a file in memory there, `/memfd:manytalk-code` in
+`/proc/<pid>/maps`, mapped twice, writable and executable, and a container's memory limit counts its pages as shared memory. On Windows the region is one section backed by the paging file and mapped
 twice, writable and executable; since slice WS-K80 the section is reserved and its pages committed
 as the region grows, so that its commit charge is the region's size — 64 MiB at first, at most
 the limit and 4 KiB —, beside the heap's (ADR-034 C.6); until then the section was charged whole

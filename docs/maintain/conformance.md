@@ -3898,7 +3898,7 @@ serial gates, 102 in the phased one, under broad Level 0), and it passed.
 **The gate with the JIT on** (slice WS-J5a; ADR-036 F, the administrator's decision D164 (2)). The
 gate runs the release as it ships: the JIT on by default under the parallel executor, so that every
 run under `--parallel` or `--workers N` that states no `--jit` runs compiled code where the JIT
-compiles (macOS on arm64, Windows on x86-64) — the stage-6 gate's soak and fault-injection soak over
+compiles (macOS on arm64, Windows and, since slice WS-JL, Linux on x86-64) — the stage-6 gate's soak and fault-injection soak over
 N seeds, step 1d's parallel suites at every count, its GC stress, its verifying binary at the cores
 less one and its oversubscription soak, step 2's fixpoint, step 3's `statement-parallel`, step 4's
 `--workers` leg, step 6's `test --parallel` line and step 7's `scripts/check.sh`, whose JIT lanes

@@ -238,8 +238,8 @@ impl RoundKind {
 ///
 /// It is not the JIT's `extern "C"` helpers that decide it any more: a panic unwinding into one
 /// aborted the process with "panic in a function that cannot unwind" wherever the JIT compiles
-/// (macOS on arm64, Windows on x86-64), the doit's collection being a helper's send, and unwound
-/// into the hang elsewhere (Linux, `--jit off`); the leader's frame is inside the helper's, so this
+/// (macOS on arm64, Windows and Linux on x86-64), the doit's collection being a helper's send, and unwound
+/// into the hang elsewhere (`--jit off`); the leader's frame is inside the helper's, so this
 /// abort comes first on every platform.
 pub(crate) fn or_abort_in_stop<R>(
     leader: u32,
