@@ -138,12 +138,15 @@ fn an_object_allocated_inside_the_extent_never_sets_o_on_that_activation() {
     assert_eq!(accessor & O, O, "x: {accessor}");
     let (writer, _, _) = method_row(&json, "L0BFresh>>x:").expect("the setter's row");
     assert_eq!(writer & W, W, "x:: {writer}");
-    // `collect:`'s result is fresh for the `collect:` and older for its `at:put:`.
+    // `collect:`'s result is fresh for the `collect:`, which fills it itself: an Array's `at:put:` is
+    // answered without an activation of its own (ADR-036), so it has no row.
     let (collect, _, _) =
         method_row(&json, "SequenceableCollection>>collect:").expect("the collect: row");
     assert_eq!(collect & W, 0, "collect: {collect}");
-    let (at_put, _, _) = method_row(&json, "Array>>at:put:").expect("the at:put: row");
-    assert_eq!(at_put & W, W, "at:put: {at_put}");
+    assert!(
+        method_row(&json, "Array>>at:put:").is_none(),
+        "at:put: was entered"
+    );
     // The collect's block: by `value:`, its result the last operand of an `at:put:` send.
     let (_, _, block_n) = method_row(&json, "L0BFresh>>collectFresh[]").expect("the block's row");
     assert_eq!(block_n, STORE, "the block's N: {block_n}");
