@@ -1214,7 +1214,9 @@ fn a_changed_layout_has_its_room_before_or_changes_nothing() {
         assert!(text.starts_with(refused), "{executor:?}: {text}");
         assert!(text.contains("more than the heap limit"), "{text}");
         assert!(
-            text.trim_end().ends_with("there' 1 true true 1 2 7 nil)"),
+            text.trim_end().ends_with(
+                "there: start the program with a larger --heap-limit, or with none' 1 true true 1 2 7 nil)"
+            ),
             "{executor:?}: {text}"
         );
     }
