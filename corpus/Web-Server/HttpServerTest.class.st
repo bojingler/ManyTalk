@@ -652,7 +652,9 @@ HttpServerTest >> testAnApprovalIsAnsweredOnlyByALiveTab [
 	answers := SharedQueue new: 4.
 	events := SharedQueue new: 8.
 	server adoptMcpApprovals: answers reference.
+	self deny: server showsApprovals.
 	server subscribeApprovals: events reference.
+	self assert: server showsApprovals.
 	record := { 1. #write. 'w00000000000000ab'. 2. 'save_method'. 'Claude would replace code another writer changed last'. { 'replace'. 'keep'. 'replaces theirs'. 'theirs stays' } asReadOnlyCopy. 0. 600000. #pending. nil } asReadOnlyCopy.
 	server approvalAsked: record.
 	self assert: 1 equals: server pendingApprovals size.

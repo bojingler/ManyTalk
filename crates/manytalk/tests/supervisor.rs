@@ -1557,6 +1557,89 @@ fn the_page_of_the_token_file_outlives_a_rewind_and_a_restart() {
     assert!(!file.exists(), "the clean stop removes the token file");
 }
 
+/// ADR-035 J.7, K.4 item 6: a tab that has changed no code, but has evaluated something, has made objects
+/// that go with the image, so `rewind_image` asks. The yes is to what had been evaluated by then. `force` is no
+/// answer while a page is open that shows the question, and goes on once there is none. The image after it
+/// knows of no evaluation, and nothing is asked.
+#[test]
+fn a_rewind_asks_where_a_tab_has_only_evaluated() {
+    let Some(project) = shapes("page-evaluated") else {
+        return;
+    };
+    let file = project.parent().unwrap().join("page.url");
+    let mut args = project_args(&project);
+    args.extend([
+        "--web-port".to_string(),
+        "0".to_string(),
+        "--token-file".to_string(),
+        file.to_str().unwrap().to_string(),
+    ]);
+    let mut mcp = Mcp::start(&args);
+    mcp.initialize();
+    let (port, token) = page_of_file(&mcp, &file, 1);
+    let mut page = tab(port, &token);
+    tab_send(
+        &mut page,
+        r#"{"id": 1, "op": "approvals.subscribe", "args": {}}"#,
+    );
+    assert!(tab_reply(&mut page, 1).contains(r#""approvals":[]"#));
+    let evaluate = |page: &mut std::net::TcpStream, id: u32| {
+        tab_send(
+            page,
+            &format!(r#"{{"id": {id}, "op": "eval.evaluate", "args": {{"source": "3 + 4"}}}}"#),
+        );
+        let reply = tab_reply(page, id);
+        assert!(reply.contains(r#""printString":"7""#), "{reply}");
+    };
+    evaluate(&mut page, 2);
+    let pending = mcp.ask(1, &call(1, "rewind_image", "{}"));
+    assert!(pending.contains("approvalPending"), "{pending}");
+    let first = number_of(&pending, "approval").expect("its number");
+    tab_send(
+        &mut page,
+        r#"{"id": 3, "op": "approvals.list", "args": {}}"#,
+    );
+    let shown = tab_reply(&mut page, 3);
+    assert!(
+        shown.contains("Code was run in the browser once, less than a minute ago"),
+        "{shown}"
+    );
+    tab_send(
+        &mut page,
+        &format!(
+            r#"{{"id": 4, "op": "approvals.answer", "args": {{"approval": {first}, "decision": "rewind"}}}}"#
+        ),
+    );
+    let answered = tab_reply(&mut page, 4);
+    assert!(answered.contains(r#""decision":"rewind""#), "{answered}");
+    // The yes was to one evaluation.
+    evaluate(&mut page, 5);
+    let pending = mcp.ask(2, &call(2, "rewind_image", "{}"));
+    assert!(pending.contains("approvalPending"), "{pending}");
+    assert_ne!(number_of(&pending, "approval"), Some(first));
+    let forced = mcp.ask(3, &call(3, "rewind_image", r#"{"force":true}"#));
+    assert!(forced.contains("approvalPending"), "{forced}");
+    // The page is closed: its session goes on, and nobody sees the question.
+    drop(page);
+    let deadline = Instant::now() + PATIENCE;
+    let mut id = 3;
+    let rewound = loop {
+        id += 1;
+        let answer = mcp.ask(id, &call(id, "rewind_image", r#"{"force":true}"#));
+        if !answer.contains("approvalPending") || Instant::now() > deadline {
+            break answer;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(rewound.contains("recovered to unit"), "{rewound}");
+    let again = mcp.ask(id + 1, &call(id + 1, "rewind_image", "{}"));
+    assert!(again.contains("recovered to unit"), "{again}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    let _ = std::fs::remove_dir_all(project.parent().unwrap());
+}
+
 /// Slice WS-K53 (WS-MC5's re-check, its nit): the second test above without the stub opener, so
 /// that it runs in a release build too. Another process takes the kept port the moment the rewound
 /// image lets it go: the image gives way to a free port under a fresh token, which the file then

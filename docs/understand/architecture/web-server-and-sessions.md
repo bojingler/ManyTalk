@@ -167,7 +167,8 @@ evaluates in its own process.
 
 A session outlives its connection. When the tab is reloaded or closed, or the network drops, the session **detaches**: it
 keeps its subscriptions, whose queues fill meanwhile, and waits for a minute (`graceMillis`). As long as an evaluation of it
-runs it waits on, and then for a minute again.
+runs it waits on, and then for a minute again. Only the approvals it gives up, so that the listener knows whether a page is open
+that shows a question (`HttpServer >> showsApprovals`); a page subscribes to them each time it connects.
 
 - **Reattached**: the listener hands it a new socket. It sends `session.attached`, and then `eval.completed` if an evaluation
   ended meanwhile.

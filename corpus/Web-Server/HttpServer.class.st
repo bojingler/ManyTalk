@@ -51,7 +51,7 @@ HttpServer class >> newActorBehaviour: anHttpListenerSpec [
 { #category : #constants }
 HttpServer class >> listenerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; slice WS-MV6): what the host (stop), my own slices (serveNext), the connection tasks, the tabs' sessions and the MCP endpoint send me, and the barrier yourself. Every other is refused before it runs, whoever holds my reference."
-	^ #(#serveNext #stop #cancelConnection: #attach:handle:queue:token: #attach:handle:key:queue:token: #retireSession: #cancelEvaluation: #adoptMcpCancels: #addMcpWorkspace:control: #removeMcpWorkspace: #workspaceNumbers #subscribeActivity: #unsubscribeActivity: #noteActivity: #adoptMcpApprovals: #approvalAsked: #approvalSettled:how: #pendingApprovals #subscribeApprovals: #unsubscribeApprovals: #answerApproval:decision:presenting: #grantGiven: #grantEnded:how: #standingGrants #revokeGrant:presenting: #reserveSessionNumber #isRunning #yourself)
+	^ #(#serveNext #stop #cancelConnection: #attach:handle:queue:token: #attach:handle:key:queue:token: #retireSession: #cancelEvaluation: #adoptMcpCancels: #addMcpWorkspace:control: #removeMcpWorkspace: #workspaceNumbers #subscribeActivity: #unsubscribeActivity: #noteActivity: #adoptMcpApprovals: #approvalAsked: #approvalSettled:how: #pendingApprovals #showsApprovals #tabEvaluations #subscribeApprovals: #unsubscribeApprovals: #answerApproval:decision:presenting: #grantGiven: #grantEnded:how: #standingGrants #revokeGrant:presenting: #reserveSessionNumber #isRunning #yourself)
 ]
 
 { #category : #constants }
@@ -425,6 +425,7 @@ HttpServer >> noteActivity: aRecord [
 	"A session's message (ToolSession >> noteActivity:): { kind. session number. role. name } — #evaluationStarted, #evaluationEnded or #evaluationCancelled —, published with the time I took it. Anything else is ignored."
 	"Since slice WS-MV6 an Array of plain values, told by class (SystemChange class >> isPlainData:), whose kind is a Symbol: it goes on to every tab's queue."
 	((SystemChange isPlainData: aRecord) and: [ (SystemChange isArray: aRecord) and: [ aRecord size = 4 and: [ (SystemChange classOf: (aRecord at: 1)) == Symbol ] ] ]) ifFalse: [ ^ self ].
+	self approvals noteActivity: aRecord.
 	self publishActivity: aRecord asArray asReadOnlyCopy
 ]
 
@@ -467,6 +468,18 @@ HttpServer >> approvalSettled: aNumber how: aSymbol [
 HttpServer >> pendingApprovals [
 	"A request of a tab's session (approvals.list): the approvals the endpoint asked and has not settled, read-only records."
 	^ self approvals pending
+]
+
+{ #category : #approvals }
+HttpServer >> showsApprovals [
+	"A request of the MCP endpoint: whether a page is open that shows an approval (ApprovalBoard >> isShown)."
+	^ self approvals isShown
+]
+
+{ #category : #approvals }
+HttpServer >> tabEvaluations [
+	"A request of the MCP endpoint: what the tabs have evaluated in this image (ApprovalBoard >> tabEvaluations)."
+	^ self approvals tabEvaluations
 ]
 
 { #category : #approvals }

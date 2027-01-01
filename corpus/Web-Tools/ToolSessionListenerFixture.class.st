@@ -66,7 +66,17 @@ ToolSessionListenerFixture >> unsubscribeActivity: aQueueReference [
 
 { #category : #activity }
 ToolSessionListenerFixture >> noteActivity: aRecord [
-	^ self
+	board noteActivity: aRecord
+]
+
+{ #category : #approvals }
+ToolSessionListenerFixture >> showsApprovals [
+	^ board isShown
+]
+
+{ #category : #approvals }
+ToolSessionListenerFixture >> tabEvaluations [
+	^ board tabEvaluations
 ]
 
 { #category : #approvals }

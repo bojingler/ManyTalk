@@ -983,10 +983,11 @@ ToolSession >> graceHasPassed [
 
 { #category : #'durable sessions' }
 ToolSession >> detach [
-	"The connection ended — its peer closed it, a write failed, or a newer connection took the session over: the session lives on without one, its subscriptions kept, and the grace period starts."
+	"The connection ended — its peer closed it, a write failed, or a newer connection took the session over: the session lives on without one, its subscriptions kept but for the approvals', which a page asks for anew as it connects: nobody reads them here now (HttpServer >> showsApprovals). The grace period starts."
 	connection isNil ifTrue: [ ^ self ].
 	[ connection close ] on: Error do: [ :error | error return: nil ].
 	connection := nil.
+	self unsubscribeApprovals.
 	detachedAt := SystemClock monotonicMillis
 ]
 

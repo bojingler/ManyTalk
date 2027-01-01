@@ -21,8 +21,8 @@ user names — and every change after that unit is offered again, never lost.
    one unit whose label or time they gave there, else without it (the unit the files match, else the
    last closed one). Pass `force: true` only when the user asked for their hand edits to be
    restored over too; they stay in the journal's store either way. Where others have changed code
-   since that unit, a dialog asks the user; `force` doesn't answer it. On `declined` nothing was
-   rewound: ask what they want instead.
+   since that unit, or have run code in the browser, a dialog asks the user; `force` doesn't answer
+   it. On `declined` nothing was rewound: ask what they want instead.
 3. Report from its answer: the unit, with its label and time, the files restored, kept as found and
    removed, the methods installed again (not written to any file), and the entries offered by `seq`
    and unit. Say that `replay_entry` and `replay_unit` apply the offered changes again — each only

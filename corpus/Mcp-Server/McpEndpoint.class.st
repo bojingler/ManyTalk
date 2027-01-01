@@ -3490,13 +3490,15 @@ McpEndpoint >> rewindImage: aCall [
 
 { #category : #approval }
 McpEndpoint >> approvesRewind: aCall unit: aUnitOrNil [
-	"Whether the image may go back to the files of a unit, the last closed one for nil (K.4 item 6, J.7): where somebody else has changed code since, only with the user's yes, for that code leaves the image and the files that ManyTalk wrote, and every object goes. The yes is bound to the unit and to the changes that the dialog named: another one by then, and the user is asked again. With force, which is there for an image that is broken, nobody is asked where nobody can be; otherwise force is no answer."
-	| goal others targets approval |
+	"Whether the image may go back to the files of a unit, the last closed one for nil (K.4 item 6, J.7): where somebody else has changed code since, or has evaluated anything in this image, only with the user's yes: that code leaves the image and the files that ManyTalk wrote, and every object goes, when it was made too. The yes is bound to the unit, to the changes that the dialog named and to the evaluations so far: another one by then, and the user is asked again. With force, which is there for an image that is broken, nobody is asked where nobody can be; otherwise force is no answer."
+	| goal others evaluations var targets approval |
 	goal := aUnitOrNil ifNil: [ (closedUnits isNil or: [ closedUnits isEmpty ]) ifTrue: [ nil ] ifFalse: [ closedUnits first at: 'unit' ifAbsent: [ nil ] ] ].
 	others := self othersSinceUnit: goal force: (aCall argument: 'force') == true.
-	others isEmpty ifTrue: [ ^ true ].
+	evaluations := self evaluationsOfTabs.
+	(others isEmpty and: [ evaluations isNil ]) ifTrue: [ ^ true ].
 	((aCall argument: 'force') == true and: [ (self canAsk: aCall) not ]) ifTrue: [ ^ true ].
 	targets := { { 'unit'. goal. nil } }, (others collect: [ :each | { each at: 1. (each at: 2) at: 'seq'. nil } ]).
+	evaluations isNil ifFalse: [ targets := targets copyWith: { 'evaluations'. evaluations at: 1. nil } ].
 	approval := self answeredApprovalOf: aCall.
 	approval == #refused ifTrue: [ ^ false ].
 	approval isNil ifFalse: [
@@ -3511,7 +3513,7 @@ McpEndpoint >> approvesRewind: aCall unit: aUnitOrNil [
 			arguments: aCall arguments
 			workspace: nil
 			targets: targets
-			message: (self messageOfRewinding: others to: goal)
+			message: (self messageOfRewinding: others evaluations: evaluations to: goal)
 			choices: { 'rewind'. 'keep'. 'the image is built anew from the files of that unit'. 'the image and the files stay as they are' }
 			theirs: nil)
 		for: aCall.
@@ -3520,8 +3522,24 @@ McpEndpoint >> approvesRewind: aCall unit: aUnitOrNil [
 
 { #category : #approval }
 McpEndpoint >> canAsk: aCall [
-	"Whether somebody can answer a question of aCall's: its client in a dialog, or a tab of the browser (ask:for:)."
-	^ listener notNil or: [ approveIn ~~ #browser and: [ aCall declaresElicitation ] ]
+	"Whether somebody can answer a question of aCall's now: its client in a dialog, or a page that is open (ask:for:)."
+	(approveIn ~~ #browser and: [ aCall declaresElicitation ]) ifTrue: [ ^ true ].
+	^ (self askListener: #showsApprovals) == true
+]
+
+{ #category : #approval }
+McpEndpoint >> askListener: aSelector [
+	"The answer of the listener serving browser tabs to a request without arguments, nil without one."
+	listener isNil ifTrue: [ ^ nil ].
+	^ [ (listener request: aSelector) value ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #approval }
+McpEndpoint >> evaluationsOfTabs [
+	"{ how many. the first's time. the last's time } of what the browser's tabs have evaluated in this image (ApprovalBoard >> tabEvaluations), nil for nothing. Whoever else has evaluated in it is this channel's client."
+	| found |
+	found := self askListener: #tabEvaluations.
+	^ (found isNil or: [ (found at: 1) = 0 ]) ifTrue: [ nil ] ifFalse: [ found ]
 ]
 
 { #category : #approval }
@@ -3557,26 +3575,37 @@ McpEndpoint >> isOthers: anEntry own: someNames force: aBoolean [
 ]
 
 { #category : #approval }
-McpEndpoint >> messageOfRewinding: someOthers to: aUnitOrNil [
-	"The dialog's text for rewind_image: whose changes leave the image, and how many objects go."
-	| text closed label counts objects |
+McpEndpoint >> messageOfRewinding: someOthers evaluations: someEvaluationsOrNil to: aUnitOrNil [
+	"The dialog's text for rewind_image: whose changes leave the image, what others have evaluated in it, and how many objects go."
+	| text closed label counts objects ago |
+	ago := [ :time | McpTask agoOf: time now: SystemClock wallMillis ].
 	closed := (closedUnits ifNil: [ #() ]) detect: [ :each | (each at: 'unit' ifAbsent: [ nil ]) = aUnitOrNil ] ifNone: [ Dictionary new ].
 	label := closed at: 'label' ifAbsent: [ nil ].
 	text := StringBuilder new.
 	text nextPutAll: 'Claude asks to build the image anew from the files of '; nextPutAll: (aUnitOrNil isNil ifTrue: [ 'its start' ] ifFalse: [ 'unit ', aUnitOrNil printString ]).
 	label isNil ifFalse: [ text nextPutAll: ' ("'; nextPutAll: label; nextPutAll: '")' ].
 	(closed at: 'time' ifAbsent: [ nil ]) ifNotNil: [ :time | text nextPutAll: ', closed '; nextPutAll: (McpTask agoOf: time now: SystemClock wallMillis) ].
-	text nextPutAll: '. Others have changed code since then, which leaves the image, and the files that ManyTalk wrote:'.
+	text nextPutAll: '.'.
+	someOthers isEmpty ifFalse: [ text nextPutAll: ' Others have changed code since then, which leaves the image, and the files that ManyTalk wrote:' ].
 	(someOthers copyFrom: 1 to: (someOthers size min: self class rewindListed)) do: [ :each |
 		text nextPutAll: '
   '; nextPutAll: (self wordsOfKey: (each at: 1)); nextPutAll: ' — '; nextPutAll: (self wordsOfChange: ((each at: 2) at: 'kind')); nextPutAll: ' by '; nextPutAll: ((each at: 2) at: 'by').
 		((each at: 2) at: 'at') ifNotNil: [ :when | text nextPutAll: ', '; nextPutAll: (McpTask agoOf: when now: SystemClock wallMillis) ] ].
 	someOthers size > self class rewindListed ifTrue: [ text nextPutAll: '
   and '; nextPutAll: (someOthers size - self class rewindListed) printString; nextPutAll: ' more' ].
+	someOthers isEmpty ifFalse: [ text nextPutAll: '
+What was saved is offered for replay afterwards.' ].
+	someEvaluationsOrNil isNil ifFalse: [ | times |
+		times := someEvaluationsOrNil at: 1.
+		text nextPutAll: '
+Code was run in the browser '; nextPutAll: (times = 1
+			ifTrue: [ 'once, ', (ago value: (someEvaluationsOrNil at: 2)) ]
+			ifFalse: [ times printString, ' times, first ', (ago value: (someEvaluationsOrNil at: 2)), ' and last ', (ago value: (someEvaluationsOrNil at: 3)) ]);
+			nextPutAll: '. Everything that it has made in memory is gone, for no file holds it, and what still runs of it ends.' ].
 	counts := [ PackageManager objectsOfPackages: (session applicationPackages ifNil: [ #() ]) asArray ] on: Error do: [ :error | error return: #() ].
 	objects := counts inject: 0 into: [ :sum :each | sum + (each at: 2) ].
 	text nextPutAll: '
-What was saved is offered for replay afterwards. Every object in the image goes'.
+Every object in the image goes'.
 	objects > 0 ifTrue: [
 		text nextPutAll: ', '; nextPutAll: (VariableChanges textOfCount: objects); nextPutAll: (objects = 1 ifTrue: [ ' object of ' ] ifFalse: [ ' objects of ' ]); nextPutAll: counts size printString; nextPutAll: (counts size = 1 ifTrue: [ ' class' ] ifFalse: [ ' classes' ]); nextPutAll: ' of the project among them' ].
 	text nextPutAll: '.
@@ -5061,7 +5090,7 @@ McpEndpoint >> whyOf: anApproval [
 	anApproval kind == #accept ifTrue: [ ^ 'to take the project''s files as they are' ].
 	anApproval kind == #adopt ifTrue: [ ^ 'to take what changed on disk into the image' ].
 	anApproval kind == #values ifTrue: [ ^ 'it would take values from objects that exist' ].
-	anApproval kind == #rewind ifTrue: [ ^ 'it would take back what others have changed since that unit' ].
+	anApproval kind == #rewind ifTrue: [ ^ 'it would take back what others have changed since that unit, or have made in the image' ].
 	^ 'it would replace a version another writer made'
 ]
 

@@ -1255,7 +1255,27 @@ McpEndpointTest >> testARewindKnowsWhatOthersChangedSinceTheUnit [
 		self assert: { name, ' >> evaluated'. name, ' >> theirs' } equals: (keys value: 5 value: false).
 		self assert: { name, ' >> filed'. name, ' >> evaluated'. name, ' >> theirs' } equals: (keys value: 5 value: true).
 		self assert: ((keys value: 4 value: false) includes: name, ' >> before').
-		self assert: ((endpoint messageOfRewinding: (endpoint othersSinceUnit: 5 force: false) to: 5) includesSubstring: 'from the files of unit 5 ("a name"), closed ') description: (endpoint messageOfRewinding: (endpoint othersSinceUnit: 5 force: false) to: 5) ]
+		self assert: ((endpoint messageOfRewinding: (endpoint othersSinceUnit: 5 force: false) evaluations: nil to: 5) includesSubstring: 'from the files of unit 5 ("a name"), closed ') description: (endpoint messageOfRewinding: (endpoint othersSinceUnit: 5 force: false) evaluations: nil to: 5) ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testARewindKnowsWhatTabsHaveEvaluated [
+	"ADR-035 J.7, K.4 item 6: what a tab's evaluations and test runs have made in memory goes with the image, and no record of a change tells of it. The
+	listener counts them as they begin, a workspace's not, and the question says so, whether code was changed or not."
+	| note var message |
+	self withPage.
+	note := [ :kind :role | listener reference send: #noteActivity: with: { kind. 7. role. nil } asReadOnlyCopy ].
+	note value: #evaluationStarted value: #mcp.
+	note value: #evaluationEnded value: #tab.
+	self assert: nil equals: endpoint evaluationsOfTabs.
+	note value: #evaluationStarted value: #tab.
+	message := endpoint messageOfRewinding: #() evaluations: endpoint evaluationsOfTabs to: nil.
+	self assert: (message includesSubstring: 'the files of its start.
+Code was run in the browser once, less than a minute ago. Everything that it has made in memory is gone, for no file holds it, and what still runs of it ends.
+Every object in the image goes') description: message.
+	note value: #evaluationStarted value: #tab.
+	message := endpoint messageOfRewinding: #() evaluations: endpoint evaluationsOfTabs to: nil.
+	self assert: (message includesSubstring: 'run in the browser 2 times, first less than a minute ago and last less than a minute ago. ') description: message
 ]
 
 { #category : #'tests - writers' }

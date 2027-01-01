@@ -6,7 +6,7 @@ The grants (the administrator's decision D145; slice WS-MV7). A user's yes with 
 Class {
 	#name : #ApprovalBoard,
 	#superclass : #IdentityObject,
-	#instVars : [ 'records', 'answers', 'subscribers', 'grants' ],
+	#instVars : [ 'records', 'answers', 'subscribers', 'grants', 'evaluations' ],
 	#category : 'Web-Server'
 }
 
@@ -25,7 +25,29 @@ ApprovalBoard class >> recordLimit [
 ApprovalBoard >> initialize [
 	records := Dictionary new.
 	grants := Dictionary new.
-	subscribers := ServiceSubscribers sending: #approvals:
+	subscribers := ServiceSubscribers sending: #approvals:.
+	evaluations := { 0. nil. nil }
+]
+
+{ #category : #accessing }
+ApprovalBoard >> isShown [
+	"Whether a page is open that shows an approval as it is asked: it subscribes when it connects, and its session withdraws it when the connection ends."
+	^ subscribers isEmpty not
+]
+
+{ #category : #accessing }
+ApprovalBoard >> tabEvaluations [
+	"What the question of rewind_image says of the tabs (ADR-035 J.7): how many evaluations and test runs they have begun in this image, and the wall clock's milliseconds of the first and of the last, nil where there was none."
+	^ evaluations asReadOnlyCopy
+]
+
+{ #category : #accessing }
+ApprovalBoard >> noteActivity: aRecord [
+	"A session's { kind. session number. role. name } (HttpServer >> noteActivity:): an evaluation or a test run that a tab begins is counted, for no record of a change tells of what it makes in memory."
+	| now |
+	((aRecord at: 1) == #evaluationStarted and: [ (aRecord at: 3) == #tab ]) ifFalse: [ ^ self ].
+	now := SystemClock wallMillis.
+	evaluations := { (evaluations at: 1) + 1. (evaluations at: 2) ifNil: [ now ]. now }
 ]
 
 { #category : #accessing }

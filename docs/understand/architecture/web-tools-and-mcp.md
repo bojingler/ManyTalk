@@ -658,7 +658,10 @@ from `code.loadFromDisk`'s `check`. A standing grant covers code, never values. 
 `CodeChangeConflict`, and the sentence names `define_class` (`lossesOfEvaluation:`).
 
 **A rewind** (`rewind_image`) asks where somebody else has changed code since the unit: `othersSinceUnit:force:` reads it off the record of latest writers,
-by the change's number that the unit noted when it closed. The approval (`#rewind`) is bound to these changes and to the unit.
+by the change's number that the unit noted when it closed. It asks too where a tab has evaluated anything in this image, for what that made in
+memory goes and no record tells of it: the listener's board counts what the tabs begin (`ApprovalBoard >> tabEvaluations`). The approval (`#rewind`) is
+bound to these changes, to that count and to the unit. `force` passes it only where nobody can be asked now: no dialog, and no page that is open
+(`showsApprovals`).
 
 ### Files on disk and a second process
 

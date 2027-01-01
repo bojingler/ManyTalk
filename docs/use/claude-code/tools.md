@@ -667,7 +667,7 @@ unit open, and `accept`.
 ### `rewind_image`
 
 Builds the image anew from the files of a unit. Only for the plugin's image and your own entry; a server that you started has
-to be restarted instead. If others have changed code after that unit, you are asked first.
+to be restarted instead. If others have changed code after that unit, or have run code in the browser, you are asked first.
 
 <!-- tool: rewind_image -->
 *destructive*

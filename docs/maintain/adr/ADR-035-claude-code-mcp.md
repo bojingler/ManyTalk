@@ -10625,9 +10625,18 @@ journal from before a restart is compared by its time. The yes is bound to the u
 - **The client's own changes ask nothing.** Over standard input and output there is one client, and every workspace of this image is its own.
 - **What came from a file on disk** stays in the file and asks nothing, but with `force`, which restores hand edits too.
 - **`force` answers for nobody who can be asked.** It is there for an image that is broken; where the client shows no dialog and no tab
-  is open, it goes on as before. Without it such a client is refused `approvalUnavailable`.
-- **Objects** alone ask nothing: every rewind takes them, and the command says so. The dialog counts those of the project's classes
-  (`PackageManager objectsOfPackages:`, the walk of a layout change's dry run).
+  is open, it goes on as before. Without it such a client is refused `approvalUnavailable`, or the question waits for a page where one is served.
+- **The dialog counts the objects** of the project's classes (`PackageManager objectsOfPackages:`, the walk of a layout change's dry run).
+
+*Amended the same day, after the review.* Objects alone asked nothing. But data that the user made in a tab's evaluation is theirs as much as a method,
+and nothing offers it again. So the rewind asks too where a tab has evaluated anything in this image, a test run included: in the whole image, not only
+since the unit, for the image is built from files and holds no object of before either, and what a tab started may still run. Nobody can say
+which object is whose, so the dialog says it of all of them: how often code was run in the browser, when first and last, and that everything that it
+made in memory is gone. The listener counts an evaluation as it begins (`ApprovalBoard >> noteActivity:`), and the yes is bound to the number. An
+image that was built anew starts at none.
+
+Whether a page is open is asked now, not assumed from the listener: a session whose connection ended takes its approvals' queue back
+(`ToolSession >> detach`), and a page subscribes as it connects. So `force` goes on where the page is served and nobody has it open.
 
 ## Note (2027-01-01): an approval for the values of objects
 

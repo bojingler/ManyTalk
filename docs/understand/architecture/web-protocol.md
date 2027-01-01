@@ -690,7 +690,7 @@ When an agent would replace what another writer made, the MCP endpoint asks the 
 
 | Operation | Answers |
 |---|---|
-| `approvals.subscribe {}`, `approvals.list {}` | `{ approvals, grants }`: the questions that are open and the grants in force. The first also switches the events on |
+| `approvals.subscribe {}`, `approvals.list {}` | `{ approvals, grants }`: the questions that are open and the grants in force. The first also switches the events on, until the connection ends |
 | `approvals.unsubscribe {}` | true |
 | `approvals.answer { approval, decision }` | the same two, once the answer was taken. `decision` is one of the approval's words |
 | `approvals.revoke { grant }` | `{ grant }`, once it was taken |

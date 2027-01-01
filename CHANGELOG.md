@@ -648,6 +648,7 @@ with the version that has built it, or with a later one that has the same image 
   without asking you. Now it has the name of your tab's session, as what you save in the browser has.
 - **`rewind_image` asks you before it takes back what somebody else has changed.** It rebuilt the image from an older unit and took along what you
   had saved in the browser since, or another session, and told only Claude where to find it again. Now the question names these changes, and how many objects go.
+  It asks as well if you have only run code in the browser, for what that made in memory is in no file.
 - **A change that `replay_entry` can't make again, for objects have values in a variable that goes,** is refused with the call of `define_class` that makes it
   and asks you. It said to send the replay again with an argument that a replay doesn't take.
 - **The methods that come with a new class belong to whoever wrote them.** Claude asks you before it replaces a method that you, or

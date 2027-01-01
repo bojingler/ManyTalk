@@ -1235,7 +1235,7 @@
     "readOnlyHint": false,
     "title": "Rewind the image"
    },
-   "description": "Rebuild the image from the project's files as they were at a unit's close: by default the unit the files now match (after Claude Code's rewind or a git checkout), else the last closed unit. The image's own writes after the unit are taken back, hand edits kept unless force (kept in the journal's store either way), the methods evaluations installed are installed again, and every change after the unit is offered for replay_entry and replay_unit. Where somebody else has changed code since that unit, a tab of the browser or another session, the user is asked first in a dialog that names their changes; force doesn't answer for them. Every workspace closes; the image restarts and answers with the report.",
+   "description": "Rebuild the image from the project's files as they were at a unit's close: by default the unit the files now match (after Claude Code's rewind or a git checkout), else the last closed unit. The image's own writes after the unit are taken back, hand edits kept unless force (kept in the journal's store either way), the methods evaluations installed are installed again, and every change after the unit is offered for replay_entry and replay_unit. Where somebody else has changed code since that unit, a tab of the browser or another session, or has evaluated anything in a tab, the user is asked first in a dialog that says what goes; force doesn't answer for them. Every workspace closes; the image restarts and answers with the report.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
