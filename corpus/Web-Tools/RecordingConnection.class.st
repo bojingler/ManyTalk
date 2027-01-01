@@ -2,7 +2,7 @@
 Class {
 	#name : #RecordingConnection,
 	#superclass : #IdentityObject,
-	#instVars : [ 'incoming', 'sent', 'open', 'held' ],
+	#instVars : [ 'incoming', 'sent', 'open', 'held', 'parsed' ],
 	#category : 'Web-Tools'
 }
 
@@ -15,6 +15,7 @@ RecordingConnection class >> new [
 RecordingConnection >> initialize [
 	incoming := OrderedCollection new.
 	sent := OrderedCollection new.
+	parsed := OrderedCollection new.
 	open := true.
 	held := false
 ]
@@ -63,8 +64,16 @@ RecordingConnection >> sent [
 
 { #category : #accessing }
 RecordingConnection >> sentObjects [
-	"The sent texts parsed back into objects."
-	^ sent collect: [:each | Json parse: each]
+	"The sent texts parsed back into objects, each once: a test that serves a session until a reply is there asks for them after every slice."
+	[ parsed size < sent size ] whileTrue: [ parsed add: (Json parse: (sent at: parsed size + 1)) ].
+	^ parsed copy
+]
+
+{ #category : #accessing }
+RecordingConnection >> forgetSent [
+	"Begin anew with what is sent: a test that compares many cases one after the other looks at its own replies alone."
+	sent := OrderedCollection new.
+	parsed := OrderedCollection new
 ]
 
 { #category : #lifecycle }

@@ -986,7 +986,7 @@ EvaluationWaitTest >> testWithoutWaitAtErrorNothingIsDifferent [
 	#('3 + 4' '1 / 0' '3 weWaitNever' '[ Error signal: ''x'' ] withRestart: #skip do: [ 1 ]' '3 +') do: [ :source | | texts |
 		texts := { {}. { 'waitAtError'. false } } collect: [ :more |
 			lastId := 0.
-			connection sent removeAll: connection sent copy.
+			connection forgetSent.
 			received := OrderedCollection new.
 			self ask: 'eval.evaluate' args: { 'source'. source } , more.
 			connection sent first ].
