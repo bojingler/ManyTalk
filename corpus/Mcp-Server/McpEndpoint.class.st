@@ -2189,7 +2189,7 @@ McpEndpoint >> listPackages: aCall [
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	reply := self ask: 'code.packages' args: Dictionary new for: aCall.
 	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
-	application := session applicationPackages ifNil: [ #() ].
+	application := (session applicationPackages ifNil: [ #() ]) asSet.
 	packages := (reply at: 'result') collect: [ :each |
 		"origin says what the browser's kernel says (slice WS-K45), so that the tool's answer is as it was."
 		each removeKey: 'kernel' ifAbsent: [ nil ].

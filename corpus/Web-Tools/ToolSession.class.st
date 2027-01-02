@@ -57,7 +57,7 @@ An evaluation that waits at its error (the administrator's decisions D243 and D2
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues', 'lowSpacePushed', 'lowSpaceStub', 'cancelGrace', 'lingering', 'cancelledThrough', 'wait', 'lastWaitKey' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues', 'lowSpacePushed', 'lowSpaceStub', 'cancelGrace', 'lingering', 'cancelledThrough', 'wait', 'lastWaitKey', 'builtPackages' ],
 	#category : 'Web-Tools'
 }
 
@@ -2318,7 +2318,7 @@ ToolSession >> packages [
 			rows add: (Array
 				with: ((each at: 1) == nil ifTrue: [ self unpackagedName ] ifFalse: [ (each at: 1) asString ])
 				with: count) ] ].
-	application := self applicationPackages.
+	application := self applicationPackages ifNotNil: [ :names | names asSet ].
 	^ (rows asArray sorted: [ :a :b | (a at: 1) <= (b at: 1) ])
 		collect: [ :row | | entry |
 			entry := Dictionary new at: 'name' put: (row at: 1); at: 'classes' put: (row at: 2); yourself.
@@ -4307,8 +4307,14 @@ ToolSession >> isKernelPackage: aPackageName among: someApplicationPackages [
 	| name |
 	aPackageName isNil ifTrue: [ ^ false ].
 	name := aPackageName asSymbol.
-	(someApplicationPackages includes: name) ifTrue: [ ^ false ].
-	^ Smalltalk packages anySatisfy: [ :each | each name asSymbol == name ]
+	^ (self isBuiltPackage: name) and: [ (someApplicationPackages includes: name) not ]
+]
+
+{ #category : #'operations - project' }
+ToolSession >> isBuiltPackage: aSymbol [
+	"Whether the image was built with a package of this name (Smalltalk packages, which never changes while the image runs: read once)."
+	builtPackages isNil ifTrue: [ builtPackages := (Smalltalk packages collect: [ :each | each name asSymbol ]) asSet ].
+	^ builtPackages includes: aSymbol
 ]
 
 { #category : #'operations - project' }

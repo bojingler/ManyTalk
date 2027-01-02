@@ -34,18 +34,25 @@ fn project(dir: &Path, packages: usize) {
 }
 
 /// The steps that each of these takes in the project in `dir`: the index of selectors, the check of a class's
-/// files before a save, the files of a saved method, and the packages' names asked for a second time.
-fn steps_in(dir: &Path) -> [i64; 4] {
-    const ASK: &str = "| steps used writer manager |
+/// files before a save, the files of a saved method, the packages' names asked for a second time, the
+/// application's names after one package more, which each change asks for, and the list of packages.
+fn steps_in(dir: &Path) -> [i64; 6] {
+    const ASK: &str = "| steps used writer manager session |
 steps := [ (RuntimeDiagnostics processes detect: [ :each | (each at: 4) == #running ]) at: 6 ].
 used := [ :block | | before | before := steps value. block value. steps value - before ].
 writer := SourcesWriter on: '/nowhere' files: SystemFile applicationPackages: ((PackageManager packageNames select: [ :each | each beginsWith: 'Big' ]) asArray).
 manager := PackageManager basicNew.
 manager initialize; packageNames.
+PackageManager apply: (PackageDefinition name: #'Big-More' requires: #() comment: 'c').
+writer noteApplicationPackage: 'Big-More'.
+session := ToolSession on: nil.
+session sourcesWriter: writer.
 { used value: [ manager buildIndex ].
   used value: [ writer refusalForTargets: { { #class. 'BigP0C0' } } ].
   used value: [ writer syncMethod: #value1 side: #instance className: 'BigP0C0' categories: #() ].
-  used value: [ manager packageNames ] }";
+  used value: [ manager packageNames ].
+  used value: [ writer applicationPackages ].
+  used value: [ session packages ] }";
     let output = common::manytalk_command()
         .args(["run", "--project"])
         .arg(dir)
@@ -80,10 +87,10 @@ fn what_a_save_costs_does_not_grow_with_the_square_of_the_project() {
         index < 5_000,
         "the index: {index} steps for each class more"
     );
-    // 2,300 steps a package, for two paths; 27,000 with a list looked through for each path.
+    // 1,100 steps a package, for two paths; 27,000 with a list looked through for each path.
     let check = more(1, 90);
     assert!(
-        check < 6_000,
+        check < 2_000,
         "the check of a class's files: {check} steps for each package more"
     );
     let files = more(2, 90);
@@ -95,5 +102,17 @@ fn what_a_save_costs_does_not_grow_with_the_square_of_the_project() {
         large[3] < 1_000,
         "the names, sorted already: {} steps",
         large[3]
+    );
+    // 110 steps a package; 1,300 with the names looked through for each of them, and the more the more there are.
+    let names = more(4, 90);
+    assert!(
+        names < 300,
+        "the application's packages: {names} steps for each package more"
+    );
+    // 4,100 steps a package; 6,600 with the names looked through for each row.
+    let list = more(5, 90);
+    assert!(
+        list < 5_000,
+        "the list of packages: {list} steps for each package more"
     );
 }

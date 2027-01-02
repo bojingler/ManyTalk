@@ -14,7 +14,7 @@ What I never do: write outside the directory or any file but those three kinds (
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'walk', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application', 'applicationNames', 'projectNames', 'diverged', 'announced', 'lastPoll', 'walk', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages', 'packageFolders' ],
 	#category : 'Web-Tools'
 }
 
@@ -85,10 +85,16 @@ SourcesWriter >> setDirectory: aDirectoryString files: aFileAccess [
 
 { #category : #initialization }
 SourcesWriter >> setApplicationPackages: someNamesOrNil [
-	application := someNamesOrNil isNil
-		ifTrue: [ nil ]
-		ifFalse: [ (someNamesOrNil collect: [ :each | each asSymbol ]) asArray asReadOnlyCopy ].
-	project := application
+	self application: (someNamesOrNil isNil ifTrue: [ nil ] ifFalse: [ (someNamesOrNil collect: [ :each | each asSymbol ]) asArray ]).
+	project := application.
+	projectNames := applicationNames
+]
+
+{ #category : #initialization }
+SourcesWriter >> application: someSymbolsOrNil [
+	"My names in their order, and as a set for everybody who asks whether one is among them: before each change, and for each package in a loop."
+	application := someSymbolsOrNil ifNotNil: [ :names | names asReadOnlyCopy ].
+	applicationNames := application ifNotNil: [ :names | names asSet ]
 ]
 
 { #category : #'actor behaviour' }
@@ -126,11 +132,11 @@ SourcesWriter >> applicationPackages [
 SourcesWriter >> rejoinProjectPackages [
 	"The review of slice WS-K42, n2: a name of the host's (project) that a removal dropped from my names joins them again, at their end, once the registry holds that package again — defined again through the tools, or by an evaluation's own PackageManager apply:, which writes no file —, so that it is never the kernel's for the tools while it exists. A request to the registry only while such a name is missing."
 	| missing held |
-	(application isNil or: [ project isNil ]) ifTrue: [ ^ self ].
-	missing := project reject: [ :each | application includes: each ].
+	(application isNil or: [ project isNil or: [ project == application ] ]) ifTrue: [ ^ self ].
+	missing := project reject: [ :each | applicationNames includes: each ].
 	missing isEmpty ifTrue: [ ^ self ].
 	held := missing select: [ :each | PackageManager includesPackage: each ].
-	held isEmpty ifFalse: [ application := (application, held) asArray asReadOnlyCopy ]
+	held isEmpty ifFalse: [ self application: (application, held) asArray ]
 ]
 
 { #category : #'application packages' }
@@ -139,10 +145,10 @@ SourcesWriter >> noteApplicationPackage: aPackageName [
 	| name |
 	application isNil ifTrue: [ ^ self ].
 	name := aPackageName asSymbol.
-	(application includes: name) ifTrue: [ ^ self ].
-	((project includes: name) or: [ (self isBootPackage: name) not ]) ifFalse: [ ^ self ].
+	(applicationNames includes: name) ifTrue: [ ^ self ].
+	((projectNames includes: name) or: [ (self isBootPackage: name) not ]) ifFalse: [ ^ self ].
 	(PackageManager includesPackage: name) ifFalse: [ ^ self ].
-	application := (application copyWith: name) asReadOnlyCopy
+	self application: (application copyWith: name)
 ]
 
 { #category : #'application packages' }
@@ -151,15 +157,15 @@ SourcesWriter >> forgetApplicationPackage: aPackageName [
 	| name |
 	application isNil ifTrue: [ ^ self ].
 	name := aPackageName asSymbol.
-	(application includes: name) ifFalse: [ ^ self ].
+	(applicationNames includes: name) ifFalse: [ ^ self ].
 	(PackageManager includesPackage: name) ifTrue: [ ^ self ].
-	application := (application reject: [ :each | each == name ]) asArray asReadOnlyCopy
+	self application: (application reject: [ :each | each == name ]) asArray
 ]
 
 { #category : #'application packages' }
 SourcesWriter >> isBootPackage: aSymbol [
 	"Whether aSymbol names a package the image was built with (Smalltalk packages, the records of the manifests)."
-	^ Smalltalk packages anySatisfy: [ :each | each name asSymbol == aSymbol ]
+	^ renderer isBuiltPackage: aSymbol
 ]
 
 { #category : #requests }
@@ -168,7 +174,7 @@ SourcesWriter >> mayWrite: aPackageName [
 	| name |
 	application isNil ifTrue: [ ^ true ].
 	name := aPackageName asSymbol.
-	((application includes: name) or: [ project includes: name ]) ifTrue: [ ^ true ].
+	((applicationNames includes: name) or: [ projectNames includes: name ]) ifTrue: [ ^ true ].
 	^ (self isBootPackage: name) not
 ]
 
@@ -1183,7 +1189,10 @@ SourcesWriter >> pollPaths: somePathsOrNil [
 			(full at: 'files' ifAbsent: [ #() ]) do: [ :file |
 				((file isKindOf: Dictionary) and: [ (file at: 'path' ifAbsent: [ nil ]) isKindOf: String ]) ifTrue: [
 					self take: file epoch: (self comparisonKeyOf: (file at: 'path') epoch: epoch) ] ] ] ] ].
-	(somePathsOrNil isNil ifTrue: [ diverged keys asArray ] ifFalse: [ somePathsOrNil ]) do: [ :path |
+	"Nearly always nothing differs, and a class's paths are two for each package."
+	(somePathsOrNil isNil
+		ifTrue: [ diverged keys asArray ]
+		ifFalse: [ (diverged isEmpty and: [ announced isEmpty ]) ifTrue: [ #() ] ifFalse: [ somePathsOrNil ] ]) do: [ :path |
 		(seen includes: path) ifFalse: [ self forgetReturned: path ] ].
 	^ self divergedFiles
 ]
@@ -1237,19 +1246,29 @@ SourcesWriter >> diskChangesOf: somePathsOrNil [
 { #category : #requests }
 SourcesWriter >> refusalForTargets: someTargets [
 	"The check a session makes before a code change (ADR-035 K.7, K.8; slice WS-MV5): nil when the change may go on; { #readOnly. text } in a process that serves the project read-only (K6 (b)); { #conflict. paths. text } when a file of someTargets — { #class. name }: its class file and every extension file of it; { #package. name }: its package.st — changed on disk since the image read or wrote it, polled now: a write of such a target waits until the file is taken in (Load from disk…, adopt_changes) or is the image's again."
-	| paths seen changed |
+	| paths changed |
 	(self isPlain: someTargets) ifFalse: [ ^ { #readOnly. 'the sources writer takes plain data alone: nothing was changed' } asReadOnlyCopy ].
 	self readOnly ifNotNil: [ :writer |
 		^ { #readOnly. 'this process serves the project read-only: ', writer, ' writes it; nothing was changed' } asReadOnlyCopy ].
 	paths := OrderedCollection new.
-	"Two for each package: looked through as a list for each of them, 245 packages took 20 ms of every save."
-	seen := Set new.
-	someTargets do: [ :target | (self pathsOfTarget: target) do: [ :path | (seen includes: path) ifFalse: [ seen add: path. paths add: path ] ] ].
+	"Two for each package: so a target comes once, and its paths are gone through only where a file differs."
+	(self eachOnce: someTargets) do: [ :target | paths addAll: (self pathsOfTarget: target) ].
 	paths isEmpty ifTrue: [ ^ nil ].
 	self pollPaths: paths asArray.
+	diverged isEmpty ifTrue: [ ^ nil ].
 	changed := (paths select: [ :path | diverged includesKey: path ]) asArray.
 	changed isEmpty ifTrue: [ ^ nil ].
 	^ { #conflict. changed asReadOnlyCopy. self textOfConflict: changed } asReadOnlyCopy
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> eachOnce: someTargets [
+	"someTargets in their order without those that name the files of one before them."
+	| seen |
+	seen := Set new.
+	^ someTargets select: [ :each | | word |
+		word := ((each at: 1) == #package ifTrue: [ 'package ' ] ifFalse: [ 'class ' ]), (each at: 2) asString.
+		(seen includes: word) ifTrue: [ false ] ifFalse: [ seen add: word. true ] ]
 ]
 
 { #category : #'disk changes' }
@@ -1264,16 +1283,22 @@ SourcesWriter >> pathsOfTarget: aTarget [
 
 { #category : #'disk changes' }
 SourcesWriter >> packageDirectories [
-	"The package directories a class's files may be in: every package PackageManager knows, the application's (ADR-035 B.4), and those of the files a poll found differing, in order."
-	| known names |
+	"The package directories a class's files may be in: every package PackageManager knows, the application's (ADR-035 B.4), and those of the files a poll found differing (directories), in order. Every save
+	asks, so the answer is kept (packageFolders, with what it was made from) until one of the three has changed: the registry and I make a new Array then, and directories only grows."
+	| registered known names folders |
+	registered := PackageManager packageNames.
+	(packageFolders notNil and: [ (packageFolders at: 1) == registered
+		and: [ (packageFolders at: 2) == application and: [ (packageFolders at: 3) = directories size ] ] ])
+			ifTrue: [ ^ packageFolders at: 4 ].
 	"Sorted already, and nearly always all of them: with 245 packages sorting takes longer than all else before a save."
-	known := PackageManager packageNames collect: [ :each | each asString ].
+	known := registered collect: [ :each | each asString ].
 	names := Set new.
 	application isNil ifFalse: [ application do: [ :each | names add: each asString ] ].
-	diverged keysDo: [ :path | names add: (self packageOfPath: path) ].
 	names addAll: directories.
 	known do: [ :each | names remove: each ifAbsent: [ nil ] ].
-	^ names isEmpty ifTrue: [ known asArray ] ifFalse: [ (known asArray, names asArray) sorted: [ :a :b | a <= b ] ]
+	folders := names isEmpty ifTrue: [ known asArray ] ifFalse: [ (known asArray, names asArray) sorted: [ :a :b | a <= b ] ].
+	packageFolders := { registered. application. directories size. folders }.
+	^ folders
 ]
 
 { #category : #'disk changes' }
