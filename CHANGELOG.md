@@ -957,7 +957,8 @@ them now: rename yours.
   - A method whose category came to name another file without a save: an evaluation changed it, a class was removed and made again, a file was
     written by hand. The next save there wrote it into the new file as well, and the project did not start. Now a save looks where a method is before
     it goes into another file. It goes over, into the new file first and then out of the old one, and the answer says which ones went. If the old file
-    can't be written, the new one waits. A method that you removed, and that was in another file than its category said, came back after the next
+    can't be written, the new one waits. So it does if the old one is in a folder that the tools don't write, a link or one named
+    `Café`, which a build reads all the same. A method that you removed, and that was in another file than its category said, came back after the next
     start; it doesn't any more.
   - A class, when another one was made whose name differs in capitals alone. On a Mac and on Windows ORDER was written over
     `Order.class.st`, and Order was in no file. The writer never writes over the file of another class now.

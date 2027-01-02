@@ -583,6 +583,34 @@ impl Sources {
         Ok((stamp, checked))
     }
 
+    /// The files called one of `names` in those directories of the root that a build reads, but that are links or
+    /// have a name that no tool writes, `Café`: the image reads and writes none of them, and has to know all the
+    /// same what is in them. Read from the disk, after one listing of the root.
+    fn foreign(&self, names: &[&str]) -> Vec<Value> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(&self.root).into_iter().flatten().flatten() {
+            let directory = entry.file_name().to_string_lossy().into_owned();
+            let is_link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+            if !is_link && mt_net::sources::is_package_name(&directory)
+                || !entry.path().join("package.st").is_file()
+            {
+                continue;
+            }
+            for name in names {
+                let Ok(bytes) = read_limited(&entry.path().join(name)) else {
+                    continue;
+                };
+                if let Ok(text) = String::from_utf8(bytes) {
+                    files.push(Value::object([
+                        ("path", Value::str(format!("{directory}/{name}"))),
+                        ("text", Value::str(text)),
+                    ]));
+                }
+            }
+        }
+        files
+    }
+
     /// `sourcesDiverged` (K.8): the files that differ from their bases — every file of the root
     /// and every base whose file is gone, or the files `paths` names — as JSON: `readOnly` (the
     /// writing process, or null), `files` and `more`. Each file is `{ path, hash, baseHash }` —
@@ -597,6 +625,8 @@ impl Sources {
     /// names the files of that name in whatever directory, as the image last read or wrote them, so that
     /// a class's files are found without a look into each of 2,000 packages. Capitals don't count: what
     /// differs in them alone is one file on some systems. Likewise `Shop/*` asks for the files in `Shop`.
+    /// With a directory `*` comes `foreign`, each `{ path, text }`: the files of the names that a build reads and
+    /// the image can't, in directories that are links or have names that the tools don't write ([`Self::foreign`]).
     pub fn diverged(
         &self,
         paths: Option<&[String]>,
@@ -620,6 +650,15 @@ impl Sources {
                 })
                 .map(Value::str)
                 .collect()
+        };
+        let names: Vec<&str> = (asked.iter())
+            .filter(|(directory, _)| *directory == "*")
+            .map(|(_, name)| *name)
+            .collect();
+        let foreign = if names.is_empty() {
+            Vec::new()
+        } else {
+            self.foreign(&names)
         };
         let mut made = None;
         let mut candidates: Vec<String> = match paths {
@@ -759,6 +798,7 @@ impl Sources {
             ),
             ("files", Value::Array(files)),
             ("there", Value::Array(there)),
+            ("foreign", Value::Array(foreign)),
             ("more", Value::count(more)),
         ]));
         Ok((text, made))
@@ -1254,6 +1294,54 @@ mod tests {
         );
         assert_eq!(there(&["*/None.class.st"]), "[]");
         assert_eq!(there(&["Shop/None.class.st"]), "[]");
+    }
+
+    /// What a build reads and the image can't comes with its text: a directory with another name than the tools
+    /// write, and a link.
+    #[test]
+    fn the_files_that_the_tools_cannot_read_come_with_their_texts() {
+        let scratch = Scratch::new("foreign");
+        let elsewhere = Scratch::new("foreign-linked");
+        for file in [
+            scratch.file("Café/package.st"),
+            scratch.file("Café/Order.extension.st"),
+            scratch.file("Shop/package.st"),
+            scratch.file("Shop/Order.extension.st"),
+            scratch.file("Not read/Order.extension.st"),
+            elsewhere.file("More/package.st"),
+            elsewhere.file("More/Order.extension.st"),
+        ] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "one\n").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(elsewhere.file("More"), scratch.file("More")).unwrap();
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        let foreign = |name: &str| {
+            let answer = sources.diverged(Some(&[name.to_string()]), false).unwrap();
+            let Some(Value::Array(files)) = parse(&answer.0).get("foreign").cloned() else {
+                panic!("{}", answer.0);
+            };
+            let mut files: Vec<_> = (files.iter())
+                .map(|file| {
+                    assert_eq!(file.get("text").and_then(Value::as_str), Some("one\n"));
+                    file.get("path")
+                        .and_then(Value::as_str)
+                        .unwrap()
+                        .to_string()
+                })
+                .collect();
+            files.sort();
+            files
+        };
+        let linked: &[&str] = if cfg!(unix) {
+            &["Café/Order.extension.st", "More/Order.extension.st"]
+        } else {
+            &["Café/Order.extension.st"]
+        };
+        assert_eq!(foreign("*/Order.extension.st"), linked);
+        assert!(foreign("*/Order.class.st").is_empty());
+        assert!(foreign("Shop/*").is_empty());
     }
 
     #[test]

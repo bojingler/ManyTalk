@@ -4,7 +4,7 @@ Since slice WS-MV5 (ADR-035 K.7, K.8) I stand in for the host's bases too, once 
 Class {
 	#name : #RecordingFiles,
 	#superclass : #IdentityObject,
-	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside', 'pathsAtOnce', 'unanswered', 'afterWrite', 'reads', 'ignoringCapitals' ],
+	#instVars : [ 'foreign', 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside', 'pathsAtOnce', 'unanswered', 'afterWrite', 'reads', 'ignoringCapitals' ],
 	#category : 'Web-Tools'
 }
 
@@ -62,6 +62,7 @@ RecordingFiles >> accept: aPath [
 RecordingFiles >> read: aPath [
 	"The file's bytes, as SystemFile read: answers them; an Error for a missing file."
 	reads add: aPath.
+	(self isHidden: aPath) ifTrue: [ ^ self error: 'cannot read the file ', aPath ].
 	^ contents at: (self placeOf: aPath) ifAbsent: [ self error: 'cannot read the file ', aPath ]
 ]
 
@@ -105,6 +106,7 @@ RecordingFiles >> write: aPath contents: aStringOrByteArray [
 	"Replace the file with the bytes of aStringOrByteArray and answer their count, as SystemFile write:contents: does; an Error for a refused path. With bases (takeBases) the host's compare first: a file that differs from its base is refused with a conflict, and every write while readOnly: names a writer."
 	| bytes |
 	((refused includes: aPath) or: [ (self placeOf: aPath) ~= aPath and: [ (self placeOf: aPath) endsWith: (aPath copyFrom: aPath size - (aPath reversed indexOf: $/) + 1 to: aPath size) ] ]) ifTrue: [ ^ self error: 'cannot write the file ', aPath ].
+	(self isHidden: aPath) ifTrue: [ ^ self error: 'cannot write the file ', aPath ].
 	bytes := aStringOrByteArray asByteArray.
 	bases isNil ifFalse: [
 		writer isNil ifFalse: [ ^ self error: 'readOnly: this process reads the project only — ', writer, ' — and writes no file' ].
@@ -244,7 +246,27 @@ RecordingFiles >> diverged: somePathsOrNil texts: aBoolean [
 							at: 'base' put: (base ifNotNil: [ :bytes | bytes utf8Decoded ]);
 							at: 'disk' put: (now ifNotNil: [ :bytes | bytes utf8Decoded ]) ] ].
 			files add: file ] ].
-	^ Json render: (Dictionary new at: 'readOnly' put: writer; at: 'takingOver' put: takingOver == true; at: 'setAside' put: setAside; at: 'files' put: files asArray; at: 'there' put: (self thereAmong: somePathsOrNil); at: 'more' put: 0; yourself)
+	^ Json render: (Dictionary new at: 'readOnly' put: writer; at: 'takingOver' put: takingOver == true; at: 'setAside' put: setAside; at: 'files' put: files asArray; at: 'there' put: (self thereAmong: somePathsOrNil); at: 'foreign' put: (self foreignAmong: somePathsOrNil); at: 'more' put: 0; yourself)
+]
+
+{ #category : #files }
+RecordingFiles >> hide: aFolderPath [
+	"The folder aFolderPath, '/sources/Linked/', is one that a build reads and the image can't, a link or one with a name that the tools don't write."
+	foreign := (foreign ifNil: [ #() ]), { aFolderPath }
+]
+
+{ #category : #files }
+RecordingFiles >> isHidden: aPath [
+	^ foreign notNil and: [ foreign anySatisfy: [ :each | aPath beginsWith: each ] ]
+]
+
+{ #category : #bases }
+RecordingFiles >> foreignAmong: somePathsOrNil [
+	"As the host's answer: the hidden files of the names that somePathsOrNil give with the folder *."
+	| names |
+	names := ((somePathsOrNil ifNil: [ #() ]) select: [ :each | each beginsWith: '*/' ]) collect: [ :each | each copyFrom: 2 to: each size ].
+	^ ((self paths select: [ :path | (self isHidden: path) and: [ names anySatisfy: [ :name | path endsWith: name ] ] ])
+		collect: [ :path | Dictionary new at: 'path' put: (self relativePathOf: path); at: 'text' put: (self textAt: path); yourself ]) asArray
 ]
 
 { #category : #bases }

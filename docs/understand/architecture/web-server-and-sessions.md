@@ -360,7 +360,8 @@ once for each of these steps (`methodsByKeyOf:`, `chunksByKeyOf:`), so a write t
 was removed is not where its category says. For a category can come to name another file without a save: an evaluation changes it, a
 package with the name is defined, or one is removed and its folder left. The host names the class's files in whatever folder from what it
 keeps in memory (`sourcesDiverged` with the folder `*`), and the writer reads those, which takes half a second where 2,000 packages extend the class. A save of a method that is in
-its file looks at no other.
+its file looks at no other. In a folder that is a link or has a name like `Café` the image can read nothing, and a build reads it all the
+same: of such folders the host gives the files with their texts (`foreign`). Nothing there can be written, so the method waits.
 
 **A method that moves** is written into its new file first, and taken out of the old one only once it is there. If the new
 file can't be written, it stays in the old one as it was. Before that the old one takes a write of what it has. If it can't, the new one

@@ -14,7 +14,7 @@ What I never do: write outside the directory or any file but those three kinds (
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer', 'application', 'applicationNames', 'projectNames', 'diverged', 'announced', 'lastPoll', 'walk', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages', 'packageFolders', 'serials', 'returns', 'lastSerial', 'many', 'likeImage', 'newPackages' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application', 'applicationNames', 'projectNames', 'diverged', 'announced', 'lastPoll', 'walk', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages', 'packageFolders', 'serials', 'returns', 'lastSerial', 'many', 'likeImage', 'newPackages', 'foreign' ],
 	#category : 'Web-Tools'
 }
 
@@ -306,6 +306,7 @@ SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil hea
 	| class written warnings own places unwritten debt somePackages someKeysOrNil aBoolean gone saved former held |
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
+	foreign := nil.
 	class := self boundClassNamed: aClassName.
 	class == nil ifTrue: [
 		owed removeKey: aClassName asSymbol ifAbsent: [ nil ].
@@ -405,7 +406,7 @@ SourcesWriter >> formerFilesOf: aClass for: places only: someKeysOrNil from: som
 	there := Set new.
 	moving := Set new.
 	places do: [ :place | | bytes present methods |
-		bytes := self read: place path.
+		bytes := self bytesAt: place path of: aClass.
 		place bytes: bytes.
 		present := self keysOfChunks: bytes.
 		there addAll: present.
@@ -421,7 +422,7 @@ SourcesWriter >> formerFilesOf: aClass for: places only: someKeysOrNil from: som
 	found := OrderedCollection new.
 	(self filesOf: aClass) do: [ :path | | mine var update keys |
 		mine := own detect: [ :each | each path = path ] ifNone: [ nil ].
-		keys := (self keysOfChunks: (mine isNil ifTrue: [ self read: path ] ifFalse: [ self bytesOf: mine ])) select: [ :key | moving includes: key ].
+		keys := (self keysOfChunks: (mine isNil ifTrue: [ self bytesAt: path of: aClass ] ifFalse: [ self bytesOf: mine ])) select: [ :key | moving includes: key ].
 		keys isEmpty ifFalse: [
 			update := mine ifNil: [ self extensionFileAt: path of: aClass from: somePackages ].
 			update isNil ifFalse: [ | leaving |
@@ -442,7 +443,7 @@ SourcesWriter >> extensionFileAt: aPath of: aClass from: somePackages [
 	"The ClassFileUpdate of the extension file aPath of aClass in the folder of whatever package, or nil for a class file and for a folder that no build reads, but for those of somePackages, where the tools have written it."
 	| folder update |
 	folder := aPath copyFrom: 1 to: (aPath indexOf: $/) - 1.
-	((aPath endsWith: '.extension.st') and: [ (somePackages includes: folder) or: [ (self read: folder, '/package.st') notNil ] ]) ifFalse: [ ^ nil ].
+	((aPath endsWith: '.extension.st') and: [ (somePackages includes: folder) or: [ (foreign notNil and: [ foreign includesKey: aPath ]) or: [ (self read: folder, '/package.st') notNil ] ] ]) ifFalse: [ ^ nil ].
 	update := ClassFileUpdate of: aClass kind: #extension package: folder.
 	update keys: ((self methodsOf: aClass kind: #extension package: folder) collect: [ :each | self keyOf: each ]).
 	^ update
@@ -450,12 +451,15 @@ SourcesWriter >> extensionFileAt: aPath of: aClass from: somePackages [
 
 { #category : #syncing }
 SourcesWriter >> filesOf: aClass [
-	"The paths of the files of aClass under the directory, in the folder of whatever package, in order. The host has them in memory, as they were last read or written (sourcesDiverged, the folder *), and a poll has found those that somebody put there since. Where no host answers, each package's folder is looked into."
+	"The paths of the files of aClass under the directory, in the folder of whatever package, in order. The host has them in memory, as they were last read or written (sourcesDiverged, the folder *), and a poll has found those that somebody put there since. Where no host answers, each package's folder is looked into. And those which a build reads and I can't (foreign), with their bytes: in a folder that is a link, or whose name the tools don't write."
 	| name names answer paths |
 	name := (Behavior nameOf: aClass) asString.
 	names := { name, '.class.st'. name, '.extension.st' }.
 	answer := self answerTo: (names collect: [ :each | '*/', each ]) asReadOnlyCopy texts: false.
 	paths := Set new.
+	foreign := Dictionary new.
+	answer isNil ifFalse: [ (answer at: 'foreign' ifAbsent: [ #() ]) do: [ :each | foreign at: (each at: 'path') put: (each at: 'text') utf8Encoded ] ].
+	paths addAll: foreign keys.
 	(answer notNil and: [ answer includesKey: 'there' ])
 		ifTrue: [
 			paths addAll: (answer at: 'there').
@@ -514,9 +518,17 @@ SourcesWriter >> methodNamed: aKey in: aClass [
 ]
 
 { #category : #syncing }
+SourcesWriter >> bytesAt: aPath of: aClass [
+	"The bytes of the file aPath of aClass, also where I can't read it myself (foreign), or nil."
+	^ (self read: aPath) ifNil: [
+		foreign isNil ifTrue: [ self filesOf: aClass ].
+		foreign at: aPath ifAbsent: [ nil ] ]
+]
+
+{ #category : #syncing }
 SourcesWriter >> bytesOf: anUpdate [
 	"The bytes of anUpdate's file, read once until it is written."
-	anUpdate bytes isNil ifTrue: [ anUpdate bytes: (self read: anUpdate path) ].
+	anUpdate bytes isNil ifTrue: [ anUpdate bytes: (self bytesAt: anUpdate path of: anUpdate subject) ].
 	^ anUpdate bytes
 ]
 
@@ -1128,6 +1140,8 @@ SourcesWriter >> reasonOfRefusal: anError of: aRelativePath [
 		^ 'notWritten: its folder is that of ', other, ' here. The two names differ in capitals alone, and on a Mac and on Windows that is one folder. Give the new package another name' ].
 	(Package isFolderName: (aRelativePath copyFrom: 1 to: (aRelativePath indexOf: $/) - 1)) ifFalse: [
 		^ 'notWritten: the tools write packages whose names have ', Package wordsOfFolderNames, '. Give the package such a name, in its package.st, for its folder and behind the star of its categories' ].
+	(foreign notNil and: [ foreign includesKey: aRelativePath ]) ifTrue: [
+		^ 'notWritten: its folder is a link, and the tools write through none. Take the method out of the file there, and save again' ].
 	((aRelativePath endsWith: '/package.st') or: [ (self read: (aRelativePath copyFrom: 1 to: (aRelativePath indexOf: $/)), 'package.st') notNil ]) ifFalse: [
 		^ 'notWritten: its folder has no package.st, and no build would read it. Put the package.st back, and save again' ].
 	^ text

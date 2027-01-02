@@ -153,6 +153,18 @@ SourcesWriterWaysTest class >> waysOfClassesAndHands [
 			(('WayOrder>>a' 'x' 'WayShop.class') ('WayOrder>>b' '*WayShop-x' 'WayShop.extension'))
 			((evaluated:in: 'WayOrder>>a' '*WayMore-x') (evaluated:in: 'WayOrder>>b' 'x') (refuse:of: 'WayShop.extension' 'WayOrder') (saveClass: 'WayOrder'))
 			(('WayOrder>>a' 'WayShop.class') ('WayOrder>>b' 'WayShop.extension')) 'WayShop/WayOrder.extension.st was not written')
+		('the old file is in a folder that the tools can''t read' ('WayMore')
+			(('WayItem>>a' '*WayMore-x' 'WayMore.extension'))
+			((hide: 'WayMore') (save:in: 'WayItem>>a' '*WayShop-x'))
+			(('WayItem>>a' 'WayMore.extension')) 'WayMore/WayItem.extension.st was not written, the image alone has the change: its folder is a link')
+		('the same, and it is removed' ('WayMore')
+			(('WayItem>>a' '*WayMore-x' 'WayMore.extension'))
+			((hide: 'WayMore') (remove: 'WayItem>>a'))
+			(('WayItem>>a' 'WayMore.extension')) 'WayMore/WayItem.extension.st was not written, the image alone has the change: its folder is a link')
+		('the same, and somebody takes it out there' ('WayMore')
+			(('WayItem>>a' '*WayMore-x' 'WayMore.extension'))
+			((hide: 'WayMore') (save:in: 'WayItem>>a' '*WayShop-x') (byHandDelete:of: 'WayMore.extension' 'WayItem') (saveClass: 'WayOrder'))
+			(('WayItem>>a' 'WayShop.extension')) 'its folder is a link')
 		('the new file can''t be written' ('WayMore')
 			(('WayItem>>a' '*WayShop-x' 'WayShop.extension'))
 			((refuse:of: 'WayMore.extension' 'WayItem') (save:in: 'WayItem>>a' '*WayMore-x'))
@@ -428,6 +440,11 @@ SourcesWriterWaysTest >> accept: aFile of: aClassName [
 ]
 
 { #category : #steps }
+SourcesWriterWaysTest >> hide: aPackageName [
+	files hide: '/sources/', aPackageName, '/'
+]
+
+{ #category : #steps }
 SourcesWriterWaysTest >> ignoreCapitals [
 	files ignoreCapitals
 ]
@@ -448,7 +465,7 @@ SourcesWriterWaysTest >> methodsThatNoBuildTakes [
 		parts := path copyFrom: '/sources/' size + 1 to: path size.
 		folder := parts copyFrom: 1 to: (parts indexOf: $/) - 1.
 		((path endsWith: '/package.st') not and: [ folders includes: folder ]) ifTrue: [
-			bytes := files read: path.
+			bytes := (files textAt: path) utf8Encoded.
 			((writer chunksOf: bytes) at: 2) do: [ :chunk | | category |
 				category := writer categoryOfChunk: chunk of: bytes.
 				((path endsWith: '.class.st')
@@ -513,7 +530,7 @@ SourcesWriterWaysTest >> keysInFiles [
 		name := parts copyFrom: (parts indexOf: $/) + 1 to: parts size.
 		dot := name indexOf: $..
 		(name ~= 'package.st' and: [ (files textAt: '/sources/', (parts copyFrom: 1 to: (parts indexOf: $/)), 'package.st') notNil ]) ifTrue: [
-			split := writer chunksOf: (files read: path).
+			split := writer chunksOf: ((files textAt: path) utf8Encoded).
 			(split at: 2) do: [ :chunk |
 				(found at: (name copyFrom: 1 to: dot - 1), ((chunk at: 4) == #class ifTrue: [ ' class>>' ] ifFalse: [ '>>' ]), (chunk at: 5) ifAbsentPut: [ OrderedCollection new ])
 					add: (parts copyFrom: 1 to: (parts indexOf: $/) - 1), (name copyFrom: dot to: name size - 3) ] ] ].
