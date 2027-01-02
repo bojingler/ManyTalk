@@ -468,7 +468,7 @@ record passes one seam, `ChangeJournal record:` (ADR-035 J.9; WS-MC1a):
 | `journal.jsonl` | a JSON object a line, in the order of `seq`, each with its `kind`, `time`, `session`, `unit`, `epoch`, `workspace`, `writer` and, if the workspace has one, `client` |
 | `writes` | the hash and the path of each source file that the image began to write after the last unit, noted before the write, and with a `-` once more if that write failed. A process that ends right after it has no line of the file in the journal yet, and the recovery would take it for a hand edit |
 | `units/<n>.json` | the manifest of a closed unit: each Tonel file of the sources root with its SHA-256 and its size |
-| `store/<hash>` | the content of each such file and of every file that was replaced, once |
+| `store/<hash>`, `store/pack-<hash>` | the content of each such file and of every file that was replaced, once: a single new one in a file of its own, several new ones in one pack |
 
 | `kind` | One line for |
 |---|---|
@@ -509,6 +509,9 @@ Snapshots and the change journal recover a session (ADR-035 J; D122; WS-RJ1):
   methods evaluations installed and offers what followed (`replay_entry`, `replay_unit`, each
   checked against its target's prior state). A line that the host doesn't know ends the reading. It is set aside with what
   follows, and `image_info` tells how many lines lie where.
+- **What is held.** Before a manifest names a content, the content is on the device. Forcing one takes some milliseconds, so many new
+  ones go into one file that is forced once (`journal/store.rs`): 20,000 source files take a second or two. Whatever lies in the store counts
+  only if it was read and has its hash, and of a torn pack what is whole counts.
 - **What somebody edited.** A file that differs from the unit, and that the image has not written, is somebody's, and
   stays. The files of one change belong together, for a method that moves is taken out of one and put into another, and so do the files
   of one class. If one of them is somebody's, the others stay as well (`Journal::hands`). Their changes are offered

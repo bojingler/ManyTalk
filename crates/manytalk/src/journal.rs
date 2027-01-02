@@ -9,7 +9,7 @@
 //! |---|---|
 //! | `journal.jsonl` | the session's journal: JSON Lines, appended through `fileAppend`, never rewritten |
 //! | `units/<n>.json` | unit *n*'s manifest: every Tonel file of the sources root with its SHA-256 |
-//! | `store/<sha256>` | a file's contents, kept once however many units share it |
+//! | `store/` | the files' contents, each once however many units share it: in a file of its own, or many in one pack ([`store`]) |
 //! | `writes` | the hash and the path of every source file that the image began to write after the last unit, noted before the write, and with a `-` if it failed |
 //! | `previous/1/` to `previous/4/` | the four sessions before this one, each a `journal.jsonl` and its `units/` |
 //!
@@ -98,6 +98,7 @@
 
 pub(crate) mod json;
 mod read;
+mod store;
 
 pub(crate) use read::is_listed_path;
 
@@ -113,6 +114,7 @@ use mt_boot::sha256::{hex, sha256};
 
 pub use json::Value;
 use read::{Kind, MethodState, Reading};
+use store::{PACK_BYTES, Store};
 
 /// The journal's directory under a project's `build/`.
 pub const JOURNAL_DIR: &str = "journal";
@@ -191,7 +193,8 @@ impl Layout {
         self.dir.join("store")
     }
 
-    /// The stored contents of `hash`.
+    /// The stored contents of `hash`, where they have a file of their own.
+    #[cfg(test)]
     pub fn stored(&self, hash: &str) -> PathBuf {
         self.store().join(hash)
     }
@@ -267,6 +270,14 @@ fn temporary_beside(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.writing-{}-{n}", std::process::id()))
 }
 
+/// Forces what was written to `file` to the device. Every forced write of the journal is made here, which the
+/// tests count: each takes some milliseconds, and the image waits for it.
+fn force(file: &File) -> std::io::Result<()> {
+    #[cfg(test)]
+    tests::FORCED.with(|count| count.set(count.get() + 1));
+    file.sync_all()
+}
+
 /// Writes `bytes` to `path` owner-only and atomically: a temporary file beside it, synced and
 /// renamed over it.
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -274,7 +285,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let written = (|| -> std::io::Result<()> {
         let mut file = create_private(&temporary)?;
         file.write_all(bytes)?;
-        file.sync_all()?;
+        force(&file)?;
         drop(file);
         fs::rename(&temporary, path)
     })();
@@ -339,6 +350,8 @@ pub(crate) fn list_sources(root: &Path) -> Result<Vec<Listed>, String> {
 }
 
 pub(crate) fn read_limited(path: &Path) -> Result<Vec<u8>, String> {
+    #[cfg(test)]
+    tests::READ.with(|count| count.set(count.get() + 1));
     let meta = fs::symlink_metadata(path).map_err(|error| format!("cannot read: {error}"))?;
     if !meta.file_type().is_file() {
         return Err("not a regular file".to_string());
@@ -475,6 +488,7 @@ impl Reason {
 /// ([`crate::host::HostSettings::journal`]) and kept across the restarts of a rewind.
 pub struct Journal {
     layout: Layout,
+    store: Store,
     session: String,
     sources: PathBuf,
     path_text: String,
@@ -563,6 +577,7 @@ impl Journal {
         for dir in [layout.units(), layout.store(), layout.previous()] {
             private_dir(&dir)?;
         }
+        let store = Store::new(layout.store());
         let path = layout.journal();
         let existing = match fs::symlink_metadata(&path) {
             Ok(meta) if meta.file_type().is_file() => Some(
@@ -620,7 +635,7 @@ impl Journal {
         };
         if continued.is_none() {
             if existing.is_some() {
-                rotate(&layout)?;
+                rotate(&layout, &store)?;
                 notes.push(format!(
                     "a new session of the change journal begins; the {} sessions before it are kept under {}",
                     SESSIONS_KEPT - 1,
@@ -665,6 +680,7 @@ impl Journal {
         };
         let journal = Arc::new(Journal {
             layout,
+            store,
             session,
             sources,
             path_text,
@@ -717,7 +733,8 @@ impl Journal {
         if reading.ended_cleanly() || reading.closed_units().is_empty() {
             return Ok(false);
         }
-        rotate(&layout)?;
+        let store = Store::new(layout.store());
+        rotate(&layout, &store)?;
         Ok(true)
     }
 
@@ -1187,6 +1204,7 @@ impl Journal {
         };
         let mut present: BTreeMap<String, (String, Vec<u8>)> = BTreeMap::new();
         for file in &listed {
+            crate::supervisor::host_step();
             match read_limited(&file.path) {
                 Ok(bytes) => {
                     present.insert(file.rel.clone(), (hex(&sha256(&bytes)), bytes));
@@ -1299,22 +1317,10 @@ impl Journal {
 
     /// Puts `bytes`, whose SHA-256 is `hash`, into the store unless it holds them.
     fn store_bytes(&self, hash: &str, bytes: &[u8]) -> Result<(), String> {
-        let target = self.layout.stored(hash);
-        match fs::symlink_metadata(&target) {
-            Ok(meta) if meta.file_type().is_file() => Ok(()),
-            Ok(_) => Err("the store holds something that is no file under that hash".to_string()),
-            Err(_) => write_private(&target, bytes),
+        if self.store.holds(hash) {
+            return Ok(());
         }
-    }
-
-    /// The stored contents of `hash`, checked against it (J.3: a store file is untrusted too).
-    fn stored_bytes(&self, hash: &str) -> Result<Vec<u8>, String> {
-        let bytes = read_limited(&self.layout.stored(hash))
-            .map_err(|reason| format!("the store's copy {hash}: {reason}"))?;
-        if hex(&sha256(&bytes)) != hash {
-            return Err(format!("the store's copy {hash} does not match its hash"));
-        }
-        Ok(bytes)
+        self.store.put(&[(hash.to_string(), bytes.to_vec())])
     }
 
     /// The sources root's file `rel` under `mt_net::sources`' rules.
@@ -1327,7 +1333,7 @@ impl Journal {
     }
 
     fn restore_file(&self, rel: &str, hash: &str) -> Result<(), String> {
-        let bytes = self.stored_bytes(hash)?;
+        let bytes = self.store.get(hash)?;
         let file = self.source_path(rel)?;
         if !file.directory_exists
             && let Some(dir) = file.path.parent()
@@ -1341,7 +1347,7 @@ impl Journal {
                 .create_new(true)
                 .open(&temporary)?;
             out.write_all(&bytes)?;
-            out.sync_all()?;
+            force(&out)?;
             drop(out);
             fs::rename(&temporary, &file.path)
         })();
@@ -1384,14 +1390,14 @@ impl Journal {
         }
         file.write_all(bytes).map_err(|error| error.to_string())?;
         if sync {
-            file.sync_data().map_err(|error| error.to_string())?;
+            force(&file).map_err(|error| error.to_string())?;
         }
         Ok(size + bytes.len() as u64)
     }
 
     /// `sourcesSnapshot`: unit `unit`'s snapshot (J.3) — every Tonel file hashed, each the store
-    /// does not hold copied into it, the manifest written atomically —, after which the files are
-    /// what the host expects. Answers the snapshot as JSON.
+    /// does not hold copied into it, all of them with one forced write, and then the manifest written
+    /// atomically —, after which the files are what the host expects. Answers the snapshot as JSON.
     pub fn snapshot(&self, unit: u64) -> Result<String, String> {
         let target = self.layout.unit(unit);
         if fs::symlink_metadata(&target).is_ok() {
@@ -1404,16 +1410,26 @@ impl Journal {
         let mut expected = BTreeMap::new();
         let mut bytes_total = 0u64;
         let mut stored = 0u64;
+        let mut new = BTreeMap::new();
+        let mut new_bytes = 0;
+        self.store.refresh();
         for file in &listed {
+            crate::supervisor::host_step();
             let bytes =
                 read_limited(&file.path).map_err(|reason| format!("{}: {reason}", file.rel))?;
             let hash = hex(&sha256(&bytes));
-            if fs::symlink_metadata(self.layout.stored(&hash)).is_err() {
-                stored += 1;
-            }
-            self.store_bytes(&hash, &bytes)?;
             bytes_total += bytes.len() as u64;
             sizes.insert(file.rel.clone(), bytes.len() as u64);
+            if !new.contains_key(&hash) && !self.store.holds(&hash) {
+                stored += 1;
+                new_bytes += bytes.len();
+                new.insert(hash.clone(), bytes);
+                if new_bytes >= PACK_BYTES {
+                    self.store
+                        .put(&std::mem::take(&mut new).into_iter().collect::<Vec<_>>())?;
+                    new_bytes = 0;
+                }
+            }
             expected.insert(
                 file.rel.clone(),
                 Expected {
@@ -1425,6 +1441,7 @@ impl Journal {
             );
             manifest.files.insert(file.rel.clone(), hash);
         }
+        self.store.put(&new.into_iter().collect::<Vec<_>>())?;
         let text = manifest.render(unit, &sizes);
         write_private(&target, text.as_bytes())?;
         // The unit holds them.
@@ -1459,6 +1476,7 @@ impl Journal {
                 });
         let mut seen = BTreeSet::new();
         for file in &listed {
+            crate::supervisor::host_step();
             seen.insert(file.rel.clone());
             let known = state.expected.get(&file.rel).cloned();
             // A file whose stamp was read within moments of its last write is read whatever its
@@ -2169,7 +2187,7 @@ fn set_aside_rest(path: &Path, valid: u64, notes: &mut Vec<String>) -> Result<()
         .open(path)
         .map_err(|error| error.to_string())?;
     file.set_len(valid).map_err(|error| error.to_string())?;
-    file.sync_all().map_err(|error| error.to_string())?;
+    force(&file).map_err(|error| error.to_string())?;
     notes.push(format!(
         "{} bytes after the journal's last whole line were set aside in {}",
         bytes.len() - start,
@@ -2206,7 +2224,7 @@ fn digest_of(
 ///
 /// Relies on the lock (the module documentation, items 3 and 7): no live process owns the
 /// journal moved, and `previous/` is renumbered by one process at a time.
-fn rotate(layout: &Layout) -> Result<(), String> {
+fn rotate(layout: &Layout, store: &Store) -> Result<(), String> {
     let previous = layout.previous();
     private_dir(&previous)?;
     let slot = |k: usize| previous.join(k.to_string());
@@ -2237,15 +2255,15 @@ fn rotate(layout: &Layout) -> Result<(), String> {
     // Of the session before; its files are as it left them.
     let _ = fs::remove_file(layout.writes());
     private_dir(&layout.units())?;
-    collect_store(layout);
+    collect_store(layout, store);
     Ok(())
 }
 
-/// Removes the store's files that no kept manifest and no kept recovery names.
+/// Removes the store's contents that no kept manifest and no kept recovery names.
 ///
 /// Relies on the lock (the module documentation, item 7): no other session stores a file
 /// meanwhile, whose manifest or recovery this reading would not see.
-fn collect_store(layout: &Layout) {
+fn collect_store(layout: &Layout, store: &Store) {
     let mut named = BTreeSet::new();
     let mut sessions = vec![layout.dir().to_path_buf()];
     for k in 1..SESSIONS_KEPT {
@@ -2295,18 +2313,19 @@ fn collect_store(layout: &Layout) {
             }
         }
     }
-    for entry in fs::read_dir(layout.store()).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if read::is_hash(&name) && !named.contains(&name) {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
+    store.collect(&named);
 }
 
 #[cfg(test)]
 mod tests {
     use super::read::tests::{H, line};
     use super::*;
+
+    thread_local! {
+        /// The forced writes of this thread ([`force`]), and the files that it read ([`read_limited`]).
+        pub(super) static FORCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     /// A scratch project: `build/` and a sources root with one package.
     struct Scratch(PathBuf);
@@ -3106,6 +3125,78 @@ mod tests {
             note.contains("remove it in the image, not in the file"),
             "{note}"
         );
+    }
+
+    /// What a unit asks of the disk does not grow with the project: a store that took a forced write for each
+    /// source file kept a project of 20,000 waiting for two minutes at its first start.
+    #[test]
+    fn a_snapshot_forces_a_few_writes_however_many_files_there_are() {
+        let scratch = Scratch::new("forced");
+        for n in 0..300 {
+            let name = format!("Shapes/Made{n}.class.st");
+            fs::write(scratch.file(&name), format!("made {n}\n")).unwrap();
+        }
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        let unit = |journal: &Journal, unit: u64| {
+            FORCED.set(0);
+            READ.set(0);
+            let snapshot = json::parse(journal.snapshot(unit).unwrap().as_bytes()).unwrap();
+            let stored = snapshot.get("stored").and_then(Value::as_int).unwrap();
+            (stored, FORCED.get(), READ.get())
+        };
+        // The pack, its directory, and the manifest.
+        let most = if cfg!(unix) { 3 } else { 2 };
+        assert_eq!(unit(&journal, 0), (302, most, 302));
+        assert_eq!(unit(&journal, 1), (0, 1, 302), "nothing new");
+        image_writes(&journal, &scratch, "Shapes/Made7.class.st", "changed\n");
+        assert_eq!(unit(&journal, 2), (1, 2, 302), "one content");
+        // Another process: each content is checked once, those of the pack with one reading.
+        append(&journal, &line(1, 2, "stop", ""), true);
+        drop(journal);
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        assert_eq!(unit(&journal, 0), (0, 1, 303));
+    }
+
+    /// A project whose store an earlier version made, a file for each content: it is read as it is, and a rewind and a
+    /// crash restore from it. So they do from a pack.
+    #[test]
+    fn units_of_an_earlier_version_and_of_a_pack_are_restored() {
+        for packed in [false, true] {
+            let scratch = Scratch::new(if packed { "packed" } else { "apart" });
+            let square = "Shapes/Square.class.st";
+            {
+                let journal = Journal::open(&scratch.build(), &scratch.src())
+                    .unwrap()
+                    .journal;
+                if !packed {
+                    for rel in [square, "Shapes/package.st"] {
+                        let bytes = fs::read(scratch.file(rel)).unwrap();
+                        write_private(&journal.layout.stored(&hex(&sha256(&bytes))), &bytes)
+                            .unwrap();
+                    }
+                }
+                append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+                let stored: Vec<String> = fs::read_dir(journal.layout.store())
+                    .unwrap()
+                    .flatten()
+                    .map(|entry| entry.file_name().into_string().unwrap())
+                    .collect();
+                assert_eq!(stored.len(), if packed { 1 } else { 2 }, "{stored:?}");
+                image_writes(&journal, &scratch, square, "square v2\n");
+            }
+            // The process ended, and the next one goes back to unit 0.
+            let opened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
+            assert_eq!(
+                fs::read_to_string(scratch.file(square)).unwrap(),
+                "square v1\n",
+                "{:?}",
+                opened.notes
+            );
+        }
     }
 
     #[test]

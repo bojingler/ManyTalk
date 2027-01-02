@@ -673,6 +673,10 @@ them now: rename yours.
   still works and changes nothing for these two. `test`, `mcp` and `verify --fixpoint` keep the order that repeats. The start
   takes a few milliseconds more: `run --eval '3 + 4'` 63 instead of 59 on a Mac with 16 hardware threads. [What a program sees
   of it](docs/use/cli.md#executors-seeds-and-the-clock), and "What to change in a program of 0.11".
+- **A large project starts in seconds with `mcp` and `serve --mcp`** (ADR-035's note of 2027-01-02). The first start of one with 20,000 classes answered after
+  112 s on a Mac, and now after 4. Each source file was copied into the project's record and forced to the disk by itself; now they
+  are copied into one file. *If you go back to an earlier version, stop the server cleanly before:* after a crash it can't read that file, and leaves
+  your files as they are.
 - **A start that takes long is not taken for hung** (ADR-035's amendment). `mcp --project` and `serve --project --mcp` watch their image and
   start it again when it hangs. The work on the files of a large project had 120 s for all of it, and now has them for each file, with 1,800 s
   in all (`work` in [the limits](docs/use/cli.md#mcp)).

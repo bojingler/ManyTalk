@@ -10731,3 +10731,29 @@ package is. A class whose file somebody deleted is told from it by the host's ba
 
 What is owed is added to and never replaced (`SourcesWriter >> owe:in:of:`), and is owed before the first write rather than after the last. A file that is written twice for a
 move gets all that it lacks both times. Before, the second time replaced what the first had found missing: of two methods one was forgotten, and the stop said that all was well.
+
+## Note (2027-01-02): many contents, one forced write
+
+*(J.3.)* The first start of a project with 20,000 source files answered nothing for 112 s on a Mac. The snapshot copied each file into the store and forced each
+copy to the device, 4 to 5 ms each (`F_FULLFSYNC`, which Rust's `sync_all` is there). The promise behind it stays: what a manifest names is on the device before the manifest is.
+It asks for one barrier, and not for one a file.
+
+**Chosen: one file.** All contents that the store lacks go into a pack (`store/pack-<hash>`), which is written, forced and renamed as each file was, and its directory forced after it. A single
+new content, which is what nearly every save makes, keeps its file. 20,000 files: 3.9 s until the first answer, the build and the reading of the files included; the second start 3.7 s.
+
+*The other ways.* A plain `fsync` for each file and one `F_FULLFSYNC` costs 0.12 ms a file on macOS, as little as making the file, and would do there. Linux has `syncfs`, which waits for what every other program
+writes too and did not report a failed write before 5.8; for Windows there is only a call of the native interface (`NtFlushBuffersFileEx`), and making 20,000 files is what costs there. Several threads divide the time and keep
+the number. To force nothing, as the source file is on the disk anyway, would be a weaker promise: the file is replaced by the next save, and by then the copy has to hold.
+
+**What counts as held.** A name proved it until now: a file with the right name was taken for the content, torn or not. Now a content counts once it was read and has its hash, asked once for each
+content and process; a pack is read whole for that, 20 MB in about a tenth of a second. Each content of a pack counts by itself, so a tear costs what lies behind it and a changed byte one content. What doesn't
+count is stored anew by the next snapshot that needs it, and a rewind that needs it says that the copy does not match, as before.
+
+**Collection.** At a start a pack goes when no kept manifest and no recovery names anything in it. If a part is named, the part is written into a new pack, and the old one is removed after that is on the device. So
+the store has what is named and nothing else, as it was with files; J.8's promise on what stays of old texts doesn't change. If the new pack can't be written the old one stays. What an interrupted write
+left (`.<name>.writing-…`) is removed there too.
+
+**Going back to 0.11.2.** Its store is read as it is. The other way, 0.11.2 passes over a pack, neither reads nor removes it, and stores every file anew at its first start, as slowly as ever. After a clean stop that is all. After a
+crash it can restore nothing that is in a pack: it says so for each file, and the files stay as the image wrote them last. Nothing is lost, but a save that the crash interrupted may stand half done. So: stop the server cleanly, then go back.
+
+The tests count forced writes and files read (`a_snapshot_forces_a_few_writes_however_many_files_there_are`), and cut and change a pack at every byte.
