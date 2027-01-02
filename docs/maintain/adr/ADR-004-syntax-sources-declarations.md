@@ -992,7 +992,7 @@ nobody can guess: whether `ask` or `[] in ask` has called depended on a word els
 merges nothing else for it. The corpus had some 45 such places outside its tests, TESSERA one, the well-known benchmarks none. Three of them ran often,
 `printString`, the growth of a hashed collection and the search of a lazy stream, and have a temporary now. A program that evaluates such a block
 in a hot loop pays a closure and an activation for each round. Compiled, a round of `1 to: n do: [ :i | s := s + ([ :x | x + 1 ] value: i) ]` takes
-17 times the instructions of the one with a temporary.
+17 times the instructions of the one with a temporary, and 30 to 50 times with `x + i` in the block, for which each round makes an object of the loop's variables.
 
 **What is left.** The blocks of `ifTrue:`, `and:`, `whileTrue:`, `to:do:`, `ifNil:` and the others are parts of the method, as in every Smalltalk, and `thisContext`
 in one of them is the method's. With closures in their place, a round of a loop with an `ifTrue:` that adds a number would take 40 times the instructions.

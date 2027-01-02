@@ -349,7 +349,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     `printString` and the new `process` are answered as before, also afterwards and for everybody.
 
     `[ … ] value` and `[ :x | … ] value: 3`, written just so, are a call now, and no longer a part of the method. Where one stands in a loop that runs very often,
-    use a temporary in its place: `| x | x := 3.`
+    use a temporary in its place: `| x | x := 3.` Compiled, such a round takes about 17 times the instructions of one with a temporary, and 30 to 50 times where the block uses a
+    variable of the loop.
 
     *With an error in the build:* a program whose own package adds a method to `Context` or `BlockClosure` that these classes have now, such as
     `BlockClosure >> home`, `variableNames` and `variableNamed:` or `Context >> isLive`, `process`, `variableNames`, `variableNamed:`, `sourceText` and `sourceRange`.
