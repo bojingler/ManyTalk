@@ -1425,31 +1425,51 @@ SourcesWriterTest >> extensionIn: aPackageName has: aSelector [
 
 { #category : #tests }
 SourcesWriterTest >> testNoMethodIsWrittenIntoASecondFile [
-	"Shop-Core is defined while Shop has a method in `*Shop-Core-x`, which is Shop-Core's from then on, and lies in Shop's file. The next save into that category wrote both into Shop-Core's, and no build took the project."
-	self withShopCore: [ :shop :core :save | | var answer |
+	"Shop-Core is defined while Shop has a method in `*Shop-Core-x`, which is Shop-Core's from then on, and lies in Shop's file. The next save into that category wrote both into Shop-Core's, and no build took the project. Shop's goes over with the save: into the new file first, then out of the old one."
+	self withShopCore: [ :shop :core :save | | answer |
 		answer := save value: 'toolLate' value: '*', core, '-x'.
-		self assert: { core, '/ToolSessionEditFixture.extension.st was not written: ToolSessionEditFixture >> toolEarly belongs to ', core, ' since that package is there, and is still in ', shop, '/ToolSessionEditFixture.extension.st. No build takes a method from two files. Save it under `*', shop, '` first, and then under `*', core, '-x` again' } equals: (answer at: 2) asArray.
-		self deny: (self extensionIn: core has: 'toolLate').
-		self assert: (self extensionIn: shop has: 'toolEarly').
-		self assert: #('ToolSessionEditFixture >> toolLate') asArray equals: writer owedTargets asArray.
-		"Another package's method is saved as ever, and the word of before is said again."
-		answer := save value: 'toolPlain' value: '*', shop, '-y'.
-		self assert: { shop, '/ToolSessionEditFixture.extension.st' } equals: (answer at: 1) asArray.
-		self assert: 1 equals: (answer at: 2) size.
-		self assert: (((answer at: 2) at: 1) beginsWith: core, '/ToolSessionEditFixture.extension.st was not written').
-		"What the sentence says to do."
-		save value: 'toolEarly' value: '*', shop.
-		answer := writer syncMethod: #toolEarly side: #instance className: 'ToolSessionEditFixture' categories: #().
-		self install: 'toolEarly
-	^ #toolEarly' in: ToolSessionEditFixture classified: ('*', core, '-x') asSymbol.
-		answer := writer syncMethod: #toolEarly side: #instance className: 'ToolSessionEditFixture' categories: { '*', shop }.
-		self assert: #() asArray equals: (answer at: 2) asArray.
+		self assert: { core, '/package.st'. core, '/ToolSessionEditFixture.extension.st'. shop, '/ToolSessionEditFixture.extension.st' } equals: (answer at: 1) asArray.
+		self assert: { 'ToolSessionEditFixture >> toolEarly belongs to ', core, ' since that package is there, and went with this save from ', shop, '/ToolSessionEditFixture.extension.st to ', core, '/ToolSessionEditFixture.extension.st' } equals: (answer at: 2) asArray.
+		self assert: { true. true. false. true } equals: { self extensionIn: core has: 'toolEarly'. self extensionIn: core has: 'toolLate'. self extensionIn: shop has: 'toolEarly'. self extensionIn: shop has: 'toolPlain' }.
 		self assert: #() asArray equals: writer owedTargets asArray.
-		self assert: { true. true. false. true } equals: { self extensionIn: core has: 'toolEarly'. self extensionIn: core has: 'toolLate'. self extensionIn: shop has: 'toolEarly'. self extensionIn: shop has: 'toolPlain' } ].
+		self assert: #() asArray equals: ((save value: 'toolLate' value: '*', core, '-x') at: 2) asArray ].
+	"The method itself is saved: it goes as any that changes its file."
+	self withShopCore: [ :shop :core :save |
+		self assert: 3 equals: ((save value: 'toolEarly' value: '*', core, '-x') at: 1) size.
+		self assert: { true. false. true } equals: { self extensionIn: core has: 'toolEarly'. self extensionIn: shop has: 'toolEarly'. self extensionIn: shop has: 'toolPlain' } ].
 	"Where the new package has its file already, a save beside such a method writes it alone, and nothing is held."
 	self withShopCore: [ :shop :core :save |
 		files at: '/sources/', core, '/ToolSessionEditFixture.extension.st' put: 'Extension { #name : #ToolSessionEditFixture }
 '.
 		self assert: #() asArray equals: ((save value: 'toolLate' value: '*', core, '-x') at: 2) asArray.
 		self assert: { false. true. true } equals: { self extensionIn: core has: 'toolEarly'. self extensionIn: core has: 'toolLate'. self extensionIn: shop has: 'toolEarly' } ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testWhatGoesWithASaveStaysOwedWhereAFileIsNotWritten [
+	"One of the two files can't be written, or somebody has edited it: as with every move the method is in a file at any moment, what is missing is owed and named, and a later save writes it."
+	self withShopCore: [ :shop :core :save | | var answer |
+		files refuse: '/sources/', core, '/ToolSessionEditFixture.extension.st'.
+		answer := save value: 'toolLate' value: '*', core, '-x'.
+		self assert: { true. false } equals: { self extensionIn: shop has: 'toolEarly'. self extensionIn: core has: 'toolEarly' }.
+		self assert: #('ToolSessionEditFixture >> toolEarly' 'ToolSessionEditFixture >> toolLate') asArray equals: writer owedTargets asArray sorted.
+		self deny: ((answer at: 2) anySatisfy: [ :each | each includesSubstring: 'went with this save' ]).
+		files accept: '/sources/', core, '/ToolSessionEditFixture.extension.st'.
+		answer := save value: 'toolPlain' value: '*', shop, '-y'.
+		self assert: { true. true. false. true } equals: { self extensionIn: core has: 'toolEarly'. self extensionIn: core has: 'toolLate'. self extensionIn: shop has: 'toolEarly'. self extensionIn: shop has: 'toolPlain' }.
+		self assert: #() asArray equals: writer owedTargets asArray ].
+	self withShopCore: [ :shop :core :save | | var answer path edited |
+		path := '/sources/', shop, '/ToolSessionEditFixture.extension.st'.
+		files takeBases.
+		edited := (files textAt: path), '
+"By hand."
+'.
+		files at: path put: edited.
+		answer := save value: 'toolLate' value: '*', core, '-x'.
+		"The session refuses such a save before the change; this is the edit in the moment between."
+		self assert: edited equals: (files textAt: path).
+		self assert: ((answer at: 2) anySatisfy: [ :each | each includesSubstring: 'is in two files now' ]).
+		self assert: (writer owedTargets includes: 'ToolSessionEditFixture >> toolEarly').
+		answer := writer writeOwed.
+		self assert: edited equals: (files textAt: path) ]
 ]

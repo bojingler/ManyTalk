@@ -292,7 +292,7 @@ SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil hea
 	"Update every file of aClassName — its class file and the extension files of morePackages and of those its methods name now —, only the chunks that moreKeysOrNil ({ side. selector } each) name or every chunk, the header too when aHeaderToo; and with them whatever these files lack from before (owed). Answers a read-only { written. warnings }.
 
 	A method that changes its file is written into the new one first, and only once it is there taken out of the old one: if the new one can't be written, or the process ends between the two, the method is in a file all the same. What can't be written is owed: the next save of whatever class writes it, or says it again. All of it is owed from the start, until every file has been seen to have it."
-	| class written warnings own places unwritten debt somePackages someKeysOrNil aBoolean gone held |
+	| class written warnings own places unwritten debt somePackages someKeysOrNil aBoolean gone saved former |
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
 	class := self boundClassNamed: aClassName.
@@ -300,9 +300,9 @@ SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil hea
 		owed removeKey: aClassName asSymbol ifAbsent: [ nil ].
 		^ self answerWritten: #() warnings: { 'no source file was written: no class named ', aClassName asString } ].
 	debt := self owe: moreKeysOrNil in: morePackages of: aClassName.
-	someKeysOrNil := debt at: 1.
+	saved := debt at: 1.
 	somePackages := debt at: 2.
-	aBoolean := aHeaderToo or: [ someKeysOrNil isNil ].
+	aBoolean := aHeaderToo or: [ saved isNil ].
 	own := Behavior packageOf: class.
 	places := OrderedCollection new.
 	(own notNil and: [ PackageManager includesPackage: own ])
@@ -314,8 +314,11 @@ SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil hea
 	((somePackages asArray, (self packagesOfCategories: (self extensionCategoriesOf: class))) asSet asArray
 		select: [ :each | (self mayWrite: each) and: [ PackageManager includesPackage: each asSymbol ] ])
 		sorted do: [ :package | places add: (ClassFileUpdate of: class kind: #extension package: package) ].
-	held := self hold: places for: class only: someKeysOrNil warnings: warnings.
-	places do: [ :each | (held includes: each) ifFalse: [ self write: each only: someKeysOrNil header: (aBoolean and: [ each isClassFile ]) moving: nil written: written warnings: warnings ] ].
+	former := self formerFilesOf: class for: places only: saved.
+	places addAll: (((former collect: [ :each | each at: 2 ]) asSet asArray reject: [ :name | places anySatisfy: [ :each | each isClassFile not and: [ each package = name ] ] ])
+		sorted collect: [ :name | ClassFileUpdate of: class kind: #extension package: name ]).
+	someKeysOrNil := saved isNil ifTrue: [ nil ] ifFalse: [ (former inject: saved into: [ :all :each | all, (each at: 3) ]) asSet asArray ].
+	places do: [ :each | self write: each only: someKeysOrNil header: (aBoolean and: [ each isClassFile ]) moving: nil written: written warnings: warnings ].
 	"The second time over all that the file lacks, and not only what leaves it: what it says then that it lacks is all."
 	gone := places collect: [ :each | each staying select: [ :key | places anySatisfy: [ :other | other holds: key ] ] ].
 	1 to: places size do: [ :index | | var each |
@@ -325,6 +328,7 @@ SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil hea
 			self say: (self nameOf: key in: class), ' stays in ', each path, ' as it was, ', ((places anySatisfy: [ :other | other owns: key ])
 				ifTrue: [ 'until its new file is written' ]
 				ifFalse: [ 'for no file of its new category is written' ]) in: warnings ] ].
+	self say: former of: class haveGoneAmong: places in: warnings.
 	self warnOfMethodsInNoFile: class only: someKeysOrNil but: (places inject: #() into: [ :all :each | all, each staying ]) in: warnings.
 	unwritten := places select: [ :each | each isUnfinished ].
 	unwritten isEmpty ifTrue: [ owed removeKey: aClassName asSymbol ] ifFalse: [
@@ -347,33 +351,14 @@ SourcesWriter >> owe: someKeysOrNil in: somePackages of: aClassName [
 ]
 
 { #category : #syncing }
-SourcesWriter >> hold: places for: aClass only: someKeysOrNil warnings: warnings [
-	"Those of places that are not written now, since a method that belongs to them is in another file (formerFilesOf:for:only:) and no build takes a method from two. What they lack is owed, and warnings says for each why, and what to do. Only what the save concerns: someKeysOrNil name one of their methods, or nil every one."
-	| held wanted |
-	held := OrderedCollection new.
-	wanted := self setOf: someKeysOrNil.
-	(self formerFilesOf: aClass for: places only: someKeysOrNil) do: [ :former | | place keys missed |
+SourcesWriter >> say: formerFiles of: aClass haveGoneAmong: places in: warnings [
+	"Which methods of formerFiles (formerFilesOf:for:only:) went with the save: nobody had asked for them. One that did not get there, or is still in its old file, has its own sentence."
+	formerFiles do: [ :former | | place old keys |
 		place := former at: 1.
-		keys := (self methodsOf: aClass kind: place kind package: place package) collect: [ :each | self keyOf: each ].
-		missed := wanted isNil ifTrue: [ keys ] ifFalse: [ keys select: [ :key | wanted includes: key ] ].
-		missed isEmpty ifFalse: [
-			place keys: keys; missed: missed.
-			held add: place.
-			self say: (self textOfHolding: former of: aClass) in: warnings ] ].
-	^ held
-]
-
-{ #category : #syncing }
-SourcesWriter >> textOfHolding: aFormerFile of: aClass [
-	"Why the place of aFormerFile (formerFilesOf:for:only:) is not written, and what to do."
-	| place name keys one category |
-	place := aFormerFile at: 1.
-	name := aFormerFile at: 2.
-	keys := aFormerFile at: 3.
-	one := keys size = 1.
-	category := (Behavior methodOf: (((keys at: 1) at: 1) == #class ifTrue: [ Behavior classOf: aClass ] ifFalse: [ aClass ]) at: ((keys at: 1) at: 2)) category asString.
-	^ place path, ' was not written: ', (self namesOf: keys in: aClass), (one ifTrue: [ ' belongs to ' ] ifFalse: [ ' belong to ' ]), place package, ' since that package is there, and ', (one ifTrue: [ 'is' ] ifFalse: [ 'are' ]),
-		' still in ', name, '/', (Behavior nameOf: aClass) asString, '.extension.st. No build takes a method from two files. Save ', (one ifTrue: [ 'it' ] ifFalse: [ 'each' ]), ' under `*', name, '` first, and then under `', category, '` again'
+		old := places detect: [ :each | each isClassFile not and: [ each package = (former at: 2) ] ].
+		keys := (former at: 3) select: [ :key | (place holds: key) and: [ (old staying includes: key) not and: [ (old misses: key) not ] ] ].
+		keys isEmpty ifFalse: [
+			self say: (self namesOf: keys in: aClass), (keys size = 1 ifTrue: [ ' belongs to ' ] ifFalse: [ ' belong to ' ]), place package, ' since that package is there, and went with this save from ', old path, ' to ', place path in: warnings ] ]
 ]
 
 { #category : #syncing }
@@ -387,7 +372,7 @@ SourcesWriter >> namesOf: someKeys in: aClass [
 
 { #category : #syncing }
 SourcesWriter >> formerFilesOf: aClass for: places only: someKeysOrNil [
-	"Where a save would write a method into a second file. A category names the longest name of a package that there is: a new package Shop-Core takes what Shop has in `*Shop-Core-x`, and it stays in Shop's file until somebody saves it. Answers for each extension file of places, and each package that had its methods, { the place. that package's name. the keys of the methods }: those that someKeysOrNil name, or any for nil or where the place has no file yet, which is written whole. The kernel's packages have none for another: their methods stand under exactly a package's name (PackageCategoryTest). A method that is saved and whose old file is among places is none of these: it goes its ordinary way from there."
+	"What goes with a save, for else the save would write it into a second file. A category names the longest name of a package that there is: a new package Shop-Core takes what Shop has in `*Shop-Core-x`, and it stays in Shop's file until somebody saves it. Answers for each extension file of places, and each package that had its methods, { the place. that package's name. the keys of the methods }: those that someKeysOrNil name, or any for nil or where the place has no file yet, which is written whole. The kernel's packages have none for another: their methods stand under exactly a package's name (PackageCategoryTest). A method that is saved and whose old file is among places is none of these: it goes its ordinary way from there."
 	| found wanted |
 	found := OrderedCollection new.
 	wanted := self setOf: someKeysOrNil.
