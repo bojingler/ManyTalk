@@ -100,7 +100,12 @@ impl Mcp {
 
     /// `manytalk mcp` over `project` with the further arguments `extra` (`--writer`, slice WS-MV8).
     fn start_with(project: &Path, extra: &[&str]) -> Mcp {
-        let mut child = common::manytalk_command()
+        Mcp::start_from(common::manytalk_command(), project, extra)
+    }
+
+    /// The same from `command`, the binary with its environment.
+    fn start_from(mut command: std::process::Command, project: &Path, extra: &[&str]) -> Mcp {
+        let mut child = command
             .args(["mcp", "--project"])
             .arg(project)
             .arg("--kernel")
@@ -1448,4 +1453,175 @@ fn save_on(mcp: &mut Mcp, workspace: &str, source: &str) -> String {
             quoted(source)
         ),
     )
+}
+
+/// A method that is saved in another category goes from one file to another, two writes. The process that
+/// serves the image ends at each point of them (`MANYTALK_TEST_STOP_AT_WRITE`), the next one recovers the files
+/// from the journal: the method is in one file, in none never, and the project builds.
+#[test]
+fn a_process_that_ends_at_any_write_leaves_a_moved_method_in_one_file() {
+    if !cfg!(debug_assertions) {
+        println!("skipped: the knob is in debug builds alone");
+        return;
+    }
+    for stop in 1..=7 {
+        let Some(project) = shapes(&format!("stop-{stop}")) else {
+            return;
+        };
+        let mut command = common::manytalk_command();
+        command.env("MANYTALK_TEST_STOP_AT_WRITE", stop.to_string());
+        let mut mcp = Mcp::start_from(command, &project, &[]);
+        let saved = mcp.save_in("Square", "area\n\t^ side * side", "*Shapes-Tests");
+        // Two writes of three points each: the seventh is never passed.
+        assert_eq!(
+            saved.contains(r#""isError":false"#),
+            stop == 7,
+            "{stop}: {saved}"
+        );
+        let source = mcp.call(
+            "method_source",
+            r#"{"class":"Square","side":"instance","selector":"area"}"#,
+        );
+        assert!(source.contains("side * side"), "{stop}: {source}");
+        assert_eq!(
+            mcp.stderr().contains("the process ends"),
+            stop < 7,
+            "{stop}: {}",
+            mcp.stderr()
+        );
+        let holds = |file: &str| {
+            std::fs::read_to_string(project.join("src").join(file))
+                .is_ok_and(|text| text.contains("Square >> area ["))
+        };
+        let files = [
+            holds("Shapes/Square.class.st"),
+            holds("Shapes-Tests/Square.extension.st"),
+        ];
+        assert!(files[0] != files[1], "{stop}: {files:?}");
+        mcp.stop();
+        let built = common::manytalk_command()
+            .args(["build", "--project"])
+            .arg(&project)
+            .arg("--kernel")
+            .arg(repo_root().join("corpus"))
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{stop}: {}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let _ = std::fs::remove_dir_all(&project);
+    }
+}
+
+/// A method moved into another file, the process killed, and one of the two files edited by hand: the files of a
+/// change stay together, the method is in one of them, and the next start builds the project and says which
+/// change it was. It did not start, or the method was in no file.
+#[test]
+fn a_hand_edit_after_a_crash_keeps_the_files_of_its_change() {
+    for new_file in [true, false] {
+        let Some(project) = shapes(&format!("hand-{new_file}")) else {
+            return;
+        };
+        let old = project.join("src/Shapes/Square.class.st");
+        let new = project.join("src/Shapes-Tests/Square.extension.st");
+        let mut mcp = Mcp::start(&project);
+        let saved = mcp.save_in("Square", "area\n\t^ side * side", "*Shapes-Tests");
+        assert!(saved.contains(r#""isError":false"#), "{saved}");
+        mcp.kill();
+        let (edited, other) = if new_file { (&new, &old) } else { (&old, &new) };
+        let text = read(edited);
+        let (from, to) = if new_file {
+            ("side * side", "side * side * 1")
+        } else {
+            ("^ true", "^ side = side")
+        };
+        assert!(text.contains(from), "{text}");
+        std::fs::write(edited, text.replace(from, to)).unwrap();
+        let (edited, other) = (read(edited), read(other));
+        let mut mcp = Mcp::start(&project);
+        let info = mcp.call("image_info", "{}");
+        assert!(
+            info.contains("Square >> area saved in *Shapes-Tests"),
+            "{info}"
+        );
+        let files = [read(&old), read(&new)];
+        assert_eq!(
+            files,
+            if new_file {
+                [other.clone(), edited.clone()]
+            } else {
+                [edited.clone(), other.clone()]
+            }
+        );
+        assert!(!files[0].contains("Square >> area [") && files[1].contains("Square >> area ["));
+        mcp.stop();
+        let _ = std::fs::remove_dir_all(&project);
+    }
+}
+
+/// Closes the directory `dir` to new files, or opens it again.
+#[cfg(unix)]
+fn close(dir: &Path, is_closed: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if is_closed { 0o555 } else { 0o755 };
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// `image_info` and `checkpoint` name what the files lack since a write failed, and the clean stop writes it or names
+/// it on standard error.
+#[cfg(unix)]
+#[test]
+fn what_the_files_lack_is_named_until_it_is_written() {
+    let Some(project) = shapes("owed") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&project);
+    let folder = project.join("src/Shapes-Tests");
+    let file = project.join("src/Shapes-Tests/Square.extension.st");
+    let workspace = mcp.workspace();
+    close(&folder, true);
+    let save = |mcp: &mut Mcp, selector: &str| {
+        mcp.call(
+            "save_method",
+            &format!(
+                r#"{{"workspace":"{workspace}","class":"Square","side":"instance","source":"{selector} ^ 1","category":"*Shapes-Tests","base":"absent"}}"#
+            ),
+        )
+    };
+    let saved = save(&mut mcp, "late");
+    assert!(
+        saved.contains("Square.extension.st was not written"),
+        "{saved}"
+    );
+    let info = mcp.call("image_info", "{}");
+    assert!(
+        info.contains(r#""writesOwed":["Square >> late"]"#),
+        "{info}"
+    );
+    let checkpoint = mcp.call("checkpoint", "{}");
+    assert!(
+        checkpoint.contains("Saved, and not in the files: Square >> late. The image alone has it"),
+        "{checkpoint}"
+    );
+    close(&folder, false);
+    let checkpoint = mcp.call("checkpoint", "{}");
+    assert!(checkpoint.contains(r#""content":[]"#), "{checkpoint}");
+    assert!(read(&file).contains("Square >> late ["));
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""writesOwed":[]"#), "{info}");
+    close(&folder, true);
+    let saved = save(&mut mcp, "later");
+    assert!(
+        saved.contains("Square.extension.st was not written"),
+        "{saved}"
+    );
+    let said = mcp.stop();
+    close(&folder, false);
+    assert!(
+        said.contains("The files do not have as the image had it: Square >> later"),
+        "{said}"
+    );
+    let _ = std::fs::remove_dir_all(&project);
 }

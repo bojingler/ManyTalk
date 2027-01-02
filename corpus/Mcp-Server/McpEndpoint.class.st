@@ -440,6 +440,7 @@ McpEndpoint >> stop [
 	grants values asArray do: [ :each | self endGrant: each how: #closed ].
 	self awaitClosing.
 	calls := OrderedCollection new.
+	(self writeOwed: #writeOwedAtTheEnd) do: [ :each | Transcript show: 'mcp endpoint: ', each; cr ].
 	self stopJournal.
 	self withdrawBrowserApprovals.
 	Transcript unsubscribe: transcriptQueue reference.
@@ -678,6 +679,26 @@ McpEndpoint >> transcriptBuffer [
 McpEndpoint >> changesNotWritten [
 	"The changes made by evaluation that no file holds, as image_info lists them."
 	^ (unwritten collect: [ :each | each at: 2 ]) asArray
+]
+
+{ #category : #accessing }
+McpEndpoint >> writesOwed [
+	"What the tools saved and no file has, since it could not be written (SourcesWriter >> owedTargets), as image_info lists it."
+	(sourcesWriter isNil or: [ floorWords notNil ]) ifTrue: [ ^ #() ].
+	^ [ session askSourcesWriter: #owedTargets with: #() ] on: Error do: [ :error | error return: { self textOfUnasked: error } ]
+]
+
+{ #category : #accessing }
+McpEndpoint >> writeOwed: aSelector [
+	"Ask the sources writer to write what it could not before (aSelector, #writeOwed or #writeOwedAtTheEnd); the sentences for what is still missing."
+	(sourcesWriter isNil or: [ floorWords notNil ]) ifTrue: [ ^ #() ].
+	^ [ (session askSourcesWriter: aSelector with: #()) at: 2 ] on: Error do: [ :error | error return: { self textOfUnasked: error } ]
+]
+
+{ #category : #accessing }
+McpEndpoint >> textOfUnasked: anError [
+	"Said in place of what is owed where the sources writer could not be asked: an empty answer would say that nothing is."
+	^ 'whether every save is in the files is not known: the sources writer did not answer (', (anError messageText ifNil: [ anError class name ]) asString, ')'
 ]
 
 { #category : #receiving }
@@ -1585,6 +1606,7 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 		at: 'writer' put: writerName;
 		at: 'approveIn' put: approveIn asString;
 		at: 'changesNotWritten' put: self changesNotWritten;
+		at: 'writesOwed' put: self writesOwed;
 		at: 'changesLost' put: lostChanges;
 		at: 'workspaces' put: (workspaces collect: [ :each | self describeWorkspace: each ]) asArray;
 		at: 'workspaceLimit' put: workspaceLimit;
@@ -2840,6 +2862,8 @@ McpEndpoint >> textOfRecovery: aReport [
 	text nextPutAll: 'The image was recovered to unit '; nextPutAll: (aReport at: 'unit') printString; nextPutAll: ' ('; nextPutAll: (aReport at: 'reason') asString; nextPutAll: '): '.
 	text nextPutAll: (count value: 'restored') printString; nextPutAll: ' files restored, '; nextPutAll: (count value: 'kept') printString; nextPutAll: ' kept as found, '; nextPutAll: (count value: 'removed') printString; nextPutAll: ' removed, '; nextPutAll: (count value: 'missing') printString; nextPutAll: ' missing; '.
 	text nextPutAll: (aReport at: 'installed' ifAbsent: [ #() ]) size printString; nextPutAll: ' methods installed again (not written to any file), '; nextPutAll: (aReport at: 'skipped' ifAbsent: [ #() ]) size printString; nextPutAll: ' skipped.'.
+	"What stays for a file that somebody changed, and what was interrupted: the host's words."
+	(aReport at: 'told' ifAbsent: [ nil ]) ifNotNil: [ :words | text lf; nextPutAll: words; nextPutAll: '.' ].
 	(offered values reject: [ :each | replayed includes: (each at: 'seq') ]) isEmpty ifFalse: [
 		text nextPutAll: '
 Offered (replay_entry { seq } or replay_unit { unit }; an evaluation is never run again by itself):'.
@@ -2874,7 +2898,7 @@ McpEndpoint >> textOfOffer: anOffer [
 	| change |
 	(anOffer at: 'kind') = 'evaluation' ifTrue: [ ^ 'evaluation: ', ((anOffer at: 'source') ifNil: [ '' ]) ].
 	change := anOffer at: 'change' ifAbsent: [ Dictionary new ].
-	^ (anOffer at: 'kind'), ' ', (change at: 'kind' ifAbsent: [ '' ]), ' ', ((change at: 'className' ifAbsent: [ change at: 'name' ifAbsent: [ change at: 'package' ifAbsent: [ '' ] ] ]) ifNil: [ '' ]), ((change at: 'selector' ifAbsent: [ nil ]) ifNil: [ '' ] ifNotNil: [ :selector | ' >> ', selector ])
+	^ (anOffer at: 'kind'), ' ', (change at: 'kind' ifAbsent: [ '' ]), ' ', ((change at: 'className' ifAbsent: [ change at: 'name' ifAbsent: [ change at: 'package' ifAbsent: [ '' ] ] ]) ifNil: [ '' ]), ((change at: 'selector' ifAbsent: [ nil ]) ifNil: [ '' ] ifNotNil: [ :selector | ' >> ', selector ]), ((anOffer at: 'filesStayed' ifAbsent: [ false ]) == true ifTrue: [ ' (its files stayed as they were: look whether it is there already)' ] ifFalse: [ '' ])
 ]
 
 { #category : #journal }
@@ -3157,7 +3181,7 @@ McpEndpoint >> textOfFiles: aComparison conflicts: someConflicts [
 { #category : #journal }
 McpEndpoint >> checkpoint: aCall [
 	"checkpoint { backgroundTasks?, intent?, label?, accept? } (J.5): an end intent, listed in the read-only profile too (it writes the journal, never code). One with background tasks still running is held — the unit spans them —, any other is armed, and the unit closes at the next quiet point (closeUnitIfDue), right after this reply when no other call is in flight. The label's first line, cut at 80 characters, is kept for the eye (J.8: the plugin passes one only where the administrator opted in); since slice WS-MC5 a labelled checkpoint closes a unit even when nothing was journaled since the last close, so that the point asked for is named. Answers no content (J.5), structuredContent { recording, unit, held }. Since slice WS-MV3 accept: true asks the user by elicitation — the answer reaching the image, never the model (D140, K4) — whether the unit closes with the project's files as they are while they differ from the image (WS-RJ1's held accept): only on the user's yes does the next quiet point close it over them."
-	| background count label accept structured |
+	| background count label accept structured missing |
 	journal isNil ifTrue: [ ^ self finishQuietly: aCall structured: (Dictionary new at: 'recording' put: false; yourself) ].
 	background := self backgroundTasksOf: (aCall argument: 'backgroundTasks').
 	count := background isNil ifTrue: [ 0 ] ifFalse: [ background ].
@@ -3176,8 +3200,15 @@ McpEndpoint >> checkpoint: aCall [
 		at: 'held' put: count > 0;
 		at: 'accept' put: accept ~~ false;
 		yourself.
+	"The unit's snapshot is of the files, so what they lack is not in it."
+	missing := self writeOwed: #writeOwed.
 	((aCall argument: 'backgroundTasks') notNil and: [ background isNil ]) ifTrue: [ structured at: 'backgroundTasks' put: 'unread' ].
-	self finishQuietly: aCall structured: structured
+	missing isEmpty ifTrue: [ ^ self finishQuietly: aCall structured: structured ].
+	structured at: 'writesOwed' put: self writesOwed.
+	self finish: aCall structured: structured text: (missing
+		inject: 'Saved, and not in the files: ', ((structured at: 'writesOwed') inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]), '. The image alone has it, and it is gone when the image ends. Tell the user. The reasons:'
+		into: [ :all :each | all, '
+- ', each ])
 ]
 
 { #category : #journal }

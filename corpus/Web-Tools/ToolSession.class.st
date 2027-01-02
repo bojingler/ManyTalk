@@ -3739,9 +3739,11 @@ ToolSession >> ownPid [
 
 { #category : #'operations - server' }
 ToolSession >> stopServer: id [
-	"server.stop (ADR-008, ADR-017 J): answer true, then ask the listener actor to stop. The reply goes out first, because the stop cancels every connection task, this one included; the connection then closes, and manytalk serve exits once the listener actor has terminated. Authenticated like every operation: the WebSocket was opened with the session token."
+	"server.stop (ADR-008, ADR-017 J): answer true, or the sentences for what the sources writer could not write into the files, which it tries for the last time here (writeOwedAtTheEnd), since the page is the one that can show them; then ask the listener actor to stop. The reply goes out first, because the stop cancels every connection task, this one included; the connection then closes, and manytalk serve exits once the listener actor has terminated. Authenticated like every operation: the WebSocket was opened with the session token."
+	| missing |
 	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor' ].
-	self reply: id result: true.
+	missing := sourcesWriter isNil ifTrue: [ #() ] ifFalse: [ [ (self askSourcesWriter: #writeOwedAtTheEnd with: #()) at: 2 ] on: Error do: [ :error | error return: #() ] ].
+	self reply: id result: (missing isEmpty ifTrue: [ true ] ifFalse: [ missing ]).
 	[ listener send: #stop ] on: ActorUnavailable do: [ :e | e return: nil ]
 ]
 

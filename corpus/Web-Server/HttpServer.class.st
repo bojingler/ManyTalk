@@ -229,7 +229,21 @@ HttpServer >> stop [
 	"Stop serving (ADR-008, ADR-017 J): mark the server stopped and shut it down — every connection task is cancelled and the listener closed. Sent as a message to the listener actor (manytalk serve on a stop line or the end of its input, the server.stop operation), it is served between two slices, and the slice queued behind it closes the actor. Under --mcp the endpoint is told the end of serving (endMcp), so that it closes every workspace with the server (ADR-035 C.5)."
 	running := false.
 	self shutDown.
+	self writeOwed.
 	self endMcp
+]
+
+{ #category : #lifecycle }
+HttpServer >> writeOwed [
+	"The sources writer's last turn: what an earlier save could not write, written now or named on the Transcript (SourcesWriter >> writeOwedAtTheEnd)."
+	sourcesWriter isNil ifTrue: [ ^ self ].
+	[ | missing |
+	missing := (sourcesWriter request: #writeOwedAtTheEnd) value at: 2.
+	missing do: [ :each | Transcript show: each; cr ].
+	"The server ends with this turn, and the text is to be out by then."
+	missing isEmpty ifFalse: [ Transcript flush ] ]
+		on: Error
+		do: [ :error | error return: nil ]
 ]
 
 { #category : #lifecycle }

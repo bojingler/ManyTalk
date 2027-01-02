@@ -7707,7 +7707,7 @@ customElements.define(''mt-approvals'', MtApprovals);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 92284 bytes, in 12 literals of at most 8192 bytes."
+	"web/mt-processes.js, 92490 bytes, in 12 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/web-tools.md). Two kinds of facts, labelled as such in the page:
@@ -9251,8 +9251,12 @@ class MtProcesses extends HTMLElement {
     }
     this.#setStatus(''Stopping the server'', ''busy'');
     try {
-      await client.request(''server.stop'');
-      this.#setStatus(''The server is stopping: this page disconnects.'', ''idle'');
+      const missing = await client.request(''server.stop'');
+      if (Array.isArray(missing)) {
+        this.#setStatus(`The server is stopping. Not everything that was saved is in the files. ${missing.join('' '')}`, ''error'');
+      } else {
+        this.#setStatus(''The server is stopping: this page disconnects.'', ''idle'');
+      }
     } catch (error) {
       const tag = error && error.tag ? ` [${error.tag}]` : '''';
       this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
@@ -9287,13 +9291,13 @@ class MtProcesses extends HTMLElement {
   #checkbox(label, title, onChange) {
     const wrapper = document.createElement(''label'');
     wrapper.className = ''mt-check'';
-    wrapper.title = title;
+'.
+		'    wrapper.title = title;
     const box = document.createElement(''input'');
     box.type = ''checkbox'';
     box.addEventListener(''change'', onChange);
     wrapper.append(box, document.createTextNode(` ${label}`));
-'.
-		'    return [wrapper, box];
+    return [wrapper, box];
   }
 
   #build() {
@@ -9413,9 +9417,9 @@ class MtProcesses extends HTMLElement {
     const controlHead = document.createElement(''th'');
     controlHead.scope = ''col'';
     controlHead.className = ''mt-table-head mt-table-control'';
-    controlHead.textContent = ''Server control'';
 '.
-		'    controlHead.title = ''server.cancelEvaluation: cancel a session\''s evaluation alone (slice WS-E9.0); server.cancelConnection: cancel another session\''s task (ADR-021 D.5) — controls of the server, not lifecycle or debug operations'';
+		'    controlHead.textContent = ''Server control'';
+    controlHead.title = ''server.cancelEvaluation: cancel a session\''s evaluation alone (slice WS-E9.0); server.cancelConnection: cancel another session\''s task (ADR-021 D.5) — controls of the server, not lifecycle or debug operations'';
     headRow.append(controlHead);
     thead.append(headRow);
     this.#rows = document.createElement(''tbody'');

@@ -1583,6 +1583,9 @@ fn serve_with(
                 // Accepted, or the actor is closing already and its own turns finish the stop.
                 Ok(Ok(())) | Ok(Err(Undelivered::Unavailable)) => {
                     stop_sent = true;
+                    // What the stop says of the files that it could not write (`HttpServer >> writeOwed`):
+                    // no page is left to show the Transcript.
+                    session.settings.transcript_to_stderr.set(true);
                     phase(crate::mcp::Phase::Stopping);
                 }
                 // The ledger had no record left: try again after the next slice.
