@@ -1331,7 +1331,8 @@ fn what_only_a_rewind_point_keeps_is_no_lack_of_memory() {
              1 to: {rounds} do: [ :i | n := n + 1 ]. big := Array new: 6000001. big size + f"
         );
         for form in [Level0Form::Off, FORMS[0], FORMS[1]] {
-            let mut s = Session::in_words(1, form, 10 << 20);
+            // Room for the kernel (4.5 million words on 2027-01-02) and one array, not for two.
+            let mut s = Session::in_words(1, form, 12 << 20);
             assert_eq!(
                 s.ending(&source, None),
                 Ok(6_000_002),
@@ -1344,13 +1345,13 @@ fn what_only_a_rewind_point_keeps_is_no_lack_of_memory() {
 
 #[test]
 fn a_large_integer_that_only_a_rewind_point_keeps_is_no_lack_of_memory() {
-    // As above with an Integer of 45 MB in a heap of 80, whose arithmetic answers no room by a
+    // As above with an Integer of 45 MB in a heap of 96, whose arithmetic answers no room by a
     // failure that its method signals: the signal would resolve the attempt and stand.
     let source = "| var big f | Array new: 1. big := 1 bitShift: 360000000. \
                   f := Level0Fixture slowPure: 1. big := nil. big := 1 bitShift: 360000008. \
                   big > 0 ifTrue: [ f ] ifFalse: [ 0 ]";
     for form in [Level0Form::Off, FORMS[0], FORMS[1]] {
-        let mut s = Session::in_words(1, form, 10 << 20);
+        let mut s = Session::in_words(1, form, 12 << 20);
         assert_eq!(s.ending(source, None), Ok(1), "{form:?}");
         assert_eq!(s.count("liveAttempts"), 0, "{form:?}");
     }
