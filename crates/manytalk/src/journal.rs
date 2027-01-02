@@ -3779,17 +3779,19 @@ mod tests {
     #[test]
     fn nothing_is_removed_while_a_manifest_cannot_be_read() {
         let scratch = Scratch::new("unknown");
+        let hash = hex(&sha256(b"square v1\n"));
+        // A session from its start to its stop: whether the store still has the first one's content, and what
+        // the start said. It has ended before the next begins, which can't move its open journal on Windows.
         let session = |text: &str| {
             fs::write(scratch.file("Shapes/Square.class.st"), text).unwrap();
             let opened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
             let journal = opened.journal;
             append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
             append(&journal, &line(2, 1, "stop", ""), true);
-            (journal, opened.notes.join("\n"))
+            (journal.store.get(&hash).is_ok(), opened.notes.join("\n"))
         };
         session("square v1\n");
         session("square v2\n");
-        let hash = hex(&sha256(b"square v1\n"));
         let manifest = Layout::under(&scratch.build())
             .previous()
             .join("1/units/0.json");
@@ -3800,8 +3802,8 @@ mod tests {
             previous.join(k.to_string()).join("units/0.json")
         };
         fs::write(&manifest, "{\"files\":").unwrap();
-        let (journal, notes) = session("square v3\n");
-        assert!(journal.store.get(&hash).is_ok(), "{notes}");
+        let (has_it, notes) = session("square v3\n");
+        assert!(has_it, "{notes}");
         assert!(
             notes.contains(
                 "it is not known what it names, so nothing of the change journal's store is removed"
@@ -3811,17 +3813,17 @@ mod tests {
         // A directory in its place, as one that can't be read.
         fs::remove_dir_all(at(2).parent().unwrap()).unwrap();
         fs::write(at(2).parent().unwrap(), "no directory").unwrap();
-        let (journal, notes) = session("square v4\n");
-        assert!(journal.store.get(&hash).is_ok(), "{notes}");
+        let (has_it, notes) = session("square v4\n");
+        assert!(has_it, "{notes}");
         // Readable again, and named: it stays, and nothing is said. Named no more: it goes.
         fs::remove_file(at(3).parent().unwrap()).unwrap();
         fs::create_dir(at(3).parent().unwrap()).unwrap();
         fs::write(at(3), &text).unwrap();
-        let (journal, notes) = session("square v5\n");
-        assert!(journal.store.get(&hash).is_ok(), "{notes}");
+        let (has_it, notes) = session("square v5\n");
+        assert!(has_it, "{notes}");
         assert!(!notes.contains("could not be read"), "{notes}");
-        let (journal, _) = session("square v6\n");
-        assert!(journal.store.get(&hash).is_err());
+        let (has_it, _) = session("square v6\n");
+        assert!(!has_it);
     }
 
     /// A start that is ended before its first unit, again and again, pushes no session out that has one.
