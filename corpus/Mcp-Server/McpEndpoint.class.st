@@ -4521,13 +4521,27 @@ McpEndpoint >> tellDiskTo: aWorkspace [
 	"One notice in place of hundreds, where many files changed on disk at once and code that aWorkspace took into account is among them (the registry has told it of one): all files that changed or came back since the last such notice was delivered, as they are now. An
 	undelivered one gives way to it, and nothing is told where nothing is new. So a poll that compares the next few files holds no call again."
 	| events last changed back |
-	events := [ self askSourcesWriter: #filesOnDisk with: #() ] on: Error do: [ :error | ^ self ].
+	events := [ self askSourcesWriter: #filesOnDisk with: #() ] on: Error do: [ :error |
+		^ aWorkspace showDisk: (self noticeOfUnknownFiles: error) through: aWorkspace diskTold ].
 	last := events at: 1.
 	changed := ((events at: 2) select: [ :each | (each at: 2) > aWorkspace diskTold ]) collect: [ :each | each at: 1 ].
 	back := ((events at: 3) select: [ :each | (each at: 3) > aWorkspace diskTold and: [ (each at: 2) <= aWorkspace diskTold ] ]) collect: [ :each | each at: 1 ].
 	aWorkspace
 		showDisk: ((changed isEmpty and: [ back isEmpty ]) ifTrue: [ nil ] ifFalse: [ self noticeOfChanged: changed back: back ])
 		through: last
+]
+
+{ #category : #notices }
+McpEndpoint >> noticeOfUnknownFiles: anError [
+	"The notice of many changed files where the sources writer could not say which, and a line in the log: a workspace that hears nothing goes on with what it read."
+	| why |
+	why := (anError messageText ifNil: [ anError class name ]) asString.
+	Transcript show: 'mcp endpoint: the sources writer did not say which files changed on disk: ', why; cr.
+	^ Dictionary new
+		at: 'kind' put: 'disk';
+		at: 'files' put: nil;
+		at: 'text' put: 'many files changed on disk, with code this workspace took into account among them, and the sources writer did not say which (', why, '). What you read before may not be what the files have: image_info names them, adopt_changes takes them in (the user approves)';
+		yourself
 ]
 
 { #category : #notices }
@@ -4552,15 +4566,21 @@ McpEndpoint >> noticeOfChanged: somePaths back: otherPaths [
 
 { #category : #notices }
 McpEndpoint >> gatherTakenIn: aWorkspace [
-	"Where the image took in files (adopt_changes, or Load from disk in the browser), aWorkspace has a notice for each change of what it read. It is in the place of an undelivered one that the same differs on disk. More of them than files that count as many
+	"Where the image took in files (adopt_changes, or Load from disk in the browser), aWorkspace has a notice for each change of what it read. It is in the place of an undelivered one from before it that the same differs on disk; one from after it tells of a newer version in the file, and stays. More of them than files that count as many
 	(SourcesWriter class >> manyFiles) become one: { kind: takenIn, count, untold, packages, text }, where the first of them stood; what other writers changed stays as it is. A workspace's queue has room for a hundred, so the rest of a thousand are gap marks: they go along (untold),
 	and the text says that another writer's change may be among them."
-	| taken targets target pending notice packages kept gaps |
+	| taken came older target var pending notice packages kept gaps |
 	taken := aWorkspace pendingNotices select: [ :each | self isTakenIn: each ].
 	taken isEmpty ifTrue: [ ^ self ].
 	target := [ :each | { each at: 'class'. each at: 'side'. each at: 'selector' } ].
-	targets := ((taken reject: [ :each | (each at: 'kind') = 'takenIn' ]) collect: target) asSet.
-	aWorkspace dropNotices: [ :each | (each at: 'onDisk' ifAbsent: [ false ]) == true and: [ targets includes: (target value: each) ] ].
+	came := Dictionary new.
+	pending := aWorkspace pendingNotices.
+	pending doWithIndex: [ :each :index |
+		((self isTakenIn: each) and: [ (each at: 'kind') = 'changed' ]) ifTrue: [ came at: (target value: each) put: index ] ].
+	older := IdentitySet new.
+	pending doWithIndex: [ :each :index |
+		((each at: 'onDisk' ifAbsent: [ false ]) == true and: [ (came at: (target value: each) ifAbsent: [ 0 ]) > index ]) ifTrue: [ older add: each ] ].
+	aWorkspace dropNotices: [ :each | older includes: each ].
 	"One that was made already takes up what comes after it: the gap marks wait for room in the queue."
 	(taken size > SourcesWriter manyFiles or: [ taken anySatisfy: [ :each | (each at: 'kind') = 'takenIn' ] ]) ifFalse: [ ^ self ].
 	pending := aWorkspace pendingNotices.
@@ -6758,21 +6778,24 @@ McpEndpoint >> changeBy: aTarget of: aFile state: aState keep: someKeys judged: 
 	plan := class ifTrue: [ (judged at: 2) at: { path. aTarget at: 'class' } ifAbsent: [ nil ] ] ifFalse: [ nil ].
 	lost := class ifTrue: [ self variablesLostBy: aTarget ] ifFalse: [ #(#() #()) ].
 	^ { path. aTarget. (plan notNil and: [ (plan at: 'removed') notEmpty ]) ifTrue: [ #values ] ifFalse: [
-		((lost at: 1) notEmpty or: [ (lost at: 2) notEmpty ]) ifTrue: [ #variables ] ifFalse: [
+		(lost isNil or: [ (lost at: 1) notEmpty or: [ (lost at: 2) notEmpty ] ]) ifTrue: [ #variables ] ifFalse: [
 			aState = 'both' ifTrue: [ #both ] ifFalse: [ nil ] ] ].
 		change, 'the file''s version is taken', (self conditionOf: aTarget in: aFile judged: judged), (plan isNil ifTrue: [ '' ] ifFalse: [ ': ', (plan at: 'text') ]),
-			((plan notNil or: [ (lost at: 1) isEmpty ]) ifTrue: [ '' ] ifFalse: [ '. Its objects lose ', (VariableChanges textOfNames: (lost at: 1)) ]),
-			((lost at: 2) isEmpty ifTrue: [ '' ] ifFalse: [ '. With it goes what the class has in ', (VariableChanges textOfNames: (lost at: 2)) ]).
+			(lost isNil
+				ifTrue: [ '. What it loses is not known, since the header can''t be read' ]
+				ifFalse: [
+					((plan notNil or: [ (lost at: 1) isEmpty ]) ifTrue: [ '' ] ifFalse: [ '. Its objects lose ', (VariableChanges textOfNames: (lost at: 1)) ]),
+						((lost at: 2) isEmpty ifTrue: [ '' ] ifFalse: [ '. With it goes what the class has in ', (VariableChanges textOfNames: (lost at: 2)) ]) ]).
 		open. false }
 ]
 
 { #category : #'disk changes' }
 McpEndpoint >> variablesLostBy: aTarget [
-	"{ the variables of objects. the class variables and the variables of the class itself } that the image's header of a class has and the file's has not, names of Symbols each."
+	"{ the variables of objects. the class variables and the variables of the class itself } that the image's header of a class has and the file's has not, names of Symbols each; nil where one of the headers can't be read, so that nobody knows."
 	| old new |
 	(aTarget at: 'image') isNil ifTrue: [ ^ #(#() #()) ].
-	old := [ ClassDefinitionReader read: (aTarget at: 'image') ] on: Error do: [ :error | ^ #(#() #()) ].
-	new := [ ClassDefinitionReader read: (aTarget at: 'disk') ] on: Error do: [ :error | ^ #(#() #()) ].
+	old := [ ClassDefinitionReader read: (aTarget at: 'image') ] on: Error do: [ :error | ^ nil ].
+	new := [ ClassDefinitionReader read: (aTarget at: 'disk') ] on: Error do: [ :error | ^ nil ].
 	^ { (old instanceVariables, (old fields ifNil: [ #() ])) reject: [ :each | new instanceVariables, (new fields ifNil: [ #() ]) includes: each ].
 		((old classVariables, old classInstanceVariables) collect: [ :each | each name ]) reject: [ :name | new classVariables, new classInstanceVariables anySatisfy: [ :each | each name = name ] ] }
 ]

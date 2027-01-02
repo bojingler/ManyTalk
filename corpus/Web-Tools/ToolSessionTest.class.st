@@ -1335,7 +1335,7 @@ ToolSessionTest >> testWritesTheSourcesAfterASaveAndARemoval [
 	path := '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
 	files at: path put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
 	[ session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolWrittenSave
 	^ #written' category: 'checks' epoch: nil).
 	connection queue: (self saveRequest: 2 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolWrittenSave ^' category: 'checks' epoch: nil).
@@ -1367,7 +1367,7 @@ ToolSessionTest >> testSavesAndWritesAMethodWhoseNameBeginsWithAnyLetter [
 	path := '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
 	files at: path put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
 	[ session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	id := 0.
 	{ 'änder ^ #ohne' -> #änder. 'ändere: x ^ x' -> #ändere:. 'ändere: x zu: y ^ { x. y }' -> #ändere:zu:. '数える ^ 3' -> #数える } do: [ :each | | result |
 		id := id + 1.
@@ -1391,7 +1391,7 @@ ToolSessionTest >> testReportsAFileNotWrittenAsAWarning [
 	files refuse: '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
 	[ | session |
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolUnwritten ^ #kept' category: 'checks' epoch: nil).
 	session step.
 	reply := (connection sentObjects at: 1) at: 'result'.
@@ -2527,7 +2527,7 @@ ToolSessionTest >> testRedefinesAPackagesRequirementsAndComment [
 	| files session package other path var reply var refusal var record |
 	files := RecordingFiles new.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	package := self scratchPackageIn: session.
 	path := '/sources/', package, '/package.st'.
 	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'comment'. 'Redefined by ToolSessionTest.' })) at: 'result'.
@@ -2576,7 +2576,7 @@ ToolSessionTest >> testAPackageFormReadsTheRecordAndAStaleBaseIsRefusedWithTheir
 	| files session package var record var base var reply var error |
 	files := RecordingFiles new.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	package := self scratchPackageIn: session.
 	[ record := (self ask: session op: 'code.package' args: (self args: { 'name'. package })) at: 'result'.
 	self assert: { package. #('Kernel-Objects') asArray. 'A scratch package of ToolSessionTest.'. 'immutable'. 'immutable'. 0. false }
@@ -2652,7 +2652,7 @@ ToolSessionTest >> testUnderAProjectTheApplicationsPackagesFollowItsDefinitions 
 	self assert: ((files textAt: '/sources/', package, '/package.st') beginsWith: '"The application''s, redefined."').
 	self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }).
 	self assert: #(#'Web-Tools') asArray equals: session applicationPackages asArray.
-	writer := SourcesWriter on: '/sources' files: files applicationPackages: #(#'Web-Tools').
+	writer := SourcesWriterBeside on: '/sources' files: files applicationPackages: #(#'Web-Tools').
 	writer noteApplicationPackage: 'Kernel-Numbers'.
 	writer noteApplicationPackage: (self freshName: 'K42NotHeld').
 	writer forgetApplicationPackage: 'Web-Tools'.
@@ -2666,7 +2666,7 @@ ToolSessionTest >> testWritesTheSourcesOfClassAndPackageChanges [
 	| files session package name path var reply text |
 	files := RecordingFiles new.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	package := self scratchPackageIn: session.
 	self assert: (files textAt: '/sources/', package, '/package.st') notNil.
 	self assert: ((files textAt: '/sources/', package, '/package.st') includesSubstring: '#requires : [ #''Kernel-Objects'' ]').
@@ -2703,7 +2703,7 @@ ToolSessionTest >> testAClassWhoseClassSideOverridesNameIsEditedByItsDefinedName
 	| files session package name other path var reply var text var entry |
 	files := RecordingFiles new.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	package := self scratchPackageIn: session.
 	name := (self freshName: 'K43Named') asString.
 	other := name , 'Elsewhere'.
@@ -2778,7 +2778,7 @@ ToolSessionTest >> assertNoToolIsMisledBy: aSource underAProject: aBoolean [
 			package := 'Web-Tools' ]
 		ifFalse: [
 			session := ToolSession on: connection.
-			session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+			session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 			package := self scratchPackageIn: session ].
 	name := (self freshName: 'K43Own') asString.
 	selector := (Parser parseMethod: aSource) selector.
@@ -3033,7 +3033,7 @@ ToolSessionTest >> assertNoToolFollowsBriefly: someSources underAProject: aBoole
 	files := RecordingFiles new.
 	session := aBoolean
 		ifTrue: [ self projectSessionOver: files ]
-		ifFalse: [ (ToolSession on: connection) sourcesWriter: (SourcesWriter on: '/sources' files: files); yourself ].
+		ifFalse: [ (ToolSession on: connection) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); yourself ].
 	package := self scratchPackageIn: session.
 	[ someSources do: [ :each | self assertNoToolFollowsBriefly: each in: session package: package files: files ].
 	  self assertANewVersionFollowsNone: someSources in: session package: package files: files ]
@@ -3192,7 +3192,7 @@ ToolSessionTest >> assertNoToolFollows: aSource underAProject: aBoolean [
 		ifTrue: [ session := self projectSessionOver: files ]
 		ifFalse: [
 			session := ToolSession on: connection.
-			session sourcesWriter: (SourcesWriter on: '/sources' files: files) ].
+			session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files) ].
 	package := self scratchPackageIn: session.
 	name := (self freshName: 'K44Own') asString.
 	selector := (Parser parseMethod: aSource) selector.
@@ -3281,7 +3281,7 @@ ToolSessionTest >> projectSessionOver: someFiles [
 	"A session under a project (ADR-035 B.4, B.5; slice WS-AP1) whose sources writer — a SourcesWriter over someFiles, a plain object; the served one is an actor — is confined to the application package Web-Tools: every other package the image was built with is the kernel's here."
 	| session |
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: someFiles applicationPackages: #(#'Web-Tools')).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: someFiles applicationPackages: #(#'Web-Tools')).
 	^ session
 ]
 
@@ -3383,7 +3383,7 @@ ToolSessionTest >> testTheConfinedWriterWritesTheApplicationsPackagesAlone [
 	"ADR-035 B.4, B.5 (slice WS-AP1): a sources writer confined to the application's packages answers their names to the session, writes the files of those packages and of packages defined at run time, and never a file of a package of the kernel's root — a kernel package's package.st is a warning, a kernel class's own file is left alone —; a writer without a project confines nothing, as before."
 	| files writer var reply free |
 	files := RecordingFiles new.
-	writer := SourcesWriter on: '/sources' files: files applicationPackages: #(#'Web-Tools').
+	writer := SourcesWriterBeside on: '/sources' files: files applicationPackages: #(#'Web-Tools').
 	self assert: #(#'Web-Tools') asArray equals: writer applicationPackages.
 	self assert: (writer mayWrite: 'Web-Tools').
 	self deny: (writer mayWrite: 'Kernel-Numbers').
@@ -3401,7 +3401,7 @@ ToolSessionTest >> testTheConfinedWriterWritesTheApplicationsPackagesAlone [
 	reply := writer syncClass: 'Behavior' categories: #('*System').
 	self assert: { #() asArray. #() asArray } equals: { reply at: 1. reply at: 2 }.
 	self assert: #('/sources/Web-Tools/ToolSessionEditFixture.class.st') asArray equals: files writes.
-	free := SourcesWriter on: '/free' files: RecordingFiles new.
+	free := SourcesWriterBeside on: '/free' files: RecordingFiles new.
 	self assert: free applicationPackages isNil.
 	self assert: (free mayWrite: 'Kernel-Numbers').
 	self assert: #('Kernel-Numbers/package.st') asArray equals: ((free syncPackage: 'Kernel-Numbers') at: 1)
@@ -4918,7 +4918,7 @@ ToolSessionTest >> testRemovesAProtocolWithItsMethodsOrNothing [
 	files at: path put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
 	doomed := #(#toolDoomedOne #toolDoomedTwo #toolDoomedThree).
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	[ doomed do: [ :each |
 		self ask: session op: 'code.save' args: (self args: { 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'source'. each asString , ' ^ 1'. 'category'. 'toolDoomed' }) ].
 	self assert: ((files textAt: path) includesSubstring: 'toolDoomedTwo').
@@ -5267,7 +5267,7 @@ ToolSessionTest >> testACodeChangeAndItsFilesAreTwoEntriesOfTheSeam [
 	journal := SharedQueue new: 32 producers: #many consumers: #one.
 	ChangeJournal install: journal reference.
 	[ session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files); origin: 'wpaired'.
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); origin: 'wpaired'.
 	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolJournalPaired ^ 1' category: 'checks' epoch: nil).
 	connection queue: '{"id": 2, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolJournalPaired"}}'.
 	session step; step.
@@ -5766,7 +5766,7 @@ ToolSessionTest >> testAChangeOnDiskRefusesASaveAndLoadFromDiskTakesItIn [
 	files takeBases.
 	files at: path put: (self replace: '^ #image' with: '^ #disk' in: (files textAt: path)).
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolOnDisk ^ #mine' category: 'checks' epoch: nil).
 	connection queue: (self request: 2 op: 'code.diskChanges' args: Dictionary new).
 	session step; step.
@@ -5805,7 +5805,7 @@ ToolSessionTest >> testAPackageStChangedOnDiskIsTakenInAsARedefinition [
 	| files session package other path dir var seq var listed var target var loaded var refused var record |
 	files := RecordingFiles new.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	package := self scratchPackageIn: session.
 	other := (self freshName: 'K45Other') asString.
 	path := '/sources/', package, '/package.st'.
@@ -5879,7 +5879,7 @@ ToolSessionTest >> testAHeaderOnDiskTakesNoValuesUnasked [
 	| files session package account savings note write load taken kept var error var result path |
 	files := RecordingFiles new.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	package := self scratchPackageIn: session.
 	account := (self freshName: 'DiskAccount') asString.
 	savings := (self freshName: 'DiskSavings') asString.
@@ -5958,7 +5958,7 @@ ToolSessionTest >> testANewNameReachesEveryFileThatNeedsIt [
 	| files session package above below path edit load error var result |
 	files := RecordingFiles new.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	package := self scratchPackageIn: session.
 	above := (self freshName: 'DiskNamed') asString.
 	below := (self freshName: 'DiskNamedBelow') asString.
@@ -6013,7 +6013,7 @@ ToolSessionTest >> testTwoClassesRenameAndAMethodUsesBothNames [
 		| files session package above below path edit object listed result texts |
 		files := RecordingFiles new.
 		session := ToolSession on: connection.
-		session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+		session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 		package := self scratchPackageIn: session.
 		above := (self freshName: (aboveFirst ifTrue: [ 'DiskATwo' ] ifFalse: [ 'DiskZTwo' ])) asString.
 		below := (self freshName: 'DiskMTwo') asString.
@@ -6049,7 +6049,7 @@ ToolSessionTest >> testAVariableMovesToTheClassAboveOnDisk [
 	| files session package above below path edit kept listed request error result seq |
 	files := RecordingFiles new.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	package := self scratchPackageIn: session.
 	above := (self freshName: 'DiskAbove') asString.
 	below := (self freshName: 'DiskBelow') asString.
@@ -6085,7 +6085,7 @@ ToolSessionTest >> testPackageStsOfOneLoadAreTakenInWhateverTheirOrder [
 	| files session a b klass var header var listed var loaded |
 	files := RecordingFiles new.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	a := (self freshName: 'K45PairA') asString.
 	b := (self freshName: 'K45PairB') asString.
 	klass := (self freshName: 'K45PairClass') asString.
@@ -6140,7 +6140,7 @@ ToolSessionTest >> testALoadNamesAFileBackAtItsBaseReturned [
 	original := files textAt: path.
 	files at: path put: (self replace: '^ #image' with: '^ #disk' in: original).
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
 	self assert: 1 equals: listed size.
 	files at: path put: original.
@@ -6159,7 +6159,7 @@ ToolSessionTest >> testAReadOnlyProcessRefusesEveryCodeChangeAndSaysSo [
 	files takeBases.
 	files readOnly: 'process 7 (manytalk mcp, over stdio)'.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	self assert: 'process 7 (manytalk mcp, over stdio)' equals: session readOnlyWord.
 	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolNever ^ 1' category: 'checks' epoch: nil).
 	connection queue: (self request: 2 op: 'code.definePackage' args: (Dictionary new at: 'name' put: 'Tool-Never'; yourself)).
@@ -6180,7 +6180,7 @@ ToolSessionTest >> testATabLearnsOfATakeOverAndItsSavesAreWrittenThen [
 	files at: '/sources/Web-Tools/ToolSessionEditFixture.class.st' put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
 	files takeBases.
 	files readOnly: 'process 7 (manytalk mcp, over stdio)'.
-	writer := SourcesWriter on: '/sources' files: files.
+	writer := SourcesWriterBeside on: '/sources' files: files.
 	session := ToolSession on: connection.
 	session sourcesWriter: writer.
 	"The pump sends the writer its poll first (pollDiskIfDue, one-way to an actor; here the writer object polls). A tab is told the floor at its attach (session.attached's readOnly); this session, which never attached, is told it by its first push."
@@ -6224,7 +6224,7 @@ ToolSessionTest >> testAClassFileMovedToAnotherPackageDirectoryIsOneChange [
 	files at: to put: (files textAt: from).
 	files remove: from.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	connection queue: (self request: 1 op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: { Dictionary new at: 'path' put: 'Web-Tools/ToolSessionEditFixture.class.st'; at: 'hash' put: nil; yourself }; yourself)).
 	session step.
 	reply := (connection sentObjects at: 1) at: 'result'.
@@ -6316,7 +6316,7 @@ ToolSessionEditFixture >> toolOnDisk [
 ]
 '.
 		session := ToolSession on: connection.
-		session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+		session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 		listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
 		(self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: (listed collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]); yourself)) at: 'result' ].
 	[ #('accessing' '*Web-Tools-more' '*web-server') do: [ :each |
@@ -6388,7 +6388,7 @@ ToolSessionEditFixture >> toolWrong [
 ]
 '.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	listed := (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files') collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ].
 	load := [ :check0 | (self ask: session op: 'code.loadFromDisk' args: (self args: { 'files'. listed. 'check'. check0 })) at: 'result' ].
 	[ check := (load value: true) at: 'refused'.
@@ -6421,7 +6421,7 @@ ToolSessionEditFixture >> toolRight [
 ]
 '.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	listed := ((((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files') collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]) select: [ :file | (file at: 'path') endsWith: '.extension.st' ].
 	[ reply := (self ask: session op: 'code.loadFromDisk' args: (self args: { 'files'. listed })) at: 'result'.
 	self assert: #() asArray equals: (reply at: 'refused').
@@ -6435,7 +6435,7 @@ ToolSessionTest >> testAMethodThatComesWithAHeaderOnDiskHasToNameItsPackage [
 	| files session package name other path extension var load var result |
 	files := RecordingFiles new.
 	session := ToolSession on: connection.
-	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
 	package := self scratchPackageIn: session.
 	name := 'ToolAlong', (Array new: 1) identityHash printString.
 	other := 'Web-Server'.

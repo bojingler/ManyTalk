@@ -1233,8 +1233,8 @@ SourcesWriter >> filesOnDisk [
 	return } for each that came back to its base on its own. With them the endpoint tells a workspace of many at once what it hasn't been told yet."
 	^ {
 		lastSerial.
-		(serials keys asArray sorted collect: [ :path | { path. (serials at: path) at: 2 } ]).
-		(returns keys asArray sorted collect: [ :path | { path }, (returns at: path) ]) } asReadOnlyCopy
+		(serials keys asArray sorted collect: [ :path | { path. (serials at: path) at: 2 } asReadOnlyCopy ]) asReadOnlyCopy.
+		(returns keys asArray sorted collect: [ :path | ({ path }, (returns at: path)) asReadOnlyCopy ]) asReadOnlyCopy } asReadOnlyCopy
 ]
 
 { #category : #'disk changes' }
@@ -1475,12 +1475,14 @@ SourcesWriter >> returnOf: aTarget [
 { #category : #'disk changes' }
 SourcesWriter >> take: aFile epoch: anEpoch [
 	"One file the host answered with its texts as differing from its base — { path, hash, baseHash, base, disk }, { path, hash, baseHash, deferred } or { path, hash, unread } —: its targets (targetsOfFile:base:disk:), kept with the hashes and anEpoch they were compared at (for a package.st its record's state, comparisonKeyOf:epoch:); with none it is its base again (rebase:hash:), else it is listed and each target's new disk version announced (announce:in:). A deferred file is listed, its targets not yet known, and compared at a later poll."
-	| path hash baseHash targets |
+	| path hash baseHash targets var known |
 	path := aFile at: 'path'.
 	hash := aFile at: 'hash' ifAbsent: [ nil ].
 	baseHash := aFile at: 'baseHash' ifAbsent: [ nil ].
 	(aFile at: 'deferred' ifAbsent: [ false ]) == true ifTrue: [
-		(diverged includesKey: path) ifFalse: [
+		"What an earlier comparison found is of another version of the file, or of its base: nobody knows what differs now."
+		known := diverged at: path ifAbsent: [ nil ].
+		(known notNil and: [ (known at: 1) = hash and: [ (known at: 3) = baseHash ] ]) ifFalse: [
 			diverged at: path put: { hash. #(). baseHash. nil } asReadOnlyCopy ].
 		^ self ].
 	targets := (aFile at: 'unread' ifAbsent: [ false ]) == true

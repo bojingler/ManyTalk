@@ -878,6 +878,8 @@ them now: rename yours.
 
 ### Fixed
 
+- **Many files that are edited a second time are shown as they are now.** Where more than 16 files differed from the image and were changed again, `adopt_changes` and
+  *Load from disk…* could show some of them with their version before. Nothing was taken in from it, and the question came a second time.
 - **A class header that somebody has written in another form can be taken in.** Where the file had its keys in another order, or the category as a Symbol, the header
   still counted as changed on disk after `adopt_changes` or *Load from disk…* had taken it in, and every save of the class was refused until the image was
   started anew. Headers are compared by what they say now, as the package files are.

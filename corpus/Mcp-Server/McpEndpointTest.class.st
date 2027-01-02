@@ -1171,7 +1171,7 @@ McpEndpointTest >> testAHeaderOnDiskIsTakenInOnTheUsersWordAlone [
 	| files w name package path |
 	files := RecordingFiles new.
 	endpoint stop.
-	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); start; yourself.
 	w := self open: 'disk variables'.
 	package := (self freshName: 'McpDiskPackage') asString.
 	name := (self freshName: 'McpDisk') asString.
@@ -1899,7 +1899,7 @@ McpEndpointTest >> testEveryChangeGoesThroughTheJournalsOneSeam [
 McpEndpointTest >> testACodeChangeAndItsFilesEntryArePairedUnderASourcesWriter [
 	"With a sources writer (here over RecordingFiles) the session's change is one #codeChange announcing a files entry (files #follow) and one #filesWritten entry of the same epoch naming the files written, through the same seam, both recorded before the reply."
 	| journal entries change files writer |
-	writer := SourcesWriter on: '/granted' files: RecordingFiles new.
+	writer := SourcesWriterBeside on: '/granted' files: RecordingFiles new.
 	endpoint stop.
 	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
 	journal := SharedQueue new: 64 producers: #many consumers: #one.
@@ -3304,7 +3304,7 @@ McpEndpointTest >> testAdoptChangesTakesNothingInWithoutAYes [
 	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
 	files takeBases.
 	endpoint stop.
-	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); start; yourself.
 	w := self open: 'asks'.
 	write value: '#yes0' value: '#yes1'.
 	self
@@ -3708,7 +3708,7 @@ McpEndpointTest >> testImageInfoSaysWhoseTheWriteGrantIsUnderTheReadOnlyProfile 
 	"WS-CC2's review, n1: under the read-only profile image_info names the write grant the browser tabs' alone; under every tool this endpoint's too; and it says whether the watch is on and how an approval is asked."
 	| var info |
 	endpoint stop.
-	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/granted' files: RecordingFiles new); profile: #read; start; yourself.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/granted' files: RecordingFiles new); profile: #read; start; yourself.
 	info := self structured: (self call: 'image_info' arguments: Dictionary new).
 	self assert: ((info at: 'writeGrantHolder') includesSubstring: 'browser tabs alone').
 	self assert: false equals: (info at: 'watch').
@@ -4180,7 +4180,7 @@ McpEndpointTest >> testNoObjectOfAProgramsClassRunsInAPrivilegedProcess [
 	self deny: (server acceptsActorMessage: #instVarAt:put:).
 	self assert: (server acceptsActorMessage: #answerApproval:decision:presenting:).
 	"Group 8: the sources writer."
-	writer := SourcesWriter on: '/granted-never-written' files: nil applicationPackages: nil.
+	writer := SourcesWriterBeside on: '/granted-never-written' files: nil applicationPackages: nil.
 	answer := writer syncPackage: odd basicNew complete.
 	self assert: #() asArray equals: (answer at: 1) asArray.
 	self assert: (((answer at: 2) at: 1) includesSubstring: 'plain data').
@@ -4561,7 +4561,7 @@ McpEndpointTest >> testAPackageStChangedOnDiskIsTakenInOnTheUsersYes [
 	"Slice WS-K45 (ADR-035 K.8; WS-K42's point 6 changed): a package.st edited on disk — its comment and a requirement more — refuses define_package's redefinition on the base list_packages answered (conflict, before effect); adopt_changes asks the user, the dialog naming the target package <name>, that its requirements and comment are taken, and the difference; on adopt the record is the file's, under the writer disk, and nothing differs. A package.st naming a package the image does not hold is reported and left untaken on adopt: the record as it was, the file still diverged."
 	| files writer w name path var arguments var id var adopted var refused var reply |
 	files := RecordingFiles new.
-	writer := SourcesWriter on: '/sources' files: files.
+	writer := SourcesWriterBeside on: '/sources' files: files.
 	endpoint stop.
 	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
 	w := self open: 'disk package'.
@@ -4627,7 +4627,7 @@ McpEndpointTest >> testAFileThatDoesNotReadAsTonelIsNoticedSoAndNeverOffered [
 	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
 	files takeBases.
 	original := files textAt: path.
-	writer := SourcesWriter on: '/sources' files: files.
+	writer := SourcesWriterBeside on: '/sources' files: files.
 	endpoint stop.
 	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
 	w := self open: 'unread'.
@@ -4661,7 +4661,7 @@ McpEndpointTest >> testAFileBackAtItsBaseIsANoticeMarkedReturned [
 	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
 	files takeBases.
 	original := files textAt: path.
-	writer := SourcesWriter on: '/sources' files: files.
+	writer := SourcesWriterBeside on: '/sources' files: files.
 	endpoint stop.
 	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
 	w := self open: 'back'.
@@ -4703,7 +4703,7 @@ McpEndpointTest >> testAChangeOnDiskIsANoticeRefusesAWriteAndIsTakenInOnTheUsers
 	^ #image' in: McpEndpointFixture classified: #checks).
 	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
 	files takeBases.
-	writer := SourcesWriter on: '/sources' files: files.
+	writer := SourcesWriterBeside on: '/sources' files: files.
 	endpoint stop.
 	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
 	w := self open: 'disk'.
@@ -4762,7 +4762,7 @@ McpEndpointTest >> testAReadOnlyEndpointTakesWritingOverWhenTheWriterEnds [
 	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
 	files takeBases.
 	files readOnly: 'process 7 (manytalk mcp, over stdio)'.
-	writer := SourcesWriter on: '/sources' files: files.
+	writer := SourcesWriterBeside on: '/sources' files: files.
 	endpoint stop.
 	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
 	w := self open: 'takeover'.
@@ -6411,7 +6411,7 @@ McpEndpointFixture >> ', selector, ' [
 	files at: path put: base.
 	files takeBases.
 	endpoint stop.
-	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); start; yourself.
 	w := self open: 'judged'.
 	capabilities := self asking.
 	adopt := [
@@ -6508,7 +6508,7 @@ McpEndpointTest >> testTheQuestionSaysWhatNobodyCanTellYet [
 	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
 	files takeBases.
 	endpoint stop.
-	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); start; yourself.
 	w := self open: 'open'.
 	capabilities := self asking.
 	files at: path put: (files textAt: path), '
@@ -6901,7 +6901,7 @@ McpEndpointTest >> testAnExportThatNoReplyHoldsIsRefused [
 McpEndpointTest >> testAnExportThatIsInTheFilesNamesThem [
 	| refused |
 	endpoint stop.
-	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: (RecordingFiles new takeBases; yourself) applicationPackages: #(#System)); start; yourself.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: (RecordingFiles new takeBases; yourself) applicationPackages: #(#System)); start; yourself.
 	refused := self call: 'export_tonel' arguments: (Dictionary new at: 'class' put: 'PackageManager'; yourself).
 	self assert: 'tooLong' equals: (self tagOf: refused).
 	self assert: ((self text: refused) includesSubstring: 'Read the files instead: System/PackageManager.class.st')
@@ -6921,7 +6921,7 @@ McpEndpointTest >> files: aNumber [
 	self answer: 1 in: files from: 1 to: aNumber.
 	files takeBases.
 	endpoint stop.
-	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); start; yourself.
 	^ files
 ]
 
@@ -7090,7 +7090,7 @@ McpEndpointTest >> testWhatManyFilesBroughtInIsOneNotice [
 		files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
 		files takeBases.
 		endpoint stop.
-		endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+		endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); start; yourself.
 		asks := self watching: 'Mcp-Server'.
 		reads := self watching: 'Mcp-Server'.
 		files at: path put: changed.
@@ -7203,7 +7203,7 @@ McpEndpointTest >> testTheQuestionNamesWhatIsGraveHoweverManyFilesThereAre [
 	specials do: [ :name | define value: name value: (name = 'GraveZLoses' ifTrue: [ '#instVars : [ ''kept'', ''plain'' ], #classVars : [ ''var Shared'' ], ' ] ifFalse: [ '' ]) ].
 	files takeBases; textFiles: 16.
 	endpoint stop.
-	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); start; yourself.
 	capabilities := self asking.
 	w := self open: 'grave'.
 	#('GraveZBoth' 'GraveZKept') do: [ :name |
@@ -7252,7 +7252,7 @@ McpEndpointTest >> testTheQuestionCountsWhatIsGraveWhereItIsTooMuchToName [
 		files at: (path value: name) put: ((ToolSession on: nil) tonelOfClass: (Smalltalk at: name asSymbol)) ].
 	files takeBases.
 	endpoint stop.
-	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); start; yourself.
 	capabilities := self asking.
 	w := self open: 'too much'.
 	text := files textAt: (path value: 'GraveAll').
@@ -7277,7 +7277,7 @@ McpEndpointTest >> testAMethodThatWentToAnotherFileIsNotSaidToGo [
 	files at: class put: ((ToolSession on: nil) tonelOfClass: (Smalltalk at: #GraveHome)).
 	files takeBases.
 	endpoint stop.
-	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); start; yourself.
 	capabilities := self asking.
 	w := self open: 'moved'.
 	text := files textAt: class.
@@ -7298,4 +7298,80 @@ GraveHome >> more [
 	self deny: ((self adopting: (Dictionary new at: 'workspace' put: w; yourself)) at: 'isError').
 	self assert: 2 equals: (Smalltalk at: #GraveHome) new more ]
 		ensure: [ PackageManager apply: (ClassRemoval className: #GraveHome) ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testAWorkspaceHearsThatTheWriterDidNotSayWhichFilesChanged [
+	"Where the sources writer can't say which of many files changed, the workspace hears that, and its next step is held as by any such notice. It heard nothing, and went on with what it had read. Once the writer answers again the notice says which."
+	| files writer w var reply |
+	files := self files: 60.
+	writer := McpCountingWriter on: '/sources' files: files.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	w := self watching: 'Many-A'.
+	self answer: 2 in: files from: 1 to: 60.
+	writer fails: true.
+	reply := self evaluate: '3 + 4' in: w.
+	self assert: 'dependenciesChanged' equals: (self tagOf: reply).
+	self assert: #('disk') asArray equals: ((self noticesOf: reply) collect: [ :each | each at: 'kind' ]) asArray.
+	self assert: (((self noticesOf: reply) first at: 'text') includesSubstring: 'the sources writer did not say which (out of order)') description: ((self noticesOf: reply) first at: 'text').
+	writer fails: false.
+	self answer: 3 in: files from: 1 to: 60.
+	reply := self evaluate: '3 + 4' in: w.
+	self assert: 60 equals: ((self noticesOf: reply) first at: 'files')
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testWhatChangesAgainAfterItCameInIsTold [
+	"A file that was taken in and edited again before another workspace's next call: it hears of both, in this order. What it hadn't heard yet of the first edit is over. The newer edit was dropped with it, and the workspace took the version that came in for the file's."
+	| files path edit |
+	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
+	files := RecordingFiles new.
+	edit := [ :answer |
+		McpEndpointFixture addSelector: #mcpTwice withMethod: (Compiler compile: 'mcpTwice ^ ', answer in: McpEndpointFixture classified: #checks).
+		(ToolSession on: nil) tonelOfClass: McpEndpointFixture ].
+	[ | second third asks reads notices |
+	second := edit value: '2'.
+	third := edit value: '3'.
+	files at: path put: (edit value: '1').
+	files takeBases.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); start; yourself.
+	asks := self watching: 'Mcp-Server'.
+	reads := self watching: 'Mcp-Server'.
+	files at: path put: second.
+	self deny: ((self adopting: (Dictionary new at: 'workspace' put: asks; yourself)) at: 'isError').
+	files at: path put: third.
+	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: asks; yourself).
+	notices := self noticesOf: (self evaluate: '3 + 4' in: reads).
+	self assert: #(false true) asArray equals: (notices collect: [ :each | each at: 'onDisk' ifAbsent: [ false ] ]) asArray.
+	self assert: #('mcpTwice' 'mcpTwice') asArray equals: (notices collect: [ :each | each at: 'selector' ]) asArray ]
+		ensure: [ self removeFixtureSelector: #mcpTwice ]
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testTheQuestionShowsTheFilesAsTheyAreAfterASecondEdit [
+	"Files that were shown once and edited again before the next question: each is compared anew, also those whose text the next poll doesn't get, and one yes takes the newer version in. They were shown with the older one, and the yes was asked for a second time."
+	| names files |
+	names := (1 to: 12) collect: [ :each | 'TwiceEdited', each printString ].
+	files := RecordingFiles new.
+	[ | w edit |
+	names do: [ :name |
+		PackageManager apply: (ClassSave package: #'Mcp-Server' definition: 'Class { #name : #', name, ', #superclass : #IdentityObject, #category : ''Mcp-Server'' }' comment: nil newVersion: false methods: { { #instance. 'answer ^ 1'. #probe } }) ifRefused: [ :refusal | self fail: refusal text ].
+		files at: '/sources/Mcp-Server/', name, '.class.st' put: ((ToolSession on: nil) tonelOfClass: (Smalltalk at: name asSymbol)) ].
+	files takeBases; textFiles: 4.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); start; yourself.
+	w := self open: 'twice'.
+	edit := [ :old :new | names do: [ :name | | path |
+		path := '/sources/Mcp-Server/', name, '.class.st'.
+		files at: path put: (self replace: old with: new in: (files textAt: path)) ] ].
+	edit value: '^ 1' value: '^ 2'.
+	capabilities := self asking.
+	self questionOfAdopting: #() in: w.
+	edit value: '^ 2' value: '^ 3'.
+	capabilities := nil.
+	self deny: ((self adopting: (Dictionary new at: 'workspace' put: w; yourself)) at: 'isError').
+	self assert: (names collect: [ :name | 3 ]) asArray equals: (names collect: [ :name | (Smalltalk at: name asSymbol) new answer ]) asArray ]
+		ensure: [ names do: [ :name | PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ] ] ]
 ]

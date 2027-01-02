@@ -1705,6 +1705,104 @@ fn notices_the_gate_the_approval_and_the_watch_task_over_real_pipes() {
     assert_only_messages(&lines);
 }
 
+/// ADR-035 K.2, K.4, K.8, many files over real files and pipes, with the sources writer an actor: 40
+/// edited files are one notice, which holds the next step of each workspace that read the package once;
+/// adopt_changes isn't held by it, and one yes takes all of them in, though a poll compares sixteen.
+/// The writer's answer could not cross to the endpoint, whose own tests asked it in one process: no
+/// workspace was told anything.
+#[test]
+fn many_files_changed_at_once_are_one_notice_and_come_in_on_one_yes() {
+    const FILES: usize = 40;
+    let Some(project) = shapes("many-files") else {
+        return;
+    };
+    let write = |answer: usize| {
+        for k in 1..=FILES {
+            let text = format!(
+                "Class {{\n\t#name : #ManyShape{k},\n\t#superclass : #IdentityObject,\n\t#category : 'Shapes'\n}}\n\n\
+                 {{ #category : #probe }}\nManyShape{k} >> answer [\n\t^ {answer}\n]\n"
+            );
+            std::fs::write(
+                project.join(format!("src/Shapes/ManyShape{k}.class.st")),
+                text,
+            )
+            .unwrap();
+        }
+    };
+    write(1);
+    let kernel = repo_root().join("corpus");
+    let mut mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    let open = |mcp: &mut Mcp, id: u32, name: &str| {
+        let w = handle_of(&mcp.ask(
+            id,
+            &modern_call(id, "open_workspace", &format!(r#"{{"name":"{name}"}}"#)),
+        ));
+        let watched = format!(r#"{{"workspace":"{w}","items":[{{"package":"Shapes"}}]}}"#);
+        let watching = mcp.ask(id + 1, &modern_call(id + 1, "watch", &watched));
+        assert!(watching.contains("\"isError\":false"), "{watching}");
+        w
+    };
+    let first = open(&mut mcp, 1, "first");
+    let second = open(&mut mcp, 3, "second");
+    let sum = format!(
+        "(1 to: {FILES}) inject: 0 into: [ :sum :k | sum + (Smalltalk at: ('ManyShape', k printString) asSymbol) new answer ]"
+    );
+    let evaluate = |id: u32, w: &str| {
+        modern_call(
+            id,
+            "evaluate",
+            &format!(r#"{{"workspace":"{w}","source":"{sum}"}}"#),
+        )
+    };
+    write(2);
+    for (k, w) in [&first, &second].into_iter().enumerate() {
+        let id = 5 + 2 * k as u32;
+        let held = mcp.ask(id, &evaluate(id, w));
+        assert!(held.contains("\"tag\":\"dependenciesChanged\""), "{held}");
+        assert!(held.contains("\"kind\":\"disk\""), "{held}");
+        assert!(held.contains(&format!("\"files\":{FILES}")), "{held}");
+        assert!(!held.contains("methodOnDisk"), "{held}");
+        let done = mcp.ask(id + 1, &evaluate(id + 1, w));
+        assert!(done.contains("\"isError\":false"), "{done}");
+        assert!(done.contains(&format!("{FILES}")), "{done}");
+    }
+    write(3);
+    let arguments = format!(r#"{{"workspace":"{first}"}}"#);
+    let asked = mcp.ask(9, &call_with(9, "adopt_changes", &arguments, ASKING, ""));
+    assert!(
+        asked.contains("\"resultType\":\"input_required\""),
+        "{asked}"
+    );
+    let state = json_string(&asked, "requestState").expect("a requestState");
+    let yes = format!(
+        r#""requestState":"{state}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"adopt"}}}}}}"#
+    );
+    let adopted = mcp.ask(
+        10,
+        &call_with(10, "adopt_changes", &arguments, ASKING, &yes),
+    );
+    assert_eq!(
+        adopted.matches("\"state\":\"adopted\"").count(),
+        FILES,
+        "{adopted}"
+    );
+    assert!(adopted.contains("\"remaining\":[]"), "{adopted}");
+    let held = mcp.ask(11, &evaluate(11, &second));
+    assert!(held.contains("\"tag\":\"dependenciesChanged\""), "{held}");
+    assert!(held.contains("\"kind\":\"takenIn\""), "{held}");
+    let done = mcp.ask(12, &evaluate(12, &second));
+    assert!(done.contains(&format!("{}", 3 * FILES)), "{done}");
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    assert_only_messages(&lines);
+}
+
 /// ADR-035 K.7, K.8 over real files and pipes (the administrator's decision D140, K7 (a); slice
 /// WS-MV5): a method a workspace read and then edited on disk is polled before the next call and
 /// heads its reply as a notice (changed on disk); a save of its class is refused before any effect

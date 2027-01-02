@@ -10932,3 +10932,12 @@ Turned down: a larger share of each reply for notices. The text would still be r
 
 What only went to another file is no loss. The check says which targets these are (`moved`), and the dialog says that they stay in the image. It said "removed from the image" of every class whose file had gone to another package's folder. A method counts
 as moved only where the other file's version is sure to come in. The methods that go with their class are a number in its line.
+
+**What the review of these found.** With more than 30 changed files no workspace was told anything. The sources writer answered rows that could not cross to the endpoint's process, the error was caught, and the workspace went on with what it had read. The endpoint's
+tests had asked the writer in one process.
+
+- The tests of the endpoint and of the sessions ask a writer whose arguments and answers have to be able to cross (`SourcesWriterBeside`), and `many_files_changed_at_once_are_one_notice_and_come_in_on_one_yes` in `crates/manytalk/tests/mcp.rs` has the actor itself.
+- Where the writer can't say which files changed, the notice says that, and the log does (`noticeOfUnknownFiles:`).
+- A change that came in takes the place of an undelivered notice of the same on disk only if that notice is older. A newer one tells of another edit of the file, and was dropped with it.
+- A file that was compared once and edited again is one that nobody has compared. Its older version was shown, and taken for the file's, until a poll had room for its text.
+- A change that is cancelled between its word to the notifier and the next step takes that word back (`SystemChangeNotifier changing:during:`). Otherwise one silent change after it was told to nobody.

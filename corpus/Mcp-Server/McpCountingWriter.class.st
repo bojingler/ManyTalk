@@ -1,8 +1,8 @@
 "A sources writer for McpEndpointTest that counts its work with many files: the texts that it gets from the host, the files that it lists as differing, and how often it is asked for all that happened on disk."
 Class {
 	#name : #McpCountingWriter,
-	#superclass : #SourcesWriter,
-	#instVars : [ 'texts', 'listed', 'events' ],
+	#superclass : #SourcesWriterBeside,
+	#instVars : [ 'texts', 'listed', 'events', 'fails' ],
 	#category : 'Mcp-Server'
 }
 
@@ -24,6 +24,7 @@ McpCountingWriter >> divergedFiles [
 
 { #category : #requests }
 McpCountingWriter >> filesOnDisk [
+	fails == true ifTrue: [ ^ self error: 'out of order' ].
 	events := self events + 1.
 	^ super filesOnDisk
 ]
@@ -31,6 +32,12 @@ McpCountingWriter >> filesOnDisk [
 { #category : #accessing }
 McpCountingWriter >> events [
 	^ events ifNil: [ 0 ]
+]
+
+{ #category : #accessing }
+McpCountingWriter >> fails: aBoolean [
+	"Whether I can't say what happened on disk."
+	fails := aBoolean
 ]
 
 { #category : #accessing }
