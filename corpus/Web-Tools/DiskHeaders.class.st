@@ -7,7 +7,8 @@ where somebody has to say something I have a question. As long as I have one, no
 - renamed — what the request says already: a class's name to the { old. new } of its variables that only get another
   name, #() where none does; removed — a class's name to the { name. count } of those whose values may go, each with
   the number of objects that somebody was told.
-- targets — the { path. target } that are to be taken in (SourcesWriter >> targetsOfFile:base:disk:).
+- targets — the { path. target } that are to be taken in (SourcesWriter >> targetsOfFile:base:disk:); methods — those of each
+  method, by its key (keyOfTarget:); classes — the names of the classes whose headers are among them.
 - judge — answers why a method { path. target } that would come along can't be taken in, a sentence, or nil.
 - headers — a class's name to { path. target. Classification. changes. saved. gone. along }: along the { path. target } of saved; changes the VariableChanges whose
   users are only the methods that no file corrects, or nil where the variables stay as they are; saved the methods of
@@ -18,7 +19,7 @@ where somebody has to say something I have a question. As long as I have one, no
 Class {
 	#name : #DiskHeaders,
 	#superclass : #IdentityObject,
-	#instVars : [ 'renamed', 'removed', 'targets', 'headers', 'carried', 'results', 'judge' ],
+	#instVars : [ 'renamed', 'removed', 'targets', 'methods', 'classes', 'headers', 'carried', 'results', 'judge' ],
 	#category : 'Web-Tools'
 }
 
@@ -52,6 +53,8 @@ DiskHeaders >> setRenamed: aDictionary removed: anotherDictionary [
 	renamed := aDictionary.
 	removed := anotherDictionary.
 	targets := #().
+	methods := Dictionary new.
+	classes := Set new.
 	headers := Dictionary new.
 	carried := Set new.
 	results := OrderedCollection new
@@ -66,6 +69,12 @@ DiskHeaders >> judging: aBlock [
 DiskHeaders >> targets: somePairs [
 	"Classify the headers among somePairs, { path. target } each."
 	targets := somePairs.
+	methods := Dictionary new.
+	classes := Set new.
+	somePairs do: [ :pair | | target |
+		target := pair at: 2.
+		(self class keyOfTarget: target) ifNotNil: [ :key | (methods at: key ifAbsentPut: [ OrderedCollection new ]) add: pair ].
+		((target at: 2) == #class and: [ (target at: 7) notNil ]) ifTrue: [ classes add: (target at: 3) asSymbol ] ].
 	somePairs do: [ :pair | self classify: (pair at: 2) path: (pair at: 1) ]
 ]
 
@@ -99,7 +108,7 @@ DiskHeaders >> along: aVariableChangesOrNil [
 	aVariableChangesOrNil users, (aVariableChangesOrNil methods reject: [ :each | (each at: 1) ~~ aVariableChangesOrNil className and: [ self hasHeaderOf: (each at: 1) ] ]) do: [ :each |
 		| key found |
 		key := self class keyOf: each.
-		found := targets select: [ :pair | (self class keyOfTarget: (pair at: 2)) = key ].
+		found := methods at: key ifAbsent: [ #() ].
 		found isEmpty
 			ifTrue: [ each size > 3 ifTrue: [ missing add: each ] ]
 			ifFalse: [
@@ -126,7 +135,7 @@ DiskHeaders >> along: aVariableChangesOrNil [
 { #category : #private }
 DiskHeaders >> hasHeaderOf: aClassName [
 	"Whether the files have a changed header of the class aClassName."
-	^ targets anySatisfy: [ :pair | ((pair at: 2) at: 2) == #class and: [ ((pair at: 2) at: 3) asSymbol == aClassName asSymbol and: [ ((pair at: 2) at: 7) notNil ] ] ]
+	^ classes includes: aClassName asSymbol
 ]
 
 { #category : #accessing }

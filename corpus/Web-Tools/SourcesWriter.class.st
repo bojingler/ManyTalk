@@ -27,7 +27,7 @@ SourcesWriter class >> actorName [
 { #category : #constants }
 SourcesWriter class >> writerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
-	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollForCall #pollIfDue #divergedFiles #filesOnDisk #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #writeNewNames: #owedTargets #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollForCall #pollIfDue #divergedFiles #filesOnDisk #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #adoptedFiles: #compareNext: #divergedAmong: #writeNewNames: #owedTargets #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
 ]
 
 { #category : #'instance creation' }
@@ -1149,7 +1149,7 @@ SourcesWriter >> pollForCall [
 	| before |
 	before := published.
 	walk := nil.
-	self poll.
+	self look: nil.
 	^ { published - before. walk } asReadOnlyCopy
 ]
 
@@ -1165,10 +1165,17 @@ SourcesWriter >> pollIfDue [
 
 { #category : #requests }
 SourcesWriter >> pollPaths: somePathsOrNil [
-	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged; a package.st since slice WS-K45 at the same state of its package's record instead (comparisonKeyOf:epoch:), since a record's changes advance no epoch —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was. A list longer than the host takes is asked for in portions (portionsOf:): one without an answer leaves everything as it was in the first step, and its files to the next poll in the second."
+	"Poll the files somePathsOrNil names, or every one (look:), and answer all that differ (divergedFiles)."
+	self look: somePathsOrNil.
+	^ self divergedFiles
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> look: somePathsOrNil [
+	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged; a package.st since slice WS-K45 at the same state of its package's record instead (comparisonKeyOf:epoch:), since a record's changes advance no epoch —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). A host that cannot be asked — no sources root granted — leaves everything as it was. A list longer than the host takes is asked for in portions (portionsOf:): one without an answer leaves everything as it was in the first step, and its files to the next poll in the second."
 	| lights seen wanted epoch gone manyGone |
 	lights := (self portionsOf: somePathsOrNil) collect: [ :portion | self answerTo: portion texts: false ].
-	(lights includes: nil) ifTrue: [ ^ self divergedFiles ].
+	(lights includes: nil) ifTrue: [ ^ self ].
 	somePathsOrNil isNil ifTrue: [
 		lastPoll := SystemClock monotonicMillis.
 		walk := lights last at: 'walk' ifAbsent: [ nil ] ].
@@ -1200,13 +1207,12 @@ SourcesWriter >> pollPaths: somePathsOrNil [
 		ifTrue: [ diverged keys asArray ]
 		ifFalse: [ (diverged isEmpty and: [ announced isEmpty ]) ifTrue: [ #() ] ifFalse: [ somePathsOrNil ] ]) reject: [ :path | seen includes: path ].
 	manyGone := (gone count: [ :path | diverged includesKey: path ]) > self class manyFiles.
-	gone do: [ :path | self forgetReturned: path many: manyGone ].
-	^ self divergedFiles
+	gone do: [ :path | self forgetReturned: path many: manyGone ]
 ]
 
 { #category : #constants }
 SourcesWriter class >> manyFiles [
-	"How many files may differ on disk before they count as many changed at once, a branch switched in git: a workspace of Claude's is told of each change in fewer, and of more in one notice."
+	"How many files may differ on disk before they count as many changed at once, a branch switched in git: a workspace of Claude's is told of each change in fewer, and of more in one notice. So it is with more changes than that in one file."
 	^ 30
 ]
 
@@ -1267,14 +1273,80 @@ SourcesWriter >> divergedFiles [
 		{ path. entry at: 1. entry at: 2 } asReadOnlyCopy ]) asReadOnlyCopy
 ]
 
+{ #category : #constants }
+SourcesWriter class >> textsAtOnce [
+	"How many files' texts I ask the host for at once: as many as it hands over in a poll (sources.rs, POLL_TEXT_FILES)."
+	^ 16
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> uncomparedAmong: somePathsOrNil [
+	"Of somePathsOrNil, every file when nil, those that differ from their bases and were not compared with the image as it is now, in order: a poll hadn't come to them, or the image's code has changed since (comparisonKeyOf:epoch:)."
+	| epoch |
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	^ ((somePathsOrNil ifNil: [ diverged keys ]) select: [ :path | self isUncompared: path epoch: epoch ]) asArray sorted: [ :a :b | a <= b ]
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> isUncompared: aPath epoch: anEpoch [
+	^ (diverged at: aPath ifAbsent: [ nil ]) ifNil: [ false ] ifNotNil: [ :entry | (entry at: 4) ~= (self comparisonKeyOf: aPath epoch: anEpoch) ]
+]
+
+{ #category : #requests }
+SourcesWriter >> compareNext: somePathsOrNil [
+	"Compare the next files of uncomparedAmong: with the image, ten times textsAtOnce at most, and answer how many are left. A poll compares only the first few; whoever takes files in, or shows them, asks me until all are compared, and I serve
+	others in between."
+	| waiting |
+	(self isPlain: somePathsOrNil) ifFalse: [ ^ 0 ].
+	waiting := self uncomparedAmong: somePathsOrNil.
+	self compare: (waiting first: (waiting size min: self class textsAtOnce * 10)).
+	^ (self uncomparedAmong: somePathsOrNil) size
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> compareAll: somePaths [
+	"compareNext: until all of somePaths are compared, or the host hands over none any more."
+	| var left var now |
+	left := (self uncomparedAmong: somePaths) size.
+	[ left > 0 ] whileTrue: [
+		now := self compareNext: somePaths.
+		left := now < left ifTrue: [ now ] ifFalse: [ 0 ] ]
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> compare: somePaths [
+	"Ask the host for the texts of somePaths, textsAtOnce at a time, and compare each with the image (take:epoch:). One that is at its base by now has come back."
+	| epoch |
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	1 to: somePaths size by: self class textsAtOnce do: [ :start | | paths answer seen |
+		paths := (somePaths copyFrom: start to: (start + self class textsAtOnce - 1 min: somePaths size)) asArray asReadOnlyCopy.
+		answer := self answerTo: paths texts: true.
+		answer isNil ifTrue: [ ^ self ].
+		seen := Set new.
+		(answer at: 'files' ifAbsent: [ #() ]) do: [ :file |
+			((file isKindOf: Dictionary) and: [ (file at: 'path' ifAbsent: [ nil ]) isKindOf: String ]) ifTrue: [
+				seen add: (file at: 'path').
+				self number: (file at: 'path') hash: (file at: 'hash' ifAbsent: [ nil ]).
+				self take: file epoch: (self comparisonKeyOf: (file at: 'path') epoch: epoch) ] ].
+		paths do: [ :path | (seen includes: path) ifFalse: [ self forgetReturned: path many: false ] ] ]
+]
+
+{ #category : #requests }
+SourcesWriter >> divergedAmong: somePathsOrNil [
+	"Of somePathsOrNil, every file when nil, those that differ, as they were last polled and compared (divergedFiles' form)."
+	| wanted |
+	(self isPlain: somePathsOrNil) ifFalse: [ ^ #() ].
+	somePathsOrNil isNil ifTrue: [ ^ self divergedFiles ].
+	wanted := somePathsOrNil asSet.
+	^ (self divergedFiles select: [ :entry | wanted includes: (entry at: 1) ]) asReadOnlyCopy
+]
+
 { #category : #requests }
 SourcesWriter >> diskChangesOf: somePathsOrNil [
 	"code.diskChanges and code.loadFromDisk (ToolSession; ADR-035 K.8): the files somePathsOrNil names — every file when nil — polled now, and what of them differs (divergedFiles' form)."
-	| polled |
 	(self isPlain: somePathsOrNil) ifFalse: [ ^ #() ].
-	polled := self pollPaths: somePathsOrNil.
-	somePathsOrNil isNil ifTrue: [ ^ polled ].
-	^ (polled select: [ :entry | somePathsOrNil includes: (entry at: 1) ]) asReadOnlyCopy
+	self look: somePathsOrNil.
+	^ self divergedAmong: somePathsOrNil
 ]
 
 { #category : #requests }
@@ -1288,7 +1360,7 @@ SourcesWriter >> refusalForTargets: someTargets [
 	"Two for each package: so a target comes once, and its paths are gone through only where a file differs."
 	(self eachOnce: someTargets) do: [ :target | paths addAll: (self pathsOfTarget: target) ].
 	paths isEmpty ifTrue: [ ^ nil ].
-	self pollPaths: paths asArray.
+	self look: paths asArray.
 	diverged isEmpty ifTrue: [ ^ nil ].
 	changed := (paths select: [ :path | diverged includesKey: path ]) asArray.
 	changed isEmpty ifTrue: [ ^ nil ].
@@ -1375,7 +1447,7 @@ SourcesWriter >> forgetReturned: aPath many: aBoolean [
 	(entry notNil and: [ announced includesKey: aPath ]) ifTrue: [
 		(entry at: 2) do: [ :target |
 			published := published + 1.
-			SystemChangeNotifier notify: (self changeOfTarget: (self returnOf: target) in: aPath mark: (aBoolean ifTrue: [ #returnedOfMany ] ifFalse: [ #returned ])) ] ].
+			SystemChangeNotifier notify: (self changeOfTarget: (self returnOf: target) in: aPath mark: ((aBoolean or: [ (entry at: 2) size > self class manyFiles ]) ifTrue: [ #returnedOfMany ] ifFalse: [ #returned ])) ] ].
 	"Kept until the file differs again, so that a load naming it says it came back (returnedOf:; the review of slice WS-K45b, 2)."
 	entry isNil ifFalse: [
 		returned add: aPath.
@@ -1440,8 +1512,9 @@ SourcesWriter >> adopt: aPath hash: aHashOrNil [
 { #category : #'disk changes' }
 SourcesWriter >> announce: someTargets in: aPath [
 	"Publish each target of aPath whose disk version I have not announced yet as a change on disk (ADR-035 K.8: the writer disk; changeOfTarget:in:), so that the dependency registry notifies what registered it; a target no longer among someTargets is forgotten."
-	| known now |
+	| known now crowd |
 	known := announced at: aPath ifAbsent: [ Dictionary new ].
+	crowd := many or: [ someTargets size > self class manyFiles ].
 	now := Dictionary new.
 	someTargets do: [ :target | | key version |
 		key := target at: 1.
@@ -1451,21 +1524,21 @@ SourcesWriter >> announce: someTargets in: aPath [
 		now at: key put: version.
 		(known at: key ifAbsent: [ nil ]) = version ifFalse: [
 			published := published + 1.
-			SystemChangeNotifier notify: (self changeOfTarget: target in: aPath) ] ].
+			SystemChangeNotifier notify: (self changeOfTarget: target in: aPath many: crowd) ] ].
 	announced at: aPath put: now
 ]
 
 { #category : #'disk changes' }
-SourcesWriter >> changeOfTarget: aTarget in: aPath [
-	"The record of a change on disk of aTarget (SystemChange onDisk:…, the writer disk): its kind, class, side, selector, package, the disk's text and category, and the image's text; marked where the file couldn't be read, and where many files changed at once."
+SourcesWriter >> changeOfTarget: aTarget in: aPath many: aBoolean [
+	"The record of a change on disk of aTarget (SystemChange onDisk:…, the writer disk): its kind, class, side, selector, package, the disk's text and category, and the image's text; marked where the file couldn't be read, and where with aBoolean many changed at once."
 	^ self changeOfTarget: aTarget in: aPath mark: ((aTarget at: 2) == #file
-		ifTrue: [ many ifTrue: [ #unreadOfMany ] ifFalse: [ #unread ] ]
-		ifFalse: [ many ifTrue: [ #many ] ifFalse: [ nil ] ])
+		ifTrue: [ aBoolean ifTrue: [ #unreadOfMany ] ifFalse: [ #unread ] ]
+		ifFalse: [ aBoolean ifTrue: [ #many ] ifFalse: [ nil ] ])
 ]
 
 { #category : #'disk changes' }
 SourcesWriter >> changeOfTarget: aTarget in: aPath mark: aMarkOrNil [
-	"As changeOfTarget:in:, with one of SystemChange's diskMarks, or nil (slice WS-K45b; its review, 1)."
+	"As changeOfTarget:in:many:, with one of SystemChange's diskMarks, or nil (slice WS-K45b; its review, 1)."
 	| kind diskKind |
 	kind := aTarget at: 2.
 	diskKind := kind == #method
@@ -1719,15 +1792,31 @@ SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys [
 { #category : #requests }
 SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys taken: someTakenKeys [
 	"After a session applied the disk's versions of aPath's targets (ToolSession's code.loadFromDisk; ADR-035 K.8), the file's bytes aHashOrNil as the session saw them: polled again; when every target changed on disk is the image's now but those someKeys names — whose image's versions the user kept —, the file is taken in (adopt:hash:, so that under the change journal it is what the rewind's detection expects too — the review of slice WS-MV5, M1: the poll's own rebase, which a file holding the image's code gets, leaves the journal's expectation where it was) and the kept ones are written over it. someTakenKeys names targets the session took in otherwise — the removals of a class file moved to another package directory, which its move kept (ToolSession >> movesIn:). Answers a read-only { state. written. warnings. remaining }: state #adopted, #changedAgain (the file changed after it was read: nothing taken) or #remaining (remaining the keys of the targets still differing: one could not be taken in)."
-	| entry remaining written warnings |
 	({ aPath. aHashOrNil. someKeys. someTakenKeys } allSatisfy: [ :each | self isPlain: each ]) ifFalse: [ ^ { #changedAgain. #(). #('the sources writer takes plain data alone: nothing was taken in'). #() } asReadOnlyCopy ].
-	self pollPaths: { aPath }.
+	^ (self adoptedFiles: { { aPath. aHashOrNil. someKeys. someTakenKeys } }) first
+]
+
+{ #category : #requests }
+SourcesWriter >> adoptedFiles: someFiles [
+	"adopted:hash:keep:taken: for each of someFiles, { path. hash. keep. taken } each, and its answers in their order. All are polled at once, and all compared: one poll for each of 2,000 files listed every file that still differed each time. Nothing, and no answer, for anything but plain data."
+	(self isPlain: someFiles) ifFalse: [ ^ #() ].
+	self look: (someFiles collect: [ :each | each at: 1 ]) asArray.
+	self compareAll: (someFiles collect: [ :each | each at: 1 ]).
+	^ (someFiles collect: [ :each | self settle: (each at: 1) hash: (each at: 2) keep: (each at: 3) taken: (each at: 4) ]) asArray asReadOnlyCopy
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> settle: aPath hash: aHashOrNil keep: someKeys taken: someTakenKeys [
+	"adopted:hash:keep:taken: of one file that was polled just now."
+	| entry remaining written warnings |
 	entry := diverged at: aPath ifAbsent: [ nil ].
 	entry isNil ifTrue: [
 		"Every difference taken in, which the poll found: the file taken in all the same."
 		(self adopt: aPath hash: aHashOrNil) ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].
 		^ [ :report | { #adopted. report at: 1. report at: 2. #() } asReadOnlyCopy ] value: (self writeOwedIn: aPath) ].
 	(entry at: 1) = aHashOrNil ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].
+	"The host handed its text over to nobody, so nobody knows what of it is in the image."
+	(self isUncompared: aPath epoch: RuntimeDiagnostics codeModificationEpoch) ifTrue: [ ^ { #changedAgain. #(). { aPath, ' could not be read and compared with the image: it is taken for a file that still differs' }. #() } asReadOnlyCopy ].
 	remaining := ((entry at: 2) reject: [ :target | (someKeys includes: (target at: 1)) or: [ someTakenKeys includes: (target at: 1) ] ]) collect: [ :target | target at: 1 ].
 	remaining isEmpty ifFalse: [ ^ { #remaining. #(). #(). remaining asArray asReadOnlyCopy } asReadOnlyCopy ].
 	(self adopt: aPath hash: aHashOrNil) ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].

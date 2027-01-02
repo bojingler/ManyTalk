@@ -10909,3 +10909,17 @@ one of low space does.
 - The browser's tabs hear of each change as before.
 
 Turned down: a larger share of each reply for notices. The text would still be read by nobody.
+
+**An adoption of thousands of files.** After a branch was switched, `adopt_changes` took 449 s for 2,000 files and 1,779 for 4,000. Now it takes 36 and 93, with 20,000 classes and one method changed in each file.
+
+- The square came from the end of it. Each file was polled by itself once its changes were in, and each poll answered the list of all files that still differed, sorted. The writer settles a hundred files with one poll now
+  (`SourcesWriter >> adoptedFiles:`). Each text is compared three times at most: for the question, for the check and after it came in.
+- The user was asked about files that nobody had compared. A poll hands over sixteen texts, so in a workspace that had not called before, a yes to 300 files took in 96, and the rest "remained". Every file is compared
+  before the question now (`compareNext:`), and one yes takes in all. What is compared is compared with the image as it is: the same file counts as not compared again once the image's code has changed.
+- A file that the host doesn't hand over stays one that differs, and says so. It was taken for one with nothing left to take in.
+- The methods of a load look for their class among the headers, and the headers for the methods that come along, by name and not by a walk over all. So do the endpoint's reasons for each target in the question.
+- The change records of more than 1,024 files have no room in the endpoint's feed while it waits for the work. It takes them off meanwhile and handles them afterwards, in their order (`keepChanges`). Before, every workspace
+  was told that changes could not be told. A workspace's own queue holds a hundred: the rest go into the one notice of what came in, as a number.
+- Each change is applied by itself, as before. The package manager has nothing to do for the whole image in one of them any more since the indexes of 2 January.
+
+What stays as it is: the dialog names each file and each change in it, 222,000 characters for 2,000 files.

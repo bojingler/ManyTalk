@@ -250,8 +250,8 @@ CodeRegistry >> addGap: anInteger [
 
 { #category : #delivering }
 CodeRegistry >> flushGaps [
-	"Put every queue target's pending gap mark that now has room (SystemChangeNotifier flush)."
-	entries do: [ :each | each putGap ]
+	"Put what every queue target has waiting and has room for now (SystemChangeNotifier flush)."
+	entries do: [ :each | each flush ]
 ]
 
 { #category : #bounds }

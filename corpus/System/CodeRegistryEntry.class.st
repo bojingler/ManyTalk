@@ -4,7 +4,7 @@ A queue target is told by puts that never wait: a change as the triple { aKind. 
 Class {
 	#name : #CodeRegistryEntry,
 	#superclass : #IdentityObject,
-	#instVars : [ 'dependent', 'queue', 'gaps', 'registrations', 'manyWaiting' ],
+	#instVars : [ 'dependent', 'queue', 'gaps', 'registrations', 'manyWaiting', 'manyPut' ],
 	#category : 'System'
 }
 
@@ -18,6 +18,7 @@ CodeRegistryEntry >> setDependent: aCodeDependent [
 	dependent := aCodeDependent.
 	queue := aCodeDependent isActor ifTrue: [ nil ] ifFalse: [ SharedQueue on: aCodeDependent target ].
 	gaps := 0.
+	manyPut := false.
 	registrations := Dictionary new
 ]
 
@@ -157,22 +158,29 @@ CodeRegistryEntry >> gap: anInteger [
 
 { #category : #telling }
 CodeRegistryEntry >> putGap [
-	"Put the pending gap mark when there is one and room for it, and after it the record of many that waits for room."
-	(queue isNil or: [ queue isFull ]) ifTrue: [ ^ self ].
-	gaps = 0 ifFalse: [ [ queue nextPut: gaps. gaps := 0 ] on: Error do: [ :error | error return: nil ] ].
+	"Put the pending gap mark when there is one and room for it."
+	(queue isNil or: [ gaps = 0 or: [ queue isFull ] ]) ifTrue: [ ^ self ].
+	[ queue nextPut: gaps. gaps := 0 ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #telling }
+CodeRegistryEntry >> flush [
+	"Put what waits for room: the gap mark, and after it the record of many (putOneOfMany:)."
+	self putGap.
 	(manyWaiting isNil or: [ gaps > 0 or: [ self hasNoRoom ] ]) ifTrue: [ ^ self ].
 	[ queue nextPut: manyWaiting. manyWaiting := nil ] on: Error do: [ :error | error return: nil ]
 ]
 
 { #category : #telling }
 CodeRegistryEntry >> putOneOfMany: anItem [
-	"Put anItem, one of many files that changed on disk at once. The workspace makes one notice of them all, so one in its queue is enough: where there is no room it waits for some (putGap), in place of the one that waits already, and is no
-	gap, which would say that somebody's change could not be told."
+	"Put anItem, one of many files that changed on disk at once. The workspace makes one notice of them all, so one in its queue is enough, and the room is for what others change. While one is there, or there is no room, anItem waits for the next flush in
+	place of the one that waits already. It is no gap, which would say that somebody's change could not be told."
 	self putGap.
-	(gaps > 0 or: [ self hasNoRoom ]) ifTrue: [
+	queue isEmpty ifTrue: [ manyPut := false ].
+	(manyPut or: [ gaps > 0 or: [ self hasNoRoom ] ]) ifTrue: [
 		manyWaiting := anItem.
 		^ true ].
-	[ queue nextPut: anItem ] on: Error do: [ :error | error return: (manyWaiting := anItem) ].
+	[ queue nextPut: anItem. manyPut := true ] on: Error do: [ :error | error return: (manyWaiting := anItem) ].
 	^ true
 ]
 

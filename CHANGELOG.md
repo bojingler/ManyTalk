@@ -672,6 +672,9 @@ them now: rename yours.
 - **A branch switched in git is one message for Claude.** Where more than 30 files changed on disk at once, each workspace of Claude's that had read some of them is told
   once, with the number of files in each package. For 300 files it was told of some fourteen changes in each of 22 calls that were refused meanwhile. `adopt_changes` isn't held back by changes on disk any more,
   since it shows them to you itself. More than 30 changes that came in from the disk are one message too.
+- **Taking in thousands of changed files takes its time once.** After a branch was switched, `adopt_changes` needed 449 s for 2,000 files and 1,779 for
+  4,000; now 36 and 93. And one yes takes in all of them. Before, it asked about all and took in only those that it had compared already, 96 of 300 in a new
+  workspace; the others were left for another call. Its answer names the files that did not come in, and counts the others by package.
 - **`image_info` names at most 50 of the files that changed on disk.** If there are more, as after a branch was switched in git, it has the number of
   files and changes of each package, in `divergedByPackage`. An `export_tonel` of more than 190,000 characters is refused as `tooLong`, and says
   where Claude can read the text: in your files, or class by class.

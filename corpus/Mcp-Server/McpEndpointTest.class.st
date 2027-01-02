@@ -7050,7 +7050,8 @@ McpEndpointTest >> testTheGateHoldsAnotherWritersChangeAmongManyFiles [
 	reply := self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself).
 	"None of it can come in, since the image has none of the classes; but the call was carried out."
 	self deny: (reply at: 'isError').
-	self assert: 60 equals: ((self structured: reply) at: 'files') size ]
+	self assert: 50 equals: ((self structured: reply) at: 'files') size.
+	self assert: 10 equals: ((self structured: reply) at: 'filesMore') ]
 		ensure: [ self removeFixtureSelector: #mcpAmongMany ]
 ]
 
@@ -7075,12 +7076,13 @@ McpEndpointTest >> adopting: someArguments [
 
 { #category : #'tests - long replies' }
 McpEndpointTest >> testWhatManyFilesBroughtInIsOneNotice [
-	"Forty methods that come in from the disk are one notice, for the workspace that took them in and for one that had read them, and what it had not been told yet of the change on disk is over. Three are told one by one."
+	"Forty methods that come in from the disk, or 130, more than a workspace's queue has room for, are one notice, for the workspace that took them in and for one that had read them, and what it had not been told yet of the change on disk is over. Three are told one by one."
 	| selectors |
-	selectors := (1 to: 40) collect: [ :each | ('mcpBroughtIn', each printString) asSymbol ].
-	[ #(40 3) do: [ :count | | files path asks reads install changed var reply |
+	selectors := (1 to: 130) collect: [ :each | ('mcpBroughtIn', each printString) asSymbol ].
+	[ #(130 40 3) do: [ :count | | files path asks reads install changed var reply |
 		path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
 		install := [ :answer | (selectors first: count) do: [ :each | McpEndpointFixture addSelector: each withMethod: (Compiler compile: each, ' ^ ', answer in: McpEndpointFixture classified: #checks) ] ].
+		(selectors copyFrom: count + 1 to: selectors size) do: [ :each | self removeFixtureSelector: each ].
 		install value: '2'.
 		files := RecordingFiles new.
 		changed := (ToolSession on: nil) tonelOfClass: McpEndpointFixture.
@@ -7098,7 +7100,10 @@ McpEndpointTest >> testWhatManyFilesBroughtInIsOneNotice [
 		self assertBroughtIn: count by: (self noticesOf: reply).
 		reply := self evaluate: '3 + 4' in: reads.
 		self assert: 'dependenciesChanged' equals: (self tagOf: reply).
-		self assertBroughtIn: count by: (self noticesOf: reply) ] ]
+		self assertBroughtIn: count by: (self noticesOf: reply).
+		{ asks. reads } do: [ :each |
+			reply := self evaluate: '3 + 4' in: each.
+			self deny: (reply at: 'isError') description: (self text: reply) ] ] ]
 			ensure: [ selectors do: [ :each | self removeFixtureSelector: each ] ]
 ]
 
@@ -7107,9 +7112,64 @@ McpEndpointTest >> assertBroughtIn: aNumber by: someNotices [
 	(aNumber > 30)
 		ifTrue: [
 			self assert: #('takenIn') asArray equals: (someNotices collect: [ :each | each at: 'kind' ]) asArray.
-			self assert: aNumber equals: (someNotices first at: 'count').
+			self assert: aNumber = ((someNotices first at: 'count') + (someNotices first at: 'untold')) description: (someNotices first at: 'text').
+			self assert: aNumber < 100 equals: (someNotices first at: 'untold') = 0.
 			self assert: #('Mcp-Server') asArray equals: (someNotices first at: 'packages') asArray ]
 		ifFalse: [
 			self assert: aNumber equals: someNotices size.
 			self assert: (someNotices allSatisfy: [ :each | (each at: 'change') = 'methodChanged' ]) ]
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testAnAdoptionOfManyFilesIsOneAndKeepsItsPace [
+	"The user is asked once about all files, each of them compared with the image before, and on the yes all come in. From a workspace that had been told of nothing only those came in that the polls had compared, sixteen each, and the rest said that it remained. And the writer gets each text three times at most, and lists the files that differ a few times: each was polled by itself
+	once it had come in, and each poll listed all that still differed."
+	| counts |
+	counts := #(40 80) collect: [ :count | | files names writer |
+		files := RecordingFiles new.
+		writer := McpCountingWriter on: '/sources' files: files.
+		names := (1 to: count) collect: [ :each | 'ManyAdopted', each printString ].
+		[ | w reply result |
+		names do: [ :name | PackageManager apply: (ClassSave package: #'Mcp-Server' definition: 'Class { #name : #', name, ', #superclass : #IdentityObject, #category : ''Mcp-Server'' }' comment: nil newVersion: false methods: { { #instance. 'answer ^ 1'. #probe } }) ifRefused: [ :refusal | self fail: refusal text ] ].
+		names do: [ :name | files at: '/sources/Mcp-Server/', name, '.class.st' put: ((ToolSession on: nil) tonelOfClass: (Smalltalk at: name asSymbol)) ].
+		files takeBases; textFiles: 4.
+		endpoint stop.
+		endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+		w := self open: 'many'.
+		names do: [ :name | | path |
+			path := '/sources/Mcp-Server/', name, '.class.st'.
+			files at: path put: (self replace: '^ 1' with: '^ 2' in: (files textAt: path)) ].
+		reply := self adopting: (Dictionary new at: 'workspace' put: w; yourself).
+		self deny: (reply at: 'isError').
+		self assert: (names allSatisfy: [ :name | (Smalltalk at: name asSymbol) new answer = 2 ]).
+		result := self structured: reply.
+		count > 50
+			ifTrue: [
+				self assert: count equals: (result at: 'adopted').
+				self assert: #() asArray equals: (result at: 'files') ]
+			ifFalse: [ self assert: count equals: ((result at: 'files') select: [ :each | (each at: 'state') = 'adopted' ]) size ].
+		self assert: #() asArray equals: (result at: 'remaining').
+		self assert: writer texts <= (count * 3) description: writer texts printString.
+		writer listed ]
+			ensure: [ names do: [ :name | PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ] ] ] ].
+	self assert: counts last <= (counts first * 2 + 10) description: counts printString
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testANoticeThatWaitsAsksTheWriterNothing [
+	"The notice of many files is made for the files as they are when a reply heads it. While it waits for its workspace's next call, the rounds of the loop, for whatever they serve, leave it alone."
+	| files writer waits other before |
+	files := self files: 60.
+	writer := McpCountingWriter on: '/sources' files: files.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+	waits := self watching: 'Many-A'.
+	other := self open: 'other'.
+	self answer: 2 in: files from: 1 to: 60.
+	6 timesRepeat: [ self evaluate: '3 + 4' in: other ].
+	before := writer events.
+	self assert: before > 0.
+	6 timesRepeat: [ self evaluate: '3 + 4' in: other ].
+	self assert: before equals: writer events.
+	self assert: 60 equals: ((self noticesOf: (self evaluate: '3 + 4' in: waits)) first at: 'files')
 ]

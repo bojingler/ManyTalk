@@ -413,6 +413,12 @@ circle, are refused with the manager's own words; several `package.st` files of 
 that their order does not matter. So are several headers: a variable that moves to the class above clashes as long as the one below
 has it.
 
+**Many files at once.** A poll compares the first sixteen files with the image. Whoever shows files or takes them in has the writer
+go on until all are compared (`ToolSession >> comparedDiskChanges:`, `compareNext:`), so that nobody is asked about a file whose
+changes nobody knows. After the changes are applied, the writer settles the files a hundred at a time (`adoptedFiles:`): one poll for
+them, a comparison of each with the image as it is then, and its new base. In between it serves others, and the session notes how far
+it is. So the time grows with the number of files.
+
 What a header does to the instance variables of a class that exists is a `DiskHeaders`' matter. It classifies each before anything is taken in, has a
 question where values would go or a name is open, and knows the files' versions of the methods that use such a variable, which go
 along with the header in one change (`adoptClass:path:application:headers:`). The methods that got the new name by themselves are

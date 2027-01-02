@@ -638,7 +638,8 @@ doesn't compile. If nothing can, you are not asked. Where a class comes in too, 
 <!-- /tool -->
 
 **It answers** `files`, each with its `state`; `refused`, `remaining`, `written`, `warnings` and `filesChanged`; and `reports`, what has happened to
-the objects of a class.
+the objects of a class. Of more than 50 files it counts those that came in, `adopted`, for each package in `adoptedByPackage`, and `files` has only the
+others. Each list ends after 50, and `filesMore`, `refusedMore` and so on say how many more there are.
 
 ### `notices`
 

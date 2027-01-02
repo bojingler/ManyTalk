@@ -143,7 +143,10 @@ Notices: other writers changed code this workspace took into account — read it
 More than 30 files that changed on disk at once are one notice, `kind: "disk"`: `files` and `returned`, how many changed and
 how many came back, and `packages` with the `files` of each. The image is unchanged then, and `adopt_changes` takes them in.
 More than 30 changes that came in from the disk are one as well, `kind: "takenIn"`, with their `count` and `packages`: read
-again what you build on.
+again what you build on. `untold` counts those for which there was no room, another writer's perhaps among them.
+
+`adopt_changes` of more than 50 files answers how many came in, `adopted` and `adoptedByPackage`, and under `files` only the
+others, with their `state`. `refused`, `remaining` and `warnings` end after 50; `refusedMore` and so on count the rest.
 
 The heap's low-space level heads a reply too, at most one notice of the present state however
 many changes came between two calls (`kind: "lowSpace"`, with `state`, `since`, `episodes`,

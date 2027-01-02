@@ -344,7 +344,7 @@ CodeRegistryTest >> testTheDependentIsTheView [
 
 { #category : #tests }
 CodeRegistryTest >> testManyFilesOnDiskAreNoGapForAWorkspace [
-	"One of many files that changed on disk at once is told to a workspace without a gap mark, however full its queue is: the last of them waits for room. A tab is told of each, and by a mark of those that had none."
+	"One of many files that changed on disk at once is told to a workspace without a gap mark, and takes one place in its queue: the last of them waits for the next flush. A tab is told of each, and by a mark of those that had none."
 	| registry queues change told |
 	registry := CodeRegistry new.
 	queues := { 'workspace w1'. 'browser session 1' } collect: [ :owner |
@@ -360,6 +360,6 @@ CodeRegistryTest >> testManyFilesOnDiskAreNoGapForAWorkspace [
 		registry flushGaps.
 		[ queue isEmpty ] whileFalse: [ items add: queue next ].
 		items collect: [ :each | each isInteger ifTrue: [ each ] ifFalse: [ (each at: 2) className ] ] ].
-	self assert: #(#Many1 #Many2 #Many3 #Many4 #Many20) asArray equals: (told at: 1) asArray.
+	self assert: #(#Many1 #Many20) asArray equals: (told at: 1) asArray.
 	self assert: 16 equals: ((told at: 2) select: [ :each | each isInteger ]) sum
 ]

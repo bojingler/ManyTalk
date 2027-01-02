@@ -430,6 +430,16 @@ McpWorkspace >> dropNotices: aBlock [
 ]
 
 { #category : #notices }
+McpWorkspace >> takeMore [
+	"How many notices I counted and didn't keep, none from now on: another notice tells of them."
+	| more |
+	more := noticesMore.
+	noticesMore := 0.
+	othersMore := 0.
+	^ more
+]
+
+{ #category : #notices }
 McpWorkspace >> keepNotices: someNotices [
 	"someNotices are my undelivered ones now (McpEndpoint >> gatherTakenIn:)."
 	notices := someNotices asOrderedCollection

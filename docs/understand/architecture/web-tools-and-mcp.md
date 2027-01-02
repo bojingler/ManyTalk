@@ -605,7 +605,9 @@ See: ADR-035 K.4; D140; WS-MV3.
   (`SystemChange >> isOneOfMany`) and numbers each file's difference and return (`filesOnDisk`). The registry tells a
   workspace of them without a gap mark, and the endpoint makes one notice of all that is new to it, as the files are then
   (`tellDiskTo:`). So the polls that compare the next sixteen files have nothing new to tell. More than 30 changes that
-  the image took in from files become one notice too (`gatherTakenIn:`).
+  the image took in from files become one notice too (`gatherTakenIn:`), with the number of those for which the workspace's queue had no
+  room. The endpoint's own feed of change records has room for 1 024: while it waits for a work, it takes them off and handles them
+  after it (`keepChanges`).
 - **The gate.** Before a call that changes or runs code the endpoint flushes the notifier and
   refuses the call with `dependenciesChanged` while any notice is undelivered. What only differs on disk doesn't hold
   `adopt_changes`, which shows it to the user.

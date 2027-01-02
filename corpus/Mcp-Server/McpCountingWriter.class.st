@@ -1,0 +1,44 @@
+"A sources writer for McpEndpointTest that counts its work with many files: the texts that it gets from the host, the files that it lists as differing, and how often it is asked for all that happened on disk."
+Class {
+	#name : #McpCountingWriter,
+	#superclass : #SourcesWriter,
+	#instVars : [ 'texts', 'listed', 'events' ],
+	#category : 'Mcp-Server'
+}
+
+{ #category : #'disk changes' }
+McpCountingWriter >> answerTo: somePathsOrNil texts: aBoolean [
+	| answer |
+	answer := super answerTo: somePathsOrNil texts: aBoolean.
+	texts := self texts + ((answer at: 'files') count: [ :each | each includesKey: 'disk' ]).
+	^ answer
+]
+
+{ #category : #requests }
+McpCountingWriter >> divergedFiles [
+	| files |
+	files := super divergedFiles.
+	listed := self listed + files size.
+	^ files
+]
+
+{ #category : #requests }
+McpCountingWriter >> filesOnDisk [
+	events := self events + 1.
+	^ super filesOnDisk
+]
+
+{ #category : #accessing }
+McpCountingWriter >> events [
+	^ events ifNil: [ 0 ]
+]
+
+{ #category : #accessing }
+McpCountingWriter >> texts [
+	^ texts ifNil: [ 0 ]
+]
+
+{ #category : #accessing }
+McpCountingWriter >> listed [
+	^ listed ifNil: [ 0 ]
+]

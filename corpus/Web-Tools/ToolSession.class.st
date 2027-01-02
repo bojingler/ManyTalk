@@ -6689,6 +6689,38 @@ ToolSession >> pushFloorIfChanged [
 ]
 
 { #category : #'operations - disk' }
+ToolSession class >> filesSettledAtOnce [
+	"How many of the files of a load the sources writer settles in one turn (SourcesWriter >> adoptedFiles:); in between it serves others, and I note how far the load is."
+	^ 100
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> comparedDiskChanges: somePathsOrNil [
+	"The files that differ on disk (SourcesWriter >> diskChangesOf:), every one of them compared with the image: a poll compares the first few alone, and the user would be asked about files whose changes nobody knows yet."
+	| paths total var left var now |
+	paths := somePathsOrNil ifNotNil: [ :each | each asArray asReadOnlyCopy ].
+	total := (self askSourcesWriter: #diskChangesOf: with: { paths }) size.
+	left := total + 1.
+	"Until none is left, or the writer can't get on with them."
+	[ now := self askSourcesWriter: #compareNext: with: { paths }.
+	now > 0 and: [ now < left ] ] whileTrue: [
+		left := now.
+		self noteStep: total - left + 1 of: total what: 'files compared' ].
+	^ self askSourcesWriter: #divergedAmong: with: { paths }
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> homesIn: somePairs [
+	"The path of each class that { path. target } somePairs define or change, by the class's name."
+	| homes |
+	homes := Dictionary new.
+	somePairs do: [ :pair | | target |
+		target := pair at: 2.
+		((target at: 2) == #class and: [ (target at: 7) notNil and: [ (homes includesKey: (target at: 3) asString) not ] ]) ifTrue: [ homes at: (target at: 3) asString put: (pair at: 1) ] ].
+	^ homes
+]
+
+{ #category : #'operations - disk' }
 ToolSession >> diskChanges: args id: id [
 	"code.diskChanges { paths? } (ADR-035 K.8; slice WS-MV5): the files of the sources root that differ from what the image last read or wrote there — those paths names, relative to the root, or every one —, polled now, each { path, hash, targets } with its targets { key, kind, class, side, selector, state, disk, category, image, base } (SourcesWriter >> targetsOfFile:base:disk:), and readOnly. unavailable without a sources writer."
 	| paths entries |
@@ -6696,7 +6728,7 @@ ToolSession >> diskChanges: args id: id [
 	paths := args at: 'paths' ifAbsent: [ nil ].
 	(paths isNil or: [ paths isArray and: [ paths allSatisfy: [ :each | each isKindOf: String ] ] ])
 		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'paths must be an array of paths relative to the sources root (Shapes/Shape.class.st)' ].
-	entries := self askSourcesWriter: #diskChangesOf: with: { paths ifNotNil: [ :each | each asArray asReadOnlyCopy ] }.
+	entries := self comparedDiskChanges: paths.
 	self reply: id result: (Dictionary new
 		at: 'files' put: (entries collect: [ :entry | self describeDiskEntry: entry ]) asArray;
 		at: 'readOnly' put: self readOnlyWord;
@@ -6749,7 +6781,7 @@ ToolSession >> loadRequestsOf: args id: id [
 { #category : #'operations - disk' }
 ToolSession >> loadFromDisk: args id: id [
 	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — since slice WS-K45 a package's record first (adoptPackage:path:application:: its package.st's requirements and comment, a redefinition), then classes defined or changed, then the methods saved, then those removed (not one this load saves in another file), then the classes removed — a class file moved to another package directory one change, its class and the methods its file holds where it went kept (movesIn:) —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining — since slice WS-K45b returned for a file back at its base on its own since it differed (SourcesWriter >> returnedOf:), inSync then one that differs no more otherwise. In a process that serves the project read-only nothing can be written, so keep is refused there."
-	| requested headers check readOnly entries states insync toApply questions ordered take refused saved moved taken written warnings remaining var step |
+	| requested headers check readOnly entries states insync toApply homes questions ordered take refused saved moved taken written warnings remaining settled var step |
 	sourcesWriter isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'code.loadFromDisk takes files in from a sources root (manytalk serve --project or --sources-dir, manytalk mcp --project)' ].
 	requested := self loadRequestsOf: args id: id.
 	requested isNil ifTrue: [ ^ self ].
@@ -6760,11 +6792,12 @@ ToolSession >> loadFromDisk: args id: id [
 	readOnly := self readOnlyWord.
 	(readOnly notNil and: [ requested anySatisfy: [ :each | (each at: 3) notEmpty ] ]) ifTrue: [
 		^ self replyError: id tag: 'readOnly' text: 'this process serves the project read-only (', readOnly, ' writes it): it writes no file, so no target can keep the image''s version over the file — take the changes in without keep' ].
-	entries := self askSourcesWriter: #diskChangesOf: with: { (requested collect: [ :each | each at: 1 ]) asArray asReadOnlyCopy }.
+	entries := Dictionary new.
+	(self comparedDiskChanges: (requested collect: [ :each | each at: 1 ])) do: [ :each | entries at: (each at: 1) put: each ].
 	states := Dictionary new.
 	toApply := OrderedCollection new.
 	requested do: [ :each | | entry |
-		entry := entries detect: [ :candidate | (candidate at: 1) = (each at: 1) ] ifNone: [ nil ].
+		entry := entries at: (each at: 1) ifAbsent: [ nil ].
 		entry isNil
 			ifTrue: [ states at: (each at: 1) put: 'inSync' ]
 			ifFalse: [
@@ -6782,7 +6815,8 @@ ToolSession >> loadFromDisk: args id: id [
 	saved := Set new.
 	moved := self movesIn: toApply.
 	taken := Dictionary new.
-	headers judging: [ :pair | self problemOfMethod: (pair at: 2) path: (pair at: 1) among: toApply ].
+	homes := self homesIn: toApply.
+	headers judging: [ :pair | self problemOfMethod: (pair at: 2) path: (pair at: 1) among: homes ].
 	headers targets: (toApply reject: [ :pair | self isRemovalKeptBy: moved of: (pair at: 2) in: (pair at: 1) ]).
 	(states isEmpty and: [ headers strangers notEmpty ]) ifTrue: [
 		^ self replyError: id tag: 'badRequest' text: 'renamed and removed name classes whose headers are taken in here, and no file has the one of ', (headers strangers inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]) ].
@@ -6821,21 +6855,19 @@ ToolSession >> loadFromDisk: args id: id [
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
 	remaining := OrderedCollection new.
-	step := 0.
-	requested do: [ :each |
-		step := step + 1.
-		self noteStep: step of: requested size what: 'files'.
-		(states includesKey: (each at: 1)) ifFalse: [ | report |
-			report := self askSourcesWriter: #adopted:hash:keep:taken: with: {
-				each at: 1.
-				each at: 2.
-				(each at: 3) asArray asReadOnlyCopy.
-				(taken at: (each at: 1) ifAbsent: [ #() ]) asArray asReadOnlyCopy }.
-			states at: (each at: 1) put: (report at: 1) asString.
-			written addAll: (report at: 2).
-			warnings addAll: (report at: 3).
-			(report at: 4) isEmpty ifFalse: [
-				remaining add: (Dictionary new at: 'path' put: (each at: 1); at: 'targets' put: (report at: 4) asArray; yourself) ] ] ].
+	settled := (requested reject: [ :each | states includesKey: (each at: 1) ]) asArray.
+	1 to: settled size by: self class filesSettledAtOnce do: [ :start | | portion |
+		self noteStep: start of: settled size what: 'files'.
+		portion := settled copyFrom: start to: (start + self class filesSettledAtOnce - 1 min: settled size).
+		(self askSourcesWriter: #adoptedFiles: with: { (portion collect: [ :each |
+			{ each at: 1. each at: 2. (each at: 3) asArray asReadOnlyCopy. (taken at: (each at: 1) ifAbsent: [ #() ]) asArray asReadOnlyCopy } asReadOnlyCopy ]) asArray asReadOnlyCopy })
+				with: portion
+				do: [ :report :each |
+					states at: (each at: 1) put: (report at: 1) asString.
+					written addAll: (report at: 2).
+					warnings addAll: (report at: 3).
+					(report at: 4) isEmpty ifFalse: [
+						remaining add: (Dictionary new at: 'path' put: (each at: 1); at: 'targets' put: (report at: 4) asArray; yourself) ] ] ].
 	headers results do: [ :result | | report |
 		report := self writeNewNamesOf: result.
 		(report at: 'written' ifAbsent: [ #() ]) do: [ :path | (written includes: path) ifFalse: [ written add: path ] ].
@@ -6906,8 +6938,9 @@ ToolSession >> refusesNewNames: someMethods taking: somePaths except: states id:
 { #category : #'operations - disk' }
 ToolSession >> retry: aKind in: somePairs refused: someRefusals headers: headers [
 	"The review of slice WS-K45 (1): the package.st files of one load are taken in one by one, each redefinition checked against the registry of its moment, so that two files whose requirements turn round — A no longer requiring B, B now requiring A — find a cycle the files do not have when A's comes first. A refused package's record (aKind #package) is therefore tried again once the others were taken in, round after round while a round takes one in; what is still refused stays in someRefusals with its last sentence. A record the manager refused for another reason — an unknown requirement — is refused again, nothing changed. So is a class's header (#class): a variable that moves to a class above or below clashes as long as the other header has it, and a method that comes along may use a class of a later file."
-	| var pending var progress |
-	pending := somePairs select: [ :pair | ((pair at: 2) at: 2) == aKind and: [ someRefusals anySatisfy: [ :each | (each at: 'path') = (pair at: 1) and: [ (each at: 'target') = ((pair at: 2) at: 1) ] ] ] ].
+	| refused var pending var progress |
+	refused := (someRefusals collect: [ :each | { each at: 'path'. each at: 'target' } ]) asSet.
+	pending := somePairs select: [ :pair | ((pair at: 2) at: 2) == aKind and: [ refused includes: { pair at: 1. (pair at: 2) at: 1 } ] ].
 	progress := true.
 	[ progress and: [ pending notEmpty ] ] whileTrue: [ | var still |
 		progress := false.
@@ -6999,7 +7032,7 @@ ToolSession >> adoptTarget: aTarget path: aPath headers: headers [
 ToolSession >> adoptMethod: aTarget path: aPath [
 	"A method's disk version applied: saved with its source and category on disk, or removed when the disk has none; nil when there is nothing to do, a sentence when it is refused before the manager (problemOfMethod:path:among:), else the manager's outcome."
 	| class behavior selector source |
-	(self problemOfMethod: aTarget path: aPath among: #()) ifNotNil: [ :text | ^ text ].
+	(self problemOfMethod: aTarget path: aPath among: Dictionary new) ifNotNil: [ :text | ^ text ].
 	class := self boundClassNamed: (aTarget at: 3).
 	class == nil ifTrue: [ ^ nil ].
 	source := aTarget at: 7.
@@ -7012,16 +7045,16 @@ ToolSession >> adoptMethod: aTarget path: aPath [
 ]
 
 { #category : #'operations - disk' }
-ToolSession >> problemOfMethod: aTarget path: aPath among: somePairs [
-	"Why the disk's version of the method aTarget, in the file aPath, is not taken in, a sentence, or nil: its class is not in the image, nor among the { path. target } somePairs that are taken in with it; its category does not name the package in whose directory the file is, as the builder has it; or it is the kernel's (B.5). Changes nothing: code.loadFromDisk asks before it takes anything in, and for its check, so that nobody is asked about what stays out."
+ToolSession >> problemOfMethod: aTarget path: aPath among: someHomes [
+	"Why the disk's version of the method aTarget, in the file aPath, is not taken in, a sentence, or nil: its class is not in the image, nor among those that are taken in with it, someHomes (homesIn:); its category does not name the package in whose directory the file is, as the builder has it; or it is the kernel's (B.5). Changes nothing: code.loadFromDisk asks before it takes anything in, and for its check, so that nobody is asked about what stays out."
 	| class behavior selector var home |
 	class := self boundClassNamed: (aTarget at: 3).
 	selector := (aTarget at: 5) asSymbol.
 	class == nil ifTrue: [
 		(aTarget at: 7) isNil ifTrue: [ ^ nil ].
-		home := somePairs detect: [ :pair | ((pair at: 2) at: 2) == #class and: [ ((pair at: 2) at: 3) = (aTarget at: 3) and: [ ((pair at: 2) at: 7) notNil ] ] ] ifNone: [ nil ].
+		home := someHomes at: (aTarget at: 3) asString ifAbsent: [ nil ].
 		home isNil ifTrue: [ ^ 'no class named ', (aTarget at: 3), ' in the image: take its class file in first' ].
-		^ self categoryProblemOf: aTarget path: aPath owner: (self packageOfFile: (home at: 1)) ].
+		^ self categoryProblemOf: aTarget path: aPath owner: (self packageOfFile: home) ].
 	behavior := (aTarget at: 4) == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
 	(aTarget at: 7) isNil ifTrue: [
 		^ self applicationPackages ifNotNil: [ :application | self kernelRefusalOfRemoving: { selector asString } from: behavior application: application ] ].
@@ -7034,7 +7067,8 @@ ToolSession >> problemOfMethod: aTarget path: aPath among: somePairs [
 { #category : #'operations - disk' }
 ToolSession >> problemsAmong: somePairs headers: headers [
 	"What shows already of the targets among somePairs, { path. target } each, before code.loadFromDisk takes anything in: { those that it would not take in. those of which nobody can tell }, { path. key. sentence or nil } each. Not taken in are a method for its problem (problemOfMethod:path:among:), a class that is the kernel's or whose superclass is nowhere, a header that is refused by itself, and a method that does not compile, where no class and no package comes in too on which it could hang. Where one does, whether a method compiles shows only then, and so it is with a class that is new, or one of several. What a header does to objects is headers plans'."
-	| ordered open found |
+	| ordered open found homes |
+	homes := self homesIn: somePairs.
 	ordered := somePairs select: [ :pair | self isPackageOrHeader: (pair at: 2) ].
 	found := OrderedCollection new.
 	open := OrderedCollection new.
@@ -7042,9 +7076,9 @@ ToolSession >> problemsAmong: somePairs headers: headers [
 		| target text |
 		target := pair at: 2.
 		text := (target at: 2) == #method
-			ifTrue: [ (self problemOfMethod: target path: (pair at: 1) among: somePairs) ifNil: [ ordered isEmpty ifTrue: [ self compileProblemOf: target ] ifFalse: [ nil ] ] ]
+			ifTrue: [ (self problemOfMethod: target path: (pair at: 1) among: homes) ifNil: [ ordered isEmpty ifTrue: [ self compileProblemOf: target ] ifFalse: [ nil ] ] ]
 			ifFalse: [ (target at: 2) == #class
-				ifTrue: [ (self problemOfClass: target path: (pair at: 1) among: somePairs) ifNil: [ ordered size = 1 ifTrue: [ headers refusalOfItself: (target at: 3) ] ifFalse: [ nil ] ] ]
+				ifTrue: [ (self problemOfClass: target path: (pair at: 1) among: homes) ifNil: [ ordered size = 1 ifTrue: [ headers refusalOfItself: (target at: 3) ] ifFalse: [ nil ] ] ]
 				ifFalse: [ nil ] ].
 		text isNil
 			ifTrue: [
@@ -7057,15 +7091,14 @@ ToolSession >> problemsAmong: somePairs headers: headers [
 ]
 
 { #category : #'operations - disk' }
-ToolSession >> problemOfClass: aTarget path: aPath among: somePairs [
+ToolSession >> problemOfClass: aTarget path: aPath among: someHomes [
 	"Why the class header aTarget of the file aPath is not taken in, or nil: it is the kernel's (kernelRefusalOfClassTarget:path:), or a new class whose superclass is neither in the image nor in one of the files."
 	| definition superclass |
 	(self kernelRefusalOfClassTarget: aTarget path: aPath) ifNotNil: [ :text | ^ text ].
 	((aTarget at: 7) isNil or: [ (self boundClassNamed: (aTarget at: 3)) ~~ nil ]) ifTrue: [ ^ nil ].
 	definition := [ ClassDefinitionReader read: ((SourcesWriter commentAndDefinitionOf: (aTarget at: 7)) at: 2) ] on: Error do: [ :error | ^ self failureText: error ].
 	superclass := definition superclassName.
-	(superclass isNil or: [ (self boundClassNamed: superclass asString) ~~ nil or: [
-		somePairs anySatisfy: [ :pair | ((pair at: 2) at: 2) == #class and: [ ((pair at: 2) at: 3) = superclass asString and: [ ((pair at: 2) at: 7) notNil ] ] ] ] ]) ifTrue: [ ^ nil ].
+	(superclass isNil or: [ (self boundClassNamed: superclass asString) ~~ nil or: [ someHomes includesKey: superclass asString ] ]) ifTrue: [ ^ nil ].
 	^ 'no class named ', superclass asString, ' to define ', (aTarget at: 3), ' under'
 ]
 
