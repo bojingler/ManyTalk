@@ -906,10 +906,10 @@ fn a_key_retires_across_processes() {
 /// TM9's slice 9g2: every node of a group makes backups of it while it works (§6.4.3, step 3;
 /// §6.5.5, "Artifacts that outlive their group"), one every 2 s, which the identity authority
 /// registers, and keeps two, while a caller commits a request every 100 ms. A Task beside the
-/// voter's loop makes them: the commits go on, and the longest time without one is reported. Then
-/// the nodes are killed, and what lies under `backups` on each machine is read as an operator
-/// would find it: whole files, the last registered one among them, each comparing with its own
-/// description and replayed to its end.
+/// voter's loop makes them: the commits go on, whoever leads, and the longest time without one is
+/// reported. Then the nodes are killed, and what lies under `backups` on each machine is read as an
+/// operator would find it: whole files, the last registered one among them, each comparing with its
+/// own description and replayed to its end.
 #[test]
 fn nodes_back_their_group_up_while_it_works() {
     let Some((corpus, tessera)) = roots() else {
@@ -975,26 +975,31 @@ fn nodes_back_their_group_up_while_it_works() {
         let first = (1..=3).map(|id| registered(&run, id)[0]).min().unwrap();
         let now = Instant::now();
         let commits = run.caller("commit ", first, now);
-        let gap = longest_gap(first, &commits, now);
+        // From when the caller is ready on: a slow machine has the first backup before it.
+        let ready = run.caller("caller ready", began, now)[0];
+        let gap = longest_gap(first.max(ready), &commits, now);
+        let led = |at: &Instant, line: &str| *at >= first && line.contains(" ms: leader ");
+        let elections = run.lines.iter().filter(|(at, _, line)| led(at, line));
+        let elections = u32::try_from(elections.count()).expect("a few elections");
         println!(
-            "{:?} backups at the three nodes in {:?}, {} commits meanwhile, the longest time \
-             without one {gap:?}",
+            "{:?} backups at the three nodes in {:?}, {} commits meanwhile, {elections} elections, \
+             the longest time without a commit {gap:?}",
             [1, 2, 3].map(|id| registered(&run, id).len()),
             now - first,
             commits.len()
         );
-        let led = |at: &Instant, line: &str| *at >= first && line.contains(" ms: leader ");
-        let elections = run.lines.iter().filter(|(at, _, line)| led(at, line));
-        assert_eq!(elections.count(), 0, "the leader stays:\n{}", run.tail());
         // That the group goes on is what the longest time without a commit says: five seconds, or six times
         // what a commit takes here. How many there are says how busy the machine is: 39 to 62 alone, 16
-        // beside a whole check, 6 with five such groups to a processor.
+        // beside a whole check, 6 with five such groups to a processor. Whoever gets no processor for two
+        // seconds loses the lead, with a backup beside the loop or without one (each in one of eight groups
+        // that made 3 and 4 commits in 30 s). So the lead may change, and each time the group has ten
+        // seconds more: four until somebody stands, and the caller's own wait for the one that led.
         let mut pauses: Vec<Duration> = commits.windows(2).map(|two| two[1] - two[0]).collect();
         pauses.sort();
         let usual = pauses.get(pauses.len() / 2).copied().unwrap_or_default();
         assert!(
-            gap < Duration::from_secs(5).max(usual * 6),
-            "{gap:?} without a commit, {usual:?} the usual time, {} commits:\n{}",
+            gap < Duration::from_secs(5).max(usual * 6) + Duration::from_secs(10) * elections,
+            "{gap:?} without a commit, {usual:?} the usual time, {} commits, {elections} elections:\n{}",
             commits.len(),
             run.tail()
         );
