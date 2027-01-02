@@ -608,6 +608,9 @@ See: ADR-035 K.4; D140; WS-MV3.
   the image took in from files become one notice too (`gatherTakenIn:`), with the number of those for which the workspace's queue had no
   room. The endpoint's own feed of change records has room for 1 024: while it waits for a work, it takes them off and handles them
   after it (`keepChanges`).
+- **Who doesn't answer.** What the endpoint asks an actor, a service or the host for goes through `asking:do:ifFailed:`: a line in the log,
+  and what follows says that it isn't known. A package nobody can look up is not absent, files nobody could compare count as changed, and a read that
+  could not be registered is told to the workspace.
 - **The gate.** Before a call that changes or runs code the endpoint flushes the notifier and
   refuses the call with `dependenciesChanged` while any notice is undelivered. What only differs on disk doesn't hold
   `adopt_changes`, which shows it to the user.

@@ -145,6 +145,9 @@ how many came back, and `packages` with the `files` of each. The image is unchan
 More than 30 changes that came in from the disk are one as well, `kind: "takenIn"`, with their `count` and `packages`: read
 again what you build on. `untold` counts those for which there was no room, another writer's perhaps among them.
 
+`notRegistered` in a reply says that no notice will tell of a later change to what you read or wrote with this call. Your next
+step is held once. Read it again before you build on it.
+
 `adopt_changes` of more than 50 files answers how many came in, `adopted` and `adoptedByPackage`, and under `files` only the
 others, with their `state`. `refused`, `remaining` and `warnings` end after 50; `refusedMore` and so on count the rest.
 

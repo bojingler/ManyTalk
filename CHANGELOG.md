@@ -880,6 +880,10 @@ them now: rename yours.
 
 - **A call that hangs right after a long start is noticed in time.** The supervisor of `manytalk mcp` doesn't count the time of a call while the image builds, loads or
   collects. To a call that came during such a time it gave back all of it, also what had passed before the call. So it asked that much later whether the image was alive.
+- **The MCP server says what it doesn't know.** Where a part of the image or the host didn't answer, it went on as if there were nothing: files that could not be
+  compared counted as matching the image, a package whose record nobody could read as absent, and `rewind_image` asked nobody when it could not tell whether an
+  application serves. Now a call that writes code is refused and says why, no unit closes over such files, and the question says what isn't known.
+  Each has a line in the log. A read whose later changes can't be told says so in its reply.
 - **Many files that are edited a second time are shown as they are now.** Where more than 16 files differed from the image and were changed again, `adopt_changes` and
   *Load from disk…* could show some of them with their version before. Nothing was taken in from it, and the question came a second time.
 - **A class header that somebody has written in another form can be taken in.** Where the file had its keys in another order, or the category as a Symbol, the header

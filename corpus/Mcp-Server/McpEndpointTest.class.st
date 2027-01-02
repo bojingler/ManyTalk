@@ -7375,3 +7375,138 @@ McpEndpointTest >> testTheQuestionShowsTheFilesAsTheyAreAfterASecondEdit [
 	self assert: (names collect: [ :name | 3 ]) asArray equals: (names collect: [ :name | (Smalltalk at: name asSymbol) new answer ]) asArray ]
 		ensure: [ names do: [ :name | PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ] ] ]
 ]
+
+{ #category : #'support - no answer' }
+McpEndpointTest >> withoutAnswerFrom: someNames [
+	"The endpoint started again as one that gets no answer from someNames."
+	endpoint stop.
+	endpoint := (McpUnansweredEndpoint on: transport) silent: someNames; start; yourself
+]
+
+{ #category : #'tests - no answer' }
+McpEndpointTest >> testAReadThatCannotBeRegisteredSaysSo [
+	"Nobody will tell the workspace of a change to what it read: the reply says that, and the workspace counts as not told, so its next step is held once. It said nothing, and the workspace went on with what it had read."
+	| w reply |
+	self withoutAnswerFrom: #('the code registry').
+	w := self open: 'unregistered'.
+	reply := self call: 'method_source' arguments: (Dictionary new at: 'workspace' put: w; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: 'fixed'; yourself).
+	self deny: (reply at: 'isError') description: (self text: reply).
+	self assert: 'out of order' equals: ((self structured: reply) at: 'notRegistered').
+	self assert: ((self text: reply) includesSubstring: 'No notice will tell of a later change to what method_source answers here, since it could not be registered (out of order)') description: (self text: reply).
+	self deny: ((self structured: reply) includesKey: 'notices').
+	self heldOnce: w notice: 'whether what method_source answered has changed since is not known'
+]
+
+{ #category : #'tests - no answer' }
+McpEndpointTest >> heldOnce: aHandle notice: aString [
+	"The next evaluation in aHandle is held by the one notice aString, and the one after it is not."
+	| held done |
+	held := self evaluate: '3 + 4' in: aHandle.
+	self assert: 'dependenciesChanged' equals: (self tagOf: held).
+	self assert: 1 equals: (self noticesOf: held) size.
+	self assert: (((self noticesOf: held) first at: 'text') includesSubstring: aString) description: ((self noticesOf: held) first at: 'text').
+	done := self evaluate: '3 + 4' in: aHandle.
+	self deny: (done at: 'isError') description: (self text: done)
+]
+
+{ #category : #'tests - no answer' }
+McpEndpointTest >> testAPackageOfWhichNobodyKnowsIsNotAbsent [
+	"Where PackageManager doesn't answer, a call that needs to know what a package holds fails and says why. The package counted as absent, so that define_package with the base absent was no conflict."
+	| var w var reply |
+	self withoutAnswerFrom: #('the package manager').
+	w := self open: 'unknown package'.
+	reply := self call: 'define_package' arguments: (self packageArguments: 'Mcp-Server' in: w base: 'absent' with: #(#('comment' 'Another.'))).
+	self assert: 'unavailable' equals: (self tagOf: reply).
+	self assert: ((self text: reply) includesSubstring: 'the package manager did not say what the package Mcp-Server holds (out of order)') description: (self text: reply).
+	self deny: 'Another.' = (PackageManager packageNamed: #'Mcp-Server') comment.
+	reply := self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	self assert: 'unavailable' equals: (self tagOf: reply).
+	self withoutAnswerFrom: #().
+	w := self open: 'known package'.
+	self assert: 'stale' equals: (self tagOf: (self call: 'define_package' arguments: (self packageArguments: 'Mcp-Server' in: w base: 'absent' with: #(#('comment' 'Another.')))))
+]
+
+{ #category : #'tests - no answer' }
+McpEndpointTest >> testARewindAsksWhereNobodyKnowsWhetherAProgramServes [
+	"Whether an application serves, and how many objects it has, are unknown where nobody says it: the user is asked as if one served, and reads that it isn't known. The image was built anew without a question."
+	| servers message |
+	self withoutAnswerFrom: #('the list of open ports' 'the package manager').
+	servers := endpoint serversOfPrograms.
+	self assert: 1 equals: servers size.
+	message := endpoint messageOfRewinding: #() evaluations: nil servers: servers to: nil.
+	#('Whether an application in this image serves on a port is not known (out of order). If one does, what people have entered there is gone' 'Every object in the image goes; how many of them are the project''s is not known.') do: [ :each |
+		self assert: (message includesSubstring: each) description: message ]
+]
+
+{ #category : #'tests - no answer' }
+McpEndpointTest >> testFilesThatNobodyComparedCountAsChanged [
+	"Where the host can't compare the files with the last snapshot they count as changed: no unit closes, and the intent to close it stays for the next quiet point; likewise where the journal doesn't say how it stands. They counted as matching, and the intent was spent."
+	| intent var state |
+	intent := { 'stop'. nil. nil }.
+	self withoutAnswerFrom: #('the change journal').
+	"A host that understands none of it."
+	[ endpoint journalHost: 3.
+	endpoint journalStatus: nil intents: { intent }.
+	endpoint closeUnitIfDue.
+	self assert: 1 equals: endpoint intents size.
+	endpoint journalStatus: { 4. 2. true. false. 100. nil } intents: { intent }.
+	endpoint closeUnitIfDue.
+	self assert: 1 equals: endpoint intents size.
+	self assert: (endpoint journalNote includesSubstring: 'is not closed yet: whether the project''s files match the image is not known (') description: endpoint journalNote.
+	state := endpoint compareFiles.
+	self assert: #('the project''s files') asArray equals: (endpoint conflictsOf: { { #class. 'McpEndpointFixture' } } in: state) asArray.
+	self assert: #() asArray equals: (endpoint conflictsOf: #() in: state) asArray.
+	self assert: ((endpoint textOfFiles: state) includesSubstring: 'They count as changed: a call that writes code is refused, and no unit closes, until they can be compared.') description: (endpoint textOfFiles: state) ]
+		ensure: [ endpoint journalStatus: nil intents: nil ]
+]
+
+{ #category : #'tests - no answer' }
+McpEndpointTest >> testWhoeverDoesNotAnswerIsInTheLogOnce [
+	"A line in the log for each one that doesn't answer, not for each question; and another one when it fails again after it has answered."
+	| asked line text var at var count |
+	self withoutAnswerFrom: #('somebody').
+	asked := [ endpoint asking: 'somebody' do: [ 1 ] ifFailed: [ :why | why ] ].
+	self assert: 'out of order' equals: asked value.
+	self assert: 'out of order' equals: asked value.
+	endpoint silent: #().
+	self assert: 1 equals: asked value.
+	endpoint silent: #('somebody').
+	asked value.
+	line := 'mcp endpoint: no answer from somebody: out of order'.
+	text := (self structured: (self call: 'transcript' arguments: Dictionary new)) at: 'text'.
+	count := 0.
+	at := text indexOfSubstring: line.
+	[ at > 0 ] whileTrue: [ | rest next |
+		count := count + 1.
+		rest := text copyFrom: at + line size to: text size.
+		next := rest indexOfSubstring: line.
+		at := next = 0 ifTrue: [ 0 ] ifFalse: [ at + line size - 1 + next ] ].
+	self assert: count = 2 description: text
+]
+
+{ #category : #'tests - no answer' }
+McpEndpointTest >> testAQuestionThatThePageDoesNotHaveIsAnsweredInTheDialog [
+	"The browser page's listener is an actor that takes no question of mine: the dialog doesn't send the user to the page, and says why. It said that the answer could be given there as well."
+	| w message files path |
+	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
+	files := RecordingFiles new.
+	files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
+	files takeBases.
+	endpoint stop.
+	listener := Actor spawn: McpActorFixture.
+	endpoint := (McpEndpoint on: transport) listener: listener reference; sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); yourself.
+	endpoint start.
+	capabilities := self asking.
+	w := self open: 'no page'.
+	files at: path put: (self replace: '
+}' with: '
+}
+
+{ #category : #checks }
+McpEndpointFixture >> mcpOfThePage [
+	^ 1
+]' in: (files textAt: path)).
+	message := self questionOfAdopting: #() in: w.
+	self assert: (message includesSubstring: 'Answer here: the image''s browser page does not have the question (') description: message.
+	self deny: (message includesSubstring: 'You can answer here or in')
+]

@@ -10,7 +10,7 @@ The grant (the administrator's decision D145; slice WS-MV7). An overwrite's appr
 Class {
 	#name : #McpApproval,
 	#superclass : #IdentityObject,
-	#instVars : [ 'nonce', 'kind', 'tool', 'argumentsText', 'workspaceHandle', 'targets', 'message', 'choices', 'expires', 'serverRequestId', 'call', 'theirs', 'decision', 'number', 'workspaceNumber', 'browserOnly', 'served', 'decidedBy', 'holdUntil', 'askedWall', 'grantable', 'granting', 'grantee' ],
+	#instVars : [ 'nonce', 'kind', 'tool', 'argumentsText', 'workspaceHandle', 'targets', 'message', 'choices', 'expires', 'serverRequestId', 'call', 'theirs', 'decision', 'number', 'workspaceNumber', 'browserOnly', 'served', 'missing', 'decidedBy', 'holdUntil', 'askedWall', 'grantable', 'granting', 'grantee' ],
 	#category : 'Mcp-Server'
 }
 
@@ -420,8 +420,20 @@ McpApproval >> dialogChoices [
 ]
 
 { #category : #accessing }
+McpApproval >> beMissingInPage: aString [
+	"The browser page could not be told of me, for the reason aString: the dialog says so, and nobody looks for me there."
+	served := false.
+	missing := aString
+]
+
+{ #category : #accessing }
 McpApproval >> dialogMessage [
 	"The dialog's text: mine, and where a page lists me where to answer there."
+	missing isNil ifFalse: [
+		^ message, '
+', (browserOnly == true
+			ifTrue: [ 'This image takes the answer in its browser page alone, and the page does not have the question (', missing, '): choose ', (choices at: 2), '. To answer with ', (choices at: 1), ', start the server anew and let Claude ask again.' ]
+			ifFalse: [ 'Answer here: the image''s browser page does not have the question (', missing, ').' ]) ].
 	served == true ifFalse: [ ^ message ].
 	browserOnly == true ifTrue: [ ^ message, '
 This image takes the answer in its browser page alone: under Approvals, approval ', number printString, ', choose ', (choices at: 1), ' or ', (choices at: 2), (grantable == true ifTrue: [ ' — or ', self grantWord, ', the grant, given there alone —' ] ifFalse: [ '' ]), ' there. continue: wait here for that answer.' ].

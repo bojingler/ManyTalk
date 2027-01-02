@@ -4,7 +4,7 @@ Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140) also: the cl
 Class {
 	#name : #McpCall,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progress', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'awaitsEnd', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline', 'filesChanged', 'capabilities', 'requestState', 'inputResponses', 'readBase', 'approved', 'task', 'clientName', 'hasWritten' ],
+	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progress', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'awaitsEnd', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline', 'filesChanged', 'capabilities', 'requestState', 'inputResponses', 'readBase', 'approved', 'task', 'clientName', 'hasWritten', 'unregistered' ],
 	#category : 'Mcp-Server'
 }
 
@@ -434,4 +434,15 @@ McpCall >> readBase: aSeqOrNil [
 { #category : #printing }
 McpCall >> printOn: aStream [
 	aStream nextPutAll: 'an McpCall('; nextPutAll: self toolName; space; print: id; nextPut: $)
+]
+
+{ #category : #accessing }
+McpCall >> unregistered [
+	"Why what I read or wrote could not be registered for my workspace, or nil (McpEndpoint >> registerFor:)."
+	^ unregistered
+]
+
+{ #category : #accessing }
+McpCall >> unregistered: aString [
+	unregistered := aString
 ]

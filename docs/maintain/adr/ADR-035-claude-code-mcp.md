@@ -10941,3 +10941,17 @@ tests had asked the writer in one process.
 - A change that came in takes the place of an undelivered notice of the same on disk only if that notice is older. A newer one tells of another edit of the file, and was dropped with it.
 - A file that was compared once and edited again is one that nobody has compared. Its older version was shown, and taken for the file's, until a poll had room for its text.
 - A change that is cancelled between its word to the notifier and the next step takes that word back (`SystemChangeNotifier changing:during:`). Otherwise one silent change after it was told to nobody.
+
+**What the endpoint doesn't know it doesn't say.** It asks actors, services and the host in some twenty places, and went on with nil or an empty list where one of them failed. All of these go through `McpEndpoint >> asking:do:ifFailed:` now, which writes a line to
+the log, one until the answer is there again.
+
+| Who doesn't answer | Before | Now |
+|---|---|---|
+| the code registry, for what a call read | the workspace was not registered, and never heard of a change | the reply says so (`notRegistered`), and the workspace's next step is held once |
+| the package manager, for a package's record | the package counted as absent | the call fails as `unavailable`, and says why |
+| the list of open ports, before a rewind | no application served, so nobody was asked | the user is asked, and reads that it isn't known |
+| the host, which compares the files with the last snapshot | the files counted as matching | they count as changed: a call that writes code is refused, and no unit closes |
+| the change journal, for its state | the intent to close the unit was spent | it stays for the next quiet point |
+| the browser page, for a question to the user | the dialog said that it could be answered there | the dialog says that it can't, and why |
+
+The others cost no more than the line in the log: the page's lists of workspaces and grants, the clients' names in the journal. A text that can't be read as JSON or Smalltalk is none of these: that is an answer.

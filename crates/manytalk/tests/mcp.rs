@@ -1705,6 +1705,70 @@ fn notices_the_gate_the_approval_and_the_watch_task_over_real_pipes() {
     assert_only_messages(&lines);
 }
 
+/// ADR-035 J.7: a host that can't compare the project's files with the last snapshot, here since it may
+/// not read their directory. The files count as changed, so that a save is refused before any effect
+/// and says why; a read is answered with the same; and once the directory can be read a save goes
+/// through. They counted as matching.
+#[cfg(unix)]
+#[test]
+fn files_that_the_host_cannot_compare_count_as_changed() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(project) = shapes("uncompared") else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let mut mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    let w = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"blind"}"#)));
+    let square = r#""class":"Square","side":"instance""#;
+    let read = |id: u32| {
+        modern_call(
+            id,
+            "method_source",
+            &format!(r#"{{"workspace":"{w}",{square},"selector":"area"}}"#),
+        )
+    };
+    let base = base_of(&mcp.ask(2, &read(2)));
+    let save = |id: u32| {
+        modern_call(
+            id,
+            "save_method",
+            &format!(r#"{{"workspace":"{w}",{square},"source":"area ^ 0","base":"{base}"}}"#),
+        )
+    };
+    let src = project.join("src");
+    let allow = |mode| std::fs::set_permissions(&src, std::fs::Permissions::from_mode(mode));
+    allow(0o000).unwrap();
+    if std::fs::read_dir(&src).is_ok() {
+        // Whoever may read everything sees nothing here.
+        allow(0o755).unwrap();
+        return;
+    }
+    let refused = mcp.ask(3, &save(3));
+    let answered = mcp.ask(4, &read(4));
+    allow(0o755).unwrap();
+    let unknown = "Whether the project's files still match the image is not known";
+    assert!(refused.contains("\"tag\":\"filesChanged\""), "{refused}");
+    assert!(refused.contains(unknown), "{refused}");
+    assert!(answered.contains("\"isError\":false"), "{answered}");
+    assert!(answered.contains(unknown), "{answered}");
+    let saved = mcp.ask(5, &save(5));
+    assert!(saved.contains("\"isError\":false"), "{saved}");
+    assert!(!saved.contains("is not known"), "{saved}");
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+    assert!(
+        errors.contains("no answer from the host, which compares the files"),
+        "{errors}"
+    );
+    assert_only_messages(&lines);
+}
+
 /// ADR-035 K.2, K.4, K.8, many files over real files and pipes, with the sources writer an actor: 40
 /// edited files are one notice, which holds the next step of each workspace that read the package once;
 /// adopt_changes isn't held by it, and one yes takes all of them in, though a poll compares sixteen.

@@ -38,7 +38,7 @@ My four queues are quick ones, for one producer and one consumer. I run in one p
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'journalSetAside', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits', 'approvalsDue', 'backstop', 'wakes', 'missedWakes', 'suspect', 'backstopEnds', 'lowSpaceSeen', 'lowSpaceStub', 'cancelGrace', 'inbox', 'inputEnded', 'working', 'work', 'serving', 'deferred', 'undrained', 'quietMissed', 'completed', 'stillMillis', 'workMillis', 'breathed' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'journalSetAside', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits', 'approvalsDue', 'backstop', 'wakes', 'missedWakes', 'suspect', 'backstopEnds', 'lowSpaceSeen', 'lowSpaceStub', 'cancelGrace', 'inbox', 'inputEnded', 'working', 'work', 'serving', 'deferred', 'undrained', 'quietMissed', 'completed', 'stillMillis', 'workMillis', 'breathed', 'unanswered', 'pageDeaf' ],
 	#category : 'Mcp-Server'
 }
 
@@ -258,6 +258,7 @@ McpEndpoint >> setTransport: aTransport [
 	undrained := OrderedCollection new.
 	quietMissed := false.
 	completed := OrderedCollection new.
+	unanswered := Dictionary new.
 	stillMillis := self class stillMillis.
 	workMillis := self class workMillis.
 	started := false
@@ -1168,6 +1169,7 @@ Since slice WS-MV3 (ADR-035 K.4 item 1, the administrator's decision D140): a su
 	self reportJournalOf: aCall into: structured text: tail.
 	self reportFloorInto: structured text: tail.
 	self reportCompletedInto: structured text: tail.
+	self reportUnregisteredOf: aCall into: structured text: tail.
 	head := StringBuilder new.
 	delivered := (aCall workspace isNil or: [ aCall task notNil ])
 		ifTrue: [ nil ]
@@ -1182,6 +1184,7 @@ Since slice WS-MV3 (ADR-035 K.4 item 1, the administrator's decision D140): a su
 			self respond: aCall id result: result era: aCall era exchange: aCall exchange.
 			(delivered notNil and: [ self isForeground: aCall ]) ifTrue: [ aCall workspace deliver: delivered ] ]
 		ifFalse: [ self completeApprovalTask: aCall task with: result ].
+	self holdUnregisteredOf: aCall.
 	self forget: aCall
 ]
 
@@ -1364,7 +1367,7 @@ McpEndpoint >> workspaceOf: aCall required: aBoolean [
 McpEndpoint >> nextSessionNumber [
 	"The next session number: reserved from the listener when browser tabs share the image, so that a tab and a workspace never show as the same session, else counted here."
 	listener isNil ifFalse: [
-		([ (listener request: #reserveSessionNumber) value ] on: Error do: [ :error | error return: nil ])
+		(self askListener: #reserveSessionNumber)
 			ifNotNil: [ :number | ^ number ] ].
 	lastNumber := lastNumber + 1.
 	^ lastNumber
@@ -1375,21 +1378,21 @@ McpEndpoint >> adoptBrowserCancels [
 	"Give the listener serving browser tabs on this image (manytalk mcp --web-port) a queue for the cancels of my workspaces' evaluations (WS-MC1a's departure 12, m5 of its review; slice WS-MC1b): a tab's Cancel… of a workspace's evaluation (server.cancelEvaluation) reaches the listener, which holds no workspace, and the listener puts the pid on this queue — its one producer the listener's turns, its one consumer me (serveBrowserCancels) —, so that I, the one producer of the workspace's request queue, hand the cancel to the workspace's session, and the session cancels its own evaluation, as a tab's session cancels its own (ADR-011 C.5)."
 	browserCancels := SharedQueue new: 16 producers: #one consumers: #one.
 	browserCancels watchPuts.
-	[ (listener request: #adoptMcpCancels: with: browserCancels reference) value ] on: Error do: [ :error | error return: nil ]
+	self asking: 'the browser page' do: [ (listener request: #adoptMcpCancels: with: browserCancels reference) value ] ifFailed: [ :why | nil ]
 ]
 
 { #category : #'browser tabs' }
 McpEndpoint >> announce: aWorkspace [
 	"Tell the listener of a workspace: its session's number and its control cell, whose third cell its evaluator writes the running evaluation's pid into, so that the listener knows which of a tab's cancels are mine (HttpServer >> cancelEvaluation:)."
 	listener isNil ifTrue: [ ^ self ].
-	[ (listener request: #addMcpWorkspace:control: with: aWorkspace number with: aWorkspace control) value ] on: Error do: [ :error | error return: nil ]
+	self asking: 'the browser page' do: [ (listener request: #addMcpWorkspace:control: with: aWorkspace number with: aWorkspace control) value ] ifFailed: [ :why | nil ]
 ]
 
 { #category : #'browser tabs' }
 McpEndpoint >> withdraw: aWorkspace [
 	"The listener forgets a closed workspace."
 	listener isNil ifTrue: [ ^ self ].
-	[ listener send: #removeMcpWorkspace: with: aWorkspace number ] on: Error do: [ :error | error return: nil ]
+	self asking: 'the browser page' do: [ listener send: #removeMcpWorkspace: with: aWorkspace number ] ifFailed: [ :why | nil ]
 ]
 
 { #category : #'browser tabs' }
@@ -1413,14 +1416,16 @@ McpEndpoint >> adoptBrowserApprovals [
 	"Give the listener serving browser tabs on this image a queue for the page's answers to my approvals (the administrator's decision D142; slice WS-MV3b), as adoptBrowserCancels gives one for the cancels: the listener takes an answer only from a live tab presenting its session id (HttpServer >> answerApproval:decision:presenting:) and puts { number. #yes or #no. the tab's session number } on it, its one producer the listener's turns, its one consumer me (serveBrowserAnswers)."
 	browserAnswers := SharedQueue new: 16 producers: #one consumers: #one.
 	browserAnswers watchPuts.
-	[ (listener request: #adoptMcpApprovals: with: browserAnswers reference) value ] on: Error do: [ :error | error return: nil ]
+	"An answer given there would never come to me then: no question is shown there (keep:)."
+	pageDeaf := nil.
+	self asking: 'the browser page' do: [ (listener request: #adoptMcpApprovals: with: browserAnswers reference) value ] ifFailed: [ :why | pageDeaf := why ]
 ]
 
 { #category : #'browser tabs' }
 McpEndpoint >> withdrawBrowserApprovals [
 	"At my stop: the listener's board forgets my approvals — the page withdraws them —, and takes no answer for me any more."
 	(listener isNil or: [ browserAnswers isNil ]) ifTrue: [ ^ self ].
-	[ (listener request: #adoptMcpApprovals: with: nil) value ] on: Error do: [ :error | error return: nil ].
+	self asking: 'the browser page' do: [ (listener request: #adoptMcpApprovals: with: nil) value ] ifFailed: [ :why | nil ].
 	browserAnswers unwatchPuts.
 	browserAnswers := nil
 ]
@@ -2779,6 +2784,21 @@ McpEndpoint >> crosses: anObjectOrNil [
 	^ anObjectOrNil isNil or: [ anObjectOrNil isKindOf: ActorReference ]
 ]
 
+{ #category : #asking }
+McpEndpoint >> asking: aString do: aBlock ifFailed: anotherBlock [
+	"aBlock's value, which asks aString for something that I go on with: an actor, a service, the host. If it can't be had, anotherBlock's value with the reason: whoever goes on without the answer says that it doesn't know, and never that there is nothing. A line in the log tells of it, one until the reason is another or the
+	answer is there again."
+	| answer |
+	answer := aBlock on: Error do: [ :error | | why |
+		why := (error messageText ifNil: [ error class name ]) asString.
+		(unanswered at: aString ifAbsent: [ nil ]) = why ifFalse: [
+			unanswered at: aString put: why.
+			Transcript show: 'mcp endpoint: no answer from '; show: aString; show: ': '; show: why; cr ].
+		^ anotherBlock value: why ].
+	unanswered isEmpty ifFalse: [ unanswered removeKey: aString ifAbsent: [ nil ] ].
+	^ answer
+]
+
 { #category : #'work beside' }
 McpEndpoint >> working: aCallOrNil do: aBlock [
 	"Evaluate aBlock, whose works (beside:) are aCallOrNil's. If its client cancels it during one that may end, aBlock ends there and the call is forgotten."
@@ -3214,7 +3234,7 @@ McpEndpoint >> packageOfChange: aSystemChange [
 	class := Smalltalk at: aSystemChange className ifAbsent: [ nil ].
 	(class ~~ nil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ nil ].
 	category := aSystemChange categoryName.
-	extension := [ session extensionPackageOf: category ] on: Error do: [ :error | error return: nil ].
+	extension := self asking: 'the tools'' session' do: [ session extensionPackageOf: category ] ifFailed: [ :why | nil ].
 	extension isNil ifFalse: [ ^ extension asString ].
 	^ (Behavior packageOf: class) isNil ifTrue: [ nil ] ifFalse: [ (Behavior packageOf: class) asString ]
 ]
@@ -3298,14 +3318,14 @@ McpEndpoint >> startJournal [
 	"The change journal's start (ADR-035 J.3, J.4, J.5; slice WS-RJ1), under a project's write grant when the host keeps a journal (SystemJournal recovery, nil otherwise): the recorder actor spawned over the journal the record names and installed as ChangeJournal's recorder; then, after a recovery, its report taken (takeRecovery:) — the #recovered entry, the methods evaluations installed installed again, the start unit closed —, else unit 0's snapshot taken before the first call (the start unit). A rewind's call left by the image before is answered last (adoptPending:)."
 	| text info pending |
 	sourcesWriter isNil ifTrue: [ ^ self ].
-	text := [ journalHost recovery ] on: Error do: [ :error | error return: nil ].
+	text := self asking: 'the host, which keeps the journal' do: [ journalHost recovery ] ifFailed: [ :why | nil ].
 	text isNil ifTrue: [ ^ self ].
 	info := Json parse: text.
 	journal := McpJournal spawnPath: (info at: 'path') session: (info at: 'session') seq: (info at: 'nextSeq') unit: (info at: 'nextUnit') size: (info at: 'size') cap: (info at: 'cap').
 	"The review of slice WS-MV10, 1: the workspaces opened before the journal started — while this process served the project read-only, before it took writing over — tell the recorder their clients now, so that its lines name their writer as a start's would, and a later restart's record of latest writers attributes their code to them (restoreWriters:)."
 	writerClients keysAndValuesDo: [ :word :client |
 		(client notNil and: [ word beginsWith: 'workspace ' ]) ifTrue: [
-			[ journal send: #client:ofWorkspace: with: client with: (word copyFrom: 11 to: word size) ] on: Error do: [ :error | error return: nil ] ] ].
+			self asking: 'the change journal' do: [ journal send: #client:ofWorkspace: with: client with: (word copyFrom: 11 to: word size) ] ifFailed: [ :why | nil ] ] ].
 	previousRecorder := ChangeJournal install: journal.
 	unit := info at: 'nextUnit'.
 	self restoreWriters: (info at: 'writers' ifAbsent: [ #() ]).
@@ -3335,14 +3355,16 @@ McpEndpoint >> keepsOffer [
 	(recovery isNil or: [ recoveryReported ~~ false ]) ifTrue: [ ^ false ].
 	(offered isEmpty and: [ (recovery at: 'offeredMore' ifAbsent: [ 0 ]) = 0 ]) ifTrue: [ ^ false ].
 	status := self journalStatus.
-	^ status notNil and: [ (status at: 3) == false ]
+	"What nobody knows is no reason to end it: what is offered is offered again then."
+	status isNil ifTrue: [ ^ journal notNil ].
+	^ (status at: 3) == false
 ]
 
 { #category : #journal }
 McpEndpoint >> journalStatus [
 	"The recorder's status — { next seq. open unit. dirty. closed. size. why } —, or nil without a journal or when it does not answer."
 	journal isNil ifTrue: [ ^ nil ].
-	^ [ (journal request: #status) value ] on: Error do: [ :error | error return: nil ]
+	^ self asking: 'the change journal' do: [ (journal request: #status) value ] ifFailed: [ :why | nil ]
 ]
 
 { #category : #journal }
@@ -3410,15 +3432,20 @@ McpEndpoint >> closeUnitIfDue [
 	| status accepted labels state |
 	(journal isNil or: [ intents isEmpty or: [ restartRequest notNil ] ]) ifTrue: [ ^ self ].
 	status := self journalStatus.
+	"Nobody knows then whether there is something to close: the intents wait for the next quiet point."
+	status isNil ifTrue: [ ^ self ].
 	"An accept is the digest of the files' contents the user accepted (approvesAccept:; the review of slice WS-MV3, m2)."
 	accepted := (intents detect: [ :each | (each at: 3) isKindOf: String ] ifNone: [ nil ]) ifNotNil: [ :each | each at: 3 ].
 	"0.7.0's walkthrough (D160): a checkpoint asked for with a label right after a turn's end, whose hook had closed the unit, was spent with nothing to close, and its label lost."
 	labels := (intents collect: [ :each | each at: 2 ]) reject: [ :each | each isNil ].
-	(status notNil and: [ (status at: 4) == false and: [ (status at: 3) == true or: [ accepted notNil or: [ labels notEmpty ] ] ] ]) ifFalse: [
+	((status at: 4) == false and: [ (status at: 3) == true or: [ accepted notNil or: [ labels notEmpty ] ] ]) ifFalse: [
 		intents := OrderedCollection new.
 		^ self ].
 	state := self compareFiles.
 	filesState := state.
+	(self isUnknown: state) ifTrue: [
+		journalNote := 'unit ', unit printString, ' is not closed yet: whether the project''s files match the image is not known (', (state at: 'unknown'), '). It closes at the next quiet point at which they can be compared and match'.
+		^ self ].
 	(state notNil and: [ accepted isNil or: [ (state at: 'digest' ifAbsent: [ nil ]) ~= accepted ] ]) ifTrue: [
 		intents := OrderedCollection new.
 		journalNote := accepted isNil
@@ -3785,7 +3812,7 @@ McpEndpoint >> reportFloorInto: aDictionary text: aBuilder [
 { #category : #floor }
 McpEndpoint >> askWriter: aSelector [
 	"The sources writer's answer to aSelector, a request without arguments; nil when it fails."
-	^ [ self askSourcesWriter: aSelector with: #() ] on: Error do: [ :error | error return: nil ]
+	^ self asking: 'the sources writer' do: [ self askSourcesWriter: aSelector with: #() ] ifFailed: [ :why | nil ]
 ]
 
 { #category : #journal }
@@ -3849,8 +3876,9 @@ McpEndpoint >> classNameOfDefinition: aHeaderOrNil [
 
 { #category : #journal }
 McpEndpoint >> conflictsOf: someTargetsOrNil in: aComparison [
-	"The paths of aComparison — the files that differ, the deletions the replies asked for left out — that someTargetsOrNil write; every one when the targets are not known (nil)."
+	"The paths of aComparison — the files that differ, the deletions the replies asked for left out — that someTargetsOrNil write; every one when the targets are not known (nil). Where the files could not be compared (unknownFiles:), each target may be in one that differs."
 	| paths |
+	(self isUnknown: aComparison) ifTrue: [ ^ (someTargetsOrNil notNil and: [ someTargetsOrNil isEmpty ]) ifTrue: [ #() ] ifFalse: [ #('the project''s files') ] ].
 	paths := #('changed' 'added' 'removed') inject: OrderedCollection new into: [ :all :key | all addAll: (aComparison at: key ifAbsent: [ #() ]); yourself ].
 	someTargetsOrNil isNil ifTrue: [ ^ paths asArray ].
 	^ (paths select: [ :path | someTargetsOrNil anySatisfy: [ :target | self path: path holds: target ] ]) asArray
@@ -3895,12 +3923,32 @@ McpEndpoint >> compareFiles [
 
 { #category : #journal }
 McpEndpoint >> compareFilesByWalk: aNumberOrNil [
-	"The sources root against the last snapshot and the writes since: nil when they match (or the host cannot say) — a file a reply asked to delete (withoutDeletions:) counting as matching —, else the comparison: changed, added, removed, unit, files."
+	"The sources root against the last snapshot and the writes since: nil when they match — a file a reply asked to delete (withoutDeletions:) counting as matching —, else the comparison: changed, added, removed, unit, files."
 	| answer |
-	answer := [ Json parse: (journalHost compareByWalk: aNumberOrNil) ] on: Error do: [ :error | error return: nil ].
-	(answer isKindOf: Dictionary) ifFalse: [ ^ nil ].
+	answer := self asking: 'the host, which compares the files' do: [ | parsed |
+		parsed := Json parse: (journalHost compareByWalk: aNumberOrNil).
+		(parsed isKindOf: Dictionary) ifFalse: [ self error: 'it answered no comparison' ].
+		parsed ] ifFailed: [ :why | ^ self unknownFiles: why ].
 	(answer at: 'matches' ifAbsent: [ true ]) == true ifTrue: [ ^ nil ].
 	^ self withoutDeletions: answer
+]
+
+{ #category : #journal }
+McpEndpoint >> unknownFiles: aString [
+	"The comparison where the host could not make one, for the reason aString (unknown): the files count as changed, every one of them (conflictsOf:in:), and no unit closes over them."
+	^ Dictionary new
+		at: 'matches' put: false;
+		at: 'changed' put: #();
+		at: 'added' put: #();
+		at: 'removed' put: #();
+		at: 'unit' put: nil;
+		at: 'unknown' put: aString;
+		yourself
+]
+
+{ #category : #journal }
+McpEndpoint >> isUnknown: aComparisonOrNil [
+	^ aComparisonOrNil notNil and: [ aComparisonOrNil includesKey: 'unknown' ]
 ]
 
 { #category : #journal }
@@ -3919,6 +3967,12 @@ McpEndpoint >> textOfFiles: aComparison conflicts: someConflicts [
 		(shown inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]),
 			(paths size > 20 ifTrue: [ ' and ', (paths size - 20) printString, ' more' ] ifFalse: [ '' ]) ].
 	text := StringBuilder new.
+	(self isUnknown: aComparison) ifTrue: [
+		text nextPutAll: 'Whether the project''s files still match the image is not known, since the host could not compare them ('; nextPutAll: (aComparison at: 'unknown'); nextPutAll: '). They count as changed: '.
+		text nextPutAll: (someConflicts isEmpty
+			ifTrue: [ 'a call that writes code is refused, and no unit closes, until they can be compared.' ]
+			ifFalse: [ 'refused before any effect, since this call writes code. Call again; if it stays so, tell the user, and restart the server, which reads the files anew.' ]).
+		^ text contents ].
 	text nextPutAll: 'The project''s files no longer match the image''s last snapshot and its writes since (a rewind, a checkout or a hand edit):'.
 	#('changed' 'added' 'removed') do: [ :key |
 		(aComparison at: key ifAbsent: [ #() ]) isEmpty ifFalse: [ text nextPutAll: ' '; nextPutAll: key; nextPutAll: ' '; nextPutAll: (list value: key); nextPutAll: ';' ] ].
@@ -4024,7 +4078,10 @@ McpEndpoint >> rewindImage: aCall [
 	journal isNil ifTrue: [ ^ self fail: aCall tag: 'unavailable' text: 'no change journal is kept here: rewind_image needs manytalk mcp --project' ].
 	(host at: 'transport' ifAbsent: [ nil ]) = 'stdio' ifFalse: [
 		^ self fail: aCall tag: 'unavailable' text: 'rewind_image restarts the image, which manytalk serve --mcp cannot do in place. The user takes the files back with git, stops the server and starts it again: the image is then built from the files as they are, and nothing is offered for replay, for a clean stop ends the session; its changes can still be read in build/journal/previous/1/journal.jsonl' ].
-	target := (aCall argument: 'unit') ifNil: [ (self compareFiles ifNil: [ Dictionary new ]) at: 'unit' ifAbsent: [ nil ] ].
+	target := (aCall argument: 'unit') ifNil: [ | state |
+		state := self compareFiles.
+		(self isUnknown: state) ifTrue: [ ^ self fail: aCall tag: 'unavailable' text: 'which unit the files are is not known, since the host could not compare them (', (state at: 'unknown'), '): call again with the unit to go back to. Nothing was changed' ].
+		(state ifNil: [ Dictionary new ]) at: 'unit' ifAbsent: [ nil ] ].
 	(target notNil and: [ target < 0 or: [ target >= unit ] ]) ifTrue: [
 		^ self fail: aCall tag: 'notFound' text: 'unit ', target printString, ' is not closed: the open unit is ', unit printString ].
 	(self approvesRewind: aCall unit: target) ifFalse: [ ^ self ].
@@ -4076,7 +4133,7 @@ McpEndpoint >> canAsk: aCall [
 McpEndpoint >> askListener: aSelector [
 	"The answer of the listener serving browser tabs to a request without arguments, nil without one."
 	listener isNil ifTrue: [ ^ nil ].
-	^ [ (listener request: aSelector) value ] on: Error do: [ :error | error return: nil ]
+	^ self asking: 'the browser page' do: [ (listener request: aSelector) value ] ifFailed: [ :why | nil ]
 ]
 
 { #category : #approval }
@@ -4089,10 +4146,10 @@ McpEndpoint >> evaluationsOfTabs [
 
 { #category : #approval }
 McpEndpoint >> serversOfPrograms [
-	"{ port. when it was bound } of each listener that a program in this image has open, whoever started it (NetListener openPorts): people may have put data into it, and nobody can say who. The port of the browser tools is not one of them."
+	"{ port. when it was bound } of each listener that a program in this image has open, whoever started it (NetListener openPorts): people may have put data into it, and nobody can say who. The port of the browser tools is not one of them. Where nobody can say which are open, { { nil. the reason } }: the user is asked as if one were."
 	| own |
 	own := self askListener: #port.
-	^ ([ NetListener openPorts ] on: Error do: [ :error | error return: #() ]) reject: [ :each | (each at: 1) = own ]
+	^ self asking: 'the list of open ports' do: [ NetListener openPorts reject: [ :each | (each at: 1) = own ] ] ifFailed: [ :why | { { nil. why } } ]
 ]
 
 { #category : #approval }
@@ -4155,19 +4212,23 @@ Code was run in the browser '; nextPutAll: (times = 1
 			ifTrue: [ 'once, ', (ago value: (someEvaluationsOrNil at: 2)) ]
 			ifFalse: [ times printString, ' times, first ', (ago value: (someEvaluationsOrNil at: 2)), ' and last ', (ago value: (someEvaluationsOrNil at: 3)) ]);
 			nextPutAll: '. Everything that it has made in memory is gone, for no file holds it, and what still runs of it ends.' ].
-	someServers isEmpty ifFalse: [
+	(someServers notEmpty and: [ (someServers first at: 1) isNil ]) ifTrue: [
+		text nextPutAll: '
+Whether an application in this image serves on a port is not known ('; nextPutAll: (someServers first at: 2); nextPutAll: '). If one does, what people have entered there is gone, unless it has been written to a file.' ].
+	(someServers notEmpty and: [ (someServers first at: 1) notNil ]) ifTrue: [
 		text nextPutAll: '
 '; nextPutAll: (someServers size = 1 ifTrue: [ 'An application in this image serves on port ' ] ifFalse: [ 'Applications in this image serve on the ports ' ]).
 		someServers doWithIndex: [ :each :index |
 			index > 1 ifTrue: [ text nextPutAll: (index = someServers size ifTrue: [ ' and ' ] ifFalse: [ ', ' ]) ].
 			text nextPutAll: (each at: 1) printString ].
 		text nextPutAll: '. What people have entered there since '; nextPutAll: (someServers size = 1 ifTrue: [ 'it began, ' ] ifFalse: [ 'the first began, ' ]); nextPutAll: (ago value: (someServers first at: 2)); nextPutAll: ', is gone, unless it has been written to a file.' ].
-	counts := [ | names |
+	counts := self asking: 'the package manager' do: [ | names |
 		names := (session applicationPackages ifNil: [ #() ]) asArray asReadOnlyCopy.
-		self beside: [ PackageManager objectsOfPackages: names ] ] on: Error do: [ :error | error return: #() ].
-	objects := counts inject: 0 into: [ :sum :each | sum + (each at: 2) ].
+		self beside: [ PackageManager objectsOfPackages: names ] ] ifFailed: [ :why | nil ].
+	objects := (counts ifNil: [ #() ]) inject: 0 into: [ :sum :each | sum + (each at: 2) ].
 	text nextPutAll: '
 Every object in the image goes'.
+	counts isNil ifTrue: [ text nextPutAll: '; how many of them are the project''s is not known' ].
 	objects > 0 ifTrue: [
 		text nextPutAll: ', '; nextPutAll: (VariableChanges textOfCount: objects); nextPutAll: (objects = 1 ifTrue: [ ' object of ' ] ifFalse: [ ' objects of ' ]); nextPutAll: counts size printString; nextPutAll: (counts size = 1 ifTrue: [ ' class' ] ifFalse: [ ' classes' ]); nextPutAll: ' of the project among them' ].
 	text nextPutAll: '.
@@ -4242,7 +4303,7 @@ McpEndpoint >> replay: aSeq for: aCall [
 	| text lines line kind result |
 	result := Dictionary new at: 'seq' put: aSeq; yourself.
 	(replayed includes: aSeq) ifTrue: [ ^ result at: 'outcome' put: 'skipped'; at: 'text' put: 'replayed already'; yourself ].
-	text := [ journalHost entry: aSeq ] on: Error do: [ :error | error return: nil ].
+	text := self asking: 'the host, which keeps the journal' do: [ journalHost entry: aSeq ] ifFailed: [ :why | ^ result at: 'outcome' put: 'refused'; at: 'text' put: 'the journal could not be read (', why, '): the entry is still offered'; yourself ].
 	text isNil ifTrue: [ ^ result at: 'outcome' put: 'refused'; at: 'text' put: 'the journal no longer serves this entry'; yourself ].
 	lines := (Json parse: text) at: 'lines'.
 	line := lines detect: [ :each | (each at: 'kind') ~= 'filesWritten' ] ifNone: [ nil ].
@@ -4706,7 +4767,9 @@ McpEndpoint >> addPackageVersionOf: aChange to: aNotice [
 	"A package defined or redefined (slice WS-K42): its record's text — requires and comment — within noticeSourceLimit, under record, and its base now, which define_package takes back."
 	| target state |
 	target := self packageTarget: aChange className asString.
-	state := self stateOf: target.
+	state := [ self stateOf: target ] on: Error do: [ :error |
+		"The notice tells of the change all the same, and what the package holds now is asked for by list_packages."
+		^ aNotice at: 'base' put: nil ].
 	((state at: 'text') notNil and: [ (state at: 'text') size <= self class noticeSourceLimit ]) ifTrue: [ aNotice at: 'record' put: (state at: 'text') ].
 	aNotice at: 'base' put: (self tokenOf: target)
 ]
@@ -4965,13 +5028,34 @@ McpEndpoint >> failHeld: aCall tag: aTag text: aString [
 { #category : #registry }
 McpEndpoint >> registerFor: aCall [
 	"The registrations of a successful call naming a workspace (ADR-035 K.2, the administrator's decision D140 K3 (a); slice WS-MV3): a read registers what it read, implicitly, from the base taken before it (prepare:); a write registers its target from now on. An evaluation, a test run and an inspection register nothing: what they ran cannot be named cheaply (watch names it)."
-	| workspace aspects base |
+	| workspace var aspects var base |
 	workspace := aCall workspace.
 	workspace isNil ifTrue: [ ^ self ].
-	aspects := [ self aspectsOf: aCall ] on: Error do: [ :error | error return: #() ].
-	aspects isEmpty ifTrue: [ ^ self ].
-	base := (self class writingTools includes: aCall toolName) ifTrue: [ nil ] ifFalse: [ aCall readBase ].
-	aspects do: [ :each | each addDependent: workspace dependent base: base implicit: true ]
+	self asking: 'the code registry' do: [
+		aspects := self aspectsOf: aCall.
+		base := (self class writingTools includes: aCall toolName) ifTrue: [ nil ] ifFalse: [ aCall readBase ].
+		aspects do: [ :each | each addDependent: workspace dependent base: base implicit: true ] ]
+		ifFailed: [ :why | aCall unregistered: why ]
+]
+
+{ #category : #registry }
+McpEndpoint >> reportUnregisteredOf: aCall into: aDictionary text: aBuilder [
+	"That nobody will tell aCall's workspace of a change to what it read or wrote here, since it could not be registered (registerFor:)."
+	aCall unregistered isNil ifTrue: [ ^ self ].
+	aDictionary at: 'notRegistered' put: aCall unregistered.
+	aBuilder nextPutAll: '
+No notice will tell of a later change to what '; nextPutAll: aCall toolName; nextPutAll: ' answers here, since it could not be registered ('; nextPutAll: aCall unregistered; nextPutAll: '): read it again before you build on it.'
+]
+
+{ #category : #registry }
+McpEndpoint >> holdUnregisteredOf: aCall [
+	"Once its reply is out: aCall's workspace counts as one that was not told, so its next step is held once with a notice."
+	(aCall unregistered isNil or: [ aCall workspace isNil ]) ifTrue: [ ^ self ].
+	aCall workspace addNotice: (Dictionary new
+		at: 'kind' put: 'gap';
+		at: 'count' put: 1;
+		at: 'text' put: 'whether what ', aCall toolName, ' answered has changed since is not known: it could not be registered (', aCall unregistered, '). Read it again before you build on it';
+		yourself)
 ]
 
 { #category : #registry }
@@ -5158,11 +5242,18 @@ McpEndpoint >> stateOfClass: aTarget [
 ]
 
 { #category : #bases }
+McpEndpoint >> packageRecordOf: aTarget [
+	"PackageManager's record of the package aTarget names, or nil if there is none. An Error where it doesn't answer, which ends the call: a package of which nobody knows is not absent."
+	| name |
+	name := (aTarget at: 'package') asSymbol.
+	^ self asking: 'the package manager' do: [ self beside: [ PackageManager packageNamed: name ] ] ifFailed: [ :why |
+		self error: 'the package manager did not say what the package ', name asString, ' holds (', why, '): nothing was changed by it' ]
+]
+
+{ #category : #bases }
 McpEndpoint >> stateOfPackage: aTarget [
 	| record text |
-	record := [ | name |
-		name := (aTarget at: 'package') asSymbol.
-		self beside: [ PackageManager packageNamed: name ] ] on: Error do: [ :error | error return: nil ].
+	record := self packageRecordOf: aTarget.
 	record isNil ifTrue: [ ^ self absentState ].
 	text := self textOfPackageRequiring: (record requires ifNil: [ #() ]) comment: record comment.
 	^ self presentState: text hashing: text
@@ -5395,7 +5486,7 @@ McpEndpoint >> grantFor: anApproval [
 		yourself.
 	grants at: name put: record.
 	listener isNil ifFalse: [
-		[ listener send: #grantGiven: with: (self boardRecordOfGrant: record) ] on: Error do: [ :error | error return: nil ] ]
+		self asking: 'the browser page' do: [ listener send: #grantGiven: with: (self boardRecordOfGrant: record) ] ifFailed: [ :why | nil ] ]
 ]
 
 { #category : #grants }
@@ -5416,7 +5507,7 @@ McpEndpoint >> endGrant: aGrant how: aSymbol [
 	(grants includesKey: (aGrant at: 'writer')) ifFalse: [ ^ self ].
 	grants removeKey: (aGrant at: 'writer').
 	listener isNil ifFalse: [
-		[ listener send: #grantEnded:how: with: (aGrant at: 'number') with: aSymbol ] on: Error do: [ :error | error return: nil ] ]
+		self asking: 'the browser page' do: [ listener send: #grantEnded:how: with: (aGrant at: 'number') with: aSymbol ] ifFailed: [ :why | nil ] ]
 ]
 
 { #category : #grants }
@@ -5457,9 +5548,9 @@ McpEndpoint >> noteClient: aClientOrNil ofHandle: aHandle [
 	word := 'workspace ', aHandle.
 	(writerClients includesKey: word) ifTrue: [ ^ self ].
 	writerClients at: word put: aClientOrNil.
-	[ SystemChangeNotifier client: aClientOrNil ofWorkspace: aHandle ] on: Error do: [ :error | error return: nil ].
+	self asking: 'the change notifier' do: [ SystemChangeNotifier client: aClientOrNil ofWorkspace: aHandle ] ifFailed: [ :why | nil ].
 	(aClientOrNil notNil and: [ journal notNil ]) ifTrue: [
-		[ journal send: #client:ofWorkspace: with: aClientOrNil with: aHandle ] on: Error do: [ :error | error return: nil ] ]
+		self asking: 'the change journal' do: [ journal send: #client:ofWorkspace: with: aClientOrNil with: aHandle ] ifFailed: [ :why | nil ] ]
 ]
 
 { #category : #writers }
@@ -5632,11 +5723,12 @@ McpEndpoint >> keep: anApproval [
 		workspace := self workspaceAt: anApproval workspaceHandle.
 		anApproval number: self approvalBase * self class approvalsPerEndpoint + approvalCount workspaceNumber: (workspace isNil ifTrue: [ nil ] ifFalse: [ workspace number ]) ].
 	approveIn == #browser ifTrue: [ anApproval beBrowserOnly ].
-	listener isNil ifFalse: [ anApproval beServedByPage ].
 	approvals at: anApproval nonce put: anApproval.
 	approvalsDue := nil.
 	listener isNil ifFalse: [
-		[ listener send: #approvalAsked: with: anApproval boardRecord ] on: Error do: [ :error | error return: nil ] ].
+		pageDeaf isNil ifFalse: [ ^ anApproval beMissingInPage: pageDeaf; yourself ].
+		anApproval beServedByPage.
+		self asking: 'the browser page' do: [ listener send: #approvalAsked: with: anApproval boardRecord ] ifFailed: [ :why | anApproval beMissingInPage: why ] ].
 	^ anApproval
 ]
 
@@ -5648,7 +5740,7 @@ McpEndpoint >> drop: anApproval how: aSymbol [
 	approvalsDue := nil.
 	self withdrawRequestOf: anApproval how: aSymbol.
 	(listener notNil and: [ anApproval isServedByPage ]) ifTrue: [
-		[ listener send: #approvalSettled:how: with: anApproval number with: aSymbol ] on: Error do: [ :error | error return: nil ] ]
+		self asking: 'the browser page' do: [ listener send: #approvalSettled:how: with: anApproval number with: aSymbol ] ifFailed: [ :why | nil ] ]
 ]
 
 { #category : #approval }
@@ -5762,9 +5854,7 @@ McpEndpoint >> proposedTextOf: aTarget for: aCall [
 McpEndpoint >> proposedRecordOf: aTarget for: aCall [
 	"The record a define_package of an existing package would leave (slice WS-K42), in its base's text: the call's requires and comment, an absent one the record's now."
 	| record |
-	record := [ | name |
-		name := (aTarget at: 'package') asSymbol.
-		self beside: [ PackageManager packageNamed: name ] ] on: Error do: [ :error | error return: nil ].
+	record := self packageRecordOf: aTarget.
 	^ self
 		textOfPackageRequiring: ((aCall arguments includesKey: 'requires')
 			ifTrue: [ (aCall argument: 'requires') ifNil: [ #() ] ]
@@ -6266,6 +6356,9 @@ McpEndpoint >> approvesAccept: aCall [
 	| state paths joined digest approval |
 	state := self compareFiles.
 	state isNil ifTrue: [ ^ true ].
+	(self isUnknown: state) ifTrue: [
+		self fail: aCall tag: 'unavailable' text: 'the user can''t accept files that nobody has compared: ', (self textOfFiles: state).
+		^ false ].
 	paths := self conflictsOf: nil in: state.
 	joined := paths inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ].
 	"Bound to the files' contents as the dialog showed them, the digest of their hashes the host answers (the review of slice WS-MV3, m2)."
@@ -6445,7 +6538,7 @@ McpEndpoint >> adoptChanges: aCall [
 	files isEmpty ifTrue: [
 		^ self finish: aCall structured: (Dictionary new at: 'files' put: #(); yourself) text: (filesState isNil
 			ifTrue: [ 'Nothing differs on disk: the files are what the image read or wrote (adopt_changes took nothing); a notice marked returned says a file came back to that.' ]
-			ifFalse: [ 'No code differs on disk, but the files'' bytes differ from the last unit''s snapshot (blank lines, comments outside methods, a rewind of no code): adopt_changes took nothing. checkpoint { accept: true } asks the user to close the unit over the files as they are.' ]) ].
+			ifFalse: [ (self isUnknown: filesState) ifTrue: [ 'No code differs on disk. ', (self textOfFiles: filesState) ] ifFalse: [ 'No code differs on disk, but the files'' bytes differ from the last unit''s snapshot (blank lines, comments outside methods, a rewind of no code): adopt_changes took nothing. checkpoint { accept: true } asks the user to close the unit over the files as they are.' ] ]) ].
 	keep := (aCall argument: 'keep') ifNil: [ #() ].
 	names := StringBuilder new.
 	files do: [ :file | names nextPutAll: (file at: 'path') ] separatedBy: [ names nextPutAll: ', ' ].
