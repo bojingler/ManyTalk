@@ -50,7 +50,7 @@ TesseraChannelPools class >> check: aLimitOrNil callers: aCountOrNil [
 	| needed |
 	needed := self besideCallers + (aCountOrNil ifNil: [ self leastCallers ]).
 	(aLimitOrNil isNil or: [ aLimitOrNil >= needed ]) ifTrue: [ ^ self ].
-	^ self error: 'this process may open ' , aLimitOrNil printString , ' files and connections and needs ' , needed printString , ', of them ' , self besideCallers printString , ' for itself and the others for callers. Allow it more (ulimit -n): with ' , (self besideCallers + TesseraProfile callerChannelsBound) printString , ' it takes ' , TesseraProfile callerChannelsBound printString , ' callers'
+	^ self error: 'this process may open ' , aLimitOrNil printString , ' files and connections and needs ' , needed printString , ', of them ' , self besideCallers printString , ' for itself and the others for callers. Allow it more, where the process is started (ulimit -n in a shell; for a service see deploying.md, Callers at a time): with ' , (self besideCallers + TesseraProfile callerChannelsBound) printString , ' it takes ' , TesseraProfile callerChannelsBound printString , ' callers'
 ]
 
 { #category : #bounds }
