@@ -843,6 +843,9 @@ pub struct Walk {
     /// Per path, the hashes the sources writer recorded writing after the unit's line, and the
     /// files a recovery after it removed (the hash they had).
     pub written_after: BTreeMap<String, BTreeSet<String>>,
+    /// The changes after the unit's line whose files were written, by the change's sequence number: the
+    /// files of one change belong together.
+    pub changes: Vec<(u64, Vec<String>)>,
     /// The paths a recovery after the unit's line removed.
     pub removed_after: BTreeSet<String>,
     /// The offered lines' indexes into the reading's lines.
@@ -1159,6 +1162,7 @@ pub fn walk(reading: &Reading, unit: u64) -> Option<Walk> {
         }
         match line.kind {
             Kind::FilesWritten => {
+                let mut paths = Vec::new();
                 for file in line
                     .value
                     .get("files")
@@ -1169,12 +1173,14 @@ pub fn walk(reading: &Reading, unit: u64) -> Option<Walk> {
                         file.get("path").and_then(Value::as_str),
                         file.get("sha256").and_then(Value::as_str),
                     ) {
+                        paths.push(path.to_string());
                         walk.written_after
                             .entry(path.to_string())
                             .or_default()
                             .insert(hash.to_string());
                     }
                 }
+                walk.changes.push((line.seq, paths));
             }
             Kind::Recovered => {
                 // What an earlier recovery after the unit restored or removed was the image's own

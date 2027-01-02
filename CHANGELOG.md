@@ -26,6 +26,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   package's name. Where the `package.st` lies in another one, no build read it, and it was missing after the next start without a word. `mcp --project`, `serve
   --project` and `serve --sources-dir` name the folder to rename as they start, and what was saved before is still in the other one. A second `package.st` for such
   a package is not written any more, since no build takes two packages of one name.
+- **A hand edit after a crash no longer tears a change apart.** A method that is saved in another category goes from one file to another. If the process
+  was killed and you edited one of the two before the next start, your file stayed and the other one was put back: the method was in both, and the project did not
+  start, or it was in none. The files of one change stay together now, and the start says which change that was.
 
 ## [0.11.2] - 2027-01-01
 

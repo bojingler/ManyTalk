@@ -10,6 +10,7 @@
 //! | `journal.jsonl` | the session's journal: JSON Lines, appended through `fileAppend`, never rewritten |
 //! | `units/<n>.json` | unit *n*'s manifest: every Tonel file of the sources root with its SHA-256 |
 //! | `store/<sha256>` | a file's contents, kept once however many units share it |
+//! | `writes` | the hash and the path of every source file that the image began to write after the last unit, noted before the write, and with a `-` if it failed |
 //! | `previous/1/` to `previous/4/` | the four sessions before this one, each a `journal.jsonl` and its `units/` |
 //!
 //! Every directory is created owner-only (0700 on POSIX) and every file 0600; a symbolic link on
@@ -33,7 +34,8 @@
 //! finish its stop — continues that session: it recovers to the last closed unit (J.4) and goes on
 //! appending, its units and sequence numbers going on, so that what follows the unit stays offered
 //! by the numbers the agent saw. A rewind (`rewind_image`, J.7) is a recovery within the session
-//! too. A torn last line is dropped before anything is appended; a line that fails validation
+//! too. A file that somebody edited stays as it is, and with it the files of the same change
+//! ([`Journal::hands`]). A torn last line is dropped before anything is appended; a line that fails validation
 //! stops the reading at it, and the journal from it on is moved aside (`journal.rest-<ms>`) and
 //! reported.
 //!
@@ -191,6 +193,11 @@ impl Layout {
     /// The stored contents of `hash`.
     pub fn stored(&self, hash: &str) -> PathBuf {
         self.store().join(hash)
+    }
+
+    /// `writes`: the writes begun after the last unit ([`Journal::note_write`]).
+    pub fn writes(&self) -> PathBuf {
+        self.dir.join("writes")
     }
 
     /// `previous/`.
@@ -852,10 +859,14 @@ impl Journal {
                     ))
                 }
             });
-        let files = match &manifest {
+        let (files, hands) = match &manifest {
             Ok(manifest) => self.restore(manifest, &walk, force),
-            Err(reason) => Value::object([("unavailable", Value::str(reason))]),
+            Err(reason) => {
+                let report = Value::object([("unavailable", Value::str(reason))]);
+                (report, Hands::default())
+            }
         };
+        let told = hands.tell(reading, &walk);
         let mut reinstall = Vec::new();
         for ((class, side, selector), state) in &walk.state.methods {
             let item = match state {
@@ -913,7 +924,13 @@ impl Journal {
                     .push((part.offset, part.len));
             }
             if offered.len() < OFFERED_LISTED {
-                offered.push(offer_of(reading, line, walk.untracked.contains(&line.seq)));
+                let mut offer = offer_of(reading, line, walk.untracked.contains(&line.seq));
+                if told.stayed.contains(&line.seq)
+                    && let Value::Object(members) = &mut offer
+                {
+                    members.push(("filesStayed".to_string(), Value::Bool(true)));
+                }
+                offered.push(offer);
             }
         }
         let offered_more = walk.offered.len().saturating_sub(offered.len());
@@ -934,6 +951,7 @@ impl Journal {
             ("reason", Value::str(reason.name())),
             ("force", Value::Bool(force)),
             ("files", files),
+            ("told", told.words.as_ref().map_or(Value::Null, Value::str)),
             ("reinstall", Value::Array(reinstall.clone())),
             ("notRecovered", Value::Array(not_recovered)),
             ("offered", Value::Array(offered)),
@@ -972,10 +990,12 @@ impl Journal {
             state.expected.clear();
         }
         Ok(format!(
-            "recovered to unit {unit} ({}): {restored_count} files restored, {kept_count} kept as they were, {} methods to install again, {} entries offered",
+            "recovered to unit {unit} ({}): {restored_count} files restored, {kept_count} kept as they were, {} methods to install again, {} entries offered{}",
             reason.name(),
             reinstall.len(),
-            walk.offered.len()
+            walk.offered.len(),
+            told.words
+                .map_or(String::new(), |words| format!(". {words}"))
         ))
     }
 
@@ -1012,12 +1032,93 @@ impl Journal {
         ]))
     }
 
+    /// What of the sources root somebody has changed by hand, and what stays with it. The files of one
+    /// change belong together: a method that is saved in another category goes from one file to another,
+    /// and with one of them put back to the unit and the other left as a person edited it, it would be in
+    /// both or in none. So where one file of a change is as somebody left it, all of them stay as they are.
+    ///
+    /// So do the files of one class. A change's line names only what was written: a method that could not be
+    /// taken out of its old file is in both, and the person was told to delete it there. And no line names
+    /// the files of a change that was interrupted; those are the ones that the image had begun to write
+    /// (`noted`).
+    fn hands(
+        manifest: &Manifest,
+        walk: &read::Walk,
+        noted: &BTreeSet<(String, String)>,
+        present: &BTreeMap<String, (String, Vec<u8>)>,
+    ) -> Hands {
+        let is_journaled = |path: &str, hash: &str| {
+            walk.written_after
+                .get(path)
+                .is_some_and(|hashes| hashes.contains(hash))
+        };
+        let mut by_hand = BTreeSet::new();
+        for (path, (hash, _)) in present {
+            if manifest.files.get(path) != Some(hash)
+                && !is_journaled(path, hash)
+                && !noted.contains(&(hash.clone(), path.clone()))
+            {
+                by_hand.insert(path.clone());
+            }
+        }
+        for path in manifest.files.keys() {
+            if !present.contains_key(path) && !walk.removed_after.contains(path) {
+                by_hand.insert(path.clone());
+            }
+        }
+        let begun: BTreeSet<String> = (noted.iter())
+            .filter(|(hash, path)| !is_journaled(path, hash))
+            .map(|(_, path)| path.clone())
+            .collect();
+        let mut groups: Vec<BTreeSet<String>> = vec![begun.clone()];
+        let changes = walk.changes.iter().map(|(_, files)| files);
+        groups.extend(changes.map(|files| files.iter().cloned().collect()));
+        let mut classes: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for path in present.keys().chain(manifest.files.keys()) {
+            if let Some(class) = class_of_file(path) {
+                let files = classes.entry(class.to_string()).or_default();
+                files.insert(path.clone());
+            }
+        }
+        groups.extend(classes.into_values());
+        groups.retain(|files| files.len() > 1);
+        let mut stays = by_hand.clone();
+        loop {
+            let before = stays.len();
+            for files in &groups {
+                if files.iter().any(|path| stays.contains(path)) {
+                    stays.extend(files.iter().cloned());
+                }
+            }
+            if stays.len() == before {
+                break;
+            }
+        }
+        // What the image wrote, and is left for somebody's sake: of these the start tells.
+        let with: BTreeSet<String> = (present.iter())
+            .filter(|(path, (hash, _))| {
+                stays.contains(*path)
+                    && !by_hand.contains(*path)
+                    && manifest.files.get(*path) != Some(hash)
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        Hands {
+            by_hand,
+            stays,
+            with,
+            groups,
+            begun,
+        }
+    }
+
     /// J.4 item 1 over the sources root against `manifest`: a file that differs is restored when
     /// the image wrote its present contents after the unit (or `force`), else kept as found —
     /// copied into the store — and listed; a file the manifest lacks is removed (into the store)
     /// when the image made it after the unit, else listed as found; a file the root lacks is
-    /// restored when a recovery after the unit removed it, else listed as missing.
-    fn restore(&self, manifest: &Manifest, walk: &read::Walk, force: bool) -> Value {
+    /// restored when a recovery after the unit removed it, else listed as missing. A file that belongs to
+    /// one that somebody changed is left as it is too ([`Journal::hands`]), and its entry says `with`.
+    fn restore(&self, manifest: &Manifest, walk: &read::Walk, force: bool) -> (Value, Hands) {
         let mut restored = Vec::new();
         let mut kept = Vec::new();
         let mut missing = Vec::new();
@@ -1032,7 +1133,10 @@ impl Journal {
         };
         let listed = match list_sources(&self.sources) {
             Ok(listed) => listed,
-            Err(reason) => return Value::object([("unavailable", Value::str(reason))]),
+            Err(reason) => {
+                let report = Value::object([("unavailable", Value::str(reason))]);
+                return (report, Hands::default());
+            }
         };
         let mut present: BTreeMap<String, (String, Vec<u8>)> = BTreeMap::new();
         for file in &listed {
@@ -1043,10 +1147,33 @@ impl Journal {
                 Err(reason) => fail(&mut failed, &file.rel, reason),
             }
         }
+        let noted = self.noted_writes();
         let written_after = |path: &str, hash: &str| {
             walk.written_after
                 .get(path)
                 .is_some_and(|hashes| hashes.contains(hash))
+                || noted.contains(&(hash.to_string(), path.to_string()))
+        };
+        let hands = if force {
+            Hands {
+                begun: Journal::hands(manifest, walk, &noted, &present).begun,
+                ..Hands::default()
+            }
+        } else {
+            Journal::hands(manifest, walk, &noted, &present)
+        };
+        let is_ours =
+            |path: &str, hash: &str| written_after(path, hash) && !hands.stays.contains(path);
+        // One that somebody changed, or one that stays with it.
+        let left = |path: &str, hash: &str| {
+            let mut members = vec![
+                ("path".to_string(), Value::str(path)),
+                ("sha256".to_string(), Value::str(hash)),
+            ];
+            if hands.with.contains(path) {
+                members.push(("with".to_string(), Value::Bool(true)));
+            }
+            Value::Object(members)
         };
         for (path, hash) in &manifest.files {
             let entry = |path: &str, hash: &str| {
@@ -1055,7 +1182,7 @@ impl Journal {
             match present.get(path) {
                 Some((current, _)) if current == hash => {}
                 Some((current, bytes)) => {
-                    if force || written_after(path, current) {
+                    if force || is_ours(path, current) {
                         // The contents restored over — the image's own (the review's m3) or a
                         // hand edit forced over — are kept in the store first and named in the
                         // report (`replaced`), which keeps them from the store's collection while
@@ -1074,13 +1201,13 @@ impl Journal {
                         }
                     } else {
                         match self.store_bytes(current, bytes) {
-                            Ok(()) => kept.push(entry(path, current)),
+                            Ok(()) => kept.push(left(path, current)),
                             Err(reason) => fail(&mut failed, path, reason),
                         }
                     }
                 }
                 None => {
-                    if force || walk.removed_after.contains(path) {
+                    if force || walk.removed_after.contains(path) && !hands.stays.contains(path) {
                         match self.restore_file(path, hash) {
                             Ok(()) => restored.push(entry(path, hash)),
                             Err(reason) => fail(&mut failed, path, reason),
@@ -1095,9 +1222,8 @@ impl Journal {
             if manifest.files.contains_key(path) {
                 continue;
             }
-            let entry =
-                Value::object([("path", Value::str(path)), ("sha256", Value::str(current))]);
-            if force || written_after(path, current) {
+            let entry = left(path, current);
+            if force || is_ours(path, current) {
                 match self
                     .store_bytes(current, bytes)
                     .and_then(|()| self.remove_file(path))
@@ -1109,14 +1235,19 @@ impl Journal {
                 found.push(entry);
             }
         }
-        Value::object([
+        // What was begun after the unit is undone, unless a file could not be put back.
+        if failed.is_empty() {
+            self.forget_writes();
+        }
+        let report = Value::object([
             ("restored", Value::Array(restored)),
             ("kept", Value::Array(kept)),
             ("missing", Value::Array(missing)),
             ("found", Value::Array(found)),
             ("removed", Value::Array(removed)),
             ("failed", Value::Array(failed)),
-        ])
+        ]);
+        (report, hands)
     }
 
     /// Puts `bytes`, whose SHA-256 is `hash`, into the store unless it holds them.
@@ -1249,6 +1380,8 @@ impl Journal {
         }
         let text = manifest.render(unit, &sizes);
         write_private(&target, text.as_bytes())?;
+        // The unit holds them.
+        self.forget_writes();
         lock(&self.state).expected = expected;
         Ok(json::render(&Value::object([
             ("unit", Value::count(unit)),
@@ -1500,14 +1633,64 @@ impl Journal {
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join("/");
+        let hash = hex(&sha256(bytes));
+        self.note_write("", &hash, &rel);
         lock(&self.state).pending.insert(
             token,
             PendingWrite {
                 rel,
-                hash: hex(&sha256(bytes)),
+                hash,
                 started: SystemTime::now(),
             },
         );
+    }
+
+    /// Notes on disk that the image is about to write the contents `hash` to the source file `rel`. The
+    /// journal names a file only once the whole change is made, and a process that ends before that leaves
+    /// files that a recovery would take for somebody's hand edit, and keep. Not synced to the device, which
+    /// holds for a process that ends, not for a machine that does. Without the note the recovery knows less,
+    /// so a failure to write it stops nothing. With `-` as its `sign` a note takes an earlier one back: that
+    /// write failed, and who finds these contents in the file has them from a person.
+    fn note_write(&self, sign: &str, hash: &str, rel: &str) {
+        let path = self.layout.writes();
+        let is_file = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta.file_type().is_file(),
+            Err(_) => create_private(&path).is_ok(),
+        };
+        if is_file && let Ok(mut file) = File::options().append(true).open(&path) {
+            let _ = file.write_all(format!("{sign}{hash} {rel}\n").as_bytes());
+        }
+    }
+
+    /// The hash and the path of each noted write that did not fail; a line that is none, a torn last one, is
+    /// passed over.
+    fn noted_writes(&self) -> BTreeSet<(String, String)> {
+        let path = self.layout.writes();
+        if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_file()) {
+            return BTreeSet::new();
+        }
+        let text = fs::read(&path).unwrap_or_default();
+        let mut writes: BTreeMap<(String, String), i64> = BTreeMap::new();
+        for line in String::from_utf8_lossy(&text).split_inclusive('\n') {
+            let Some((hash, rel)) = line.strip_suffix('\n').and_then(|l| l.split_once(' ')) else {
+                continue;
+            };
+            let (hash, count) = hash.strip_prefix('-').map_or((hash, 1), |hash| (hash, -1));
+            if hash.len() == 64
+                && hash.bytes().all(|b| b.is_ascii_hexdigit())
+                && is_listed_path(rel)
+            {
+                *writes
+                    .entry((hash.to_string(), rel.to_string()))
+                    .or_default() += count;
+            }
+        }
+        writes.retain(|_, count| *count > 0);
+        writes.into_keys().collect()
+    }
+
+    fn forget_writes(&self) {
+        let _ = fs::remove_file(self.layout.writes());
     }
 
     /// The write of `token` was submitted as the pool's operation `operation`.
@@ -1533,6 +1716,7 @@ impl Journal {
             return;
         };
         if !ok {
+            self.note_write("-", &write.hash, &write.rel);
             return;
         }
         let mut path = self.sources.clone();
@@ -1674,6 +1858,160 @@ fn count_of(files: &Value, key: &str) -> usize {
         .get(key)
         .and_then(Value::as_array)
         .map_or(0, <[Value]>::len)
+}
+
+/// The class whose file `path` is, its own or a package's extension of it.
+fn class_of_file(path: &str) -> Option<&str> {
+    let (_, file) = path.split_once('/')?;
+    file.strip_suffix(".class.st")
+        .or_else(|| file.strip_suffix(".extension.st"))
+}
+
+/// What a recovery leaves for somebody's sake ([`Journal::hands`]).
+#[derive(Debug, Default)]
+struct Hands {
+    /// The files that somebody changed or removed.
+    by_hand: BTreeSet<String>,
+    /// Those, and the ones that belong to them.
+    stays: BTreeSet<String>,
+    /// Of `stays` what the image wrote.
+    with: BTreeSet<String>,
+    /// The files that belong together.
+    groups: Vec<BTreeSet<String>>,
+    /// The files of changes that were interrupted.
+    begun: BTreeSet<String>,
+}
+
+/// What a recovery says of the changes that it left in the files, or took back half done.
+struct Told {
+    /// The changes whose files stay, by their sequence numbers. They are offered all the same, for a part of
+    /// one may not have been written.
+    stayed: BTreeSet<u64>,
+    words: Option<String>,
+}
+
+impl Hands {
+    fn tell(&self, reading: &Reading, walk: &read::Walk) -> Told {
+        let change = |seq: u64| {
+            let lines = reading.lines_of(seq);
+            let line = lines.iter().find(|line| line.kind == Kind::CodeChange)?;
+            line.value.get("change").map(words_of_change)
+        };
+        let whole: Vec<u64> = (walk.changes.iter())
+            .filter(|(_, files)| files.iter().any(|path| self.stays.contains(path)))
+            .map(|(seq, _)| *seq)
+            .collect();
+        let mut words = Vec::new();
+        if !self.with.is_empty() {
+            let edited: Vec<String> = (self.by_hand.iter())
+                .filter(|path| self.groups.iter().any(|files| files.contains(*path)))
+                .cloned()
+                .collect();
+            let changes: Vec<String> = (walk.changes.iter())
+                .filter(|(_, files)| files.iter().any(|path| self.with.contains(path)))
+                .filter_map(|(seq, _)| change(*seq))
+                .collect();
+            words.push(format!(
+                "{} {} changed by hand, so what belongs to {} stays as it is too: {}{}",
+                some_of(&edited),
+                if edited.len() == 1 { "was" } else { "were" },
+                if edited.len() == 1 { "it" } else { "them" },
+                some_of(&self.with.iter().cloned().collect::<Vec<_>>()),
+                if changes.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", some_of(&changes))
+                }
+            ));
+        }
+        // A change without a line for its files, to a class or a package of the files begun.
+        let mut halves = Vec::new();
+        for index in &walk.offered {
+            let line = &reading.lines[*index];
+            let Some(value) = line.value.get("change") else {
+                continue;
+            };
+            let class = value.get("className").and_then(Value::as_str);
+            let is_begun = (self.begun.iter()).any(|path| class_of_file(path) == class);
+            if line.kind == Kind::CodeChange
+                && class.is_some()
+                && is_begun
+                && !walk.changes.iter().any(|(seq, _)| *seq == line.seq)
+            {
+                halves.push(words_of_change(value));
+            }
+        }
+        if !halves.is_empty() {
+            let halves = some_of(&halves);
+            words.push(if self.begun.iter().any(|path| self.stays.contains(path)) {
+                format!(
+                    "Interrupted was: {halves}. Look whether the files have it once"
+                )
+            } else {
+                format!(
+                    "Interrupted was: {halves}. Its files are as they were before. To make it again, take it from what is offered; to take a method out, remove it in the image, not in the file"
+                )
+            });
+        }
+        Told {
+            stayed: whole.into_iter().collect(),
+            words: (!words.is_empty()).then(|| words.join(". ")),
+        }
+    }
+}
+
+/// The first of `words`, and how many more there are. They come from files that anybody may have written, and go to
+/// a terminal: no control character, and nothing endless.
+fn some_of(words: &[String]) -> String {
+    const SOME: usize = 5;
+    let mut some: Vec<String> = (words.iter().take(SOME))
+        .map(|word| {
+            let plain = |c: char| if c.is_control() { '?' } else { c };
+            let mut short: String = word.chars().take(200).map(plain).collect();
+            if word.chars().nth(200).is_some() {
+                short.push('…');
+            }
+            short
+        })
+        .collect();
+    if words.len() > SOME {
+        some.push(format!("{} more", words.len() - SOME));
+    }
+    some.join(", ")
+}
+
+/// A journal's code change in a few words: `Order >> total saved in accessing`.
+fn words_of_change(change: &Value) -> String {
+    let text = |key: &str| change.get(key).and_then(Value::as_str);
+    let class = text("className").or(text("name")).unwrap_or("?");
+    let side = match text("side") {
+        Some("class") => " class",
+        _ => "",
+    };
+    match text("kind") {
+        Some("methodSave") => {
+            let selector = text("source").and_then(read::selector_of);
+            format!(
+                "{class}{side} >> {} saved {}",
+                selector.as_deref().unwrap_or("?"),
+                text("category").map_or("without a category".to_string(), |category| format!(
+                    "in {category}"
+                ))
+            )
+        }
+        Some("methodRemoval") => {
+            format!(
+                "{class}{side} >> {} removed",
+                text("selector").unwrap_or("?")
+            )
+        }
+        Some("classRemoval") => format!("the class {class} removed"),
+        Some("packageDefinition") => format!("the package {class} defined"),
+        Some("packageRemoval") => format!("the package {class} removed"),
+        // A definition has the name in its header.
+        Some("classSave") => "a class defined".to_string(),
+        _ => format!("the class {class} changed"),
+    }
 }
 
 /// An offered entry as the record lists it: enough for the agent to choose, the whole through
@@ -1840,6 +2178,8 @@ fn rotate(layout: &Layout) -> Result<(), String> {
             let _ = fs::rename(entry.path(), first.join(name));
         }
     }
+    // Of the session before; its files are as it left them.
+    let _ = fs::remove_file(layout.writes());
     private_dir(&layout.units())?;
     collect_store(layout);
     Ok(())
@@ -2505,6 +2845,221 @@ mod tests {
     /// a killed writer left without its `stop`; that session is kept as the previous one, never
     /// recovered — no file is restored under the running image, the writer's last write stays
     /// —, and a new session begins, carrying the writers of the session before.
+    /// A save that moves `Square >> mv` from the class's file to an extension file of Core, as far as the image
+    /// came with it, then what somebody did by hand, and then the next start: its note, the two files, and how many
+    /// changes it offers. The unit before has `mv` in the class's file alone.
+    fn started_after_a_move(
+        name: &str,
+        begun: &[bool],
+        named: bool,
+        by_hand: impl Fn(&Scratch),
+    ) -> (String, Option<String>, Option<String>, usize) {
+        let scratch = Scratch::new(name);
+        fs::create_dir_all(scratch.src().join("Core")).unwrap();
+        fs::write(scratch.file(OLD), WITH).unwrap();
+        fs::write(scratch.file("Shapes/Circle.class.st"), "circle\n").unwrap();
+        {
+            let journal = Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .journal;
+            append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+            append(
+                &journal,
+                &line(
+                    2,
+                    1,
+                    "codeChange",
+                    r#""change":{"kind":"methodSave","className":"Square","side":"instance","source":"mv ^ 1","category":"*Core"},"prior":"absent","sequence":1,"files":"follow""#,
+                ),
+                false,
+            );
+            let mut files = Vec::new();
+            for ((rel, text), is_written) in [(NEW, MOVED), (OLD, WITHOUT)].into_iter().zip(begun) {
+                if *is_written {
+                    let hash = image_writes(&journal, &scratch, rel, text);
+                    files.push(format!(r#"{{"path":"{rel}","sha256":"{hash}"}}"#));
+                } else {
+                    // It ended before the rename, or the write failed and the process went on.
+                    let token = journal.write_token();
+                    journal.write_starting(token, &scratch.file(rel), text.as_bytes());
+                    if named {
+                        journal.write_ended(token, false);
+                    }
+                }
+            }
+            if named {
+                let files = files.join(",");
+                append(
+                    &journal,
+                    &line(
+                        2,
+                        1,
+                        "filesWritten",
+                        &format!(r#""sequence":1,"files":[{files}]"#),
+                    ),
+                    false,
+                );
+                // A change of another class.
+                let circle =
+                    image_writes(&journal, &scratch, "Shapes/Circle.class.st", "circle 2\n");
+                append(
+                    &journal,
+                    &line(
+                        3,
+                        1,
+                        "codeChange",
+                        r#""change":{"kind":"methodRemoval","className":"Circle","side":"class","selector":"new"},"prior":"absent","sequence":2,"files":"follow""#,
+                    ),
+                    false,
+                );
+                append(
+                    &journal,
+                    &line(
+                        3,
+                        1,
+                        "filesWritten",
+                        &format!(
+                            r#""sequence":2,"files":[{{"path":"Shapes/Circle.class.st","sha256":"{circle}"}}]"#
+                        ),
+                    ),
+                    false,
+                );
+            }
+        }
+        by_hand(&scratch);
+        let read = |rel: &str| fs::read_to_string(scratch.file(rel)).ok();
+        let opened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
+        let (old, new) = (read(OLD), read(NEW));
+        let record = record(&opened.journal);
+        let offered = (record.get("recovered"))
+            .and_then(|r| r.get("offered"))
+            .and_then(Value::as_array)
+            .unwrap()
+            .len();
+        drop(opened.journal);
+        // And once more, as where the first start doesn't get on: the same files.
+        drop(Journal::open(&scratch.build(), &scratch.src()).unwrap());
+        assert_eq!((read(OLD), read(NEW)), (old.clone(), new.clone()), "{name}");
+        (opened.notes.join("\n"), old, new, offered)
+    }
+
+    const OLD: &str = "Shapes/Square.class.st";
+    const NEW: &str = "Core/Square.extension.st";
+    const WITH: &str = "square mv\n";
+    const WITHOUT: &str = "square\n";
+    const MOVED: &str = "extension mv\n";
+
+    /// The files of one change belong together (ADR-035 J.4): if one stays as somebody left it, the others
+    /// stay as the image wrote them, so that a method which the change moved is in one file, never in both or
+    /// in none.
+    #[test]
+    fn a_changes_files_stay_together_where_somebody_edited_one() {
+        let text = |text: &str| Some(text.to_string());
+        let write = |rel: &'static str, text: &'static str| {
+            move |scratch: &Scratch| fs::write(scratch.file(rel), text).unwrap()
+        };
+        let whole = [true, true];
+        // Nobody: back to the unit, and both changes offered.
+        let (note, old, new, offered) = started_after_a_move("nobody", &whole, true, |_| {});
+        assert_eq!((old, new, offered), (text(WITH), None, 2), "{note}");
+        assert!(!note.contains("by hand"), "{note}");
+        // The new file, the old one, and one of another change alone.
+        let hand = write(NEW, "extension mv edited\n");
+        let (note, old, new, offered) = started_after_a_move("new", &whole, true, hand);
+        assert_eq!(
+            (old, new, offered),
+            (text(WITHOUT), text("extension mv edited\n"), 2),
+            "{note}"
+        );
+        assert!(
+            note.contains("Core/Square.extension.st was changed by hand, so what belongs to it stays as it is too: Shapes/Square.class.st (Square >> mv saved in *Core)"),
+            "{note}"
+        );
+        let hand = write(OLD, "square edited\n");
+        let (note, old, new, offered) = started_after_a_move("old", &whole, true, hand);
+        assert_eq!(
+            (old, new, offered),
+            (text("square edited\n"), text(MOVED), 2),
+            "{note}"
+        );
+        assert!(
+            note.contains("Shapes/Square.class.st was changed by hand"),
+            "{note}"
+        );
+        let hand = write("Shapes/Circle.class.st", "circle edited\n");
+        let (note, old, new, offered) = started_after_a_move("other", &whole, true, hand);
+        assert_eq!((old, new, offered), (text(WITH), None, 2), "{note}");
+        // The image could not take the method out of the old file, so the change's line names the new one alone.
+        // The warning said to delete it there, and the person did, with the image's own bytes even.
+        for by_hand in [WITHOUT, "square\n\n"] {
+            let hand = write(OLD, by_hand);
+            let (note, old, new, offered) =
+                started_after_a_move("half", &[true, false], true, hand);
+            assert_eq!(
+                (old, new, offered),
+                (text(by_hand), text(MOVED), 2),
+                "{note}"
+            );
+        }
+        // Removed by hand.
+        let hand = |scratch: &Scratch| fs::remove_file(scratch.file(OLD)).unwrap();
+        let (note, old, new, _) = started_after_a_move("removed", &whole, true, hand);
+        assert_eq!((old, new), (None, text(MOVED)), "{note}");
+    }
+
+    /// The names in a start's sentence come from files that anybody may have written.
+    #[test]
+    fn a_sentence_names_a_few_and_no_control_characters() {
+        let words: Vec<String> = (1..=7).map(|n| format!("a{n}\u{1b}[2J\n")).collect();
+        assert_eq!(some_of(&words[..2]), "a1?[2J?, a2?[2J?");
+        assert!(some_of(&words).ends_with("a5?[2J?, 2 more"));
+        assert_eq!(some_of(&["x".repeat(300)]).chars().count(), 201);
+    }
+
+    /// The same of a change that was interrupted, whose files no line of the journal names.
+    #[test]
+    fn an_interrupted_changes_files_stay_together_too() {
+        let text = |text: &str| Some(text.to_string());
+        let nobody = |_: &Scratch| {};
+        // At each point the image's own work is taken back.
+        for (name, begun) in [
+            ("before-the-first", &[false][..]),
+            ("after-the-first", &[true]),
+            ("before-the-second", &[true, false]),
+            ("after-the-second", &[true, true]),
+        ] {
+            let (note, old, new, offered) = started_after_a_move(name, begun, false, nobody);
+            assert_eq!((old, new, offered), (text(WITH), None, 1), "{name}: {note}");
+            assert!(
+                note.contains("Interrupted was: Square >> mv saved in *Core. Its files are as they were before. To make it again, take it from what is offered; to take a method out, remove it in the image, not in the file"),
+                "{name}: {note}"
+            );
+        }
+        // The method taken out of the old file by hand, which the image had not come to: it stays in the new one.
+        let hand = |scratch: &Scratch| fs::write(scratch.file(OLD), "square\n\n").unwrap();
+        for (name, begun) in [("edit-1", &[true][..]), ("edit-2", &[true, false])] {
+            let (note, old, new, offered) = started_after_a_move(name, begun, false, hand);
+            assert_eq!(
+                (old, new, offered),
+                (text("square\n\n"), text(MOVED), 1),
+                "{note}"
+            );
+            assert!(
+                note.contains("Shapes/Square.class.st was changed by hand, so what belongs to it stays as it is too: Core/Square.extension.st. Interrupted was: Square >> mv saved in *Core. Look whether the files have it once"),
+                "{note}"
+            );
+        }
+        // Known: by hand, with the very bytes that the image had begun to write. Nobody can tell the two
+        // apart, so both files go back, and the note says how to take the method out.
+        let hand = |scratch: &Scratch| fs::write(scratch.file(OLD), WITHOUT).unwrap();
+        let (note, old, new, offered) = started_after_a_move("same", &[true, false], false, hand);
+        assert_eq!((old, new, offered), (text(WITH), None, 1), "{note}");
+        assert!(
+            note.contains("remove it in the image, not in the file"),
+            "{note}"
+        );
+    }
+
     #[test]
     fn a_take_over_ends_a_killed_writers_session_and_restores_no_file() {
         let scratch = Scratch::new("takeover");
