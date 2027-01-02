@@ -272,6 +272,63 @@ fn temporary_beside(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.writing-{}-{n}", std::process::id()))
 }
 
+/// What a second name of a source file begins with, behind the file's own: what the file held while a unit is put
+/// back ([`Step`]). It is none of the names that a start clears away unseen.
+const BEFORE: &str = ".before-";
+
+/// A second name of the source file `path`: `.<name>.before-<pid>-<n>` beside it.
+fn second_name(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    path.with_file_name(format!(".{name}{BEFORE}{}-{n}", std::process::id()))
+}
+
+/// Clears the second names away that a process left which ended while it put a unit back. What one holds is in
+/// the store, or in the file itself. Where it is in neither, somebody has edited the file in that moment: it is
+/// kept under a name that a person finds, and the answer has a sentence for each.
+fn clear_second_names(sources: &Path, store: &Store) -> Vec<String> {
+    let mut kept = Vec::new();
+    for dir in fs::read_dir(sources).into_iter().flatten().flatten() {
+        if !dir.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        for file in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            let Some((own, _)) = (name.strip_prefix('.')).and_then(|rest| rest.split_once(BEFORE))
+            else {
+                continue;
+            };
+            let Ok(bytes) = fs::read(file.path()) else {
+                continue;
+            };
+            let hash = hex(&sha256(&bytes));
+            let target = file.path().with_file_name(own);
+            if store.holds(&hash) || holds(&target, Some(&hash)) {
+                let _ = fs::remove_file(file.path());
+            } else {
+                let path = keep_beside(&target, &file.path());
+                kept.push(format!(
+                    "{}/{own} was being put back when the process ended, and somebody had changed it: what was written then is in {}",
+                    dir.file_name().to_string_lossy(),
+                    path.display()
+                ));
+            }
+        }
+    }
+    kept
+}
+
+/// Gives `old`, which holds what somebody wrote into the source file `target`, a name that a person finds and no
+/// build reads. Answers it, or `old` where that fails.
+fn keep_beside(target: &Path, old: &Path) -> PathBuf {
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    (1..1_000)
+        .map(|k| target.with_file_name(format!("{name}.edited-{k}")))
+        .find(|path| fs::symlink_metadata(path).is_err())
+        .filter(|path| fs::rename(old, path).is_ok())
+        .unwrap_or_else(|| old.to_path_buf())
+}
+
 /// Forces what was written to `file` to the device. Every forced write of the journal is made here, which the
 /// tests count: each takes some milliseconds, and the image waits for it.
 fn force(file: &File) -> std::io::Result<()> {
@@ -622,8 +679,9 @@ impl Journal {
             create_private(&path)
                 .map_err(|error| format!("cannot create {}: {error}", path.display()))?;
         }
+        store.refresh();
+        notes.extend(clear_second_names(&sources, &store));
         if continued.is_none() {
-            store.refresh();
             notes.extend(store.unread());
         }
         if let Some(reading) = &continued
@@ -2174,7 +2232,7 @@ impl Step {
         if is_there {
             is_free(&self.target).map_err(|error| format!("cannot write it: {error}"))?;
         }
-        let old = temporary_beside(&self.target);
+        let old = second_name(&self.target);
         if let Some(new) = &self.new {
             if is_there {
                 self.old = Some(old.clone());
@@ -2263,14 +2321,7 @@ impl Step {
             let _ = fs::remove_file(old);
             return None;
         }
-        let name = self.target.file_name()?.to_string_lossy().into_owned();
-        let free = (1..1_000)
-            .map(|k| self.target.with_file_name(format!("{name}.edited-{k}")))
-            .find(|path| fs::symlink_metadata(path).is_err());
-        let kept = match free {
-            Some(path) if fs::rename(old, &path).is_ok() => path,
-            _ => old.clone(),
-        };
+        let kept = keep_beside(&self.target, old);
         Some(format!(": what was written then is in {}", kept.display()))
     }
 }
@@ -3836,7 +3887,7 @@ mod tests {
                 let left: Vec<_> = (fs::read_dir(scratch.src()).unwrap().flatten())
                     .flat_map(|dir| fs::read_dir(dir.path()).unwrap().flatten())
                     .map(|file| file.file_name().into_string().unwrap())
-                    .filter(|name| name.contains(".writing-"))
+                    .filter(|name| name.contains(".writing-") || name.contains(BEFORE))
                     .collect();
                 assert!(left.is_empty(), "{left:?}");
             }
@@ -4172,9 +4223,48 @@ mod tests {
                 let left = (fs::read_dir(scratch.src().join("Shapes"))
                     .unwrap()
                     .flatten())
-                .filter(|file| file.file_name().to_string_lossy().contains(".writing-"))
+                .map(|file| file.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.contains(".writing-") || name.contains(BEFORE))
                 .count();
                 assert_eq!(left, 0, "{moment:?} {edited}");
+            }
+        }
+    }
+
+    /// A process that ends while it puts a unit back leaves second names. The next start clears those whose content is
+    /// known, and keeps the one into which somebody had written meanwhile.
+    #[test]
+    fn a_second_name_with_an_edit_survives_the_process() {
+        let square = "Shapes/Square.class.st";
+        for (held, is_known) in [
+            ("square v2\n", true),
+            ("square v1\n", true),
+            ("by hand\n", false),
+        ] {
+            let scratch = Scratch::new("second");
+            {
+                let journal = Journal::open(&scratch.build(), &scratch.src())
+                    .unwrap()
+                    .journal;
+                append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+                image_writes(&journal, &scratch, square, "square v2\n");
+            }
+            let second = second_name(&scratch.file(square));
+            fs::write(&second, held).unwrap();
+            let notes = Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .notes
+                .join("\n");
+            assert!(!second.exists(), "{notes}");
+            let kept = scratch.file("Shapes/Square.class.st.edited-1");
+            assert_eq!(kept.exists(), !is_known, "{notes}");
+            assert_eq!(
+                notes.contains("was being put back when the process ended"),
+                !is_known,
+                "{notes}"
+            );
+            if !is_known {
+                assert_eq!(fs::read_to_string(&kept).unwrap(), held);
             }
         }
     }

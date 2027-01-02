@@ -10773,7 +10773,8 @@ for a process that ends there: the next start would take it for removed by a per
 
 **Who edits a file meanwhile keeps the edit.** Between the recovery's reading and its last rename an edit had vanished without a trace. What the second name holds is compared with what was read, after the rename, since an editor that had the file open writes into that:
 if it is another, all is taken back and the edit is in its file. One that comes later still, when all files have their names, is kept beside its file as `<file>.edited-1`, which no build reads, and the start names it. What remains is an editor that puts a
-file of its own in place in the moment between the second name and the rename, as K.7 has it. A file that is locked, by the system or by another program on Windows, gets no second name that would stay.
+file of its own in place in the moment between the second name and the rename, as K.7 has it. A process that ends within those steps leaves second names, `.<file>.before-<pid>-<n>`, which no cleaning of half-written files takes: the next start clears
+one whose content is in the store or in the file itself, and keeps any other as `<file>.edited-1`. A file that is locked, by the system or by another program on Windows, gets no second name that would stay.
 
 **Where it isn't known what is named, nothing is removed.** A kept session's `units/`, one of its manifests or its journal that couldn't be read at one start was passed over, and what only it named was collected. Now that start removes nothing from the
 store and names the file. A torn pack that stays is named as well.
