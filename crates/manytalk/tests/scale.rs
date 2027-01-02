@@ -44,14 +44,18 @@ fn project(dir: &Path, packages: usize) {
 }
 
 /// The steps that each of these takes in the project in `dir`: the index of selectors, the check of a class's
-/// files before a save, the files of a saved method, the packages' names asked for a second time, the
+/// files before a save, the files of a saved method that its file has, the packages' names asked for a second time, the
 /// application's names after one package more, which each change asks for, the list of packages, the export
-/// of one package, and the protocols of a class.
-fn steps_in(dir: &Path) -> [i64; 8] {
-    const ASK: &str = "| steps used writer manager session |
+/// of one package, the protocols of a class, and the files of a saved method that its file has not got, where no
+/// host names the files of its class.
+fn steps_in(dir: &Path) -> [i64; 9] {
+    const ASK: &str = "| steps used writer files saving manager session |
 steps := [ (RuntimeDiagnostics processes detect: [ :each | (each at: 4) == #running ]) at: 6 ].
 used := [ :block | | before | before := steps value. block value. steps value - before ].
 writer := SourcesWriter on: '/nowhere' files: SystemFile applicationPackages: ((PackageManager packageNames select: [ :each | each beginsWith: 'Big' ]) asArray).
+files := RecordingFiles new.
+files at: '/sources/Big-P0/BigP0C0.class.st' put: ((ToolSession on: nil) tonelOfClass: (Smalltalk at: #BigP0C0)).
+saving := SourcesWriter on: '/sources' files: files applicationPackages: ((PackageManager packageNames select: [ :each | each beginsWith: 'Big' ]) asArray).
 manager := PackageManager basicNew.
 manager initialize; packageNames.
 PackageManager apply: (PackageDefinition name: #'Big-More' requires: #() comment: 'c').
@@ -60,12 +64,13 @@ session := ToolSession on: nil.
 session sourcesWriter: writer.
 { used value: [ manager buildIndex ].
   used value: [ writer refusalForTargets: { { #class. 'BigP0C0' } } ].
-  used value: [ writer syncMethod: #value1 side: #instance className: 'BigP0C0' categories: #() ].
+  used value: [ saving syncMethod: #value1 side: #instance className: 'BigP0C0' categories: #() ].
   used value: [ manager packageNames ].
   used value: [ writer applicationPackages ].
   used value: [ session packages ].
   used value: [ (ToolSession on: RecordingConnection new) export: (Dictionary new at: 'package' put: 'Big-P1'; yourself) id: 1 ].
-  used value: [ (ToolSession on: RecordingConnection new) protocols: (Dictionary new at: 'class' put: 'BigWide'; yourself) id: 1 ] }";
+  used value: [ (ToolSession on: RecordingConnection new) protocols: (Dictionary new at: 'class' put: 'BigWide'; yourself) id: 1 ].
+  used value: [ writer syncMethod: #value1 side: #instance className: 'BigP0C0' categories: #() ] }";
     let output = common::manytalk_command()
         .args(["run", "--project"])
         .arg(dir)
@@ -139,5 +144,12 @@ fn what_a_save_costs_does_not_grow_with_the_square_of_the_project() {
     assert!(
         protocols < 12_000,
         "a class's protocols: {protocols} steps for each method more"
+    );
+    // 4,100 steps a package: two files are looked for in each folder. A host has their names in memory, and then
+    // nothing is looked for (SourcesWriterWaysTest >> testTheWriterLooksOnlyWhereItHasTo).
+    let look = more(8, 90);
+    assert!(
+        look < 5_000,
+        "the look for a method in other files: {look} steps for each package more"
     );
 }
