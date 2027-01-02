@@ -16,6 +16,16 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 A node that is ended while it replaces a small file leaves another beside it, `.<name>.replacing-<process>-<number>`. The ones in the directories of its voter's log went at its next start, and those beside its backups and in its
 data directory itself stayed. They go now too, by exactly that form of a name.
 
+### A request that asks for too much memory is refused (2027-01-02)
+
+A request, or a query, may allocate 256 MiB while it runs, whether it keeps what it makes or not. Past that it is `NotAdmitted(LimitExceeded(privateAllocation))`, a query `Unavailable`: nothing is recorded, and the home
+serves the next one. Until now ManyTalk ended the process of such a turn. Its caller heard only that the outcome is not known, and the other homes of the node had a full heap meanwhile. No request that the
+[profile](docs/profile.md) admits needs as much: the largest that we could write takes 185.8 MiB. The rule of a write-once binding is within this bound and the one on work.
+
+- **Deeply immutable copies** have 4 MiB together in a request, by the size in which they are stored, also where a child transaction that made them is discarded. The home makes them, so they don't count toward the 256 MiB, and a hundred copies of 4 MiB could end a node's turn before.
+- **The `hash` of a key's own class** was asked without any bound while such a copy, or an object of another home, was made. One that never ends held its home for ever. It is within bounds like a request's now, and from its second copy on a
+  request asks each of these keys once itself, which counts toward its own work.
+
 ### A backup leaves the disk to the voter more often (2027-01-02)
 
 A node writes a backup in pieces of 1 MiB now, each synced, where it synced up to 8 MiB at a time. The voter writes its log to the same disk, and waits for less of a backup there. The files are

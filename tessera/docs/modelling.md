@@ -195,7 +195,8 @@ logged whole: in the shop above, restocking an item writes the item, about 60 by
 2^32), a string its UTF-8 length and 3 to 5; so a collection a turn stores into can hold about
 50,000 references before its encoding alone passes the bound. Passing it is
 `NotAdmitted(LimitExceeded(transitionBytes))`, recorded nowhere. Reading costs work instead:
-1,000,000 steps a turn (`LimitExceeded(turnWork)`).
+1,000,000 steps a turn (`LimitExceeded(turnWork)`). What a turn allocates on the way may be 256 MiB, dropped or kept,
+and its deeply immutable copies together 4 MiB as they are stored (`LimitExceeded(privateAllocation)`).
 
 **A turn's cost grows with what it writes, not with the size of its home.**
 

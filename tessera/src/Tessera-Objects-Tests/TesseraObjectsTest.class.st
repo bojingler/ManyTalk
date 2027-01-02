@@ -504,3 +504,21 @@ TesseraObjectsTest >> testEveryCodecKnowsAValue [
 		self assert: (codec isValue: 3).
 		self deny: (codec isValue: (Array new: 1)) ]
 ]
+
+{ #category : #tests }
+TesseraObjectsTest >> testTheLeastEncodedSizeIsNoMoreThanTheEncodedOne [
+	"TesseraObjectCodec leastEncodedSizeOf:, by which a home counts a copy before it makes it: never more than edition 18's R3 writes, and for large collections of small things nearly all of it."
+	| table codec objects |
+	table := self tableOfHome: 7.
+	codec := TesseraObjectCodec on: table classes: self classes.
+	objects := {
+		#() copy. Array new: 3. Array new: 5000. { 1. 2. 3 }. OrderedCollection new. (OrderedCollection new add: 1; yourself).
+		Set new. (Set with: 1 with: 2). Dictionary new. (Dictionary new at: 1 put: nil; at: 2 put: nil; yourself).
+		ByteBuffer new: 0. ByteBuffer new: 70000. TesseraBasketFixture number: 1 lines: nil supplier: nil }.
+	objects do: [ :each | table register: each as: table allocateOid ].
+	objects do: [ :each | | least written |
+		least := codec leastEncodedSizeOf: each.
+		written := (TesseraTce encode: (codec versionOf: each)) size.
+		self assert: least <= written description: each class name , ' ' , least printString , ' ' , written printString.
+		self assert: written - least < 200 description: each class name , ' ' , least printString , ' ' , written printString ]
+]

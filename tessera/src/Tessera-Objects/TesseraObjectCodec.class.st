@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraObjectCodec,
 	#superclass : #IdentityObject,
-	#instVars : [ 'table', 'classes', 'foreign', 'budget', 'awaited', 'awaiting', 'holder', 'timeline', 'valueClasses' ],
+	#instVars : [ 'table', 'classes', 'foreign', 'budget', 'awaited', 'awaiting', 'holder', 'timeline', 'valueClasses', 'hashBounds' ],
 	#category : 'Tessera-Objects'
 }
 
@@ -412,11 +412,18 @@ TesseraObjectCodec >> isStandIn: anObject [
 
 { #category : #copying }
 TesseraObjectCodec >> copyGraphOf: anObject sharing: aBlock [
-	"A copy of the persistent object anObject and of every persistent object it reaches through objects copied, each a new object of its class whose children are the copies; a child that is no persistent object (a value), or for which aBlock answers true (a part to share), is the child itself (§1.1.3, deeplyImmutableCopy). The Sets and the Dictionaries are filled last, as fillAll:into: fills them. Answers { the copy of anObject. every copy, in the order made }."
+	"copyGraphOf:sharing:counting:, and nobody counts."
+	^ self copyGraphOf: anObject sharing: aBlock counting: [ :each | nil ]
+]
+
+{ #category : #immutability }
+TesseraObjectCodec >> copyGraphOf: anObject sharing: aBlock counting: aCounter [
+	"A copy of the persistent object anObject and of every persistent object it reaches through objects copied, each a new object of its class whose children are the copies; a child that is no persistent object (a value), or for which aBlock answers true (a part to share), is the child itself (§1.1.3, deeplyImmutableCopy). The Sets and the Dictionaries are filled last, as fillAll:into: fills them. aCounter is given each object before its copy is made, and may signal. Answers { the copy of anObject. every copy, in the order made. the residents whose own hash was asked to place keys in them }."
 	| copies order queue fill |
 	copies := IdentityDictionary new.
 	order := OrderedCollection new.
 	queue := OrderedCollection new.
+	aCounter value: anObject.
 	copies at: anObject put: (self emptyCopyOf: anObject).
 	order add: anObject.
 	queue add: anObject.
@@ -424,6 +431,7 @@ TesseraObjectCodec >> copyGraphOf: anObject sharing: aBlock [
 		next := queue removeFirst.
 		(self identitiesIn: next) do: [ :child |
 			((self isPersistent: child) and: [ (copies includesKey: child) not and: [ (aBlock value: child) not ] ]) ifTrue: [
+				aCounter value: child.
 				copies at: child put: (self emptyCopyOf: child).
 				order add: child.
 				queue add: child ] ] ].
@@ -433,7 +441,7 @@ TesseraObjectCodec >> copyGraphOf: anObject sharing: aBlock [
 		slots := (self is: each kindOf: Dictionary) ifTrue: [ each associations ] ifFalse: [ each asArray ].
 		fill add: (copies at: each) slots: (self copiesOf: slots in: each from: copies) keys: (self keysOf: slots in: each) ].
 	fill fill.
-	^ { copies at: anObject. (order collect: [ :each | copies at: each ]) asArray }
+	^ { copies at: anObject. (order collect: [ :each | copies at: each ]) asArray. fill asked }
 ]
 
 { #category : #copying }
@@ -547,6 +555,27 @@ TesseraObjectCodec class >> overridesOf: aClass [
 ]
 
 { #category : #initialization }
+TesseraObjectCodec >> hashBounds: aBlockOrNil [
+	"From now on a key's hash that a class of the application defines is asked within aBlockOrNil: it is given a block to evaluate, and how many keys are placed in it and things read for that. nil: within none (TesseraHashedFill placeLate:)."
+	hashBounds := aBlockOrNil
+]
+
+{ #category : #accessing }
+TesseraObjectCodec >> askingHashesOf: aCount during: aBlock [
+	"aBlock, in which classes of the application are asked for the hash of keys, aCount of them and of the things that they read together, within the bounds that I was given for it (hashBounds:)."
+	^ hashBounds isNil ifTrue: [ aBlock value ] ifFalse: [ hashBounds value: aBlock value: aCount ]
+]
+
+{ #category : #immutability }
+TesseraObjectCodec >> leastEncodedSizeOf: anObject [
+	"How many bytes edition 18's R3 writes for the persistent object anObject at the least, told without writing it and without a message to it: 40 for the version's own parts, and one for each thing that it holds, a key and its value being two, or each byte."
+	| class |
+	class := Behavior classOf: anObject.
+	(self is: anObject kindOf: TesseraObject) ifTrue: [ ^ 40 + (Behavior allInstanceVariableNamesOf: class) size ].
+	^ 40 + ((self is: anObject kindOf: Dictionary) ifTrue: [ anObject size * 2 ] ifFalse: [ anObject size ])
+]
+
+{ #category : #accessing }
 TesseraObjectCodec >> foreign: anIdentityDictionaryOrNil [
 	"While a turn runs, the map from the staged copies it may hold to the OIDs of the objects they copy, filled as the turn makes them (TesseraTurn foreign); nil once it is over."
 	foreign := anIdentityDictionaryOrNil

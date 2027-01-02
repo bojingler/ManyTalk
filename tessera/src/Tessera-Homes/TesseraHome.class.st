@@ -602,16 +602,13 @@ TesseraHome >> operationOf: aBinding block: aBlockOrNil on: aReceiver with: some
 
 { #category : #immutability }
 TesseraHome >> immutability: aQuestion in: aTurn [
-	"The answer to one of TESSERA §1.1.3's primitives sent in the turn, its work done with the turn's work bound paused (Transaction uncounted:key: with the turn's workKey; hood item H3, T47) and charged by its row's extra work in edition 18 (R5.4 rows 80–82, R5.5): the objects frozen for publishDeeplyImmutable and for deeplyImmutableCopy (each copy is frozen), whether it then succeeds or fails; none for isDeeplyImmutable. The walk sends the objects it meets nothing a class of the home may define (TesseraObjectCodec walkSelectors), so that no method of the application runs uncounted."
+	"The answer to one of TESSERA §1.1.3's primitives sent in the turn, its work done with the turn's bounds paused (Transaction uncounted:key: with the turn's workKey; hood item H3, T47) and charged by its row's extra work in edition 18 (R5.4 rows 80–82, R5.5): the objects frozen for publishDeeplyImmutable and for deeplyImmutableCopy (each copy is frozen), whether it then succeeds or fails; none for isDeeplyImmutable. The walk sends the objects it meets nothing a class of the home may define (TesseraObjectCodec walkSelectors), so that no method of the application runs uncounted, but for the hash of a copied key, which has bounds of its own there (hashBounds)."
 	| before |
 	aQuestion kind == #test ifTrue: [ ^ Transaction uncounted: [ self isDeeplyImmutable: aQuestion object in: aTurn ] key: aTurn workKey ].
 	before := aTurn frozenCount.
-	^ [ Transaction
-			uncounted: [
-				aQuestion kind == #publish
-					ifTrue: [ self publishDeeplyImmutable: aQuestion object in: aTurn ]
-					ifFalse: [ self deeplyImmutableCopyOf: aQuestion object in: aTurn ] ]
-			key: aTurn workKey ]
+	^ [ aQuestion kind == #publish
+			ifTrue: [ Transaction uncounted: [ self publishDeeplyImmutable: aQuestion object in: aTurn ] key: aTurn workKey ]
+			ifFalse: [ self deeplyImmutableCopyOf: aQuestion object in: aTurn ] ]
 		ensure: [ Transaction chargeSteps: aTurn frozenCount - before key: aTurn workKey ]
 ]
 
@@ -636,14 +633,46 @@ TesseraHome >> publishDeeplyImmutable: anObject in: aTurn [
 ]
 
 { #category : #immutability }
+TesseraHome >> count: aByteCount of: anObject copiedIn: aTurn after: aNumber [
+	"aTurn is about to copy anObject, with which the copy that it makes now takes aByteCount bytes as encoded at the least: a refusal where its copies pass the private allocation with that. The turn has the sum of them all, but for what a child transaction copied that was discarded. The number that is kept under the turn's key knows of that too, by the whole KiB of each copy, aNumber of them before this one (keptUnit). Neither sum is more than the edition counts."
+	| kept |
+	((aNumber * 1024 + aByteCount) max: (aTurn copied: (codec leastEncodedSizeOf: anObject))) > TesseraProfile privateAllocationBytes
+		ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(privateAllocation)' ].
+	kept := (Transaction privateKeptKey: aTurn workKey) ifNil: [ 0 ].
+	Transaction privateKeep: (1 + aNumber + (aByteCount // 1024)) * self class keptUnit + (kept \\ self class keptUnit) key: aTurn workKey
+]
+
+{ #category : #immutability }
+TesseraHome class >> keptUnit [
+	"What is kept under a turn's key, where no rollback reaches it, is one number: one more than the KiB that the turn's copies take, or 0 where it made none, times this, and the next serial, which is less than this (2^47: a hundred million reservations), or 0 where its code took none. A copy that takes less than a KiB adds none; of these a turn's own work admits fewer than 4,400."
+	^ 140737488355328
+]
+
+{ #category : #immutability }
 TesseraHome >> deeplyImmutableCopyOf: anObject in: aTurn [
-	"§1.1.3: a copy of the receiver and of everything it reaches, new objects that share the parts already deeply immutable, frozen and published by the turn with the flag; a deeply immutable receiver is its own copy."
-	| copy |
-	(self isDeeplyImmutable: anObject in: aTurn) ifTrue: [ ^ anObject ].
+	"§1.1.3: a copy of the receiver and of everything it reaches, new objects that share the parts already deeply immutable, frozen and published by the turn with the flag; a deeply immutable receiver is its own copy. All of it is done with the turn's bounds paused. So each object is counted before it is copied, as edition 18's R5.5 counts it toward the private allocation, and a turn whose copies alone pass that is refused (T88). And where keys were placed by a hash that a class of the application defines, the turn asks for each once itself, from its second copy on: else one Set copied again and again would take the home long and the turn nothing."
+	| made earlier |
+	earlier := ((Transaction privateKeptKey: aTurn workKey) ifNil: [ 0 ]) // self class keptUnit.
+	made := Transaction uncounted: [ self copiesFrom: anObject in: aTurn after: (earlier - 1 max: 0) ] key: aTurn workKey.
+	made isNil ifTrue: [ ^ anObject ].
+	earlier = 0 ifFalse: [ made last do: [ :each | each hash ] ].
+	Transaction uncounted: [ (made at: 2) do: [ :each | self freeze: each in: aTurn ] ] key: aTurn workKey.
+	^ made first
+]
+
+{ #category : #immutability }
+TesseraHome >> copiesFrom: anObject in: aTurn after: aNumber [
+	"What the codec makes of anObject for deeplyImmutableCopyOf:in: (TesseraObjectCodec copyGraphOf:sharing:counting:), or nil where it is deeply immutable and so its own copy; aNumber is how many KiB the turn's copies took before."
+	| var bytes |
+	(self isDeeplyImmutable: anObject in: aTurn) ifTrue: [ ^ nil ].
 	(codec isPersistent: anObject) ifFalse: [ ^ TesseraEncodingError new signal: 'a ' , (Behavior nameOf: (Behavior classOf: anObject)) , ' cannot be copied' ].
-	copy := codec copyGraphOf: anObject sharing: [ :each | self isDeeplyImmutable: each in: aTurn ].
-	copy last do: [ :each | self freeze: each in: aTurn ].
-	^ copy first
+	bytes := 0.
+	^ codec
+		copyGraphOf: anObject
+		sharing: [ :each | self isDeeplyImmutable: each in: aTurn ]
+		counting: [ :each |
+			bytes := bytes + (codec leastEncodedSizeOf: each).
+			self count: bytes of: each copiedIn: aTurn after: aNumber ]
 ]
 
 { #category : #immutability }
@@ -2573,17 +2602,23 @@ TesseraHome >> outcomeOfEnding: aTurn [
 ]
 
 { #category : #evaluating }
-TesseraHome >> endedKeeping: aValueOrNil [
-	"What an evaluation that the kernel ended has left (evaluateLeavingCharged:), from what it kept: outcomeOfEnding:'s bytes; or, at the work bound, the block's next serial, nil where its code took none, up to which the serials stay burned (§1.1.1)."
+TesseraHome >> endedKeeping: aValueOrNil at: aReason [
+	"What an evaluation that the kernel ended has left (evaluateLeavingCharged:), from what it kept: outcomeOfEnding:'s bytes; or, at the bound that aReason names, the block's next serial, nil where its code took none, up to which the serials stay burned (§1.1.1)."
 	| left |
 	(aValueOrNil isKindOf: ByteArray) ifFalse: [
-		aValueOrNil ifNotNil: [ table advanceSerialTo: aValueOrNil ].
-		^ TesseraResponse notAdmitted: #'LimitExceeded(turnWork)' ].
+		aValueOrNil ifNotNil: [ self advancePastKept: aValueOrNil ].
+		^ TesseraResponse notAdmitted: aReason ].
 	left := TesseraTce decode: aValueOrNil.
 	left first = 1 ifTrue: [ ^ { left at: 2. 0 } ].
 	table advanceSerialTo: (left at: 3).
 	nextEffect := nextEffect max: (left at: 4).
 	^ TesseraResponse notAdmitted: (left at: 2) utf8Decoded asSymbol
+]
+
+{ #category : #evaluating }
+TesseraHome >> advancePastKept: aNumber [
+	"Move the block's counter to the next serial that aNumber, which a turn kept, holds (keptUnit)."
+	table advanceSerialTo: aNumber \\ self class keptUnit
 ]
 
 { #category : #evaluating }
@@ -2595,7 +2630,7 @@ TesseraHome >> keepBurnedIn: aTurn [
 { #category : #evaluating }
 TesseraHome >> keepBurnedUnder: aWorkKey [
 	"Inside an evaluation's transaction, before its counters are told, however it ends: move the block's counter past every serial that the turn's code has taken, one that it took in a child transaction which was discarded among them (§1.1.1); newObjectOf:in: keeps the number under the turn's key, where no rollback reaches it."
-	(Transaction privateKeptKey: aWorkKey) ifNotNil: [ :serial | table advanceSerialTo: serial ]
+	(Transaction privateKeptKey: aWorkKey) ifNotNil: [ :kept | self advancePastKept: kept ]
 ]
 
 { #category : #evaluating }
@@ -2606,7 +2641,7 @@ TesseraHome >> newObjectOf: aClass in: aTurn [
 		((aTurn serialsTakenAt: table nextSerial) >= configuration privateObjects or: [ table isSpent ]) ifTrue: [
 			self deciding: [ table isSpent ifTrue: [ table allocateOid ]. TesseraNotAdmitted new signal: 'LimitExceeded(privateAllocation)' ] in: aTurn ].
 		oid := table allocateOid.
-		Transaction privateKeep: table nextSerial key: aTurn workKey.
+		Transaction privateKeep: ((Transaction privateKeptKey: aTurn workKey) ifNil: [ 0 ]) // self class keptUnit * self class keptUnit + table nextSerial key: aTurn workKey.
 		aTurn made: (aClass privateNewWithOid: oid) oid: oid ] key: aTurn workKey
 ]
 
@@ -2665,6 +2700,7 @@ TesseraHome >> makeCopiesIn: aTurn [
 	"Make the turn's copies of what was staged for its attempt, by the classes of this home's configuration, and keep each copy's OID and snapshot in the turn."
 	| maker made originals |
 	maker := TesseraStagedCodec on: table classes: (configuration classNames collect: [ :each | Smalltalk at: each ]) timeline: configuration timeline.
+	maker hashBounds: self hashBounds.
 	made := maker copiesOf: aTurn staging memberVersions.
 	originals := IdentityDictionary new.
 	made do: [ :each | originals at: each put: (self snapshotOf: each) ].
@@ -2684,8 +2720,27 @@ TesseraHome >> is: anObject changedSince: aSnapshot [
 ]
 
 { #category : #evaluating }
+TesseraHome >> bounded: aBlock in: aTurn [
+	"Inside the transaction: aBlock's value, evaluated under the two bounds that the kernel ends a turn at (edition 18 §1.3): its work (TesseraProfile turnWork) and what it allocates in the heap (TesseraHomeConfiguration privateHeap; T88). Both are paused while the home works for the turn, under the turn's workKey. What passes one ends the attempt, no handler and no ensure: block inside it running (evaluateLeavingCharged:). The bound on the heap is the outer one, so that setting it is no work of the turn's. What my codec asks of the application's classes in that pause has bounds of its own (hashBounds), until the turn's transaction is abandoned."
+	codec hashBounds: self hashBounds.
+	^ Transaction
+		allocationLimit: configuration privateHeap
+		key: aTurn workKey
+		during: [ Transaction stepLimit: TesseraProfile turnWork key: aTurn workKey during: aBlock ]
+]
+
+{ #category : #evaluating }
+TesseraHome >> hashBounds [
+	"What a turn's work and heap are bounded by where its keys are placed in a copy (TesseraObjectCodec hashBounds:): the home does that with the turn's own bounds paused, and a class of the application may define the hash that it asks for (T47: no method of the application runs without a bound). Each round of it, two at the least and eighteen at the most, has the two bounds of a turn, and 5,000 steps beside them for each key and each thing that the hash of one reads, of which the home's own work takes some 1,000. To pass them ends the turn as its own bounds do. A turn that put the keys there itself has asked for each hash before, within its work."
+	| heap work |
+	heap := configuration privateHeap.
+	work := TesseraProfile turnWork.
+	^ [ :aBlock :aCount | Transaction allocationLimit: heap during: [ Transaction stepLimit: work + (aCount * 5000) during: aBlock ] ]
+]
+
+{ #category : #evaluating }
 TesseraHome >> leaveFromRequest: aBinding arguments: someArguments blocks: someBlocks key: aKey staging: aStaging [
-	"Inside the transaction: evaluate the preconditions in order, then the operation, under the turn's work bound (TesseraProfile turnWork, Transaction stepLimit:key:during: with the turn's workKey; evaluateRequest:operation:in:), and leave with the transition (R6); someBlocks are blocksOf:attempt:'s. The home's own work for the turn's primitives runs with the bound paused and is charged by edition 18's R5.5 column (answerTo:in:); what the home does after the evaluation — publishing, encoding, charging — is not counted. The kernel records the objects of the home's actor whose contents the evaluation reads (Transaction recordReads, from just before it; hood item H14), and the turn keeps them as it ended (Transaction readObjects, before the home's own work after it), the reads of its dependency set (TESSERA v1.6 §1.3 L582; dependenciesOf:written:, slice 5q). A violation the turn met is the rejection, whatever came after it (§1.1.3, §1.2 rule 7: it aborts the turn). aStaging is what was staged for the attempt, or nil: the turn reads its declared objects of other homes from it (stagedRead:in:; TM5's slice 5b4), and while the turn runs the home's codec encodes a staged copy held in a field as its object's stored reference (TesseraObjectCodec foreign:), which the transaction's abandonment undoes with the rest."
+	"Inside the transaction: evaluate the preconditions in order, then the operation, under the turn's bounds (bounded:in:; evaluateRequest:operation:in:), and leave with the transition (R6); someBlocks are blocksOf:attempt:'s. The home's own work for the turn's primitives runs with the bounds paused and is charged by edition 18's R5.5 column (answerTo:in:); what the home does after the evaluation — publishing, encoding, charging — is not counted. The kernel records the objects of the home's actor whose contents the evaluation reads (Transaction recordReads, from just before it; hood item H14), and the turn keeps them as it ended (Transaction readObjects, before the home's own work after it), the reads of its dependency set (TESSERA v1.6 §1.3 L582; dependenciesOf:written:, slice 5q). A violation the turn met is the rejection, whatever came after it (§1.1.3, §1.2 rule 7: it aborts the turn). aStaging is what was staged for the attempt, or nil: the turn reads its declared objects of other homes from it (stagedRead:in:; TM5's slice 5b4), and while the turn runs the home's codec encodes a staged copy held in a field as its object's stored reference (TesseraObjectCodec foreign:), which the transaction's abandonment undoes with the rest."
 	| receiver turn answer |
 	receiver := table objectAt: ((aBinding at: 2) at: 3).
 	receiver ifNil: [ ^ self leaveRejecting: (self unpublished: (aBinding at: 2)) key: aKey binding: aBinding ].
@@ -2696,10 +2751,7 @@ TesseraHome >> leaveFromRequest: aBinding arguments: someArguments blocks: someB
 	turn staging: aStaging.
 	codec foreign: turn foreign.
 	Transaction recordReads.
-	answer := Transaction
-		stepLimit: TesseraProfile turnWork
-		key: turn workKey
-		during: [ self evaluateRequest: someBlocks last operation: (self operationOf: aBinding block: someBlocks first on: receiver with: someArguments) in: turn ].
+	answer := self bounded: [ self evaluateRequest: someBlocks last operation: (self operationOf: aBinding block: someBlocks first on: receiver with: someArguments) in: turn ] in: turn.
 	turn reads: Transaction readObjects.
 	answer first = #failure ifTrue: [ ^ self leaveRejecting: (turn violation ifNil: [ answer last ]) key: aKey binding: aBinding turn: turn ].
 	^ self leaveCommitting: answer last turn: turn key: aKey binding: aBinding
@@ -3459,7 +3511,7 @@ TesseraHome >> perform: aSelector on: aReceiver with: someArguments in: aTurn [
 
 { #category : #evaluating }
 TesseraHome >> leaveFromQuery: aQuery arguments: someArguments staging: aStaging [
-	"Inside the transaction: evaluate the query in a turn of its own (TesseraTurn) on what aStaging staged for its attempt, or on nothing (nil), under the turn's work bound (TesseraProfile turnWork, Transaction stepLimit:key:during:, as a request's evaluation; perform:on:with:in:), refuse it where it stored into a published object or into its copy of a staged object (checkNoMutationIn:; R5.6), and leave with its RES, or with its REJ: the first violation of its declarations the turn met (§1.2 rule 7: UndeclaredRead, CrossHomeQuery — R7 reason 3, as a turn's CrossHomeTransaction —, NotYetPublished, ObjectGone), even where the application caught its signal, as a turn's is recorded, or else the failure it ended with (§1.1.4; §2.3, 'Queries that read across homes'; TM5's slice 5h1). The port's own operations of a copy (ADR-T01 D.11, the decisions T53 and T54; portOutcomeOf:arguments:) run no application code: their answers are read from the applied versions and the table."
+	"Inside the transaction: evaluate the query in a turn of its own (TesseraTurn) on what aStaging staged for its attempt, or on nothing (nil), under the turn's bounds (bounded:in:, as a request's evaluation; perform:on:with:in:), refuse it where it stored into a published object or into its copy of a staged object (checkNoMutationIn:; R5.6), and leave with its RES, or with its REJ: the first violation of its declarations the turn met (§1.2 rule 7: UndeclaredRead, CrossHomeQuery — R7 reason 3, as a turn's CrossHomeTransaction —, NotYetPublished, ObjectGone), even where the application caught its signal, as a turn's is recorded, or else the failure it ended with (§1.1.4; §2.3, 'Queries that read across homes'; TM5's slice 5h1). The port's own operations of a copy (ADR-T01 D.11, the decisions T53 and T54; portOutcomeOf:arguments:) run no application code: their answers are read from the applied versions and the table."
 	| receiver turn answer |
 	receiver := table objectAt: ((aQuery at: 2) at: 3).
 	(self portOutcomeOf: aQuery arguments: someArguments) ifNotNil: [ :outcome | ^ self leaveWith: outcome ].
@@ -3468,10 +3520,7 @@ TesseraHome >> leaveFromQuery: aQuery arguments: someArguments staging: aStaging
 	turn endingWith: [ :rejection | self leaveWith: rejection ].
 	turn staging: aStaging.
 	codec foreign: turn foreign.
-	answer := Transaction
-		stepLimit: TesseraProfile turnWork
-		key: turn workKey
-		during: [ self perform: (self selectorOf: aQuery) on: receiver with: someArguments in: turn ].
+	answer := self bounded: [ self perform: (self selectorOf: aQuery) on: receiver with: someArguments in: turn ] in: turn.
 	turn violation ifNotNil: [ :rejection | ^ self leaveWith: rejection ].
 	answer first = #failure ifTrue: [ ^ self leaveWith: answer last ].
 	self checkNoMutationIn: turn.
@@ -4220,7 +4269,7 @@ TesseraHome >> keepsTicking [
 
 { #category : #evaluating }
 TesseraHome >> evaluateLeavingCharged: aBlock [
-	"Run aBlock, a turn's evaluation, inside a transaction it leaves by TesseraTurnLeft; answer { the entry's bytes. its outbox charge } — what its effects charge the outbox quota, 0 for an entry without effects (TesseraTurnLeft charge; TM6's slice 6i) —, or the NotAdmitted response of a refusal. A refusal leaves by TesseraTurnRefused with the leader's counters, which outlive the abandoned transaction, so that the IDs the evaluation took stay burned (§1.1.1). The evaluation proper runs under the turn's work bound (TesseraProfile turnWork; leaveFromRequest:arguments:blocks:key:, leaveFromQuery:arguments:): at the bound the kernel ends the whole attempt, no handler or ensure: block inside it running, and delivers its TransactionFailure here, at the atomic: send (isStepLimit; hood item H3), which answers NotAdmitted(LimitExceeded(turnWork)) (edition 18 §1.3; ADR-T01 G item 3); what the turn had kept outlives the rollback: how far it had taken OIDs, or the outcome with which the home itself ended it (endedKeeping:, deciding:in:). Any other failure is a fault of the port and goes on to the caller."
+	"Run aBlock, a turn's evaluation, inside a transaction it leaves by TesseraTurnLeft; answer { the entry's bytes. its outbox charge } — what its effects charge the outbox quota, 0 for an entry without effects (TesseraTurnLeft charge; TM6's slice 6i) —, or the NotAdmitted response of a refusal. A refusal leaves by TesseraTurnRefused with the leader's counters, which outlive the abandoned transaction, so that the IDs the evaluation took stay burned (§1.1.1). The evaluation proper runs under the turn's two bounds (bounded:in:): at either the kernel ends the whole attempt, no handler or ensure: block inside it running, and delivers its TransactionFailure here, at the atomic: send (isStepLimit, hood item H3; isAllocationLimit, T88), which answers NotAdmitted(LimitExceeded(turnWork)) or NotAdmitted(LimitExceeded(privateAllocation)) (edition 18 §1.3; ADR-T01 G items 3 and 11); what the turn had kept outlives the rollback: how far it had taken OIDs, or the outcome with which the home itself ended it (endedKeeping:, deciding:in:). Any other failure is a fault of the port and goes on to the caller."
 	| key |
 	key := IdentityObject new.
 	turnKey := key.
@@ -4239,9 +4288,9 @@ TesseraHome >> evaluateLeavingCharged: aBlock [
 			e return: (TesseraResponse notAdmitted: e messageText asSymbol) ] ]
 		on: TransactionFailure
 		do: [ :e |
-			e isStepLimit
-				ifTrue: [ e return: (self endedKeeping: (Transaction privateKeptKey: key)) ]
-				ifFalse: [ e pass ] ]
+			e isStepLimit ifTrue: [ e return: (self endedKeeping: (Transaction privateKeptKey: key) at: #'LimitExceeded(turnWork)') ].
+			e isAllocationLimit ifTrue: [ e return: (self endedKeeping: (Transaction privateKeptKey: key) at: #'LimitExceeded(privateAllocation)') ].
+			e pass ]
 ]
 
 { #category : #evaluating }

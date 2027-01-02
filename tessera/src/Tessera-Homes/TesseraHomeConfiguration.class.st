@@ -3,8 +3,8 @@ Class {
 	#name : #TesseraHomeConfiguration,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline, #observationOids, #cacheBytes, #dependencySet, #privateObjects, #certificationEvery, #certificationCount, #openSessions, #dispatchMode, #ledgerVariant, #groupOutboxQuota, #suite, #issuerKey, #lineage, #incarnation ],
-	#equalityKey : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline, #observationOids, #cacheBytes, #dependencySet, #privateObjects, #certificationEvery, #certificationCount, #openSessions, #dispatchMode, #ledgerVariant, #groupOutboxQuota, #suite, #issuerKey, #lineage, #incarnation ],
+	#fields : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline, #observationOids, #cacheBytes, #dependencySet, #privateObjects, #privateHeap, #certificationEvery, #certificationCount, #openSessions, #dispatchMode, #ledgerVariant, #groupOutboxQuota, #suite, #issuerKey, #lineage, #incarnation ],
+	#equalityKey : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline, #observationOids, #cacheBytes, #dependencySet, #privateObjects, #privateHeap, #certificationEvery, #certificationCount, #openSessions, #dispatchMode, #ledgerVariant, #groupOutboxQuota, #suite, #issuerKey, #lineage, #incarnation ],
 	#category : 'Tessera-Homes'
 }
 
@@ -118,6 +118,7 @@ TesseraHomeConfiguration >> setHome: aHome timeline: aTimeline group: aGroup roo
 	cacheBytes := 0.
 	dependencySet := TesseraProfile dependencySet.
 	privateObjects := TesseraProfile privateAllocationObjects.
+	privateHeap := TesseraProfile privateAllocationHeap.
 	certificationEvery := TesseraProfile certificationIntervalMicros.
 	certificationCount := TesseraProfile certificationCount.
 	openSessions := TesseraProfile openSessionsAtAHome.
@@ -277,6 +278,7 @@ TesseraHomeConfiguration >> copyWith: aBlock [
 		setCacheBytes: cacheBytes;
 		setDependencySet: dependencySet;
 		setPrivateObjects: privateObjects;
+		setPrivateHeap: privateHeap;
 		setCertificationEvery: certificationEvery count: certificationCount;
 		setOpenSessions: openSessions;
 		setDispatchMode: dispatchMode;
@@ -418,6 +420,23 @@ TesseraHomeConfiguration >> setPrivateObjects: aCount [
 TesseraHomeConfiguration >> withPrivateObjects: aCount [
 	"This configuration with the bound on the remote objects a turn may make scaled to aCount (Appendix A, Private allocation: 10,000): a run's value, which it must report."
 	^ self copyWith: [ :copy | copy setPrivateObjects: aCount ]
+]
+
+{ #category : #accessing }
+TesseraHomeConfiguration >> privateHeap [
+	"The most bytes of ManyTalk's heap that a turn may allocate, its home's own work aside (Appendix A, Private allocation: TesseraProfile privateAllocationHeap, unless a run scales it)."
+	^ privateHeap
+]
+
+{ #category : #initialization }
+TesseraHomeConfiguration >> setPrivateHeap: aByteCount [
+	privateHeap := aByteCount
+]
+
+{ #category : #copying }
+TesseraHomeConfiguration >> withPrivateHeap: aByteCount [
+	"This configuration with the bound on what a turn allocates in the heap scaled to aByteCount bytes: a run's value, which it must report."
+	^ self copyWith: [ :copy | copy setPrivateHeap: aByteCount ]
 ]
 
 { #category : #accessing }

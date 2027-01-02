@@ -3,6 +3,7 @@ Class {
 	#name : #TesseraShopFixture,
 	#superclass : #TesseraObject,
 	#instVars : [ 'items', 'sold', 'priceList', 'large' ],
+	#classVars : [ 'once Hoarding := [ self hoardInARule ]', 'once Spinning := [ self spinInARule ]', 'once Three := [ 3 ]' ],
 	#category : 'Tessera-Homes-Tests'
 }
 
@@ -491,7 +492,7 @@ TesseraShopFixture >> startAFuture [
 
 { #category : #refused }
 TesseraShopFixture >> runOutOfMemory [
-	"A tebibyte, more than a heap holds and no more than an object may have: the kernel ends the process of the turn."
+	"A tebibyte, more than a heap holds and no more than an object may have: refused at the bound on what a turn allocates. Where a run sets that higher, the kernel ends the process of the turn."
 	^ (ByteArray new: (1 bitShift: 40)) size
 ]
 
@@ -513,6 +514,165 @@ TesseraShopFixture >> spinGuarded [
 	"spin after a store, inside a handler of every exception and an ensure: block: the bound ends the turn all the same, neither runs, and the store is rolled back (hood item H3: no handler inside the attempt sees it)."
 	sold := 7.
 	^ [ [ self spin ] on: Exception do: [ :e | e return: -1 ] ] ensure: [ sold := -1 ]
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> hoard [
+	"Keep one ByteArray more, again and again: the bound on what a turn allocates is passed with few steps."
+	| kept |
+	kept := OrderedCollection new.
+	[ true ] whileTrue: [ kept add: (ByteArray new: 100000) ]
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> drop: aCount [
+	"aCount ByteArrays of 1 MiB, one after the other and none of them kept: each counts all the same."
+	aCount timesRepeat: [ ByteArray new: 1048576 ].
+	^ aCount
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> hoardGuarded [
+	"hoard as spinGuarded spins."
+	sold := 7.
+	^ [ [ self hoard ] on: Exception do: [ :e | e return: -1 ] ] ensure: [ sold := -1 ]
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> recurse [
+	"Call myself, again and again: what grows is the stack, which counts too."
+	^ self recurse + 1
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> readARuleThat: aSymbol [
+	"The value of a write-once binding whose rule runs in the turn, as its first reader: it never ends (#spins), keeps one ByteArray more again and again (#hoards), or answers 3."
+	aSymbol == #spins ifTrue: [ ^ Spinning ].
+	aSymbol == #hoards ifTrue: [ ^ Hoarding ].
+	^ Three
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture class >> spinInARule [
+	[ true ] whileTrue: [ ]
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture class >> hoardInARule [
+	| kept |
+	kept := OrderedCollection new.
+	[ true ] whileTrue: [ kept add: (ByteArray new: 100000) ]
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> copyABufferOf: aSize times: aCount [
+	"aCount deeply immutable copies of a ByteBuffer of aSize. Then fail: what was copied would be published, and is more than a transition."
+	| buffer |
+	buffer := ByteBuffer new: aSize.
+	aCount timesRepeat: [ buffer deeplyImmutableCopy ].
+	^ self error: 'copied'
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> copyTogether: aCount buffersOf: aSize [
+	"One deeply immutable copy of an Array that holds aCount ByteBuffers of aSize. Then fail, as copyABufferOf:times: does."
+	((1 to: aCount) collect: [ :i | ByteBuffer new: aSize ]) asArray deeplyImmutableCopy.
+	^ self error: 'copied'
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> copyAndDiscard: aCount buffersOf: aSize [
+	"A new object and a deeply immutable copy of a ByteBuffer of aSize, aCount times, each pair in a child transaction that is discarded, and a last new object: its identityHash tells its serial."
+	| buffer |
+	buffer := ByteBuffer new: aSize.
+	aCount timesRepeat: [
+		[ Transaction atomicNested: [ TesseraItemFixture new. buffer deeplyImmutableCopy. Error signal ] ] on: Error do: [ :e | e return: nil ] ].
+	^ TesseraItemFixture new identityHash
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> copyAndDiscard: aCount rowsOf: aNumber buffersOf: aSize [
+	"A deeply immutable copy of an Array of aNumber ByteBuffers of aSize, aCount times, each in a child transaction that is discarded."
+	| row |
+	row := ((1 to: aNumber) collect: [ :each | ByteBuffer new: aSize ]) asArray.
+	aCount timesRepeat: [
+		[ Transaction atomicNested: [ row deeplyImmutableCopy. Error signal ] ] on: Error do: [ :e | e return: nil ] ].
+	^ 'copied'
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> copy: aCount timesASetWhoseKeyDoes: aTask [
+	"A deeply immutable copy of one Set (setWhoseKeyDoes:), aCount times."
+	| set |
+	set := self setWhoseKeyDoes: aTask.
+	aCount timesRepeat: [ set deeplyImmutableCopy ].
+	^ 'copied'
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> discardCopies: aCount ofASetWhoseKeyDoes: aTask [
+	"As copy:timesASetWhoseKeyDoes:, each copy in a child transaction that is discarded."
+	| set |
+	set := self setWhoseKeyDoes: aTask.
+	aCount timesRepeat: [
+		[ Transaction atomicNested: [ set deeplyImmutableCopy. Error signal ] ] on: Error do: [ :e | e return: nil ] ].
+	^ 'copied'
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> setWhoseKeyDoes: aTask [
+	"A Set of one key whose class defines its hash, which does aTask each time from now on (TesseraCostlyKeyFixture)."
+	| set key |
+	set := Set new.
+	key := TesseraCostlyKeyFixture new.
+	set add: key.
+	key task: aTask.
+	^ set
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> makeAndCopyInNestedChildren: aSize then: aSelector [
+	"Eight new objects and three deeply immutable copies of a ByteBuffer of aSize: an object and a copy by me, two and a copy in a child transaction, three in a child of that, all discarded, and then two objects and a copy. Then aSelector."
+	| buffer |
+	buffer := ByteBuffer new: aSize.
+	TesseraItemFixture new.
+	buffer deeplyImmutableCopy.
+	[ Transaction atomicNested: [
+		2 timesRepeat: [ TesseraItemFixture new ].
+		buffer deeplyImmutableCopy.
+		[ Transaction atomicNested: [ 3 timesRepeat: [ TesseraItemFixture new ]. Error signal ] ] on: Error do: [ :e | e return: nil ].
+		Error signal ] ] on: Error do: [ :e | e return: nil ].
+	2 timesRepeat: [ TesseraItemFixture new ].
+	buffer deeplyImmutableCopy.
+	^ self perform: aSelector
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> copyASetOf: aCount thatDo: anIntegerOrSymbol [
+	"A deeply immutable copy of a Set of aCount keys whose class defines their hash. Once they are in it the first has its task."
+	| set first |
+	set := Set new.
+	first := TesseraCostlyKeyFixture new.
+	set add: first.
+	aCount - 1 timesRepeat: [ set add: TesseraCostlyKeyFixture new ].
+	first task: anIntegerOrSymbol.
+	^ set deeplyImmutableCopy size
+]
+
+{ #category : #'work bound' }
+TesseraShopFixture >> copyKeysThatRead: aCount [
+	"A deeply immutable copy of a Set of aCount keys, each an Array of an object whose class defines its hash, of its number, and of six Arrays of eight Arrays of eight: the hash of a key reads some 450 things."
+	| set |
+	set := Set new.
+	1 to: aCount do: [ :i | | key |
+		key := Array new: 8.
+		key at: 1 put: TesseraCostlyKeyFixture new; at: 2 put: i.
+		3 to: 8 do: [ :k | | part |
+			part := Array new: 8.
+			1 to: 8 do: [ :n | part at: n put: (Array new: 8) ].
+			key at: k put: part ].
+		set add: key ].
+	^ set deeplyImmutableCopy size
 ]
 
 { #category : #staging }

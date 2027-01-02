@@ -3,7 +3,7 @@ Class {
 	#name : #TesseraTurn,
 	#superclass : #IdentityObject,
 	#classVars : [ 'dynamic Current := nil' ],
-	#instVars : [ 'instructions', 'frozen', 'snapshots', 'violation', 'workKey', 'staging', 'copies', 'foreign', 'originals', 'reads', 'tested', 'made', 'firstSerial', 'ending', 'refusal' ],
+	#instVars : [ 'instructions', 'frozen', 'snapshots', 'violation', 'workKey', 'staging', 'copies', 'foreign', 'originals', 'reads', 'tested', 'made', 'firstSerial', 'ending', 'refusal', 'copiedBytes' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -145,11 +145,17 @@ TesseraTurn >> violation: aRejection [
 
 { #category : #'work bound' }
 TesseraTurn >> workKey [
-	"The key of the turn's work bound (Transaction stepLimit:key:during:): a fresh object only the home holds, made before the turn's transaction, so that what the turn keeps under it outlives that (Transaction privateKeep:key:)."
+	"The key of the turn's bounds on its work and on its heap (TesseraHome bounded:in:; Transaction stepLimit:key:during:, allocationLimit:key:during:): a fresh object only the home holds, made before the turn's transaction, so that what the turn keeps under it outlives that (Transaction privateKeep:key:)."
 	^ workKey
 ]
 
 { #category : #freezing }
+TesseraTurn >> copied: aByteCount [
+	"Another deeply immutable copy, which takes aByteCount bytes as encoded at the least; answers how many all of mine take."
+	^ copiedBytes := (copiedBytes ifNil: [ 0 ]) + aByteCount
+]
+
+{ #category : #immutability }
 TesseraTurn >> frozenCount [
 	"How many temporaries I froze so far."
 	^ frozen size

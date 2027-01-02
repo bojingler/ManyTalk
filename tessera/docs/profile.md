@@ -180,7 +180,7 @@ IDs it took stay burned (§1.1.1).
 | Bound | Value | Passing it | `TesseraProfile` |
 |---|---|---|---|
 | Turn work | 1,000,000 steps (difference 3) | `NotAdmitted(LimitExceeded(turnWork))`; a query `Unavailable` | `turnWork` |
-| Private allocation | 10,000 remote objects; 4 MiB not enforced (difference 11) | `NotAdmitted(LimitExceeded(privateAllocation))` | `privateAllocationObjects` |
+| Private allocation | 10,000 remote objects; 4 MiB as encoded for deeply immutable copies, and 256 MiB of ManyTalk's heap in place of that for the rest (difference 11) | `NotAdmitted(LimitExceeded(privateAllocation))`; a query `Unavailable` | `privateAllocationObjects`, `privateAllocationBytes`, `privateAllocationHeap` |
 | Transition | 960 KiB charged to one evaluation; 32 bytes a dependency, 128 an effect | `NotAdmitted(LimitExceeded(transitionBytes))` | `transitionBound`, `dependencyCharge`, `effectCharge` |
 | Encoded result | 64 KiB | `NotAdmitted(LimitExceeded(resultBytes))` | `resultBound` |
 | Nesting | 4,096 levels of arrays and maps in whatever is read or written, and 512 bytes for a bignum (edition 18, R1); by themselves a binding and a result 4,095, an instruction 4,093, an object version and a query 4,096 (§1.3; version 7) | `NotAdmitted(LimitExceeded(nesting))`; a binding `#malformed`; from a peer, its connection closed | `TesseraTce nestingBound`, `bignumBytes`; `TesseraRecords levelsAroundOutcome`, `levelsAroundInstruction` |
@@ -358,8 +358,15 @@ record is ADR-T01 (its section G, and the notes of each milestone).
 10. A store into a frozen temporary, a published deeply immutable object or a staged copy is found
     when the evaluation ends, not refused at the store: a store of an equal value goes unseen, and so
     does one that the turn undoes before it ends; a turn that fails first is recorded with its failure.
-11. **Private allocation** is counted for remote objects alone, each of which takes an OID as it is made;
-    for everything else that a turn makes, and for the 4 MiB, the heap's own limits stand in for the bound.
+11. **Private allocation:** the 10,000 objects are counted for remote objects alone, each of which takes an OID as it is made.
+    The 4 MiB, which edition 18 counts by encoded sizes, are counted for the copies that `deeplyImmutableCopy` makes, each at the least size that it can
+    have, also where a child transaction that made them is discarded. For the rest a turn may allocate 256 MiB in ManyTalk's heap in their place,
+    its stack included, and is ended past that under the bound's own name. A turn within the edition's bounds takes 185.8 MiB there at most, as
+    far as we found, so no turn is refused that the edition admits; one that passes the 4 MiB and stays below the 256 is
+    admitted. What the home allocates for the turn, to freeze and to copy, is not counted there. Where a copy
+    places keys by a `hash` that a class of the application defines, the turn asks each for it once more itself, from its second copy on, and that counts
+    toward its work. Before 2027-01-02 the heap's own
+    limits stood in for all of it. The bound that the profile names is Appendix A's in every version, and the version stays 7.
 12. **Effects:** "64 KiB in total" is the sum of a request's encoded instructions; passing it is
     `LimitExceeded(effectBytes)`, the port's name, as `effectsPerRequest`, `resultBytes` and
     `entryBytes` are.

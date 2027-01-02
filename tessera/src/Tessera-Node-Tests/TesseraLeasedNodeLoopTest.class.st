@@ -75,7 +75,7 @@ TesseraLeasedNodeLoopTest >> setUp [
 	facts := client facts.
 	client close.
 	trust := TesseraTestDeployment trustOf: 'node-1' deployment: 'tessera-node'.
-	configuration := self shrink: ((TesseraNodeMain configurationFromFacts: facts index: 1 root: #TesseraStock classes: #(#TesseraStock) trust: trust) withTicksOf: 640000 rateBound: 101 / 100).
+	configuration := self boundForTheTest: (self shrink: ((TesseraNodeMain configurationFromFacts: facts index: 1 root: #TesseraStock classes: #(#TesseraStock) trust: trust) withTicksOf: 640000 rateBound: 101 / 100)).
 	theAddresses := ((1 to: 3) collect: [ :i | TesseraNodeAddress node: i inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife ]) asArray asReadOnlyCopy.
 	theHomes := (theAddresses collect: [ :each | TesseraHome spawnWith: configuration log: each ]) asArray asReadOnlyCopy.
 	theGroup := configuration group.

@@ -146,8 +146,8 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    under it. What a turn makes and drops is burned. The serial up to which its code has come
    outlives every rollback, that of a child transaction and that of the end at the work bound
    (`Transaction privateKeep:key:`, ADR-019 B.12), so that none is given out twice. Every end of
-   an evaluation asks for that serial before it tells the counters, a refusal's too. A turn that
-   runs out of memory tells nothing: the kernel ends its process (D199), and no code of the
+   an evaluation asks for that serial before it tells the counters, a refusal's too, and so does the
+   end at the bound on a turn's memory. A turn for which the heap itself has no room tells nothing: the kernel ends its process (D199), and no code of the
    home's runs in it any more. The home notes before each request's evaluation that one runs;
    where the note still stands at the next request, it burns what is left of the leader's blocks
    and commits a further one. At most 10,000 a turn, Appendix A's private allocation. A home's
@@ -721,8 +721,8 @@ The port publishes a profile of its own, working name `MT-P0-1` (§1.3): the siz
    from what the turn publishes, not refused at the store (C.9): a store of an equal value goes
    unseen, and the turn runs on to its end before it is recorded as rejected.
 11. Of the private-allocation bound (4 MiB and 10,000 objects per turn) the 10,000 are counted for
-   remote objects alone, since 2026-12-28 (item 11 of the profile). The 4 MiB are not enforced: what
-   a turn allocates and drops is never charged (R5.5), and the heap's own limits stand in for them.
+   remote objects alone, since 2026-12-28 (item 11 of the profile). The 4 MiB, which R5.5 counts by encoded sizes, are counted for deeply immutable copies alone.
+   Since 2027-01-02 a turn may allocate 256 MiB in the heap in their place (the notes on a turn's memory, at the end).
 12. "Effects: 64 KiB in total" is read as the sum of a request's encoded instructions (R8), and
    passing it is `NotAdmitted(…, LimitExceeded(effectBytes))`, the port's name, as
    `effectsPerRequest`, `resultBytes` and `entryBytes` are (edition 16 names `transitionBytes`).
@@ -8611,3 +8611,38 @@ What a leader evaluates rests on the state that it was made ready with in one te
 - **Not searched:** an inclusion, a retirement of more than 1,024 keys, and more than two things in one turn.
 - **Left as it is:** applying does not compare keys. An entry of this kind that stands in a log already is applied or refused as before, since nodes of an earlier version in the group would decide otherwise.
 - **In the simulated world** what waited for a lease was proposed at the voter's next timer, behind ticks that fell due in between, and an observation named an earlier revision than it stood at. It goes with the lease now, as a node's loop has done all along.
+
+## Implementation notes on a turn's memory (T88; 2027-01-02)
+
+A turn that ran out of memory ended its process (D199): its caller heard only that the outcome is not known, and every home of the node had a full heap meanwhile. ManyTalk now bounds what a transaction
+allocates (`Transaction allocationLimit:key:during:`, ADR-019 B.12), and a home sets that bound for each request and each query (`TesseraHome bounded:in:`).
+
+- **256 MiB** (`TesseraProfile privateAllocationHeap`; a run may scale it, `TesseraHomeConfiguration privateHeap`). Edition 18 bounds the same thing by 4 MiB of encoded sizes, which the heap does not know: an
+  Array of nils has one byte for each there and eight here, an Integer of 4,096 bits counts for nothing there. So we counted instead what turns within the edition's bounds allocate: 12,448 turns of the tests and
+  gate runs took up to 7.7 MiB, and the largest that we could write within 1,000,000 units of work, 10,000 objects and 4 MiB took 185.8 MiB with its stack. Above that nothing is refused that the edition admits, and
+  what is refused has passed the edition's bound too. So it has that bound's name: `NotAdmitted(LimitExceeded(privateAllocation))`, for a query `Unavailable`.
+- **The end is that of the work bound:** no handler and no `ensure:` block runs, all is rolled back, nothing is recorded, and the serials that the turn took stay burned, one by one and not with the rest of
+  the block, since what was kept under the key outlives the end (`endedKeeping:at:`).
+- **The bound on the heap lies outside the one on the work,** so that setting it costs the turn no step.
+- **The home's own work is not counted,** with the same key and for the same reason as its steps (T47). A catalogue of 200 entries of 1,000 bytes takes its turn less than 300,000 bytes, and with the home's freezing
+  more than 1,300,000.
+- **But a copy counts** (§1.1.3, "Bounds"). `deeplyImmutableCopy` is the home's work, charged one step an object whatever its size, so a hundred copies of 4 MiB passed every bound and ended the process. The home
+  now adds up what the copies of a turn take as encoded, each before it is made (`TesseraObjectCodec leastEncodedSizeOf:`, never more than R3 writes), and refuses the turn past the edition's 4 MiB. What a child
+  transaction copied and discarded counts too: a second sum, of the whole KiB that each `deeplyImmutableCopy` takes, is kept under the turn's key where no rollback reaches it, in one
+  number with the next serial (`keptUnit`). What a copy takes beyond its whole KiB is lost to that sum; a turn's own work admits fewer than 4,400 copies. Without it a turn could copy
+  4 MiB in each of a thousand children. Twelve of them held the home for 8.7 s.
+- **A key's own `hash` is asked within bounds** where the home places keys while the turn's are paused: in a copy of a `Set` or a `Dictionary`, and where what was staged from another home is made. T47's rule, that no method of
+  the application runs without a bound, did not hold there. Each round of it, two to eighteen, has the two bounds of a turn for all its keys together (`hashBounds`; the kernel counts a limit that is opened inside a pause), and
+  for the home's own work 5,000 steps more for each key and each thing that the hash of one reads. It takes up to 1,500 for a key and less than 300 for a thing; how many exactly goes by the identity hashes of the image, which showed
+  only when a test ran many times. So a collection from earlier turns whose keys' hashes together take more than a turn's work cannot be copied in one.
+- **The turn asks each of these keys once itself, from its second copy on.** The bounds above are for one copy, and a turn could make sixty of a `Set` whose key takes 800,000 steps to hash: 1.4 s of the home's, and nothing of
+  its own work. So what the home spends on hashes in all goes by what the turn spends. The first copy stays free, since most turns make one. The keys are asked once the copy is filled, because a `hash` may look something
+  up in a collection that is being placed.
+- **Freezing is the home's work too, and has no bound of its own.** `publishDeeplyImmutable` of an Array of 20,000,000 nils, 160 MiB, holds the home for 13 s. What a turn can make bounds it.
+- **Where an entry is applied nothing is bounded,** as before. A limit there could leave one replica with another state than the next, where they count otherwise. Every replica would have to come to the same end.
+- **The rule of a write-once binding** runs in the turn that reads the binding first, and within both bounds. One without an end had held its home for ever until the kernel read the limit on steps there too.
+- **What can still run out** is the heap of a node: a turn of each home at once, the home's own work, and a backup. Then it is as before (the notes of a turn that ends in the middle), and the tests of that raise the
+  bound above what the heap has.
+- **Tested** with turns that keep what they make, drop it, ask for a tebibyte, call themselves without end, or do so in a rule, with a handler and an `ensure:` block around them, as requests and as queries; with copies alone and together, and with keys whose `hash` asks for a tebibyte or never ends; 41 deliberate breaks, all noticed.
+  An independent reader found the copies and the keys, in a second look the discarded children and that all rounds shared one bound, and in a third that
+  small objects in such children counted as nothing and that a turn paid for no hash.

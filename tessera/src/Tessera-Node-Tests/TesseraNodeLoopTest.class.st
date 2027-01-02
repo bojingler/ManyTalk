@@ -56,6 +56,7 @@ TesseraNodeLoopTest >> setUp [
 		manifest: (TesseraSha384 digestOf: 'tessera-node' utf8Encoded)
 		credential: (authority request: #credentialBytes) observation value
 		floor: (authority request: #floorBytes) observation value) withTicksOf: 640000 rateBound: 101 / 100.
+	configuration := self boundForTheTest: configuration.
 	theAddresses := ((1 to: 3) collect: [ :i | TesseraNodeAddress node: i inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife ]) asArray asReadOnlyCopy.
 	theHomes := (theAddresses collect: [ :each | TesseraHome spawnWith: configuration log: each ]) asArray asReadOnlyCopy.
 	theGroup := self group.
@@ -292,9 +293,17 @@ TesseraNodeLoopTest >> testAVoterThatStopsSaysWhy [
 	self assert: ((told first at: 3) includesSubstring: 'fails its checksum') description: (told first at: 3)
 ]
 
+{ #category : #helpers }
+TesseraNodeLoopTest >> boundForTheTest: aConfiguration [
+	"aConfiguration; where the heap is to run out, with a bound on what a turn allocates that lies above what any heap has."
+	^ self selector == #testRequestsOutOfMemoryHoldNobodyUp
+		ifTrue: [ aConfiguration withPrivateHeap: (1 bitShift: 42) ]
+		ifFalse: [ aConfiguration ]
+]
+
 { #category : #tests }
 TesseraNodeLoopTest >> testRequestsOutOfMemoryHoldNobodyUp [
-	"Six requests come to the leader's home at once, as a node's server hands them over: five whose blocks ask for a tebibyte, each of which ends the turn that serves it, and bob's behind them. Nothing else asks the home for anything, and bob has his answer all the same; the five hear that the outcome is unknown (TesseraHomeWarden)."
+	"Six requests come to the leader's home at once, as a node's server hands them over: five whose blocks ask for a tebibyte, each of which ends the process of the turn that serves it, and bob's behind them. Nothing else asks the home for anything, and bob has his answer all the same; the five hear that the outcome is unknown (TesseraHomeWarden)."
 	| var leader root target alice bob greedy cells deliveries answers |
 	leader := nil.
 	self assert: (self waitUntil: [ (leader := self leader) notNil ] millis: self patience) description: 'one leader'.

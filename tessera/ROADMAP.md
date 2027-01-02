@@ -283,12 +283,9 @@ allows a restoration, which is a decision of its own.
 
 Left by the review of ManyTalk 0.10.0's new features (2026-12-26; ADR-T01's last notes):
 
-- **A bound on the memory of a turn.** ManyTalk ends the process of a turn that runs out of memory. Its caller hears
-  that the outcome is unknown, and nothing is recorded; but the heap was full for every home of the node meanwhile. A
-  bound on what a transaction allocates, beside the one on its steps, would end such a turn as
-  `NotAdmitted(LimitExceeded(privateAllocation))`, and give Appendix A's 4 MiB a meaning in the port.
-- **A `hash` of an application's class that never ends** holds up the application of an entry, where no work
-  bound counts. One that fails is caught.
+- **A `hash` of an application's class that never ends, or asks for more memory than there is,** holds up the application
+  of an entry, where no bound counts: a turn can be within every bound and keep a `Set` with such a key. The home
+  did not answer the next request either when we tried it. One that fails is caught.
 - **An application in a project of its own.** ManyTalk's `--project` builds one project over the kernel, so an
   application's packages lie beside TESSERA's for now ([README.md](README.md), "First steps"). ManyTalk plans for 0.11
   that a project names the projects it builds on.

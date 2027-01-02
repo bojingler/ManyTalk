@@ -97,6 +97,18 @@ TesseraProfile class >> effectIdBlock [
 ]
 
 { #category : #turns }
+TesseraProfile class >> privateAllocationBytes [
+	"Appendix A, Private allocation: at most 4 MiB per turn, by the encoded sizes that edition 18's R5.5 counts. The port counts the deeply immutable copies alone, which the home makes (TesseraHome deeplyImmutableCopyOf:in:); for the rest it has privateAllocationHeap."
+	^ 4194304
+]
+
+{ #category : #turns }
+TesseraProfile class >> privateAllocationHeap [
+	"Appendix A, Private allocation: at most 4 MiB per turn, by the encoded sizes that edition 18's R5.5 counts. But for a turn's copies the port does not count those (privateAllocationBytes). It bounds what a turn allocates in ManyTalk's heap, 256 MiB, above everything that a turn within the edition's bounds can allocate there: 185.8 MiB, the largest one that was found, with its stack (T88). So what this refuses passes the edition's bound too, NotAdmitted(LimitExceeded(privateAllocation)); what lies between the two is admitted (profile difference 11)."
+	^ 268435456
+]
+
+{ #category : #turns }
 TesseraProfile class >> privateAllocationObjects [
 	"Appendix A, Private allocation: at most 10,000 objects per turn, so the most OIDs one turn may take: a leader holds that many before it admits a turn (§1.1.1)."
 	^ 10000

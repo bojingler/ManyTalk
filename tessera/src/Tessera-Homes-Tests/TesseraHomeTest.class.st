@@ -953,6 +953,170 @@ TesseraHomeTest >> testAHandlerInsideTheTurnDoesNotOutliveTheWorkBound [
 	self assert: (self query: #sold with: #()) result equals: 0
 ]
 
+{ #category : #helpers }
+TesseraHomeTest >> assert: aResponse answers: aValue [
+	"aResponse committed aValue; else say what it is."
+	self assert: aResponse isCommitted description: aResponse kind printString , ' ' , aResponse text printString , ' ' , (aResponse outcome ifNil: [ '' ] ifNotNil: [ :bytes | (TesseraTce decode: bytes) printString ]).
+	self assert: aResponse result equals: aValue
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> openWith: aConfiguration [
+	"Another home in my home's place, over a fresh log, under aConfiguration."
+	configuration := aConfiguration.
+	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	home := TesseraHome spawnWith: configuration log: log.
+	rootRef := self ask: home to: #open
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testATurnPastTheHeapBoundIsNotAdmittedAndRecordsNothing [
+	"Appendix A, Private allocation; edition 18 §1.3; T88: a turn that allocates without end is stopped at the bound (TesseraHomeConfiguration privateHeap), NotAdmitted(LimitExceeded(privateAllocation)), whether it keeps what it makes, makes one thing larger than any heap, or calls itself, whatever handler or ensure: block is around it, and in the rule of a write-once binding. Nothing is recorded, a retry is stopped the same, and the home goes on. The kernel ended the process before, and whoever asked heard nothing."
+	self assert: configuration privateHeap equals: 256 * 1048576.
+	self assert: ((configuration withPrivateHeap: 5) withPrivateObjects: 20) privateHeap equals: 5.
+	self openWith: (configuration withPrivateHeap: 8 * 1048576).
+	{ { #hoard. #() }. { #hoardGuarded. #() }. { #runOutOfMemory. #() }. { #recurse. #() }. { #drop:. { 9 } }. { #readARuleThat:. { #hoards } } } do: [ :each | | before |
+		before := self entries.
+		2 timesRepeat: [ | refused |
+			refused := self submit: each first with: each last token: each first.
+			self assert: refused kind equals: #notAdmitted.
+			self assert: refused text = #'LimitExceeded(privateAllocation)' description: each first , ': ' , refused text printString ].
+		self assert: self entries equals: before.
+		self assert: (self lookUp: each first with: each last token: each first) kind equals: #unrecorded ].
+	self assert: (self query: #sold with: #()) result equals: 0.
+	self assert: (self submit: #drop: with: { 7 } token: 'fits') isCommitted
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testTheHeapBoundRefusesNoTurnWithinTheEditionsBounds [
+	"The largest turn that was found within edition 18's work, objects and encoded bytes allocates 185.8 MiB (T88), and passes; so does one Array of 4 MiB as the edition counts it, 32 MiB here. A turn that asks for more than 256 MiB does not, kept or not."
+	self assert: (self submit: #drop: with: { 186 } token: 't1') isCommitted.
+	self assert: (self submit: #drop: with: { 257 } token: 't2') text equals: #'LimitExceeded(privateAllocation)'.
+	self assert: (self submit: #runOutOfMemory with: #() token: 't3') text equals: #'LimitExceeded(privateAllocation)'
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAQueryPastTheHeapBoundIsUnavailable [
+	self openWith: (configuration withPrivateHeap: 8 * 1048576).
+	#(#hoard #runOutOfMemory #recurse) do: [ :each | | answer |
+		answer := self query: each with: #().
+		self assert: answer kind equals: #unavailable.
+		self assert: answer text equals: #'LimitExceeded(privateAllocation)' ].
+	self assert: (self query: #sold with: #()) result equals: 0
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testTheHomesOwnWorkIsNotOnTheTurnsHeap [
+	"What the home allocates while it freezes for the turn does not count toward the turn's bound, as it is no step of the turn's work (T47): a catalogue of 200 entries of 1,000 bytes takes the turn less than 300,000 bytes, and with the home's work for it more than 1,300,000."
+	#(200000 700000) with: { #'LimitExceeded(privateAllocation)'. nil } do: [ :bytes :reason |
+		self openWith: ((self configurationOfHome: (self ask: authority to: #createHome) classes: #(#TesseraShopFixture #TesseraItemFixture #TesseraShelfFixture)) withPrivateHeap: bytes).
+		self assert: (self submit: #publishCatalogue:of: with: { 200. 1000 } token: 't1') text equals: reason ]
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testDeeplyImmutableCopiesCountTowardThePrivateAllocation [
+	"§1.1.3, 'Bounds': a copy counts against the private allocation, 4 MiB by its encoded size (edition 18, R5.5), which the home counts before it makes one. Three copies of 1 MiB are within it, and the turn goes on to its own failure, which is recorded; a fourth passes it, as one of 4 MiB does, whatever handler is around it, and nothing is recorded. A hundred of 4 MiB ended the process of the turn before."
+	self assert: (self submit: #copyABufferOf:times: with: { 1048576. 3 } token: 't1') isRejected.
+	self assert: (self submit: #copyTogether:buffersOf: with: { 3. 1048576 } token: 't2') isRejected.
+	self assert: (self submit: #copyTogether:buffersOf: with: { 4. 1048576 } token: 't4') text equals: #'LimitExceeded(privateAllocation)'.
+	{ { 1048576. 4 }. { 4194304. 1 }. { 4194304. 100 } } doWithIndex: [ :each :i | | refused |
+		refused := self submit: #catching:with: with: { #copyABufferOf:times:. each } token: 'u' , i printString.
+		self assert: refused kind equals: #notAdmitted.
+		self assert: refused text equals: #'LimitExceeded(privateAllocation)'.
+		self assert: (self lookUp: #catching:with: with: { #copyABufferOf:times:. each } token: 'u' , i printString) kind equals: #unrecorded ].
+	self assert: (self submit: #keepNew: with: { 'a' } token: 't3') isCommitted
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testCopiesInADiscardedChildCountToo [
+	"Edition 18 R5.5 gives nothing back: what a child transaction copied counts, though it is discarded and the turn's own sum with it. Twelve copies of 4,000,000 bytes held the home for 8.7 s before, and a turn could make a thousand. The serials that such children took beside them stay burned, one by one: of three children three, and of five four, since the fourth copy passes the bound: each takes more than its 1,048,576 bytes as encoded."
+	| last |
+	last := (self submit: #keepNew: with: { 0 } token: 'k') result.
+	self assert: (self submit: #copyAndDiscard:buffersOf: with: { 3. 1048576 } token: 't1') answers: last + 4.
+	self assert: (self submit: #copyAndDiscard:buffersOf: with: { 5. 1048576 } token: 't2') text equals: #'LimitExceeded(privateAllocation)'.
+	self assert: (self submit: #keepNew: with: { 1 } token: 'k2') result equals: last + 9
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testSmallCopiesInADiscardedChildCountToo [
+	"Two children each copy an Array of 2,200 buffers of 1,000 bytes, none of which has a whole KiB, and with the second the turn passes the bound. Twenty children with 4,000 each held the home for 38.6 s before."
+	self assert: (self submit: #copyAndDiscard:rowsOf:buffersOf: with: { 2. 2200. 1000 } token: 't') text equals: #'LimitExceeded(privateAllocation)'
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testATurnPaysForTheKeysOfItsSecondCopy [
+	"The home asks a key for its hash in each copy of a Set, and from its second copy on the turn asks for it once too. So with a hash of some 500,000 steps two copies are within a turn's work and three are not; before, a turn could make sixty, which took the home 1.4 s. It pays for a copy that a child transaction made and discarded as well. Where a hash costs little, a hundred copies are nothing to speak of."
+	self reopenWithClasses: #(#TesseraCostlyKeyFixture).
+	self assert: (self submit: #copy:timesASetWhoseKeyDoes: with: { 2. #(40000) asArray } token: 't1') result equals: 'copied'.
+	self assert: (self submit: #copy:timesASetWhoseKeyDoes: with: { 3. #(40000) asArray } token: 't2') text equals: #'LimitExceeded(turnWork)'.
+	self assert: (self submit: #discardCopies:ofASetWhoseKeyDoes: with: { 3. #(40000) asArray } token: 't3') text equals: #'LimitExceeded(turnWork)'.
+	self assert: (self submit: #copy:timesASetWhoseKeyDoes: with: { 100. nil } token: 't4') result equals: 'copied'
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testSerialsAndCopiesShareOneNumber [
+	"What outlives a discarded child is one number for both (keptUnit). A turn takes eight serials in and out of discarded children, with copies between them, and the next object has the ninth, however the turn ends: by an error, at a bound of its work or of its heap, or where its copies pass the 4 MiB."
+	| var last |
+	last := (self submit: #keepNew: with: { 0 } token: 'k') result.
+	{ { 1048576. #noSuchMessage }. { 1048576. #spin }. { 1048576. #runOutOfMemory }. { 1468006. #yourself } } withIndexDo: [ :each :index | | next |
+		self submit: #makeAndCopyInNestedChildren:then: with: each token: 'm' , index printString.
+		next := (self submit: #keepNew: with: { 1 } token: 'n' , index printString) result.
+		self assert: next - last = 9 description: each last printString , ' ' , (next - last) printString.
+		last := next ]
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testTheHashOfACopiedKeyIsWithinBounds [
+	"deeplyImmutableCopy of a Set asks each key for its hash, with the turn's bounds paused (T47), and a class of the application may define that. One that asks for a tebibyte ends the turn at the bound on its heap and one without an end at the bound on its work: it ended the process of the turn before, or held the home for ever. One whose hash takes most of a turn's work is copied: it is asked twice at the least, and each time within a turn's bounds."
+	self reopenWithClasses: #(#TesseraCostlyKeyFixture).
+	self assert: (self submit: #copyASetOf:thatDo: with: { 1. 1 bitShift: 40 } token: 't1') text equals: #'LimitExceeded(privateAllocation)'.
+	self assert: (self submit: #copyASetOf:thatDo: with: { 1. #spin } token: 't2') text equals: #'LimitExceeded(turnWork)'.
+	self assert: (self submit: #copyASetOf:thatDo: with: { 1. { 60000 } } token: 't3') answers: 1
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testTheHomesWorkOnManyKeysIsNotTheirs [
+	"1,500 keys with a hash of their own: to place the copies takes the home more than a turn's work in a round, and is no work of their class's hash."
+	self reopenWithClasses: #(#TesseraCostlyKeyFixture).
+	self assert: (self submit: #copyASetOf:thatDo: with: { 1500. 10 } token: 't1') answers: 1500
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testTheHomesWorkOnKeysThatReadMuchIsNotTheirs [
+	"The same of 40 keys that hold one with a hash of its own and read much beside it. They were refused in every other run while they were counted as the first round met them: how long the home takes goes by the identity hashes of the image."
+	self reopenWithClasses: #(#TesseraCostlyKeyFixture).
+	self assert: (self submit: #copyKeysThatRead: with: { 40 } token: 't1') answers: 40
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testTheHashOfAStagedKeyIsWithinBounds [
+	"The same where a turn first reads what was staged for it from another home: its copies are made with the turn's bounds paused, and a Set among them places its keys."
+	| there maker |
+	there := (TesseraHomeTable home: 8) grantSerials: 1 to: 100; yourself.
+	maker := TesseraObjectCodec on: there classes: { TesseraCostlyKeyFixture }.
+	#((40 #isAllocationLimit) (#spin #isStepLimit)) do: [ :each | | key set versions here turn |
+		key := TesseraCostlyKeyFixture new.
+		set := Set with: key.
+		key task: (each first == #spin ifTrue: [ #spin ] ifFalse: [ 1 bitShift: each first ]).
+		{ set. key } do: [ :one | there register: one as: there allocateOid ].
+		versions := { maker versionOf: set. maker versionOf: key }.
+		self reopenWithClasses: #(#TesseraCostlyKeyFixture).
+		here := (TesseraHomeTable home: 7) grantSerials: 1 to: 100; yourself.
+		home := TesseraHome basicNew.
+		home instVarNamed: 'configuration' put: configuration; instVarNamed: 'table' put: here.
+		home instVarNamed: 'codec' put: (TesseraObjectCodec on: here classes: { TesseraCostlyKeyFixture }).
+		turn := TesseraTurn new staging: (TesseraStagedVersionsStub of: versions); yourself.
+		self assert: ([ Transaction atomic: [ home makeCopiesIn: turn ]. #made ] on: TransactionFailure do: [ :e | e return: (e perform: each last) ]) equals: true ]
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testARuleWithoutEndIsStoppedAtTheWorkBound [
+	"The rule of a write-once binding runs in the turn that reads it first, and within its bounds: one that never ends held the home for ever, until the kernel read the bound there too."
+	self assert: (self submit: #readARuleThat: with: { #spins } token: 't1') text equals: #'LimitExceeded(turnWork)'.
+	self assert: (self query: #readARuleThat: with: { #spins }) text equals: #'LimitExceeded(turnWork)'.
+	self assert: (self submit: #readARuleThat: with: { #answers } token: 't2') result equals: 3
+]
+
 { #category : #tests }
 TesseraHomeTest >> testAQueryPastTheWorkBoundIsUnavailable [
 	"A strict query is bounded as a turn is: one that never ends is stopped at the bound and answered Unavailable(LimitExceeded(turnWork)), as the home answers a query any refusal."
@@ -1334,11 +1498,11 @@ TesseraHomeTest >> testAnObjectHasItsIdentityHashFromTheStart [
 
 { #category : #tests }
 TesseraHomeTest >> testAnOidThatATurnTookIsNotGivenOutAgain [
-	"§1.1.1 ('Burned allocations remain burned'): the OIDs of objects that a turn makes and drops are not given out again, however the turn ends — by a commit, a rejection, a refusal, or the end at the work bound, which rolls everything back —, whether the turn's own code made them or a child transaction that was discarded, nor within a turn after such a child. An identityHash is the OID's last bytes, so it shows the serial."
+	"§1.1.1 ('Burned allocations remain burned'): the OIDs of objects that a turn makes and drops are not given out again, however the turn ends — by a commit, a rejection, a refusal, or the end at the bound on its work or on its heap, which rolls everything back —, whether the turn's own code made them or a child transaction that was discarded, nor within a turn after such a child. An identityHash is the OID's last bytes, so it shows the serial."
 	| var last around |
 	last := (self submit: #keepNew: with: { 0 } token: 'k0') result.
 	#(#make:then: #makeInAChild:then:) do: [ :how |
-		#(nil #violate #readTheClock #startAFuture #spin) do: [ :way | | next token |
+		#(nil #violate #readTheClock #startAFuture #spin #runOutOfMemory) do: [ :way | | next token |
 			token := how , way printString.
 			self submit: how with: { 5. way } token: 'm' , token.
 			next := (self submit: #keepNew: with: { 1 } token: 'k' , token) result.
@@ -1351,7 +1515,8 @@ TesseraHomeTest >> testAnOidThatATurnTookIsNotGivenOutAgain [
 
 { #category : #tests }
 TesseraHomeTest >> testATurnThatRunsOutOfMemoryBurnsItsBlock [
-	"§1.1.1: the kernel ends the process of a turn that runs out of memory, and nothing tells what the turn took. The home goes on, records nothing of the turn, and gives out no ID of the block that it had: the next object has the first OID of a further block, and the next effect that block's first effect ID."
+	"§1.1.1: where the bound on what a turn allocates lies above what the heap has, the kernel ends the process of a turn that runs out of memory, and nothing tells what the turn took. The home goes on, records nothing of the turn, and gives out no ID of the block that it had: the next object has the first OID of a further block, and the next effect that block's first effect ID."
+	self openWith: (configuration withPrivateHeap: (1 bitShift: 42)).
 	self assert: (self submit: #keepNew: with: { 0 } token: 'k0') result < TesseraProfile oidBlock.
 	self submit: #tellUnder: with: { #none } token: 'e0'.
 	#(#make:then: #makeInAChild:then:) doWithIndex: [ :how :i |
