@@ -9395,7 +9395,7 @@ customElements.define(''mt-approvals'', MtApprovals);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 92469 bytes, in 12 literals of at most 8192 bytes."
+	"web/mt-processes.js, 92471 bytes, in 12 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/understand/architecture/web-protocol.md). Two kinds of facts, labelled as such in the page:
@@ -10944,7 +10944,7 @@ class MtProcesses extends HTMLElement {
     try {
       const missing = await client.request(''server.stop'');
       if (Array.isArray(missing)) {
-        this.#setStatus(`The server is stopping. Not everything that was saved is in the files. ${missing.join('' '')}`, ''error'');
+        this.#setStatus(`The server is stopping. Not everything that was saved is in the files. ${missing.join(''. '')}.`, ''error'');
       } else {
         this.#setStatus(''The server is stopping: this page disconnects.'', ''idle'');
       }

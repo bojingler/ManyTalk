@@ -1537,7 +1537,7 @@ class MtProcesses extends HTMLElement {
     try {
       const missing = await client.request('server.stop');
       if (Array.isArray(missing)) {
-        this.#setStatus(`The server is stopping. Not everything that was saved is in the files. ${missing.join(' ')}`, 'error');
+        this.#setStatus(`The server is stopping. Not everything that was saved is in the files. ${missing.join('. ')}.`, 'error');
       } else {
         this.#setStatus('The server is stopping: this page disconnects.', 'idle');
       }
