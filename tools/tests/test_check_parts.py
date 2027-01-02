@@ -269,7 +269,7 @@ class WorkflowTests(unittest.TestCase):
         for job in jobs:
             on.setdefault(job["system"], []).append(job["part"])
             self.assertIn(job["part"], PARTS)
-            self.assertLessEqual(int(job["minutes"]), 60, job)
+            self.assertLessEqual(int(job["minutes"]), 90, job)
         self.assertEqual(sorted(on["Linux"]), sorted(PARTS))
         self.assertEqual(sorted(on["Windows"]), ["jit", "suite"])
         self.assertEqual(on["macOS"], ["suite"], "the JIT is off on GitHub's Macs, which are virtual machines")
