@@ -223,12 +223,14 @@ ConformanceKeptReferenceTest class >> answersFor: anInteger [
 	self send: root asRootTo: actor in: region.
 	linked := self unitLinkedThroughTheFirst: actor with: OrderedCollection new.
 	self sendUnitsTo: (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'sink')) reference times: anInteger.
-	cell := SharedStorage size: 1 initial: 1.
+	cell := SharedStorage size: 1 initial: 0.
 	task := self
 		taskOf: (Actor spawn: ConformanceUnitKeeper with: (ActorSpec named: 'waiting')) reference
 		waitingFor: cell
 		passingOnTo: actor
 		queueing: false.
+	"The turn tries only now: as long as the method above runs, its variable holds the member, and the refusal would be right."
+	cell at: 1 put: 1.
 	^ { first. ConformanceUnitKeeper nameOf: [ actor send: #receive: with: linked ]. linked state. task value } asLiteralArray
 ]
 
