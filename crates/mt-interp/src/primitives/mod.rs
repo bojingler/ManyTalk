@@ -2037,6 +2037,9 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         processes::block_variable_at,
     ),
+    // ADR-T01 F row H18: the process's limit on open descriptors, for how many callers a TESSERA
+    // node takes; an external effect, as a clock's reading is. Last, so that no index moves.
+    entry("netDescriptorLimit", E::External, system::host_operation).safe(),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -3063,6 +3066,8 @@ mod tests {
         const TRANSFER_ROWS: usize = 3;
         // `sharedRegionAwaitAccess`, the waiting-access selection (§4.14.5).
         const WAITING_ROWS: usize = 1;
+        // `netDescriptorLimit` (ADR-T01 F row H18).
+        const LIMIT_ROWS: usize = 1;
         assert_eq!(
             PRIMITIVES.len(),
             MAIN_ROWS
@@ -3079,6 +3084,7 @@ mod tests {
                 + CARRIER_ROWS
                 + TRANSFER_ROWS
                 + WAITING_ROWS
+                + LIMIT_ROWS
                 + 2
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
@@ -3273,6 +3279,7 @@ mod tests {
             "journalRecovery",
             "netClaim",
             "netClose",
+            "netDescriptorLimit",
             "netHandOver",
             "netListen",
             "netLocalPort",

@@ -463,7 +463,8 @@ mod tests {
         // slice tessera-carrier (ADR-T01 F rows H7 and H8): the seven on secured connections, on
         // many connections and on pending places, `netSecure`, `netCarrier`, `netExporter`,
         // `netRekey`, `netReady`, `netPending` and `netOpened`, external effects (forbidden);
-        // slice tessera-network (row H4's amendment): `netConnectBegin`, likewise.
+        // slice tessera-network (row H4's amendment): `netConnectBegin`, likewise; and
+        // `netDescriptorLimit` (row H18), the process's limit on open descriptors, likewise.
         // Slice WS-Y3 (ADR-037 D, E.3): `collectLocalGarbage` and `localSpaceStats`, the
         // process-local young space's collection on request and its counters, diagnostics.
         // Slice WS-E11 (ADR-019 N, ADR-036 as amended): `transactionStats` and `jitStats`, the
@@ -525,7 +526,8 @@ mod tests {
         // have taken, a diagnostic.
         // `objectIsProtected` (§28.2), an immutable read, is transactional. So are `contextIsLive`, `contextProcess`,
         // `blockHome` and `blockVariableAt` (§28.1, §6.8.11), process state.
-        assert_eq!(entries.len(), 421);
+        // `netDescriptorLimit` (ADR-T01 F row H18), an external effect, is forbidden.
+        assert_eq!(entries.len(), 422);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -534,7 +536,7 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 54),
-                ("forbidden", 138),
+                ("forbidden", 139),
                 ("transactional", 229),
             ])
         );

@@ -1112,6 +1112,7 @@ and code — stay global.
 | safe | `blockCleanRefusal` | reads the block's code and its manifest; the answer an interned Symbol, global (B.3) |
 | safe | `blockCleanParts` | two fresh runtime Arrays, the first held in the interpreter's scratch across the second's allocation, filled through `rt_set_slot`, then read-only (tag 1), as `arrayAsReadOnlyCopy`'s: every crossing validates them |
 | safe | `methodCleanBlockAtCopying` | the values read through the barrier and held in the interpreter's scratch across the allocations with the contexts made so far; the contexts and the closure of its own process, filled through `rt_set_slot`; nothing kept |
+| safe | `netDescriptorLimit` | `host_operation`, as `clockMonotonicMillis`: an Integer or `nil`, no oop kept |
 | safe | `clockContinuousMicros` | `host_operation`, as `clockMonotonicMillis`: the host answers an Integer and keeps no oop past the call (the `Host` trait's contract) |
 | safe | `trustVerify` | four completed ByteArrays read in place by a pure check (`mt_trust::verify`), a Boolean answered: no allocation in the heap, nothing kept |
 | handover | `actorClose` | the drained requests settled with a failure description and the discarded one-way messages reported to the actor's reporter, both allocated while it runs (global); the control checked against the ledger; nothing of the closer's but its receiver handed over |

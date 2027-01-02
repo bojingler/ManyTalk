@@ -76,3 +76,13 @@ NetSocketTest >> testAHeadIsFoundAcrossChunks [
 	self assert: (socket readUntilDoubleCrlf: 16384 timeout: 0) equals: #[].
 	self assert: (socket next: 2 timeout: 0) equals: #[7 8]
 ]
+
+{ #category : #'tests - limits' }
+NetSocketTest >> testTheLimitOnDescriptorsIsNeverReadInATransaction [
+	"ADR-T01 F row H18: an Integer, or nil where the system has none, the same at each question; an input from outside, so that a transaction refuses it as it does a clock."
+	| limit |
+	limit := NetSocket descriptorLimit.
+	self assert: (limit isNil or: [ limit isInteger and: [ limit > 2 ] ]).
+	self assert: NetSocket descriptorLimit equals: limit.
+	self should: [ Transaction atomic: [ NetSocket descriptorLimit ] ] raise: TransactionEffectError
+]

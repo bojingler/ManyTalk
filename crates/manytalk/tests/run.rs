@@ -2415,3 +2415,44 @@ fn an_extension_of_the_deep_copy_may_keep_its_records() {
         "#(#(#OrderedCollection #Array) #(#Array #Set) #(#Array) #(#Array))",
     );
 }
+
+/// ADR-T01 F row H18: the soft limit that the process was started with, and `nil` on Windows, which
+/// has none.
+#[test]
+fn the_image_knows_how_many_descriptors_the_process_may_open() {
+    let Some(image) = kernel("descriptor-limit") else {
+        return;
+    };
+    let output = common::manytalk_with_descriptors(300)
+        .args(["run", "--image", image.to_str().unwrap(), "--eval"])
+        .arg("Array with: NetSocket descriptorLimit with: NetSocket descriptorLimit")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let limit = if cfg!(unix) { "300" } else { "nil" };
+    assert_eq!(stdout(&output).trim(), format!("#({limit} {limit})"));
+}
+
+/// It takes a descriptor to read the limit. Asked while connections have them all, the image hears
+/// `nil`, and the limit once one is free again: an answer that came of a failure is not kept.
+#[cfg(unix)]
+#[test]
+fn the_limit_on_descriptors_is_read_again_where_none_was_free_to_read_it() {
+    let Some(image) = kernel("descriptor-limit-again") else {
+        return;
+    };
+    let asked = "| listener connections full |
+        listener := NetListener onAddress: '127.0.0.1' port: 0.
+        connections := OrderedCollection new.
+        [ [ true ] whileTrue: [ connections add: (NetSocket connectToPort: listener port timeoutMillis: 2000) ] ]
+            on: Error do: [ :e | e return: nil ].
+        full := NetSocket descriptorLimit.
+        connections do: [ :each | each close ].
+        Array with: connections size > 5 with: full with: NetSocket descriptorLimit";
+    let output = common::manytalk_with_descriptors(60)
+        .args(["run", "--image", image.to_str().unwrap(), "--eval", asked])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "#(true nil 60)");
+}

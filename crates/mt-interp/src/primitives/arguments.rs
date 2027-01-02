@@ -255,6 +255,7 @@ pub static ARGUMENTS: &[(&str, u8)] = &[
     ("netClose", 1),
     ("netConnect", 2),
     ("netConnectBegin", 3),
+    ("netDescriptorLimit", 0),
     ("netExporter", 2),
     ("netHandOver", 1),
     ("netListen", 1),

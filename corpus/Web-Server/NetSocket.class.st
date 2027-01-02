@@ -10,7 +10,9 @@ For TESSERA too (ADR-T01 F row H8; slice tessera-carrier; TESSERA §6.5.4) secur
 
 And there (ADR-T01 F row H7) one process waits for many connections at once, readyAmong:timeoutMillis:, and opened gives a connection's pending place back (NetListener >> pendingPlaces:deadlineMillis:).
 
-And (TESSERA's decision T70; slice tessera-network) connectToAddress:port:timeoutMillis: reaches another machine, where manytalk run --connect granted its address and port. A connection beyond loopback, made or accepted, carries nothing before it is secured: a read, a write or a shutdown before that fails and closes it, the peer having received nothing. beginConnectToPort:timeoutMillis: and beginConnectToAddress:port:timeoutMillis: answer a socket at once, before its connection is made (netConnectBegin), for a loop that keeps connections to several machines and can wait for none: it may be secured at once, readyAmong:timeoutMillis: reports it when its handshake is over — or, not secured, when it is made —, and when it was refused or not made in its time, which wasNotMade tells from any other end."
+And (TESSERA's decision T70; slice tessera-network) connectToAddress:port:timeoutMillis: reaches another machine, where manytalk run --connect granted its address and port. A connection beyond loopback, made or accepted, carries nothing before it is secured: a read, a write or a shutdown before that fails and closes it, the peer having received nothing. beginConnectToPort:timeoutMillis: and beginConnectToAddress:port:timeoutMillis: answer a socket at once, before its connection is made (netConnectBegin), for a loop that keeps connections to several machines and can wait for none: it may be secured at once, readyAmong:timeoutMillis: reports it when its handshake is over — or, not secured, when it is made —, and when it was refused or not made in its time, which wasNotMade tells from any other end.
+
+And there (ADR-T01 F row H18) descriptorLimit answers how many descriptors the process may have open, so that a server takes no more connections than it has places for beside its own files."
 Class {
 	#name : #NetSocket,
 	#superclass : #IdentityObject,
@@ -188,6 +190,13 @@ NetSocket class >> primReady: anArray timeout: milliseconds [
 	"The places from 0 of the handles of anArray that have something, two bytes each, the higher first."
 	<primitive: #netReady>
 	^ NetError signal: 'cannot wait for ', anArray size printString, ' connections: at most 1200, each held by this process, for nil or a number of milliseconds'
+]
+
+{ #category : #limits }
+NetSocket class >> descriptorLimit [
+	"How many descriptors, files and connections together, this process may have open at a time: the soft limit (ulimit -n). nil where there is none, as on Windows, and where it cannot be read: that takes a descriptor itself, so ask before connections have them all."
+	<primitive: #netDescriptorLimit>
+	^ self error: 'the limit on open descriptors is unavailable'
 ]
 
 { #category : #waiting }

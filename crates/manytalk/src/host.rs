@@ -29,6 +29,7 @@
 //! | `netReady` (submitted) | Array of handles (at most 1,200), ms or nil | `Operation::Ready` (ADR-T01 F row H7) | `ByteArray`: two bytes, the higher first, for the place from 0 of each handle that is ready; empty when the time passed |
 //! | `netPending` (submitted) | listener, places, ms | `Operation::Pending` (ADR-T01 F row H7) | `nil` |
 //! | `netOpened` (submitted) | connection | `Operation::Opened` | `nil` |
+//! | `netDescriptorLimit` | — | the process's soft limit on open descriptors (ADR-T01 F row H18; `mt_platform::descriptor_limit`), kept once it was read | SmallInteger, or `nil` where there is none or it cannot be read |
 //! | `clockMonotonicMillis`, `clockWallMillis` | — | `monotonic_millis` / `wall_millis` | SmallInteger |
 //! | `clockContinuousMicros` | — | `continuous_micros`: microseconds since the machine's boot on a clock that counts through sleep (ADR-T01 F row H13; `mt_platform::continuous_micros`) | SmallInteger |
 //! | `clockSleepMillis` | ms | the scheduler's clock (`mt-interp`; virtual under `test`, monotonic under `run`, `serve`, `--parallel`), not the host | `nil` |
@@ -1813,6 +1814,17 @@ impl Host for CliHost {
                         "the key does not hand this socket handle over".to_string(),
                     ))
                 }
+            }
+            // ADR-T01 F row H18. A limit that was read is kept: on macOS it takes a shell, and no
+            // part of this program changes it. That none was read is not: it takes a descriptor to
+            // read it, and there may have been none. One beyond a SmallInteger bounds nothing.
+            "netDescriptorLimit" => {
+                static LIMIT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+                let limit = LIMIT.get().copied().or_else(|| {
+                    let read = mt_platform::descriptor_limit()?;
+                    Some(*LIMIT.get_or_init(|| read))
+                });
+                Ok(limit.and_then(|limit| small(limit).ok()).unwrap_or(nil))
             }
             "clockMonotonicMillis" => small(self.net().monotonic_millis().map_err(io)?),
             // ADR-T01 F row H13 (T43, T46): the clock that counts through
