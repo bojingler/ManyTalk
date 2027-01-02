@@ -1552,6 +1552,133 @@ fn three_restarts_within_ten_minutes_stop_the_restarting() {
     assert!(errors.contains("the restarting stops"), "{errors}");
 }
 
+/// J.5, J.6, J.7: with a file that no build takes no image starts, and whoever could end one says which file it
+/// is, its line and the reason (the build's reader: K.8). A start; a save of its class; `checkpoint`, and with
+/// `accept`; `rewind_image`, which leaves the image as it is, and with `force` puts the file back; and a crash,
+/// after which each restart fails. Before, a rewind ended the image, and the client heard of a crash alone.
+#[test]
+fn a_file_that_no_build_takes_is_named_wherever_an_image_would_start() {
+    let Some(project) = shapes("no-build") else {
+        return;
+    };
+    let square = project.join("src/Shapes/Square.class.st");
+    let whole = std::fs::read_to_string(&square).unwrap();
+    let broken = format!("{whole}\n\"and so on");
+    let words = format!(
+        "Square.class.st:{}:1: unterminated comment",
+        broken.lines().count()
+    );
+    std::fs::write(&square, &broken).unwrap();
+    let mut mcp = Mcp::start(&project_args(&project));
+    let answer = mcp.ask(0, INITIALIZE);
+    assert!(
+        answer.contains("The image did not start") && answer.contains(&words),
+        "{answer}"
+    );
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert_eq!(status.code(), Some(1), "{errors}");
+
+    std::fs::write(&square, &whole).unwrap();
+    let mut mcp = Mcp::start(&project_args(&project));
+    mcp.initialize();
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let handle = json_string(&opened, "workspace").expect("a handle");
+    std::fs::write(&square, &broken).unwrap();
+    let save = format!(
+        r#"{{"workspace":"{handle}","class":"Square","side":"instance","source":"later ^ 1","category":"probes","base":"absent"}}"#
+    );
+    let mut told = vec![mcp.ask(2, &call(2, "save_method", &save))];
+    told.push(mcp.ask(3, &call(3, "rewind_image", "{}")));
+    told.push(mcp.ask(4, &call(4, "checkpoint", r#"{"accept":true}"#)));
+    for answer in &told {
+        assert!(answer.contains("\"isError\":true"), "{answer}");
+        assert!(answer.contains(&words), "{answer}");
+        assert!(!answer.contains("rebuilds the image"), "{answer}");
+    }
+    mcp.ask(5, &call(5, "checkpoint", r#"{"label":"mine"}"#));
+    let info = mcp.ask(6, &call(6, "image_info", "{}"));
+    assert!(
+        info.contains("was not closed: no build takes") && info.contains(&words),
+        "{info}"
+    );
+    // The image is the one that was there, and its workspace.
+    let value = mcp.ask(
+        7,
+        &call(
+            7,
+            "evaluate",
+            &format!(r#"{{"workspace":"{handle}","source":"3 + 4"}}"#),
+        ),
+    );
+    assert!(value.contains("\"isError\":false"), "{value}");
+
+    let rewound = mcp.ask(8, &call(8, "rewind_image", r#"{"force":true}"#));
+    assert!(rewound.contains("\"isError\":false"), "{rewound}");
+    assert!(rewound.contains("Shapes/Square.class.st"), "{rewound}");
+    assert_eq!(std::fs::read_to_string(&square).unwrap(), whole);
+
+    std::fs::write(&square, &broken).unwrap();
+    kill(mcp.child_pid(1));
+    let answer = mcp.ask(9, &call(9, "image_info", "{}"));
+    assert!(
+        answer.contains("was not restarted") && answer.contains(&words),
+        "{answer}"
+    );
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert_eq!(status.code(), Some(1), "{errors}");
+}
+
+/// The same under `manytalk serve --mcp`, where a rewind is a start by hand: the refusal says that none would come,
+/// and a call that was under way at a crash is answered with the error of the starts that failed.
+#[test]
+fn a_server_names_the_file_that_no_build_takes() {
+    let Some(project) = shapes("no-build-serve") else {
+        return;
+    };
+    let served = Served::start(&project, None);
+    let (_, opened) = served.call(1, "open_workspace", "{}");
+    let handle = json_string(&opened, "workspace").expect("a handle");
+    let square = project.join("src/Shapes/Square.class.st");
+    let broken = format!("{}\n\"and so on", std::fs::read_to_string(&square).unwrap());
+    std::fs::write(&square, &broken).unwrap();
+    let words = format!(
+        "Square.class.st:{}:1: unterminated comment",
+        broken.lines().count()
+    );
+    let (_, answer) = served.call(2, "rewind_image", "{}");
+    assert!(
+        answer.contains("no server starts") && answer.contains(&words),
+        "{answer}"
+    );
+    let answer = std::thread::scope(|scope| {
+        let call = scope.spawn(|| {
+            served.call(
+                3,
+                "evaluate",
+                &format!(
+                    r#"{{"workspace":"{handle}","source":"SystemClock sleepMillis: 60000","timeoutSeconds":90}}"#
+                ),
+            )
+        });
+        let deadline = Instant::now() + PATIENCE;
+        // The image says that it evaluates.
+        while !served
+            .call(4, "image_info", "{}")
+            .1
+            .contains(r#""evaluating":true"#)
+        {
+            assert!(Instant::now() < deadline, "{}", served.errors());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        kill(served.child_pid(1));
+        call.join().unwrap().1
+    });
+    assert!(
+        answer.contains("was not restarted") && answer.contains(&words),
+        "{answer}"
+    );
+}
+
 /// The lines a stub opener (`MANYTALK_OPEN_STUB`) recorded in `stub`: the URLs `--open` would
 /// have launched the browser on.
 fn opened(stub: &Path) -> Vec<String> {

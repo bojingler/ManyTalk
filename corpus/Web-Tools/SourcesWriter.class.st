@@ -27,7 +27,7 @@ SourcesWriter class >> actorName [
 { #category : #constants }
 SourcesWriter class >> writerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
-	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollForCall #pollIfDue #divergedFiles #filesOnDisk #diskChangesOf: #refusalForTargets: #classFilesOf: #filesOfClasses: #hasFile: #adopted:hash:keep:taken: #adoptedFiles: #compareNext: #divergedAmong: #writeNewNames: #owedTargets #filesNotRead #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollForCall #pollIfDue #divergedFiles #filesOnDisk #diskChangesOf: #refusalForTargets: #classFilesOf: #filesOfClasses: #refusedFiles #hasFile: #adopted:hash:keep:taken: #adoptedFiles: #compareNext: #divergedAmong: #writeNewNames: #owedTargets #filesNotRead #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
 ]
 
 { #category : #'instance creation' }
@@ -2565,6 +2565,16 @@ SourcesWriter >> holdsPackage: aPackageName [
 	bytes isNil ifTrue: [ ^ false ].
 	parts := self class partsOfPackageText: (bytes decodeUtf8From: (self bomSizeOf: bytes) + 1 to: bytes size).
 	^ parts isArray and: [ self class package: record hasParts: parts named: aPackageName ]
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> refusedFiles [
+	"Of the files that differ, as I last compared them, those that no build takes, in order: { path. the build's words }. No image starts from the project while there is one."
+	| refused |
+	refused := OrderedCollection new.
+	(diverged keys asArray sorted: [ :a :b | a <= b ]) do: [ :path |
+		((diverged at: path) at: 2) do: [ :target | ((target at: 2) == #file and: [ (target at: 9) notNil ]) ifTrue: [ refused add: { path. target at: 9 } asReadOnlyCopy ] ] ].
+	^ refused asArray asReadOnlyCopy
 ]
 
 { #category : #'disk changes' }

@@ -545,6 +545,8 @@ pub struct HostProgress {
     /// The unit the change journal recovered to at the body's start, `u64::MAX` for none (slice
     /// WS-RJ2: what a supervised child's `ready` line names).
     recovered: AtomicU64,
+    /// Why the body ended, where it could not go on: the error that its standard error has.
+    failure: std::sync::Mutex<Option<String>>,
 }
 
 /// One reading of [`HostProgress`].
@@ -572,11 +574,28 @@ impl Default for HostProgress {
             collections: AtomicU64::new(0),
             heap: std::sync::Mutex::new(None),
             recovered: AtomicU64::new(u64::MAX),
+            failure: std::sync::Mutex::default(),
         }
     }
 }
 
 impl HostProgress {
+    /// The body ends with this error: a supervised child's parent tells its client.
+    pub fn fail(&self, message: &str) {
+        *self
+            .failure
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(message.to_string());
+    }
+
+    /// The error that the body ended with.
+    pub fn failure(&self) -> Option<String> {
+        self.failure
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     /// The progress now.
     pub fn reading(&self) -> ProgressReading {
         let slices = self.slices.load(Ordering::Acquire);
@@ -1643,6 +1662,7 @@ pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> E
             }
             Err(message) => {
                 errln!("manytalk mcp: {message}");
+                progress.fail(&message);
                 break ExitCode::from(1);
             }
         }

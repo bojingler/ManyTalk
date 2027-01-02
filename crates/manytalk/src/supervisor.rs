@@ -797,11 +797,38 @@ pub(crate) fn mcp_child(
     let progress = Arc::new(HostProgress::default());
     report_health(&link.out, &progress, ReadyExtra::default());
     let code = crate::mcp::body(&body, &channel, &progress);
-    link.out.control(&Value::object([(
-        "stopped",
-        Value::object([("clean", Value::Bool(code == ExitCode::SUCCESS))]),
-    )]));
+    link.out.control(&stopped_line(
+        code == ExitCode::SUCCESS,
+        progress.failure().as_deref(),
+    ));
     code
+}
+
+/// The characters of an error that a client is told: a build's errors can be many.
+const FAILURE_TOLD: usize = 800;
+
+/// The last control line of a child: whether its body ended cleanly, and else the error it ended with, which
+/// its standard error has too. The client reads the answers and not that.
+pub(crate) fn stopped_line(clean: bool, why: Option<&str>) -> Value {
+    let why = why.map_or(Value::Null, |why| {
+        let mut told: String = why.trim().chars().take(FAILURE_TOLD).collect();
+        if told.len() < why.trim().len() {
+            told.push('…');
+        }
+        Value::str(&told)
+    });
+    Value::object([(
+        "stopped",
+        Value::object([("clean", Value::Bool(clean)), ("why", why)]),
+    )])
+}
+
+/// The error that a child's `stopped` line names.
+fn failure_of(stopped: &Value) -> Option<String> {
+    stopped
+        .get("why")
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 /// The start line's floor (the batch's seam with WS-MV5; ADR-035 K.7, K6 (b)): the parent took the
@@ -1882,13 +1909,16 @@ fn restart_text(what: &str, unit: Option<u64>, project: bool) -> String {
 }
 
 /// What the answers say when the restarting stopped.
-fn given_up_text(what: &str, limits: &Limits) -> String {
+fn given_up_text(what: &str, limits: &Limits, why: Option<&str>) -> String {
     format!(
         // ADR-035 J.6.
-        "The image {what} and was not restarted: {} restarts within {} s stop the restarting. Reconnect the server (in Claude Code, /mcp) to start it afresh; its start \
+        "The image {what} and was not restarted: {} restarts within {} s stop the restarting.{} Reconnect the server (in Claude Code, /mcp) to start it afresh; its start \
          recovers the session from the change journal.",
         limits.restarts,
-        limits.window.as_secs()
+        limits.window.as_secs(),
+        why.map_or(String::new(), |why| format!(
+            " Its last start failed: {why}. Fix that first."
+        ))
     )
 }
 
@@ -1993,6 +2023,7 @@ pub(crate) fn mcp(parent: McpParent) -> ExitCode {
         watch: Watch::new(limits, Instant::now()),
         late: Vec::new(),
         restarting: None,
+        failure: None,
         floor: parent.floor,
         taken: None,
     };
@@ -2119,6 +2150,8 @@ struct Parent {
     late: Vec<Vec<u8>>,
     /// What the last restart was for, until its child is ready.
     restarting: Option<String>,
+    /// The error that the last child ended with, until another one is ready.
+    failure: Option<String>,
     /// While the parent serves the project read-only, its watch on the marker (ADR-035 K.7; slice
     /// WS-MV10).
     floor: Option<crate::takeover::FloorWatch>,
@@ -2351,6 +2384,7 @@ impl Parent {
                             if let Some(ready) = control.get("ready") {
                                 running.ready = true;
                                 self.ever_ready = true;
+                                self.failure = None;
                                 let unit = ready
                                     .get("unit")
                                     .and_then(Value::as_int)
@@ -2368,6 +2402,7 @@ impl Parent {
                                 // A body that failed (its endpoint stopped serving) is a crash.
                                 running.stopped_cleanly =
                                     matches!(stopped.get("clean"), Some(Value::Bool(true)));
+                                self.failure = failure_of(stopped);
                             }
                         }
                         Frame::TooLong(_) => {}
@@ -2545,9 +2580,14 @@ impl Parent {
                 "manytalk {}: the image {what} before it served; a first start is not restarted (its messages above say why)",
                 self.role.name()
             );
-            let text = format!(
-                "The image did not start: it {what} before it served. The server's standard error says why; fix the cause and reconnect the server (in Claude Code, /mcp)."
-            );
+            let text = match &self.failure {
+                Some(why) => format!(
+                    "The image did not start: {why}. Fix that, and reconnect the server (in Claude Code, /mcp)."
+                ),
+                None => format!(
+                    "The image did not start: it {what} before it served. The server's standard error says why; fix the cause and reconnect the server (in Claude Code, /mcp)."
+                ),
+            };
             for request in self.tracker.take_held() {
                 let _ = client.output.write_line(&answer_line(&request, &text));
             }
@@ -2567,7 +2607,7 @@ impl Parent {
                 self.limits.restarts,
                 self.limits.window.as_secs()
             );
-            let text = given_up_text(what, &self.limits);
+            let text = given_up_text(what, &self.limits, self.failure.as_deref());
             for request in self.tracker.take_held() {
                 let _ = client.output.write_line(&answer_line(&request, &text));
             }
@@ -2590,7 +2630,7 @@ impl Parent {
             }
             Err(message) => {
                 errln!("manytalk {}: {message}", self.role.name());
-                let text = given_up_text(what, &self.limits);
+                let text = given_up_text(what, &self.limits, self.failure.as_deref());
                 for request in self.tracker.take_held() {
                     let _ = client.output.write_line(&answer_line(&request, &text));
                 }
@@ -2645,6 +2685,8 @@ struct ProxyState {
     gone: std::collections::BTreeMap<u64, String>,
     /// Why the restarting stopped, once it did.
     given_up: Option<String>,
+    /// The error that the last child ended with, until another one is ready.
+    failure: Option<String>,
     /// The parent stops: no connection waits any more.
     closed: bool,
     /// The `POST /mcp` requests in flight, by connection: their deadlines, one call at a time per
@@ -2753,6 +2795,7 @@ pub(crate) fn serve_http(
         watch: Watch::new(limits, Instant::now()),
         late: Vec::new(),
         restarting: None,
+        failure: None,
         floor,
         taken: None,
     };
@@ -2821,6 +2864,7 @@ pub(crate) fn serve_http(
                                     state.route = Some(route);
                                 }
                                 state.serving = true;
+                                state.failure = None;
                                 state.last_accept = Some(now);
                             });
                             parent.restarting = None;
@@ -2848,6 +2892,8 @@ pub(crate) fn serve_http(
                             // crash; a clean stop — the stop line, Stop server… — ends the command.
                             running.stopped_cleanly =
                                 matches!(stopped.get("clean"), Some(Value::Bool(true)));
+                            let why = failure_of(stopped);
+                            proxy.update(|state| state.failure = why);
                         }
                     }
                     Frame::Message(_) | Frame::TooLong(_) => {}
@@ -3550,7 +3596,7 @@ fn forward(
             let text = proxy
                 .wait(ANSWER_WAIT, |state| {
                     if state.given_up.is_some() || state.closed {
-                        return Some(given_up_text(&what, &limits));
+                        return Some(given_up_text(&what, &limits, state.failure.as_deref()));
                     }
                     state
                         .route
@@ -3558,7 +3604,7 @@ fn forward(
                         .filter(|next| next.generation > route.generation)
                         .map(|next| restart_text(&what, next.unit, project))
                 })
-                .unwrap_or_else(|| given_up_text(&what, &limits));
+                .unwrap_or_else(|| given_up_text(&what, &limits, None));
             let body = answer_line(&request, &text);
             let written = if response.began {
                 // The event stream goes on with the answer as its last event (m5).

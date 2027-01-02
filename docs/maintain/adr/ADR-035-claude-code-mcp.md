@@ -11013,3 +11013,10 @@ input too, after 250 ms. Then the 5 s began with everything put aside: of 595 sa
 
 Turned down: that the host counts the answers by itself, for it reads no message; and an endpoint that leaves the end of the input, or the lines that it can't serve beside, in the host's queue. To know which lines it can serve it
 has to read them, and the host would still not see the one under way.
+
+**What a start would fail with is said before.** With a file that no build takes on disk, `rewind_image` ended the image, and no other could start. The refusal `filesChanged` even named it as the way on.
+
+- The writer knows these files from its comparisons (`SourcesWriter >> refusedFiles`). `rewind_image` has all compared first, and is refused with the reader's words while there is one, for it keeps what somebody wrote into a file. With `force` it puts every file back, and goes on.
+- `filesChanged` has the words and names no way that can't work. A unit doesn't close over such a file, and `checkpoint { accept: true }` is refused without a question, since no image could start from that unit.
+- A child's `stopped` line has the error that its body ended with (`why`). The supervisor's answers have it, where the image did not start and where the restarting stops: until then they said that the standard error had it, which a client doesn't read.
+- Not asked before a rewind is what only several files together decide, such as a class in two folders or a requirement that is missing, nor whether all methods compile. There the image ends still, and the answer has the error.

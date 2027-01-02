@@ -1227,16 +1227,14 @@ fn child(args: &ServeArgs) -> ExitCode {
         Ok(code) => code,
         Err(message) => {
             errln!("manytalk serve: {message}");
+            context.progress.fail(&message);
             ExitCode::from(1)
         }
     };
-    link.out.control(&crate::journal::Value::object([(
-        "stopped",
-        crate::journal::Value::object([(
-            "clean",
-            crate::journal::Value::Bool(code == ExitCode::SUCCESS),
-        )]),
-    )]));
+    link.out.control(&crate::supervisor::stopped_line(
+        code == ExitCode::SUCCESS,
+        context.progress.failure().as_deref(),
+    ));
     code
 }
 

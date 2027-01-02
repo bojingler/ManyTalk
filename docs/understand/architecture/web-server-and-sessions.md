@@ -444,7 +444,7 @@ Of a class that has files in two folders nothing comes in until one of them is d
 
 A file that says what the image has, in another form, is the image's from the comparison on, for the writer and for the journal: other line ends, which a checkout on Windows gives
 to every file, or another order of keys. A save writes the line end of the file's first line. The host has the build's reader read each changed file that it hands over: one that
-a build refuses differs as a whole, and nothing of it comes in.
+a build refuses differs as a whole, and nothing of it comes in. While there is one, `rewind_image` is refused but with `force`, for no image would start, and no unit closes.
 
 What a header does to the instance variables of a class that exists is a `DiskHeaders`' matter. It classifies each before anything is taken in, has a
 question where values would go or a name is open, and knows the files' versions of the methods that use such a variable, which go

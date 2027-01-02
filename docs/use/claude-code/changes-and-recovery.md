@@ -52,6 +52,8 @@ Some changes need a start from the files: a package that was added or removed, o
 
 A file that no build would take is told with its line and the reason, and nothing of it is taken in: a slip in one method holds back
 everything else that has changed in this file. Other files don't wait for it. Mend the line, and take the changes in again.
+Until then no unit ends, and going back to an earlier moment is refused, for no image could start. Claude can go back with `force`, if
+you want that: every file is then as it was at that moment, this one too.
 
 A file whose form alone is another is no change: other line ends, which git on Windows can give to every file, or the keys of a header in another order.
 

@@ -3521,8 +3521,12 @@ McpEndpoint >> closeUnitIfDue [
 	(self isUnknown: state) ifTrue: [
 		journalNote := 'unit ', unit printString, ' is not closed yet: whether the project''s files match the image is not known (', (state at: 'unknown'), '). It closes at the next quiet point at which they can be compared and match'.
 		^ self ].
-	(state notNil and: [ accepted isNil or: [ (state at: 'digest' ifAbsent: [ nil ]) ~= accepted ] ]) ifTrue: [
+	(state notNil and: [ accepted isNil or: [ (state at: 'digest' ifAbsent: [ nil ]) ~= accepted ] ]) ifTrue: [ | refused |
 		intents := OrderedCollection new.
+		refused := self refusedFiles.
+		refused isEmpty ifFalse: [
+			journalNote := 'unit ', unit printString, ' was not closed: no build takes ', (self wordsOfRefused: refused), '. Tell the user: no image could start from such a unit, so this has to be mended first'.
+			^ self ].
 		journalNote := accepted isNil
 			ifTrue: [ 'unit ', unit printString, ' was not closed: the project''s files no longer match the image — tell the user which files differ and ask how to go on (rewind_image rebuilds the image from them; under manytalk serve --mcp a restart of the server does)' ]
 			ifFalse: [ 'unit ', unit printString, ' was not closed: the files differ from what the user accepted — ask again (checkpoint with accept)' ].
@@ -3924,6 +3928,38 @@ McpEndpoint >> refusesForFiles: aCall byWalk: aNumberOrNil [
 ]
 
 { #category : #journal }
+McpEndpoint >> refusedFiles [
+	"The files that no build takes, as last compared, with its words (SourcesWriter >> refusedFiles)."
+	sourcesWriter isNil ifTrue: [ ^ #() ].
+	^ self asking: 'the sources writer' do: [ self askSourcesWriter: #refusedFiles with: #() ] ifFailed: [ :why | #() ]
+]
+
+{ #category : #journal }
+McpEndpoint >> refusedFilesOfAll [
+	"refusedFiles, once every file that differs has been compared."
+	| state |
+	state := self compareFiles.
+	(state isNil or: [ self isUnknown: state ]) ifFalse: [ self compareWithImage: (self conflictsOf: nil in: state) ].
+	^ self refusedFiles
+]
+
+{ #category : #journal }
+McpEndpoint >> wordsBeforeAStart: someRefused [
+	"What to say where somebody is told to start the server again: that it can't with someRefused (refusedFiles)."
+	someRefused isEmpty ifTrue: [ ^ '' ].
+	^ '. As the files are now no server starts, for no build takes ', (self wordsOfRefused: someRefused), ': that has to be mended first'
+]
+
+{ #category : #journal }
+McpEndpoint >> wordsOfRefused: someRefused [
+	"The first few of someRefused, { path. the build's words } each, in those words, which have the path and the line."
+	| text shown |
+	shown := someRefused first: (someRefused size min: 5).
+	text := (shown size = 1 ifTrue: [ 'this file: ' ] ifFalse: [ 'these files: ' ]), (shown inject: '' into: [ :all :each | all isEmpty ifTrue: [ each at: 2 ] ifFalse: [ all, '; ', (each at: 2) ] ]).
+	^ someRefused size > shown size ifTrue: [ text, '; and ', (someRefused size - shown size) printString, ' more' ] ifFalse: [ text ]
+]
+
+{ #category : #journal }
 McpEndpoint >> compareWithImage: somePaths [
 	"Have the sources writer compare those of somePaths that no poll has come to with the image. One that differs in form alone is taken note of there, for the journal too (SourcesWriter >> take:epoch:). Answers whether it could be asked."
 	| var left var now |
@@ -4064,7 +4100,7 @@ McpEndpoint >> textOfFiles: aComparison [
 { #category : #journal }
 McpEndpoint >> textOfFiles: aComparison conflicts: someConflicts [
 	"The rewind's detection as a sentence (J.7): what differs, the unit the files match, and — for a refused call — the files of its target that differ and the ways on. ADR-035 K.8."
-	| text list matched |
+	| text list matched refused |
 	list := [ :key | | paths shown |
 		paths := aComparison at: key ifAbsent: [ #() ].
 		shown := paths size > 20 ifTrue: [ paths copyFrom: 1 to: 20 ] ifFalse: [ paths ].
@@ -4081,6 +4117,13 @@ McpEndpoint >> textOfFiles: aComparison conflicts: someConflicts [
 	#('changed' 'added' 'removed') do: [ :key |
 		(aComparison at: key ifAbsent: [ #() ]) isEmpty ifFalse: [ text nextPutAll: ' '; nextPutAll: key; nextPutAll: ' '; nextPutAll: (list value: key); nextPutAll: ';' ] ].
 	(aComparison at: 'more' ifAbsent: [ 0 ]) > 0 ifTrue: [ text nextPutAll: ' and '; nextPutAll: (aComparison at: 'more') printString; nextPutAll: ' more;' ].
+	refused := self refusedFiles.
+	refused isEmpty ifFalse: [
+		text nextPutAll: ' no build takes '; nextPutAll: (self wordsOfRefused: refused); nextPutAll: '. Somebody has to mend that first. Until then adopt_changes takes nothing of such a file, and rewind_image can''t start the image again, but with force, which puts every file back as it was in the last unit.'.
+		someConflicts isEmpty
+			ifTrue: [ text nextPutAll: ' A code change of another target goes on, and adopt_changes takes other files in; no unit closes: tell the user which file it is.' ]
+			ifFalse: [ text nextPutAll: ' Refused before any effect: this call writes '; nextPutAll: (someConflicts inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]); nextPutAll: ', which differ from the image. Tell the user; calls of other classes go on meanwhile.' ].
+		^ text contents ].
 	matched := aComparison at: 'unit' ifAbsent: [ nil ].
 	matched isNil
 		ifTrue: [ text nextPutAll: ' they match no unit. adopt_changes takes their changes into the image (the user approves), and rewind_image rebuilds the image from the last unit, keeping these files as they are (force restores them).' ]
@@ -4177,17 +4220,21 @@ McpEndpoint >> restartRequest [
 
 { #category : #journal }
 McpEndpoint >> rewindImage: aCall [
-	"rewind_image { unit?, force? } (J.7): the image rebuilt from the project's files as they were at the unit's close — by default the unit the files now match, else the last closed one (the host's choice) —, which only manytalk mcp does in place: every other call in flight is answered that the image restarts, the serving ends with a restart request (beginRestartFor:unit:force:), the host recovers the files (J.4) and serves a new image over the same channel, and the new image answers this call with the report."
+	"rewind_image { unit?, force? } (J.7): the image rebuilt from the project's files as they were at the unit's close — by default the unit the files now match, else the last closed one (the host's choice) —, which only manytalk mcp does in place: every other call in flight is answered that the image restarts, the serving ends with a restart request (beginRestartFor:unit:force:), the host recovers the files (J.4) and serves a new image over the same channel, and the new image answers this call with the report. It isn't begun where the new image could not start: a file that no build takes stays as it is, but with force."
 	| target |
 	journal isNil ifTrue: [ ^ self fail: aCall tag: 'unavailable' text: 'no change journal is kept here: rewind_image needs manytalk mcp --project' ].
 	(host at: 'transport' ifAbsent: [ nil ]) = 'stdio' ifFalse: [
-		^ self fail: aCall tag: 'unavailable' text: 'rewind_image restarts the image, which manytalk serve --mcp cannot do in place. The user takes the files back with git, stops the server and starts it again: the image is then built from the files as they are, and nothing is offered for replay, for a clean stop ends the session; its changes can still be read in build/journal/previous/1/journal.jsonl' ].
+		^ self fail: aCall tag: 'unavailable' text: 'rewind_image restarts the image, which manytalk serve --mcp cannot do in place. The user takes the files back with git, stops the server and starts it again: the image is then built from the files as they are, and nothing is offered for replay, for a clean stop ends the session; its changes can still be read in build/journal/previous/1/journal.jsonl', (self wordsBeforeAStart: self refusedFilesOfAll) ].
 	target := (aCall argument: 'unit') ifNil: [ | state |
 		state := self compareFiles.
 		(self isUnknown: state) ifTrue: [ ^ self fail: aCall tag: 'unavailable' text: 'which unit the files are is not known, since the host could not compare them (', (state at: 'unknown'), '): call again with the unit to go back to. Nothing was changed' ].
 		(state ifNil: [ Dictionary new ]) at: 'unit' ifAbsent: [ nil ] ].
 	(target notNil and: [ target < 0 or: [ target >= unit ] ]) ifTrue: [
 		^ self fail: aCall tag: 'notFound' text: 'unit ', target printString, ' is not closed: the open unit is ', unit printString ].
+	(aCall argument: 'force') == true ifFalse: [ | refused |
+		refused := self refusedFilesOfAll.
+		refused isEmpty ifFalse: [
+			^ self fail: aCall tag: 'filesChanged' text: 'The image was not restarted, since it could not start again: no build takes ', (self wordsOfRefused: refused), '. rewind_image keeps what somebody has written into a file. Tell the user which file it is, and that it has to be mended first. Or call again with force: true, if the user wants that: then every file is put back as it was in that unit, what somebody has changed since too, and the replaced texts are kept in build/journal/store. Nothing was changed' ] ].
 	(self approvesRewind: aCall unit: target) ifFalse: [ ^ self ].
 	self beginRestartFor: aCall unit: target force: (aCall argument: 'force') == true
 ]
@@ -6457,11 +6504,15 @@ McpEndpoint >> clientOf: aStringOrNil [
 { #category : #approval }
 McpEndpoint >> approvesAccept: aCall [
 	"checkpoint { accept: true }: the user asked whether the unit may close with the project's files as they are (WS-RJ1's held accept behind K.4 item 6's elicitation; slice WS-MV3). True when no file differs — nothing to accept — or when the user said yes with the same files differing; else the dialog asked (or refused where none can be shown) and false answered."
-	| state paths joined digest approval |
+	| state paths joined digest approval refused |
 	state := self compareFiles.
 	state isNil ifTrue: [ ^ true ].
 	(self isUnknown: state) ifTrue: [
 		self fail: aCall tag: 'unavailable' text: 'the user can''t accept files that nobody has compared: ', (self textOfFiles: state).
+		^ false ].
+	refused := self refusedFilesOfAll.
+	refused isEmpty ifFalse: [
+		self fail: aCall tag: 'filesChanged' text: 'the user was not asked, for no image could start from a unit with such files: no build takes ', (self wordsOfRefused: refused), '. Tell the user which file it is, and that it has to be mended first. The unit stays open'.
 		^ false ].
 	paths := self conflictsOf: nil in: state.
 	joined := paths inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ].

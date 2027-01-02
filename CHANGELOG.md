@@ -929,6 +929,9 @@ them now: rename yours.
 - **Many callers no longer end a TESSERA node.** When callers had taken every file and connection that the operating system allows a process, about 1,000 on Linux and 230 on a Mac with the usual limits, a node could not open its own log,
   and its process ended. Now it keeps enough for itself, takes as many callers as are left, and says at its start how many that is: with the usual limits 864 on Linux and 96 on a Mac. If you have more, allow it 1,184 files (`ulimit -n`);
   then it takes 1,024 ([deploying.md](tessera/docs/deploying.md), "Callers at a time"). With fewer than 176, which would leave less than 16 callers, a node and the authority no longer start, and say what they need.
+- **`rewind_image` no longer ends the image where it can't start again.** With a file on disk that no build takes, the image ended, three starts failed at that file, and Claude Code heard of a crash alone. Now
+  `rewind_image` is refused with the file, the line and the reason, and so are `checkpoint { accept: true }` and a change of that class. With `force: true` the files go back to the unit, this one too. Where a
+  start fails, the answer has the error itself, where it said that it was on standard error.
 - **A server on a busy Linux machine no longer stands still as its connections grow in number.** When a process went past 64, 128, 256, 512 or 1,024
   open files and connections, Linux could let it wait for seconds, up to five on a machine with 128 busy processors, and it took no connection meanwhile. Now
   `manytalk serve`, `mcp` and `run`, and so a TESSERA node, make room for them as they start. That takes at most 0.2 ms. It was seen in a test, and with a program made for it, and not on a server in use.
