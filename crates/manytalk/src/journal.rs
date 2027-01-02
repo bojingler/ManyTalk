@@ -2579,16 +2579,72 @@ mod tests {
         let left = mt_platform::dacl_of(&stored).unwrap();
         assert!(left.contains(";;;BU)") && left.contains(";;;WD)"), "{left}");
 
-        let journal = Journal::open(&scratch.build(), &scratch.src())
-            .unwrap()
-            .journal;
-        journal.snapshot(0).unwrap();
+        let open = || {
+            Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .journal
+        };
         let user = mt_platform::user_sid().unwrap();
-        let layout = journal.layout();
-        let (owner, top) = owner_and_dacl(layout.dir());
-        assert_eq!(owner, user);
-        assert!(top.is_owner_only_top(&user), "{top:?}");
-        assert_eq!(top.aces.len(), 3, "{top:?}");
+        // Everything under the journal's directory is the user's alone. Who made a file is its owner until the
+        // next start: the user, or the Administrators where the process is one of theirs.
+        let everything = |layout: &Layout| {
+            let (owner, top) = owner_and_dacl(layout.dir());
+            assert_eq!(owner, user);
+            assert!(top.is_owner_only_top(&user), "{top:?}");
+            assert_eq!(top.aces.len(), 3, "{top:?}");
+            let mut paths = Vec::new();
+            let mut dirs = vec![layout.dir().to_path_buf()];
+            while let Some(dir) = dirs.pop() {
+                for entry in fs::read_dir(dir).unwrap() {
+                    let path = entry.unwrap().path();
+                    if path.is_dir() {
+                        dirs.push(path.clone());
+                    }
+                    paths.push(path);
+                }
+            }
+            for path in &paths {
+                let (owner, dacl) = owner_and_dacl(path);
+                assert!(
+                    [user.as_str(), "SY", "BA"].contains(&owner.as_str()),
+                    "{}: {owner}",
+                    path.display()
+                );
+                assert!(
+                    dacl.is_inherited_owner_only(&user),
+                    "{}: {dacl:?}",
+                    path.display()
+                );
+                assert_eq!(dacl.aces.len(), 3, "{}: {dacl:?}", path.display());
+            }
+            paths
+        };
+        let packs = |layout: &Layout| -> BTreeSet<PathBuf> {
+            (fs::read_dir(layout.store()).unwrap())
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| {
+                    let name = path.file_name().unwrap().to_string_lossy();
+                    name.starts_with("pack-")
+                })
+                .collect()
+        };
+        let content = |text: &str| (hex(&sha256(text.as_bytes())), text.as_bytes().to_vec());
+
+        // A session with a unit, and two packs: of one the unit names a part, of the other all.
+        let journal = open();
+        let layout = journal.layout().clone();
+        let part = ["square v1\n", "circle v1\n", "no unit names it\n"].map(content);
+        journal.store.put(&part).unwrap();
+        let part = packs(&layout);
+        fs::write(scratch.file("Shapes/Circle.class.st"), "circle v1\n").unwrap();
+        fs::write(scratch.file("Shapes/Oval.class.st"), "oval v1\n").unwrap();
+        fs::write(scratch.file("Shapes/Line.class.st"), "line v1\n").unwrap();
+        append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+        append(&journal, &line(2, 1, "stop", ""), true);
+        let first = packs(&layout);
+        let whole: BTreeSet<_> = first.difference(&part).cloned().collect();
+        assert_eq!((part.len(), whole.len()), (1, 1));
+        let made = everything(&layout);
         for path in [
             layout.journal(),
             layout.units(),
@@ -2597,40 +2653,45 @@ mod tests {
             stored.clone(),
             layout.previous(),
         ] {
-            let (owner, dacl) = owner_and_dacl(&path);
-            assert!(
-                [user.as_str(), "SY", "BA"].contains(&owner.as_str()),
-                "{}: {owner}",
-                path.display()
-            );
-            assert!(
-                dacl.is_inherited_owner_only(&user),
-                "{}: {dacl:?}",
-                path.display()
-            );
-            assert_eq!(dacl.aces.len(), 3, "{}: {dacl:?}", path.display());
+            assert!(made.contains(&path), "{}", path.display());
         }
-        // The next start makes the user the owner of what the last one made: the store and the
-        // files it keeps (the earlier session's, which no manifest names, collected), the manifest
-        // it moves to `previous/1/`.
+
+        // The next start makes the user the owner of what the last one made: the store and the pack that it
+        // keeps, the journal and the manifest that it moves to `previous/1/`. The pack of which it keeps a part is
+        // written anew, and the earlier session's file, which no manifest names, is collected.
         drop(journal);
-        let journal = Journal::open(&scratch.build(), &scratch.src())
-            .unwrap()
-            .journal;
-        let layout = journal.layout();
-        let mut made = vec![
+        let journal = open();
+        everything(&layout);
+        let second = packs(&layout);
+        assert!(second.is_superset(&whole) && second.is_disjoint(&part));
+        assert_eq!(second.len(), 2);
+        assert!(!stored.exists());
+        let kept = layout.previous().join("1");
+        let moved = [
             layout.store(),
-            layout.previous().join("1").join("units").join("0.json"),
+            kept.join(JOURNAL_FILE),
+            kept.join("units").join("0.json"),
         ];
-        made.extend(
-            fs::read_dir(layout.store())
-                .unwrap()
-                .map(|entry| entry.unwrap().path()),
-        );
-        assert!(made.len() > 2 && !stored.exists());
-        for path in made {
-            assert_eq!(owner_and_dacl(&path).0, user, "{}", path.display());
+        for path in moved.iter().chain(&whole) {
+            assert_eq!(owner_and_dacl(path).0, user, "{}", path.display());
         }
+
+        // A session that a writer without a journal sets aside, and what the start after that finds.
+        append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+        drop(journal);
+        assert!(Journal::set_aside(&scratch.build()).unwrap());
+        everything(&layout);
+        let journal = open();
+        everything(&layout);
+        assert_eq!(packs(&layout), second);
+        let moved = [1, 2].map(|k| {
+            let previous = layout.previous().join(k.to_string());
+            previous.join("units").join("0.json")
+        });
+        for path in moved.iter().chain(&second) {
+            assert_eq!(owner_and_dacl(path).0, user, "{}", path.display());
+        }
+        drop(journal);
     }
 
     /// ADR-035 J.8 (slice WS-W2): a junction where the journal's directory should be is refused,
@@ -3343,12 +3404,18 @@ mod tests {
             let previous = Layout::under(&scratch.build()).previous();
             previous.join(k.to_string()).join("units/0.json").is_file()
         };
+        fs::write(scratch.file("Shapes/Square.class.st"), "square v2\n").unwrap();
+        fs::write(scratch.file("Shapes/Circle.class.st"), "circle v1\n").unwrap();
         for _ in 0..7 {
             let journal = open();
             // Ended between the unit's manifest and its line.
             journal.snapshot(0).unwrap();
         }
         let journal = open();
+        // Nothing of those is left, neither the manifest nor the contents that it named.
+        let count = |dir: PathBuf| fs::read_dir(dir).unwrap().count();
+        assert_eq!(count(journal.layout.units()), 0);
+        assert_eq!(count(journal.layout.store()), 1);
         assert!(first(1));
         assert!(
             !Layout::under(&scratch.build())
