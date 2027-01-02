@@ -709,7 +709,11 @@ struct End {
 impl End {
     /// The initiator's end of a new connection to the loopback port `to`, its handshake done.
     fn connect(to: u16) -> Option<End> {
-        let stream = TcpStream::connect(("127.0.0.1", to)).ok()?;
+        End::over(TcpStream::connect(("127.0.0.1", to)).ok()?)
+    }
+
+    /// The initiator's end over `stream`, its handshake done.
+    fn over(stream: TcpStream) -> Option<End> {
         End::secured(Initiator::new().ok()?.connect().ok()?, stream)
     }
 
@@ -1501,8 +1505,9 @@ fn a_byte_a_second_buys_no_time() {
                     });
                 });
                 scope.spawn(move || {
+                    let stream = TcpStream::connect(("127.0.0.1", door)).unwrap();
                     let began = Instant::now();
-                    let mut end = End::connect(door).expect("a handshake");
+                    let mut end = End::over(stream).expect("a handshake");
                     let mut stream = end.stream.try_clone().unwrap();
                     let opening = [&30_000u32.to_be_bytes()[..], &[133; 60]].concat();
                     ended_at_the_deadline(began, &mut stream, |_, at| {
@@ -1515,7 +1520,8 @@ fn a_byte_a_second_buys_no_time() {
 }
 
 /// Has `send` send one byte a second, told its number, until the peer ends the connection, which it
-/// must do at the opening deadline after `began`.
+/// must do at the opening deadline after `began`, the moment at which the connection was made: the
+/// deadline runs from its acceptance (§6.5.4).
 fn ended_at_the_deadline(
     began: Instant,
     stream: &mut TcpStream,

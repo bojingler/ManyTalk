@@ -137,6 +137,22 @@ pub struct Deployed {
     pub dir: PathBuf,
 }
 
+/// Makes this process's table of open files large, once, before a case times anything. Linux
+/// enlarges it at 64, 128, 256 and 512 files. Where the process has several threads, each that
+/// opens a file or a connection then waits until every processor of the machine has passed a quiet
+/// state (`synchronize_rcu`), which took up to five seconds on a machine under load. It never
+/// shrinks. The nodes are processes of their own, and have their own.
+#[cfg(target_os = "linux")]
+fn make_room_for_files() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let files: Vec<_> = (0..520)
+            .map_while(|_| std::fs::File::open("/dev/null").ok())
+            .collect();
+        drop(files);
+    });
+}
+
 impl Deployed {
     /// The deployment of three voters and one home that the cases share, made by the first case
     /// that asks for it.
@@ -152,6 +168,8 @@ impl Deployed {
     /// The deployment that `make` makes for the first case that asks for it, given its name; every
     /// case of a test binary gives the same.
     pub fn shared_as(make: impl Fn(&str) -> Deployed) -> Arc<Deployed> {
+        #[cfg(target_os = "linux")]
+        make_room_for_files();
         static SHARED: Mutex<(Weak<Deployed>, usize)> = Mutex::new((Weak::new(), 0));
         let mut shared = SHARED
             .lock()
