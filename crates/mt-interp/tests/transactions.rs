@@ -4570,21 +4570,28 @@ fn a_pause_ends_beside_a_sleeping_worker_when_the_last_process_calls_the_host() 
 /// ADR-011, "An idle worker sleeps until it is woken": a timer of a process that has ended is the
 /// last thing the host's worker waits for. It fires for nobody, on whichever worker keeps the
 /// deadline, and the deadlock is reported then.
+///
+/// A wake that is lost shows in the test build `idle-events-only` alone, whose sleeps end by
+/// themselves after ten minutes. In the others that takes a second, and a busy machine was as late
+/// as that with every wake in its place (1,485 ms, where no sleep could end by itself), so the time
+/// says nothing there.
 #[test]
 fn a_deadlock_is_reported_when_the_last_timer_fires_for_nobody() {
     // Which worker keeps the deadline is chance; where it is the host's own, nobody has to wake it.
     for _ in 0..6 {
         let (mut s, pool) = open_parallel(3);
         let pid = s.admit(
-            "| sleeper | sleeper := Task execute: [ SystemClock sleepMillis: 500 ]. \
-             SystemClock sleepMillis: 50. sleeper cancel. Checkpoint await: #never",
+            "| sleeper | sleeper := Task execute: [ Checkpoint reach: #sleeps. SystemClock sleepMillis: 500 ]. \
+             Checkpoint await: #sleeps. SystemClock sleepMillis: 50. sleeper cancel. Checkpoint await: #never",
         );
         let begun = std::time::Instant::now();
         let run = s.run(pid);
         let elapsed = begun.elapsed().as_millis();
-        assert!(matches!(run, Run::Deadlock(_)), "{run:?}");
-        // The backstop of a sleep would end it after a second.
-        assert!((450..850).contains(&elapsed), "after {elapsed} ms");
+        let Run::Deadlock(report) = run else {
+            panic!("{run:?}")
+        };
+        assert!(report.contains("awaiting #never"), "{report}");
+        assert!((450..30_000).contains(&elapsed), "after {elapsed} ms");
         drop(pool);
     }
 }
@@ -4622,7 +4629,8 @@ impl Host for ClockHost {
 
 /// ADR-011, "An idle worker sleeps until it is woken": the worker that kept a deadline runs the
 /// process it wakes, for longer than the host looks, and the process parks for good then. The host
-/// hears of it from that worker, or is that worker itself, and doesn't sleep out its second.
+/// hears of it from that worker, or is that worker itself, and doesn't sleep out its backstop: the
+/// build `idle-events-only` tells, as above.
 #[test]
 fn a_deadlock_after_a_timer_and_a_long_run_is_reported_at_once() {
     for workers in [1, 2, 4] {
@@ -4637,7 +4645,7 @@ fn a_deadlock_after_a_timer_and_a_long_run_is_reported_at_once() {
             let run = s.run(pid);
             assert!(matches!(run, Run::Deadlock(_)), "{run:?}");
             let late = parked.lock().unwrap().take().unwrap().elapsed();
-            assert!(late.as_millis() < 500, "{workers} workers: {late:?} later");
+            assert!(late.as_secs() < 30, "{workers} workers: {late:?} later");
         }
         drop(pool);
     }
