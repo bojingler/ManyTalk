@@ -675,6 +675,9 @@ them now: rename yours.
 - **Taking in thousands of changed files takes its time once.** After a branch was switched, `adopt_changes` needed 449 s for 2,000 files and 1,779 for
   4,000; now 36 and 93. And one yes takes in all of them. Before, it asked about all and took in only those that it had compared already, 96 of 300 in a new
   workspace; the others were left for another call. Its answer names the files that did not come in, and counts the others by package.
+- **The question about many changed files begins with what matters.** For more than 50 files `adopt_changes` names first what goes, what loses variables or values,
+  and where the file's version replaces a change made in the image. Then come the first 50 files, and the rest as numbers for each package. It had named everything
+  in the files' order, 222,000 characters for 2,000 files. Of a class whose file went to another package's folder it no longer says that the class is removed.
 - **`image_info` names at most 50 of the files that changed on disk.** If there are more, as after a branch was switched in git, it has the number of
   files and changes of each package, in `divergedByPackage`. An `export_tonel` of more than 190,000 characters is refused as `tooLong`, and says
   where Claude can read the text: in your files, or class by class.

@@ -6832,6 +6832,7 @@ ToolSession >> loadFromDisk: args id: id [
 				yourself ]) asArray;
 			at: 'refused' put: ((judged at: 1) collect: [ :each | Dictionary new at: 'path' put: (each at: 1); at: 'target' put: (each at: 2); at: 'text' put: (each at: 3); yourself ]) asArray;
 			at: 'open' put: ((judged at: 2) collect: [ :each | Dictionary new at: 'path' put: (each at: 1); at: 'target' put: (each at: 2); yourself ]) asArray;
+			at: 'moved' put: (self removalsKeptOf: toApply moves: moved judged: judged);
 			yourself) ].
 	step := 0.
 	take := [ :pair | | target var text |
@@ -6993,6 +6994,22 @@ ToolSession >> movesIn: somePairs [
 						pair at: 1.
 						([ self askSourcesWriter: #methodKeysIn: with: { elsewhere } ] on: Error do: [ :error | error return: #() ]) asSet } ] ] ].
 	^ moves
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> removalsKeptOf: somePairs moves: someMoves judged: aJudgement [
+	"Which of somePairs, { path. target } each, are gone from their file and stay in the image, since another file has them now: { path, target } each. A method that came into another file counts only where aJudgement (problemsAmong:headers:) neither refuses it nor leaves it open, since it goes if that one doesn't come in."
+	| doubtful arriving |
+	doubtful := (((aJudgement at: 1), (aJudgement at: 2)) collect: [ :each | { each at: 1. each at: 2 } ]) asSet.
+	arriving := Set new.
+	somePairs do: [ :pair | | target |
+		target := pair at: 2.
+		((target at: 2) == #method and: [ (target at: 7) notNil and: [ (doubtful includes: { pair at: 1. target at: 1 }) not ] ]) ifTrue: [ arriving add: (self methodKeyOf: target) ] ].
+	^ ((somePairs select: [ :pair | | target |
+		target := pair at: 2.
+		(self isRemovalKeptBy: someMoves of: target in: (pair at: 1))
+			or: [ (target at: 2) == #method and: [ (target at: 7) isNil and: [ arriving includes: (self methodKeyOf: target) ] ] ] ])
+		collect: [ :pair | Dictionary new at: 'path' put: (pair at: 1); at: 'target' put: ((pair at: 2) at: 1); yourself ]) asArray
 ]
 
 { #category : #'operations - disk' }

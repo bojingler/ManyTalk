@@ -10922,4 +10922,13 @@ Turned down: a larger share of each reply for notices. The text would still be r
   was told that changes could not be told. A workspace's own queue holds a hundred: the rest go into the one notice of what came in, as a number.
 - Each change is applied by itself, as before. The package manager has nothing to do for the whole image in one of them any more since the indexes of 2 January.
 
-What stays as it is: the dialog names each file and each change in it, 222,000 characters for 2,000 files.
+**The question for many files.** The dialog named each file and each change in it, 222,000 characters for 2,000 files, and what is grave stood somewhere among them. Beyond 50 files or 200 changes it has three parts now
+(`McpEndpoint >> messageOfAdopting:keep:check:out:`).
+
+- First what nobody may miss, by name and with its file, whatever the number, in this order (`graveKinds`): classes that lose values which objects have, classes that go, classes that lose or rename a variable, changes that take the place of one made in the image,
+  files that are written over, methods that go, and package records. A class that only gets a variable more loses nothing and stands among the others. The numbers by kind stand above them. Of more than 200 the first 200 are named, and the text says so.
+- Then the others in the first 50 files as before, and for the rest the number of changes and files of each package, with the number of those that come in only if they compile.
+- And where all of it can be read before one answers: the browser's **Load from disk…**, if there is one, and git. After a switch of branches `git status` shows nothing, so the text names `git diff @{-1}` too.
+
+What only went to another file is no loss. The check says which targets these are (`moved`), and the dialog says that they stay in the image. It said "removed from the image" of every class whose file had gone to another package's folder. A method counts
+as moved only where the other file's version is sure to come in. The methods that go with their class are a number in its line.

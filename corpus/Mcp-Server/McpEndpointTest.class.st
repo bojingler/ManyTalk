@@ -7173,3 +7173,129 @@ McpEndpointTest >> testANoticeThatWaitsAsksTheWriterNothing [
 	self assert: before equals: writer events.
 	self assert: 60 equals: ((self noticesOf: (self evaluate: '3 + 4' in: waits)) first at: 'files')
 ]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> questionOfAdopting: someKeys in: aHandle [
+	"What the user is asked when everything is to be taken in and the image's version of someKeys stays."
+	^ ((((self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: aHandle; at: 'keep' put: someKeys; yourself)) at: 'inputRequests') at: 'approval') at: 'params') at: 'message'
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testTheQuestionNamesWhatIsGraveHoweverManyFilesThereAre [
+	"Up to fifty files each stands with its changes. Of more the user reads by name what goes, what loses something and what somebody made in the image, though these files are the last ones, then the first of the others, and of the rest the numbers for each package. So twice the files make the question no longer. A class that went to another package's folder is none that goes."
+	| files names specials define path change graves words var shown |
+	files := RecordingFiles new.
+	names := (1 to: 140) collect: [ :each | 'GraveAdopt', each printString ].
+	specials := #('GraveZBoth' 'GraveZGoes' 'GraveZKept' 'GraveZLoses' 'GraveZMethod' 'GraveZMoved').
+	path := [ :name | '/sources/Mcp-Server/', name, '.class.st' ].
+	define := [ :name :variables |
+		PackageManager apply: (ClassSave package: #'Mcp-Server' definition: 'Class { #name : #', name, ', #superclass : #IdentityObject, ', variables, '#category : ''Mcp-Server'' }' comment: nil newVersion: false methods: (#('answer' 'more') collect: [ :each | { #instance. each, ' ^ 1'. #probe } ])) ifRefused: [ :refusal | self fail: refusal text ].
+		files at: (path value: name) put: ((ToolSession on: nil) tonelOfClass: (Smalltalk at: name asSymbol)) ].
+	change := [ :name :old :new | files at: (path value: name) put: (self replace: old with: new in: (files textAt: (path value: name))) ].
+	graves := #('class GraveZGoes' 'class GraveZLoses' 'GraveZBoth >> answer' 'GraveZKept >> answer' 'GraveZMethod >> more').
+	words := #('changed on disk; removed from the image, as on disk, with 2 methods'
+		'changed on disk; the file''s version is taken, if the image accepts the class. Its objects lose `plain`. With it goes what the class has in `Shared`'
+		'changed on disk and in the image; the file''s version is taken, if it compiles'
+		'changed on disk and in the image; the image''s version is kept and written over the file'
+		'changed on disk; removed from the image, as on disk').
+	[ | w sizes |
+	names do: [ :name | define value: name value: '' ].
+	specials do: [ :name | define value: name value: (name = 'GraveZLoses' ifTrue: [ '#instVars : [ ''kept'', ''plain'' ], #classVars : [ ''var Shared'' ], ' ] ifFalse: [ '' ]) ].
+	files takeBases; textFiles: 16.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	capabilities := self asking.
+	w := self open: 'grave'.
+	#('GraveZBoth' 'GraveZKept') do: [ :name |
+		PackageManager apply: (MethodSave behavior: (Smalltalk at: name asSymbol) source: 'answer ^ 3' category: #probe) ifRefused: [ :refusal | self fail: refusal text ].
+		change value: name value: '^ 1' value: '^ 2' ].
+	files at: '/sources/Web-Tools/GraveZMoved.class.st' put: (self replace: '''Mcp-Server''' with: '''Web-Tools''' in: (files textAt: (path value: 'GraveZMoved'))).
+	#('GraveZGoes' 'GraveZMoved') do: [ :name | files remove: (path value: name) ].
+	change value: 'GraveZLoses' value: '''kept'', ''plain''' value: '''kept'''.
+	change value: 'GraveZLoses' value: '	#classVars : [ ''var Shared'' ],
+' value: ''.
+	files at: (path value: 'GraveZMethod') put: ([ :text | text copyFrom: 1 to: (text indexOfSubstring: '{ #category : #probe }
+GraveZMethod >> more') - 1 ] value: (files textAt: (path value: 'GraveZMethod'))).
+	shown := 0.
+	sizes := #(20 70 140) collect: [ :count | | message |
+		names doWithIndex: [ :name :index | (index > shown and: [ index <= count ]) ifTrue: [ change value: name value: '^ 1' value: '^ 2' ] ].
+		shown := count.
+		message := self questionOfAdopting: #('GraveZKept >> answer') in: w.
+		graves with: words do: [ :key :line | | class place |
+			class := key copyFrom: (key indexOfSubstring: 'Grave') to: key size.
+			place := count > 50 ifTrue: [ ' in Mcp-Server/', ((class includesSubstring: ' ') ifTrue: [ class copyUpTo: $  ] ifFalse: [ class ]), '.class.st' ] ifFalse: [ '' ].
+			self assert: (message includesSubstring: '- ', key, place, ': ', line) description: message ].
+		self assert: (message includesSubstring: 'GraveZMoved: changed on disk; it stays in the image, since another file has it now') = (count <= 50) description: message.
+		count > 50 ifTrue: [ | others |
+			self assert: (message includesSubstring: (count + 7) printString, ' files with ', (count + 9) printString, ' changes. Look at these first: 1 class goes; 1 class loses or renames a variable; 1 change takes the place of one that was made in the image; 1 version in a file is written over with the image''s; 1 method goes.') description: message.
+			self assert: (message includesSubstring: 'git diff @{-1}').
+			others := message indexOfSubstring: 'The first of the others:'.
+			graves do: [ :key | self assert: (message indexOfSubstring: '- ', key) < others description: key ].
+			"Fifty files of the others with a change each, and what is left: the rest of the methods, and the class that went to another folder."
+			self assert: (message includesSubstring: 'And ', (count - 50 + 4) printString, ' more changes, where the file''s version is taken (', (count - 50) printString, ' of them if they compile or the image accepts the class), by package:
+- Mcp-Server: ', (count - 50 + 3) printString, ' changes in ', (count - 50 + 1) printString, ' files
+- Web-Tools: 1 change in 1 file') description: message ].
+		message size ].
+	self assert: (sizes at: 3) - (sizes at: 2) < 200 description: sizes printString ]
+		ensure: [ names, specials do: [ :name | PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ] ] ]
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testTheQuestionCountsWhatIsGraveWhereItIsTooMuchToName [
+	"Two hundred are named, the gravest first, whatever their files. How many there are of each kind stands above them, and that the others are to be read elsewhere."
+	| files path |
+	files := RecordingFiles new.
+	path := [ :name | '/sources/Mcp-Server/', name, '.class.st' ].
+	[ | w message text |
+	#('GraveAll' 'GraveZLast') do: [ :name |
+		PackageManager apply: (ClassSave package: #'Mcp-Server' definition: 'Class { #name : #', name, ', #superclass : #IdentityObject, #category : ''Mcp-Server'' }' comment: nil newVersion: false methods: ((1 to: 210) collect: [ :each | { #instance. 'answer', each printString, ' ^ 1'. #probe } ]) asArray) ifRefused: [ :refusal | self fail: refusal text ].
+		files at: (path value: name) put: ((ToolSession on: nil) tonelOfClass: (Smalltalk at: name asSymbol)) ].
+	files takeBases.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	capabilities := self asking.
+	w := self open: 'too much'.
+	text := files textAt: (path value: 'GraveAll').
+	files at: (path value: 'GraveAll') put: (text copyFrom: 1 to: (text indexOfSubstring: '{ #category : #probe }') - 1).
+	files remove: (path value: 'GraveZLast').
+	message := self questionOfAdopting: #() in: w.
+	self assert: (message includesSubstring: '2 files with 211 changes. Look at these first: 1 class goes; 210 methods go. These are more than a dialog can name. The first 200 follow in this order: read the others before you answer.') description: message.
+	self assert: (message indexOfSubstring: '- class GraveZLast in Mcp-Server/GraveZLast.class.st: changed on disk; removed from the image, as on disk, with 210 methods') < (message indexOfSubstring: '- GraveAll >> answer') description: message.
+	self assert: (message includesSubstring: '- and 11 more of these') description: message ]
+		ensure: [ #('GraveAll' 'GraveZLast') do: [ :name | PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ] ] ]
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testAMethodThatWentToAnotherFileIsNotSaidToGo [
+	"A method that left its class's file and stands in another package's extension of the class now stays in the image, and the question says so. If the other file's version doesn't compile, the method goes, and the question says that."
+	| files class extension |
+	files := RecordingFiles new.
+	class := '/sources/Mcp-Server/GraveHome.class.st'.
+	extension := '/sources/Web-Tools/GraveHome.extension.st'.
+	[ | text w |
+	PackageManager apply: (ClassSave package: #'Mcp-Server' definition: 'Class { #name : #GraveHome, #superclass : #IdentityObject, #category : ''Mcp-Server'' }' comment: nil newVersion: false methods: { { #instance. 'answer ^ 1'. #probe }. { #instance. 'more ^ 1'. #probe } }) ifRefused: [ :refusal | self fail: refusal text ].
+	files at: class put: ((ToolSession on: nil) tonelOfClass: (Smalltalk at: #GraveHome)).
+	files takeBases.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	capabilities := self asking.
+	w := self open: 'moved'.
+	text := files textAt: class.
+	files at: class put: (text copyFrom: 1 to: (text indexOfSubstring: '{ #category : #probe }
+GraveHome >> more') - 1).
+	#(']' '')
+		with: #('GraveHome >> more: changed on disk; it stays in the image, since another file has it now' 'GraveHome >> more: changed on disk; removed from the image, as on disk')
+		do: [ :end :words |
+			files at: extension put: 'Extension { #name : #GraveHome }
+
+{ #category : #''*Web-Tools'' }
+GraveHome >> more [
+	^ ', (end isEmpty ifTrue: [ ':= 2' ] ifFalse: [ '2' ]), '
+]
+'.
+			[ :question | self assert: (question includesSubstring: '- ', words) description: question ] value: (self questionOfAdopting: #() in: w) ].
+	files at: extension put: (self replace: ':= 2' with: '2' in: (files textAt: extension)).
+	self deny: ((self adopting: (Dictionary new at: 'workspace' put: w; yourself)) at: 'isError').
+	self assert: 2 equals: (Smalltalk at: #GraveHome) new more ]
+		ensure: [ PackageManager apply: (ClassRemoval className: #GraveHome) ifRefused: [ :refusal | nil ] ]
+]

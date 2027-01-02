@@ -626,6 +626,16 @@ which objects have a value, or has a new name in the place of an old one, Claude
 What can't be taken in stands apart in the question, with the reason: a method whose category names another package, for instance, or one that
 doesn't compile. If nothing can, you are not asked. Where a class comes in too, nobody knows yet whether a method compiles. It is taken "if it compiles".
 
+For more than 50 files the question is shorter, and begins with what you have to look at:
+
+1. By name, whatever the number of files: classes and methods that go, classes that lose variables or values or rename a variable, packages with
+   other requirements, changes made in the image that the file's version replaces, and files that are written over. If these are more than 200, it gives their number by kind and names the first 200.
+2. The other changes in the first 50 files.
+3. For the rest, how many files and changes each package has.
+
+You can read all of it before you answer: in the browser under **Load from disk…**, or with `git diff`. After you have switched branches,
+`git diff @{-1}` shows what differs from the one before.
+
 <!-- tool: adopt_changes -->
 *destructive*
 

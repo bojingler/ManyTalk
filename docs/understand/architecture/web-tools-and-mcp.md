@@ -714,7 +714,8 @@ workspaces that registered the target; a change of such a target is refused unti
 disk… or the endpoint's `adopt_changes` after the user's approval. Where a class header among them would take values from objects, or has a
 new variable in the place of another, something has to be said before anything is taken in: the page asks in the dialog
 (`#askLoad`, with the questions of Save), and the tool is refused with the words to send, before it asks for the approval
-(`code.loadFromDisk`'s `check`). A file whose method gets a variable's new name by itself, and that has another change on disk, is taken in with the
+(`code.loadFromDisk`'s `check`). The approval names each file up to fifty. Beyond that it names what goes, what loses something and what replaces a change of the image's
+(`McpEndpoint >> graveKinds`), and counts the rest by package. A file whose method gets a variable's new name by itself, and that has another change on disk, is taken in with the
 header or neither is (`DiskHeaders >> newNames`). One process writes a project, and a second serves it
 read-only (`Floor`: no journal, an image of its own, every write refused) until it can take writing over. Both are in part 11:
 [files that change outside the image](web-server-and-sessions.md#files-that-change-outside-the-image) and
