@@ -207,6 +207,18 @@ ClassSideStateTest >> testDeclaredBindingsAreBoundBeforeInitialize [
 ]
 
 { #category : #'tests - forms' }
+ClassSideStateTest >> testARuleInADeclarationNamesTheValues [
+	"§4.9.3, §4.9.4, §6.4: in a rule that a declaration holds, the name of a class variable means what it means in a method. A rule's own
+	store wins over its result, a read of the own binding is a nested one, and another binding is read by its value."
+	| answers |
+	answers := [ :selector | [ DeclaredRuleFixture perform: selector ] on: RecursiveInitialization do: [ :e | e return: #recursive ] ].
+	#(#(#limit 10) #(#itself #recursive) #(#first 6) #(#ofCurrent 3) #(#share 4) #(#own 4) #(#ownItself #recursive) #(#extent 8)) do: [ :each |
+		self assert: (each at: 2) equals: (answers value: (each at: 1)).
+		"Again: a binding keeps what it has, and a failed rule is asked anew."
+		self assert: (each at: 2) equals: (answers value: (each at: 1)) ]
+]
+
+{ #category : #'tests - forms' }
 ClassSideStateTest >> testLocalClassVariableIsProcessLocal [
 	"ADR-021 F.1, §6.4: Cache is local with the rule [ Dictionary new ]: every process reads a
 	Dictionary of its own through the plain name, created on its first access; a store through the

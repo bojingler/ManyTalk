@@ -2300,6 +2300,44 @@ method Point class>>initializeDeclaredBindings
           1 send 0 0                            ; #new
           4 returnBlock
 
+=== ADR-021 F.1 a rule in initializeDeclaredBindings names the values (4.9.3, 4.9.4)
+initializeDeclaredBindings OnceDefault := WriteOnce rule: [ OnceDefault := LocalCache. DynamicCurrent ] asSafeCallable
+---
+method Point class>>initializeDeclaredBindings
+  arguments 0 temporaries 0 max-stack 2
+  literals
+    0 WriteOnce (global)
+    1 <block>
+    2 #asSafeCallable
+    3 #rule:
+    4 Point.OnceDefault (class variable)
+  code
+        0 pushGlobal 0                        ; WriteOnce (global)
+        2 createBlock 1 0                     ; block 1
+        5 send 2 0                            ; #asSafeCallable
+        8 send 3 1                            ; #rule:
+       11 popStoreGlobal 4                    ; Point.OnceDefault (class variable)
+       13 pushSelf
+       14 returnMethod
+  block 1 depth 1
+    arguments 0 temporaries 0 max-stack 2 nlr false
+    manifest (none)
+    literals
+      0 Point.OnceDefault (class variable)
+      1 Point.LocalCache (class variable)
+      2 #value
+      3 #value:
+      4 Point.DynamicCurrent (class variable)
+    code
+          0 pushGlobal 0                        ; Point.OnceDefault (class variable)
+          2 pushGlobal 1                        ; Point.LocalCache (class variable)
+          4 send 2 0                            ; #value
+          7 send 3 1                            ; #value:
+         10 pop
+         11 pushGlobal 4                        ; Point.DynamicCurrent (class variable)
+         13 send 2 0                            ; #value
+         16 returnBlock
+
 === ADR-022 J row 3 literal plans of under: forms (shortcut)
 plans: r | var total var count | total := 1. count := 2. Transcript fork: [ count ] under: #(count); fork: [ total ] under: #(total). ^ { [ total ] futureUnder: #(total). Task execute: [ count ] transferTo: r under: #(count count). [ total + count ] futureUnder: #(total count). (Generator on: [ :y | y yield: total ] under: #(total)) capacity: 2. [ 7 ] futureUnder: #(). #(total) size. [ 7 ] privateSpawnUnder: #() transferTo: nil on: nil controlled: false }
 ---

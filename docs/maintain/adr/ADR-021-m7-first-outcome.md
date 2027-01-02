@@ -1275,7 +1275,9 @@ class-side method `initializeDeclaredBindings` (category `class initialization`)
 its source text** by the lowering and by `classDefine` alike — deterministic, so `sourceCode` is
 never nil, the fixpoint recompiles it like any method, and the browser shows it as derived —, which
 `bootstrapClasses` and C.3's sequence run before `initialize`; a declared rule's block is compiled
-in the class's scope. Reflection respects the forms: `classVarNamed:` on a `local` answers the
+in the class's scope. This method stores into the bindings themselves, by its own statements and by them alone: in a rule, which is a part of such a statement,
+a name is desugared as in any method (§4.9.3, §4.9.4; amended on 2027-01-02. Until then the whole method was compiled without the desugaring, and a rule met the
+facility of another name, and of its own). Reflection respects the forms: `classVarNamed:` on a `local` answers the
 process's value, on a `once` evaluates the rule as a read does, and `classVarNamed:put:` meets the
 same barrier a store meets (ADR-014 §1). `manytalk convert` gains nothing: no classic form maps onto
 these markers (compatibility row 32's process-local default for classic packages is the parcel's,

@@ -65,6 +65,11 @@ PositionedGenerator >> effect: aNode [
 	^ self at: aNode do: [ super effect: aNode ]
 ]
 
+{ #category : #statements }
+PositionedGenerator >> bindFacility: aNode [
+	^ self at: aNode do: [ super bindFacility: aNode ]
+]
+
 { #category : #closures }
 PositionedGenerator >> closure: aBlockNode [
 	^ self at: aBlockNode do: [ super closure: aBlockNode ]

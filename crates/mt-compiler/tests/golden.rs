@@ -345,6 +345,10 @@ const CASES: &[Case] = &[
         "ADR-021 F.1 initializeDeclaredBindings binds the facilities themselves",
         "initializeDeclaredBindings LocalCache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable. DynamicCurrent := DynamicBinding default: nil. OnceDefault := WriteOnce rule: [ self new ] asSafeCallable. localTally := ProcessLocal default: nil",
     ),
+    class_side(
+        "ADR-021 F.1 a rule in initializeDeclaredBindings names the values (4.9.3, 4.9.4)",
+        "initializeDeclaredBindings OnceDefault := WriteOnce rule: [ OnceDefault := LocalCache. DynamicCurrent ] asSafeCallable",
+    ),
     // ADR-022 J row 3 (slice WS-B8.1): a literal array of Symbols as the plan argument of an
     // `under:` form is a capture-plan literal — equal plans share a slot, a repeated name merges,
     // `#()` is the empty plan, a cascade's messages are messages —, while a literal array

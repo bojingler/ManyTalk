@@ -61,8 +61,9 @@ into a dynamic name is the policy error #storeIntoDynamicBinding with the Rust c
 value:during: sent to a dynamic name — alone, or as every message of a cascade — reaches the facility
 itself (Current value: x during: [ ... ] binds an extent, F.1's table: unchanged); and the class-side
 method initializeDeclaredBindings, which the boot and classDefine generate to bind the facilities,
-compiles its names as plain bindings (recognised by its selector, as the Rust compiler recognises
-it). Built by slice WS-B6.2; the forms' desugaring by WS-B6.3."
+stores into the plain bindings in its own statements (recognised by its selector, as the Rust compiler
+recognises it); in the rules, which are parts of these statements, a name means what it means everywhere
+(§4.9.3, §4.9.4). Built by slice WS-B6.2; the forms' desugaring by WS-B6.3."
 Class {
 	#name : #CodeGenerator,
 	#superclass : #IdentityObject,
@@ -131,7 +132,7 @@ CodeGenerator >> setContext: aScopeAnalyser policy: aSymbol [
 CodeGenerator class >> declaredBindingsSelector [
 	"The class-side method the boot and classDefine generate from a class header to bind the
 	facilities of its local, dynamic and once names (mt_compiler::DECLARED_BINDINGS_SELECTOR;
-	ADR-021 F.1): compiled without the desugaring."
+	ADR-021 F.1): its own statements are compiled without the desugaring."
 	^ #initializeDeclaredBindings
 ]
 
@@ -794,10 +795,8 @@ CodeGenerator >> keepName: aSymbol times: anInteger at: aNode [
 CodeGenerator >> facilityFormOf: aBinding [
 	"The facility form of a resolved name (Compiler::facility_form; ADR-021 F.1): #local, #dynamic
 	or #once when the name is a class variable or, on the class side, a class-side instance
-	variable declared so — and the method is not the generated initializeDeclaredBindings, which
-	binds the facilities themselves; nil for everything else."
+	variable declared so; nil for everything else."
 	| kind form |
-	bindsFacilities ifTrue: [ ^ nil ].
 	kind := aBinding at: 1.
 	form := (kind == #global and: [ (aBinding at: 2) isClassVariable ])
 		ifTrue: [ context classSideFormOf: (aBinding at: 2) name ]
@@ -863,16 +862,21 @@ CodeGenerator >> pushVariable: aVariableNode [
 
 { #category : #variables }
 CodeGenerator >> assignment: aTargetNode value: aValueNode forEffect: aBoolean [
+	^ self assignment: aTargetNode value: aValueNode forEffect: aBoolean bindingFacility: false
+]
+
+{ #category : #variables }
+CodeGenerator >> assignment: aTargetNode value: aValueNode forEffect: aBoolean bindingFacility: bindsFacility [
 	"target := value, leaving the value on the stack unless aBoolean (Compiler::assignment):
 	the binding statement of an assign-once temporary is a popBindTemporary (ADR-012 §3), a
 	store into an argument or a binding a policy error, a store into a local or once class-side
 	name the facility's value: (ADR-021 F.1) and into a dynamic one a policy error, everything else
-	a store. ADR-004."
+	a store. With bindsFacility the target is the binding itself, whatever its form. ADR-004."
 	| binding kind depth form |
 	aTargetNode isReservedWord ifTrue: [
 		^ self policy: #cannotStoreIntoReservedWord problem: 'cannot store into ' , aTargetNode name asString at: aTargetNode ].
 	binding := self resolve: aTargetNode.
-	form := self facilityFormOf: binding.
+	form := bindsFacility ifTrue: [ nil ] ifFalse: [ self facilityFormOf: binding ].
 	form notNil ifTrue: [
 		| start |
 		form == #dynamic ifTrue: [
@@ -947,9 +951,15 @@ CodeGenerator >> methodBody: statementNodes [
 		each isReturnNode ifTrue: [
 			(self expression: each value) == #value ifTrue: [ self emit: #returnMethod ].
 			^ self ].
-		self effect: each ].
+		(bindsFacilities and: [ each isAssignmentNode ]) ifTrue: [ self bindFacility: each ] ifFalse: [ self effect: each ] ].
 	self emit: #pushSelf.
 	self emit: #returnMethod
+]
+
+{ #category : #statements }
+CodeGenerator >> bindFacility: aNode [
+	"A statement of initializeDeclaredBindings: the facility goes into the binding itself."
+	^ self assignment: aNode variable value: aNode value forEffect: true bindingFacility: true
 ]
 
 { #category : #statements }

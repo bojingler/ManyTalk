@@ -76,10 +76,11 @@
 //! ```
 //!
 //! The shortcut and the standard form compile to the same bytecode and literals
-//! (`tests/forms.rs`). The one method compiled without the desugaring is the class-side
+//! (`tests/forms.rs`). The one method whose stores aren't desugared is the class-side
 //! [`DECLARED_BINDINGS_SELECTOR`] (`initializeDeclaredBindings`), which the boot and `classDefine`
 //! generate to bind the facilities themselves (`Cache := ProcessLocal fresh: [ Dictionary new ]`):
-//! its stores reach the bindings. `var` cells and constants compile as before.
+//! its own statements store into the bindings. In the rules, which are parts of these statements, the
+//! names are desugared as everywhere (§4.9.3, §4.9.4). `var` cells and constants compile as before.
 //!
 //! # Code shape
 //!

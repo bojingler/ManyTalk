@@ -353,9 +353,10 @@ pub(crate) struct Compiler<'a> {
     analysis: BindingAnalysis,
     /// What [`Self::stays_a_closure`] decided for the unit's blocks.
     closures: RefCell<Decisions>,
-    /// Whether a class-side name declared `local`, `dynamic` or `once` compiles as the plain
-    /// binding instead of the facility's `value`/`value:` (ADR-021 F.1): true only for the
-    /// class-side [`DECLARED_BINDINGS_SELECTOR`], which binds the facilities themselves.
+    /// Whether the method's own statements store into a class-side name declared `local`, `dynamic` or
+    /// `once` as into the plain binding, and not by the facility's `value:` (ADR-021 F.1): true only for the
+    /// class-side [`DECLARED_BINDINGS_SELECTOR`], which binds the facilities themselves. In a rule, which is
+    /// a part of such a statement, a name means what it means everywhere (§4.9.3, §4.9.4).
     binds_facilities: bool,
 }
 
@@ -1152,12 +1153,8 @@ impl<'a> Compiler<'a> {
 
     /// The facility form of a resolved class-side name (ADR-021 F.1): `local`, `dynamic` or
     /// `once` when the name is a class variable or, on the class side, a class-side instance
-    /// variable declared so — and the method is not the generated `initializeDeclaredBindings`,
-    /// which binds the facilities themselves. `None` for everything else.
+    /// variable declared so. `None` for everything else.
     fn facility_form(&self, binding: &Binding) -> Option<ClassSideForm> {
-        if self.binds_facilities {
-            return None;
-        }
         let form = match binding {
             Binding::Global(Literal::ClassVariable { name, .. }) => {
                 self.class.class_side_form(name)
@@ -1228,12 +1225,14 @@ impl<'a> Compiler<'a> {
     }
 
     /// Compiles `target := value`. With `for_effect` nothing is left on the stack; otherwise
-    /// the assigned value is. Returns `Flow::Diverges` when the value expression diverges.
+    /// the assigned value is. With `binds_facility` the target is the binding itself, whatever its
+    /// form ([`Self::binds_facilities`]). Returns `Flow::Diverges` when the value expression diverges.
     fn assignment(
         &mut self,
         target: &Variable,
         value: &Expression,
         for_effect: bool,
+        binds_facility: bool,
     ) -> Result<Flow> {
         if is_reserved_word(&target.name) {
             return Err(CompileError::policy(
@@ -1243,7 +1242,9 @@ impl<'a> Compiler<'a> {
             ));
         }
         let binding = self.resolve(target)?;
-        if let Some(form) = self.facility_form(&binding) {
+        if let Some(form) = self.facility_form(&binding)
+            && !binds_facility
+        {
             if form == ClassSideForm::Dynamic {
                 return Err(CompileError::policy(
                     PolicyRule::StoreIntoDynamicBinding,
@@ -1376,7 +1377,7 @@ impl<'a> Compiler<'a> {
     /// Compiles an expression statement, leaving nothing on the stack.
     fn effect(&mut self, expression: &Expression) -> Result<()> {
         if let Expression::Assignment { target, value, .. } = expression {
-            self.assignment(target, value, true)?;
+            self.assignment(target, value, true, false)?;
             return Ok(());
         }
         if self.expression(expression)? == Flow::Value {
@@ -1394,6 +1395,11 @@ impl<'a> Compiler<'a> {
                         self.emit(Instruction::ReturnMethod);
                     }
                     return Ok(());
+                }
+                Statement::Expression(Expression::Assignment { target, value, .. })
+                    if self.binds_facilities =>
+                {
+                    self.assignment(target, value, true, true)?;
                 }
                 Statement::Expression(expression) => self.effect(expression)?,
             }
@@ -1539,7 +1545,9 @@ impl<'a> Compiler<'a> {
                 self.push_variable(variable)?;
                 Ok(Flow::Value)
             }
-            Expression::Assignment { target, value, .. } => self.assignment(target, value, false),
+            Expression::Assignment { target, value, .. } => {
+                self.assignment(target, value, false, false)
+            }
             Expression::Send {
                 receiver,
                 selector,

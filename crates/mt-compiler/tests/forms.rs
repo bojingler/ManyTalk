@@ -254,6 +254,12 @@ fn initialize_declared_bindings_binds_the_facilities_themselves() {
     let text = mt_compiler::disassemble_method(&with);
     assert!(text.contains("popStoreGlobal"), "{text}");
     assert!(!text.contains("value:"), "{text}");
+    // In a rule a name means what it means in any method (§4.9.3, §4.9.4): its own store and a read of another.
+    assert_alike(
+        true,
+        "initializeDeclaredBindings Default := WriteOnce rule: [ Default := Cache. Current ] asSafeCallable",
+        "initializeDeclaredBindings Default := WriteOnce rule: [ Default value: Cache value. Current value ] asSafeCallable",
+    );
     // Any other selector, and the instance side, desugar.
     let other = compile(
         "initializeOthers Cache := ProcessLocal fresh: [ Dictionary new ]",

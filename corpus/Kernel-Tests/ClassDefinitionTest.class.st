@@ -234,6 +234,20 @@ ClassDefinitionTest >> testLocalAndDynamicBindingsAreServedByFacilitiesInRegionZ
 ]
 
 { #category : #tests }
+ClassDefinitionTest >> testARuleOfARunTimeClassNamesTheValues [
+	"As ClassSideStateTest >> testARuleInADeclarationNamesTheValues, for a class that is defined while the image runs."
+	| class answers |
+	class := Behavior primDefine: {
+		#name -> (self freshName: 'DeclaredRule').
+		#superclass -> #IdentityObject.
+		#classVars -> #('once Limit := [ Limit := 10. 20 ]' 'once Itself := [ Itself ]' 'once First := [ Second + 1 ]' 'once Second := [ 5 ]'
+			'dynamic Current := 3' 'local Share := [ Current + 1 ]' 'local Own := [ Own := 4. 5 ]') }.
+	answers := [ :name | [ Compiler evaluate: name for: class ] on: RecursiveInitialization do: [ :e | e return: #recursive ] ].
+	#(#('Limit' 10) #('Itself' #recursive) #('First' 6) #('Share' 4) #('Own' 4)) do: [ :each |
+		self assert: (each at: 2) equals: (answers value: (each at: 1)) ]
+]
+
+{ #category : #tests }
 ClassDefinitionTest >> testTheGeneratedMethodIsTheBootsCharacterForCharacter [
 	"F.1, C.8 (a'): a class defined at run time with the class-side declarations of
 	ClassSideFormsFixture — its local, dynamic and once bindings — gets the

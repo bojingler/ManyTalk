@@ -470,6 +470,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     example. *With an error,* `BoundaryViolation`, where a program hands such a copy to another process: hand over the read-only Array itself, or
     `aCopy asReadOnlyCopy`. *Without an error* where one compares them with `==`. A literal Array and every other value is its own copy as before.
 
+40. **A rule in the declaration of a class-side variable reads the other variables by their values,** as a method does (§4.9.3, §4.9.4). This concerns only
+    rules that name a variable declared with `once`, `local` or `dynamic`, their own among them.
+
+    | in the declaration | in 0.11.0 | now |
+    |---|---|---|
+    | `'once Verbose := [ Level = 3 ]'` | `false`, whatever `Level` was: it was compared with the object that holds the value | whether `Level` is 3 |
+    | `'once Verbose := [ Level value = 3 ]'`, the way around it | whether `Level` is 3 | `MessageNotUnderstood`: take the `value` out |
+    | `'once Next := [ Level + 1 ]'` | `MessageNotUnderstood` | 4 |
+    | `'once Limit := [ Limit := 10. 20 ]'` | `ImmutableError` | 10 |
+    | `'once Own := [ Own ]'` | the object that holds the value | `RecursiveInitialization` |
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 

@@ -128,7 +128,8 @@ Warehouse cache at: #answer put: 42.
 "=> #(1 0)"
 ```
 
-A block of `once` or `local` that reads its own variable signals `RecursiveInitialization`.
+In such a block a name means what it means in a method: `'once Verbose := [ Level = 3 ]'` reads the value of `Level`, whatever its form. A block that reads
+its own variable signals `RecursiveInitialization`, and one that stores into it has decided: `Limit := 10` in the block of `Limit` wins over what the block answers.
 
 ### dynamic
 
