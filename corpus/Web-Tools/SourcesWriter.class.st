@@ -575,7 +575,10 @@ SourcesWriter >> withOwed: anAnswer [
 		add: { report at: 1. ((report at: 2) reject: [ :each | warnings includes: each ]) collect: [ :each | 'From a save before this one: ', each ] }
 		to: written
 		and: warnings.
-	^ self answerWritten: written asArray warnings: warnings asArray
+	"What waited at first, and is written now that the rest is."
+	^ self
+		answerWritten: written asArray
+		warnings: (warnings reject: [ :each | written anySatisfy: [ :path | (each beginsWith: path, ' was not written') and: [ (owed isEmpty and: [ owedPackages isEmpty ]) ] ] ]) asArray
 ]
 
 { #category : #requests }
@@ -654,7 +657,7 @@ SourcesWriter >> bytes: bytes include: aString [
 
 { #category : #syncing }
 SourcesWriter >> whatKeepsBack: aPackageName [
-	"Why the new package aPackageName can't have its package.st now, an Array of sentences: with it no build would take what other files have under its star (methodsInFormerFilesOf:). Those that can be written give it up at once, and each is written as it is to know it; but not a method that an evaluation removed or changed, which is saved in the file alone."
+	"Why the new package aPackageName can't have its package.st now, an Array of sentences: with it no build would take what other files have under its star (methodsInFormerFilesOf:). Those that can be written give it up at once, and each is written as it is to know it; but not a method that an evaluation removed or changed, which is saved in the file alone, nor one that the image has in a package without package.st, for the next build doesn't know that one."
 	^ ((self methodsInFormerFilesOf: aPackageName) collect: [ :each | | path bytes |
 		path := each at: 1.
 		bytes := self read: path.
@@ -663,8 +666,23 @@ SourcesWriter >> whatKeepsBack: aPackageName [
 				(self write: (bytes decodeUtf8From: 1 to: bytes size) to: path)
 					ifTrue: [ nil ]
 					ifFalse: [ 'Methods of ', aPackageName, ' are still in ', path, ', which can not be written now, and with the package.st of ', aPackageName, ' no build takes them from there. ', (self notWritten: path) ] ]
-			ifFalse: [
-				path, ' has ', (self wordsOf: (each at: 4) in: (each at: 2)), ' under the star of ', aPackageName, ', and with its package.st no build takes that from there. The image does not have it so, since an evaluation removed or changed it. Save it in the category that it is to have, or take it out of the file, and save again' ] ]) reject: [ :each | each isNil ]
+			ifFalse: [ | other |
+				other := (each at: 4) inject: nil into: [ :found :key | found ifNil: [ self packageWithoutFileOf: key of: (each at: 2) ] ].
+				path, ' has ', (self wordsOf: (each at: 4) in: (each at: 2)), ' under the star of ', aPackageName, ', and with its package.st no build takes that from there. ', (other isNil
+					ifTrue: [ 'The image does not have it so, since an evaluation removed or changed it. Save it in the category that it is to have, or take it out of the file, and save again' ]
+					ifFalse: [ 'In the image it belongs to ', other, ', which only an evaluation has defined, and which has no package.st yet. Save a method of ', other, ' first: then it goes there' ]) ] ]) reject: [ :each | each isNil ]
+]
+
+{ #category : #syncing }
+SourcesWriter >> packageWithoutFileOf: aKey of: aClassName [
+	"The name of the package that the method's category names in the image, if it has no package.st, or nil."
+	| class method package |
+	class := self boundClassNamed: aClassName.
+	method := class == nil ifTrue: [ nil ] ifFalse: [ self methodNamed: aKey in: class ].
+	package := method isNil ifTrue: [ nil ] ifFalse: [ PackageManager packageOfCategory: method category ].
+	^ (package notNil and: [ (renderer isExtensionCategory: method category) and: [ (self mayWrite: package) and: [ (self read: package asString, '/package.st') isNil ] ] ])
+		ifTrue: [ package asString ]
+		ifFalse: [ nil ]
 ]
 
 { #category : #syncing }

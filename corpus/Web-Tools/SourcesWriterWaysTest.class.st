@@ -79,7 +79,11 @@ SourcesWriterWaysTest class >> waysOfNewPackages [
 		('the same, saved into a third' ()
 			(('WayItem>>a' '*WayShop-Core-x' 'WayShop.extension'))
 			((evaluatedDefine: 'WayShop-Core') (evaluatedDefine: 'WayShop-Core-Web') (save:in: 'WayItem>>a' '*WayShop-Core-Web-x'))
-			(('WayItem>>a' 'WayShop-Core-Web.extension')) 'WayItem >> a went with this save'))
+			(('WayItem>>a' 'WayShop-Core-Web.extension')) 'WayItem >> a went with this save')
+		('the image has it in a third, which has no package.st' ()
+			(('WayItem>>a' '*WayShop-Core-Web-x' 'WayShop.extension'))
+			((evaluatedDefine: 'WayShop-Core-Web') (evaluatedDefine: 'WayShop-Core') (save:in: 'WayItem>>b' '*WayShop-Core-x') (save:in: 'WayItem>>c' '*WayShop-Core-Web-x'))
+			(('WayItem>>a' 'WayShop-Core-Web.extension') ('WayItem>>b' 'WayShop-Core.extension') ('WayItem>>c' 'WayShop-Core-Web.extension')) 'In the image it belongs to WayShop-Core-Web, which only an evaluation has defined'))
 ]
 
 { #category : #ways }
