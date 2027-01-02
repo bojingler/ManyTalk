@@ -48,6 +48,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **The removal of a class names every file to delete:** those with its methods in other packages too. Whoever deleted the class's own file alone had a project that did not start.
 - **A clean stop writes what earlier saves could not, or says what is missing.** The last word is on standard error, or on the page whose button stops the server. `image_info` lists it as `writesOwed`, and
   `checkpoint` names it.
+- **A large project starts in seconds with `mcp` and `serve --mcp`** (ADR-035's note of 2027-01-02). The first start of one with 20,000 classes answered after
+  112 s on a Mac, and now after 4. Each source file was copied into the project's record and forced to the disk by itself; now they
+  are copied into one file. *If you go back to an earlier version, stop the server cleanly before.* After a crash it can't read that file and puts back only
+  a part of what it should: a method that you had just moved to another category may then be in no file, and only be offered to Claude again. If it has crashed,
+  start this version once more and stop it.
+- **After a crash your files go back to the last unit together, or not at all.** If the project's record had lost what one of them was, the others went back without it,
+  and nothing but a field of `image_info` said so. Now they all stay as they are, and standard error says which one is missing and why.
+- **Starts that end at once no longer use up the kept sessions.** Five of them, killed before they had served anything, replaced the four earlier sessions in the
+  project's record.
 
 ## [0.11.2] - 2027-01-01
 
