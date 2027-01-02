@@ -14,7 +14,7 @@ What I never do: write outside the directory or any file but those three kinds (
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer', 'application', 'applicationNames', 'projectNames', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages', 'packageFolders' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application', 'applicationNames', 'projectNames', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages', 'unfiled', 'unreadFolders', 'packageFolders' ],
 	#category : 'Web-Tools'
 }
 
@@ -80,7 +80,9 @@ SourcesWriter >> setDirectory: aDirectoryString files: aFileAccess [
 	directories := Set new.
 	returned := Set new.
 	owed := Dictionary new.
-	owedPackages := Set new
+	owedPackages := Set new.
+	unfiled := Dictionary new.
+	unreadFolders := Set new
 ]
 
 { #category : #initialization }
@@ -440,10 +442,13 @@ SourcesWriter >> withFolders: anAnswer [
 	folders := ((anAnswer at: 1) collect: [ :each | each copyFrom: 1 to: (each indexOf: $/) - 1 ]) asSet asArray sorted
 		select: [ :each | (self read: each, '/package.st') isNil ].
 	folders isEmpty ifTrue: [ ^ anAnswer ].
-	^ self
-		answerWritten: (anAnswer at: 1)
-		warnings: (anAnswer at: 2), (folders collect: [ :each |
-			'The folder ', each, ' has no package.st, so no build reads what is saved there, and it is missing after the next start. If the package.st that names ', each, ' is in a folder of another name, rename that folder to ', each, ', with what is in ', each, ' now; else put the package.st back' ])
+	unreadFolders addAll: folders.
+	^ self answerWritten: (anAnswer at: 1) warnings: (anAnswer at: 2), (folders collect: [ :each | self textOfUnreadFolder: each ])
+]
+
+{ #category : #syncing }
+SourcesWriter >> textOfUnreadFolder: aName [
+	^ 'The folder ', aName, ' has no package.st, so no build reads what is saved there, and it is missing after the next start. If the package.st that names ', aName, ' is in a folder of another name, rename that folder to ', aName, ', with what is in ', aName, ' now; else put the package.st back'
 ]
 
 { #category : #syncing }
@@ -453,7 +458,7 @@ SourcesWriter >> withOwed: anAnswer [
 	(owed isEmpty and: [ owedPackages isEmpty ]) ifTrue: [ ^ anAnswer ].
 	written := (anAnswer at: 1) asOrderedCollection.
 	warnings := (anAnswer at: 2) asOrderedCollection.
-	report := self writeOwed.
+	report := self writeWhatIsOwed.
 	self
 		add: { report at: 1. ((report at: 2) reject: [ :each | warnings includes: each ]) collect: [ :each | 'From a save before this one: ', each ] }
 		to: written
@@ -463,6 +468,14 @@ SourcesWriter >> withOwed: anAnswer [
 
 { #category : #requests }
 SourcesWriter >> writeOwed [
+	"writeWhatIsOwed, and a sentence for each method in no file and each folder that no build reads: what the MCP endpoint asks at a checkpoint."
+	| answer |
+	answer := self writeWhatIsOwed.
+	^ self answerWritten: (answer at: 1) warnings: (answer at: 2) asArray, (self methodsInNoFile collect: [ :each | each at: 2 ]), (self foldersNoBuildReads collect: [ :each | self textOfUnreadFolder: each ])
+]
+
+{ #category : #requests }
+SourcesWriter >> writeWhatIsOwed [
 	"Write what an earlier save could not, as far as it goes now. Answers a read-only { written. warnings }, a sentence for each file that is still missing something."
 	| written warnings |
 	written := OrderedCollection new.
@@ -480,9 +493,12 @@ SourcesWriter >> writeOwedAtTheEnd [
 	"writeOwed for the last time, as the process ends: what is left then is said once, to whoever asks first, the MCP endpoint or the browser's listener."
 	| answer targets |
 	answer := self writeOwed.
+	unreadFolders := Set new.
 	targets := self owedTargets.
 	owed := Dictionary new.
 	owedPackages := Set new.
+	unfiled := Dictionary new.
+	"Of a folder that no build reads its own sentence says all: the files in it stay."
 	targets isEmpty ifTrue: [ ^ answer ].
 	"The image ends, so what a save's warning says of it holds no longer."
 	^ self
@@ -494,7 +510,7 @@ SourcesWriter >> writeOwedAtTheEnd [
 
 { #category : #requests }
 SourcesWriter >> owedTargets [
-	"What the image has and the files lack since a write failed, a read-only Array of Strings: 'Order >> total', 'the class Order', 'the package Shop'."
+	"What the image has and the next start would not, a read-only Array of Strings: what the files lack since a write failed, 'Order >> total', 'the class Order', 'the package Shop'; the methods in no file (methodsInNoFile); and what is in a folder that no build reads."
 	| targets |
 	targets := (owedPackages asArray sorted collect: [ :each | 'the package ', each asString ]) asOrderedCollection.
 	owed keys sorted do: [ :each | | class keys |
@@ -504,6 +520,8 @@ SourcesWriter >> owedTargets [
 			keys isNil
 				ifTrue: [ targets add: 'the class ', each asString ]
 				ifFalse: [ keys do: [ :key | targets add: (self nameOf: key in: class) ] ] ] ].
+	self methodsInNoFile do: [ :each | (targets includes: (each at: 1)) ifFalse: [ targets add: (each at: 1) ] ].
+	self foldersNoBuildReads do: [ :each | targets add: 'what is in the folder ', each, ', which no build reads' ].
 	^ targets asArray asReadOnlyCopy
 ]
 
@@ -546,9 +564,39 @@ SourcesWriter >> warnOfMethodsInNoFile: aClass only: someKeysOrNil but: stayingK
 				| package |
 				package := packages at: method category ifAbsentPut: [ (PackageManager packageOfCategory: method category) ifNotNil: [ :name | name asString ] ].
 				(package notNil and: [ (self mayWrite: package) or: [ ofKernel and: [ someKeysOrNil isNil ] ] ]) ifFalse: [
-					warnings add: (Behavior nameOf: behavior) asString, ' >> ', method selector asString, ' is in no file and would be gone after a restart: its category `', method category asString, '` names '
-						, (package isNil ifTrue: [ 'no package that the image has (capitals count)' ] ifFalse: [ package, ', a package of the kernel, whose files a project never writes' ])
-						, '. Save it in a category of a package of yours' ] ] ] ]
+					(unfiled at: (Behavior nameOf: aClass) asSymbol ifAbsentPut: [ Set new ]) add: (self keyOf: method).
+					warnings add: (self textOfUnfiled: method in: behavior package: package) ] ] ] ]
+]
+
+{ #category : #syncing }
+SourcesWriter >> textOfUnfiled: aMethod in: aBehavior package: aPackageNameOrNil [
+	"That aMethod is in no file, since its category names no package, or aPackageNameOrNil, one of the kernel's."
+	^ (Behavior nameOf: aBehavior) asString, ' >> ', aMethod selector asString, ' is in no file and would be gone after a restart: its category `', aMethod category asString, '` names '
+		, (aPackageNameOrNil isNil ifTrue: [ 'no package that the image has (capitals count)' ] ifFalse: [ aPackageNameOrNil, ', a package of the kernel, whose files a project never writes' ])
+		, '. Save it in a category of a package of yours'
+]
+
+{ #category : #requests }
+SourcesWriter >> methodsInNoFile [
+	"The methods that were saved and are in no file, though nothing was refused: their category names no package, or one of the kernel's under a project, as long as that is so. An Array of { the method's name. the sentence }."
+	| found |
+	found := OrderedCollection new.
+	unfiled keys sorted do: [ :name | | class |
+		class := self boundClassNamed: name.
+		class == nil ifFalse: [ (unfiled at: name) do: [ :key | | behavior method var package |
+			behavior := (key at: 1) == #class ifTrue: [ Behavior classOf: class ] ifFalse: [ class ].
+			method := Behavior methodOf: behavior at: (key at: 2).
+			(method notNil and: [ renderer isExtensionCategory: method category ]) ifTrue: [
+				package := (PackageManager packageOfCategory: method category) ifNotNil: [ :each | each asString ].
+				(package notNil and: [ self mayWrite: package ]) ifFalse: [
+					found add: { self nameOf: key in: class. self textOfUnfiled: method in: behavior package: package } ] ] ] ] ].
+	^ found asArray
+]
+
+{ #category : #requests }
+SourcesWriter >> foldersNoBuildReads [
+	"The folders without a package.st in which something was saved, as long as that is so, by their names."
+	^ (unreadFolders select: [ :each | (self read: each, '/package.st') isNil ]) asArray sorted
 ]
 
 { #category : #syncing }

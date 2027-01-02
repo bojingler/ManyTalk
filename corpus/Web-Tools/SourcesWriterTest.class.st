@@ -873,6 +873,9 @@ SourcesWriterTest >> testAMethodThatNoFileHoldsIsSaid [
 	self assert: #('ToolSessionEditFixture >> toolWriterMoved is in no file and would be gone after a restart: its category `*Nowhere-x` names no package that the image has (capitals count). Save it in a category of a package of yours') asArray equals: (answer at: 2).
 	answer := writer syncClass: 'ToolSessionEditFixture' categories: #().
 	self assert: 1 equals: (answer at: 2) size.
+	"image_info, a checkpoint and the stop name it for as long as it is so."
+	self assert: #('ToolSessionEditFixture >> toolWriterMoved') asArray equals: writer owedTargets asArray.
+	self assert: ((writer writeOwed at: 2) at: 1) equals: ((answer at: 2) at: 1).
 	"Another method of the class says nothing of it."
 	answer := writer syncMethod: #original side: #instance className: 'ToolSessionEditFixture' categories: #().
 	self assert: #() asArray equals: (answer at: 2).
@@ -882,6 +885,8 @@ SourcesWriterTest >> testAMethodThatNoFileHoldsIsSaid [
 	answer := confined syncClass: 'ToolSessionEditFixture' categories: #().
 	self assert: 1 equals: (answer at: 2) size.
 	self assert: (((answer at: 2) at: 1) includesSubstring: 'names Kernel-Actors, a package of the kernel, whose files a project never writes').
+	self assert: #() asArray equals: writer owedTargets asArray.
+	self assert: #('ToolSessionEditFixture >> toolWriterMoved') asArray equals: confined owedTargets asArray.
 	self assert: #() asArray equals: ((writer syncClass: 'ToolSessionEditFixture' categories: #()) at: 2) ]
 		ensure: [ (ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ] ]
 ]
@@ -910,6 +915,9 @@ SourcesWriterTest >> testAFileIsNeverWrittenBesideAMissingPackageFile [
 	answer := writer syncClass: 'ToolSessionEditFixture' categories: #().
 	self assert: { { text } } equals: { answer at: 2 }.
 	self assert: 1 equals: (answer at: 1) size.
+	self assert: #('what is in the folder Web-Tools, which no build reads') asArray equals: writer owedTargets asArray.
+	self assert: { text } equals: (writer writeOwedAtTheEnd at: 2) asArray.
+	self assert: #() asArray equals: writer owedTargets asArray.
 	self assert: 'notWritten: the package.st that names this package is in a folder of another name. Give that folder the package''s name, and start again' equals: (writer reasonOfRefusal: (Error new messageText: 'refused'; yourself) of: 'Web-Tools/package.st').
 	#('Läden' 'Shop X') do: [ :each |
 		self assert: 'notWritten: the tools write packages whose names have the letters A to Z and a to z, digits, - and _, and no - in front. Give the package such a name, in its package.st, for its folder and behind the star of its categories' equals: (writer reasonOfRefusal: (Error new messageText: 'refused'; yourself) of: each, '/Order.class.st') ].

@@ -683,7 +683,7 @@ McpEndpoint >> changesNotWritten [
 
 { #category : #accessing }
 McpEndpoint >> writesOwed [
-	"What the tools saved and no file has, since it could not be written (SourcesWriter >> owedTargets), as image_info lists it."
+	"What the tools saved and the next start would not have, since it could not be written, is in no file, or in a folder that no build reads (SourcesWriter >> owedTargets), as image_info lists it."
 	(sourcesWriter isNil or: [ floorWords notNil ]) ifTrue: [ ^ #() ].
 	^ [ session askSourcesWriter: #owedTargets with: #() ] on: Error do: [ :error | error return: { self textOfUnasked: error } ]
 ]
@@ -3206,7 +3206,7 @@ McpEndpoint >> checkpoint: aCall [
 	missing isEmpty ifTrue: [ ^ self finishQuietly: aCall structured: structured ].
 	structured at: 'writesOwed' put: self writesOwed.
 	self finish: aCall structured: structured text: (missing
-		inject: 'Saved, and not in the files: ', ((structured at: 'writesOwed') inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]), '. The image alone has it, and it is gone when the image ends. Tell the user. The reasons:'
+		inject: 'Saved, and not in the files: ', ((structured at: 'writesOwed') inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]), '. The next start does not have it as things are. Tell the user. The reasons:'
 		into: [ :all :each | all, '
 - ', each ])
 ]

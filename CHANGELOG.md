@@ -65,6 +65,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   answer says which method has to be saved first, and how. What you saved is written as soon as that is done.
 - **A program may define its package again.** A script that defines a package at each start of `mcp` or `serve` finds it there once a class was saved into it, for it gets a `package.st` now. The same
   definition again is no refusal for a program.
+- **`image_info`, `checkpoint` and a clean stop name what no start would find:** the methods whose category names no package, or one of the kernel, and what is in a folder without a
+  `package.st`. The save alone had said so. What has been put right since is not named.
 
 ## [0.11.2] - 2027-01-01
 

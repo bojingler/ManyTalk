@@ -1602,7 +1602,7 @@ fn what_the_files_lack_is_named_until_it_is_written() {
     );
     let checkpoint = mcp.call("checkpoint", "{}");
     assert!(
-        checkpoint.contains("Saved, and not in the files: Square >> late. The image alone has it"),
+        checkpoint.contains("Saved, and not in the files: Square >> late. The next start does not have it as things are"),
         "{checkpoint}"
     );
     close(&folder, false);
