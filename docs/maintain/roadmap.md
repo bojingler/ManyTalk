@@ -392,9 +392,6 @@ Each is recorded in the documents for the stream that next works there:
   (`new_object`, `new_array`, `copy_array`, `build_environment`, `copy_shared`); Float and
   LargeInteger boxes allocated global under the switch; the compaction's evacuation of space 3,
   serial on the leader; the decommit of a worker's local pages on Windows (N5).
-- **The check's leg at `--heap-limit 48M`** (WS-LS1; ADR-032 E.11.6): the image suite under the
-  parallel interpreter runs there so that a false low-space signal fails it. Its margin shrinks as
-  the corpus, and with it the frozen region, grows; raise the limit before it is a cause of noise.
 - **G.5's 10 µs bodies inside a transaction on x86-64** (WS-PF7, RV-PF7): the row's times fall in
   two modes, about 226 to 257 ms and 275 to 318 ms, in every build read, so a median of a few runs
   moves by 15 % by chance; no stop and no sleep is in the row. The cause is unknown; until then

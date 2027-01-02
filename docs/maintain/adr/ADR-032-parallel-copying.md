@@ -1528,7 +1528,8 @@ entry and exit, and so is every browser tab.
   ceiling of N, a quarter of memory". `test`'s results file carries `low_space` of the run's
   session (a `--jobs` run's shards report on standard error). The suite's guard runs in
   `check.sh`'s reference leg and in the parallel interpreter's leg, which now runs under
-  `--heap-limit 48M`, rather than in a leg of its own.
+  `--heap-limit 48M`, rather than in a leg of its own. Since 2027-01-02 that ceiling is the image file's
+  size and 28 MiB: the image had grown to 36 MiB, and the 12 left entered low space with 63 workers.
 - *WS-LS2.* The executor's poll is at every scheduling decision (`Executor::run_one`, after the
   timers), two relaxed loads; the waiters and watchers are the scheduler's lists, a settled process
   leaving them. The forcing tests are Rust tests over the kernel image

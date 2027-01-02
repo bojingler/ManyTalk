@@ -855,8 +855,9 @@ if on features; then
 fi
 
 # ADR-032 E.11.8 (slice WS-LS1): a guard on E.11.2's margin. The image suite enters no low-space
-# episode — the reporter writes no line on standard error — at the default ceiling and at
-# `--heap-limit 48M` (E.11.6: x at most 0.157 there, low space at 3/4). Runs its arguments with
+# episode — the reporter writes no line on standard error — at the default ceiling and at a small
+# one: the image file's size and 28 MiB for the work (48 MiB were both together when E.11.6 counted
+# x at most 0.157 there, low space at 3/4; the kernel grows, and the work's room stays). Runs its arguments with
 # their standard error copied into the file $1 and fails on a reporter's line.
 without_low_space() {
     local log=$1 status=0
@@ -897,11 +898,14 @@ tail_legs() {
 
 tail_parallel() {
     # Since slice WS-J5a the interpreter's run, `--jit off` stated (the JIT's differential below
-    # runs the same suite with the JIT on). Since slice WS-LS1 under a ceiling of 48 MiB and the
+    # runs the same suite with the JIT on). Since slice WS-LS1 under a small ceiling and the
     # low-space guard (ADR-032 E.11.8: no episode; E.11.6 counted the suite passing there).
-    step "the whole image suite, the parallel executor, the interpreter (--jit off), --heap-limit 48M, on the release binary (WS-K14; slices WS-J5a, WS-LS1)"
+    local bytes ceiling
+    bytes=$(wc -c < "$image")
+    ceiling=$(((bytes + 1048575) / 1048576 + 28))M
+    step "the whole image suite, the parallel executor, the interpreter (--jit off), --heap-limit $ceiling, on the release binary (WS-K14; slices WS-J5a, WS-LS1)"
     without_low_space "$check_dir/parallel.stderr" \
-        ./target/release/manytalk test --image "$image" --parallel --jit off --heap-limit 48M --timeout 60
+        ./target/release/manytalk test --image "$image" --parallel --jit off --heap-limit "$ceiling" --timeout 60
     step "done"
 }
 

@@ -844,7 +844,8 @@ Every option and environment variable below is listed with its value, default an
   are counted as the compaction's (`RuntimeDiagnostics compactions`: one thread, its pauses the
   serial oracle's), its rule step reads the round's request (B.2's switch), and the mode creates
   no compaction the setting forbids: under `--gc-compact never` it copies, as the shipped build
-  does (the integrator's ruling); so the image suite passes in that mode at `--heap-limit 48M`.
+  does (the integrator's ruling); so the image suite passes in that mode under a small
+  `--heap-limit` too.
 - **Sliding compaction** (ADR-034 A, E.4; slice WS-RC1; `mt_heap::compact`). `--gc-compact
   always` (or `MANYTALK_GC_COMPACT=always`) has every full and requested collection compact in
   place; `GcStats::compactions` counts them, and a `gc-log` record of a compaction has its
