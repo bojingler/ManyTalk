@@ -1444,3 +1444,87 @@ SourcesWriterTest >> targetsOfFixtureWith: aString [
 	text := (ToolSession on: nil) tonelOfClass: ToolSessionEditFixture.
 	^ writer classTargetsOf: 'ToolSessionEditFixture' kind: #class package: 'Web-Tools' base: text disk: text, (String with: Character lf), aString path: 'Web-Tools/ToolSessionEditFixture.class.st'
 ]
+
+{ #category : #support }
+SourcesWriterTest >> withShopCore: aBlock [
+	"Evaluate aBlock with the package Shop, which has Object-like methods of ToolSessionEditFixture in a file under `*Shop-Core-x` and `*Shop-x`, and Shop-Core, defined since: nobody has saved the first method again, and it is that one's now. Its values are the two packages' names and a block that installs a method and saves it, given its selector and category."
+	| shop core save |
+	shop := 'WriterShop', (Array new: 1) identityHash printString.
+	core := shop, '-Core'.
+	save := [ :selector :category |
+		self install: selector, '
+	^ #', selector in: ToolSessionEditFixture classified: category asSymbol.
+		writer syncMethod: selector asSymbol side: #instance className: 'ToolSessionEditFixture' categories: { category } ].
+	[ PackageManager apply: (PackageDefinition name: shop asSymbol requires: #(#'Web-Tools') comment: 'A probe.').
+	self assert: #() asArray equals: ((save value: 'toolEarly' value: '*', core, '-x') at: 2) asArray.
+	self assert: #() asArray equals: ((save value: 'toolPlain' value: '*', shop, '-x') at: 2) asArray.
+	PackageManager apply: (PackageDefinition name: core asSymbol requires: { shop asSymbol } comment: 'A probe.').
+	aBlock value: shop value: core value: save ]
+		ensure: [
+			#(#toolEarly #toolPlain #toolLate) do: [ :each | (ToolSessionEditFixture includesSelector: each) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: each ] ].
+			{ core. shop } do: [ :each | PackageManager apply: (PackageRemoval name: each asSymbol) ifRefused: [ :refusal | nil ] ].
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #support }
+SourcesWriterTest >> extensionIn: aPackageName has: aSelector [
+	"Whether the package's file of ToolSessionEditFixture has the method."
+	^ ((files textAt: '/sources/', aPackageName, '/ToolSessionEditFixture.extension.st') ifNil: [ '' ]) includesSubstring: '>> ', aSelector, ' ['
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testNoMethodIsWrittenIntoASecondFile [
+	"Shop-Core is defined while Shop has a method in `*Shop-Core-x`, which is Shop-Core's from then on, and lies in Shop's file. The next save into that category wrote both into Shop-Core's, and no build took the project. Shop's goes over with the save: into the new file first, then out of the old one."
+	self withShopCore: [ :shop :core :save | | answer |
+		answer := save value: 'toolLate' value: '*', core, '-x'.
+		self assert: { core, '/package.st'. core, '/ToolSessionEditFixture.extension.st'. shop, '/ToolSessionEditFixture.extension.st' } equals: (answer at: 1) asArray.
+		self assert: { 'ToolSessionEditFixture >> toolEarly belongs to ', core, ' since that package is there, and went with this save from ', shop, '/ToolSessionEditFixture.extension.st to ', core, '/ToolSessionEditFixture.extension.st' } equals: (answer at: 2) asArray.
+		self assert: { true. true. false. true } equals: { self extensionIn: core has: 'toolEarly'. self extensionIn: core has: 'toolLate'. self extensionIn: shop has: 'toolEarly'. self extensionIn: shop has: 'toolPlain' }.
+		self assert: #() asArray equals: writer owedTargets asArray.
+		self assert: #() asArray equals: ((save value: 'toolLate' value: '*', core, '-x') at: 2) asArray ].
+	"The method itself is saved: it goes as any that changes its file."
+	self withShopCore: [ :shop :core :save |
+		self assert: 3 equals: ((save value: 'toolEarly' value: '*', core, '-x') at: 1) size.
+		self assert: { true. false. true } equals: { self extensionIn: core has: 'toolEarly'. self extensionIn: shop has: 'toolEarly'. self extensionIn: shop has: 'toolPlain' } ].
+	"Whatever goes into Shop-Core first: once it has a package.st, no build takes its method from Shop's folder."
+	self withShopCore: [ :shop :core :save | | answer |
+		answer := writer syncPackage: core.
+		self assert: 3 equals: (answer at: 1) size.
+		self assert: 1 equals: (answer at: 2) size.
+		self assert: { true. false. true } equals: { self extensionIn: core has: 'toolEarly'. self extensionIn: shop has: 'toolEarly'. self extensionIn: shop has: 'toolPlain' } ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testWhatGoesWithASaveStaysOwedWhereAFileIsNotWritten [
+	"One of the two files can't be written, or somebody has edited it: as with every move the method is in a file at any moment, what is missing is owed and named, and a later save writes it."
+	self withShopCore: [ :shop :core :save | | var answer |
+		files refuse: '/sources/', core, '/ToolSessionEditFixture.extension.st'.
+		answer := save value: 'toolLate' value: '*', core, '-x'.
+		self assert: { true. false } equals: { self extensionIn: shop has: 'toolEarly'. self extensionIn: core has: 'toolEarly' }.
+		self assert: #('ToolSessionEditFixture >> toolEarly' 'ToolSessionEditFixture >> toolLate') asArray equals: writer owedTargets asArray sorted.
+		self deny: ((answer at: 2) anySatisfy: [ :each | each includesSubstring: 'went with this save' ]).
+		files accept: '/sources/', core, '/ToolSessionEditFixture.extension.st'.
+		answer := save value: 'toolPlain' value: '*', shop, '-y'.
+		self assert: { true. true. false. true } equals: { self extensionIn: core has: 'toolEarly'. self extensionIn: core has: 'toolLate'. self extensionIn: shop has: 'toolEarly'. self extensionIn: shop has: 'toolPlain' }.
+		self assert: #() asArray equals: writer owedTargets asArray ].
+	self withShopCore: [ :shop :core :save | | var answer path edited entry |
+		path := '/sources/', shop, '/ToolSessionEditFixture.extension.st'.
+		files takeBases.
+		edited := (files textAt: path) copyReplaceAll: '^ #toolPlain' with: '^ #byHand'.
+		files at: path put: edited.
+		"Nothing of Shop-Core is written: with its package.st no build would take Shop's folder as it is."
+		answer := save value: 'toolLate' value: '*', core, '-x'.
+		self assert: edited equals: (files textAt: path).
+		self assert: #() asArray equals: (answer at: 1) asArray.
+		self assert: ((answer at: 2) anySatisfy: [ :each | each beginsWith: core, '/package.st was not written: methods of ', core, ' are still in ', shop, '/ToolSessionEditFixture.extension.st, which changed on disk' ]).
+		self assert: (writer owedTargets includes: 'the package ', core).
+		self assert: (writer owedTargets includes: 'ToolSessionEditFixture >> toolLate').
+		"Once the edit is taken in, the next save writes all of it."
+		entry := writer poll at: 1.
+		self install: 'toolPlain
+	^ #byHand' in: ToolSessionEditFixture classified: ('*', shop, '-x') asSymbol.
+		self assert: #adopted equals: ((writer adopted: (entry at: 1) hash: (entry at: 2) keep: #()) at: 1).
+		save value: 'toolPlain' value: '*', shop, '-y'.
+		self assert: #() asArray equals: writer owedTargets asArray.
+		self assert: { true. true. false. true } equals: { self extensionIn: core has: 'toolEarly'. self extensionIn: core has: 'toolLate'. self extensionIn: shop has: 'toolEarly'. self extensionIn: shop has: 'toolPlain' } ]
+]

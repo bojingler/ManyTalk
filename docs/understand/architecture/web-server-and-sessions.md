@@ -346,7 +346,7 @@ turn renders what the image holds at that moment:
 |---|---|
 | a method saved or removed | that method's place in the class's file, or in the `<Class>.extension.st` of the package whose extension protocol `*Package` the method has. A method that moves joins the one file before it leaves the other |
 | a class defined, changed or made anew | the class's files, the header rendered afresh |
-| a package defined or changed | its `package.st` |
+| a package defined or changed | its `package.st`. With the first one of a package that a program has defined, the methods that it takes from another package's files move to its own |
 | a class moved to another package | its file there. The old one stays, and a warning names it: delete it by hand, or the next build finds the class twice |
 | a class or package removed | nothing, and what is owed of a class is dropped. A warning names the files, those of a class in other packages too, or the directory to delete by hand, for the writer replaces files and deletes none |
 

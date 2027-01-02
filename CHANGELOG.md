@@ -409,7 +409,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     *In the browser and for Claude,* a method under a star that names no package is refused, `*shop-core` for a package Shop-Core, whether it is
     saved by itself or comes with its class. So are a new package whose name would take methods from another one, Shop-Core while Shop has
     some in `*Shop-Core-accessing`, and the removal of a package that has methods on other packages' classes. Each refusal names the methods
-    and what to save first.
+    and what to save first. A program may define such a package: the answer names the methods, and they move to the new package's folder
+    with the first save into it.
 
 36. **`serve` and `mcp` start only where each package's folder has the package's name.** *With an error,* which says which folder to rename to
     what, capitals included: `src/Laden/package.st` names the package Shop. What the tools save goes into `src/Shop`, and no build read that.
@@ -952,6 +953,8 @@ them now: rename yours.
     The files of one change stay together now, and the start says which change that was.
   - A class whose superclass only an evaluation had defined. It had a file, and its superclass had none, so the project did not start.
     The superclass is written first now, and so is a class that gets a method from another package.
+- **A program may define its package again.** A script that defines a package at each start finds it there as soon as something was saved into it, for it gets a
+  `package.st` now. The same definition again is no change then, and no refusal. Another one is refused as before.
 - **`adopt_changes` asks you only about what it will take in.** The question said that a method's version in the file is taken, and then it was
   refused. What stays out stands apart now, with the reason, and if nothing would come in, you are not asked.
 - **After a crash your files go back to the last unit together, or not at all.** If the project's record had lost what one of them was, the others went back without it,

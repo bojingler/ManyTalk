@@ -581,7 +581,8 @@ goes into that package's `<Class>.extension.st`.
 With and without a project, a method is `refused` in a category whose star names no package, whether it is saved or comes with its
 class: it would get into no file. So is a new package that would take methods from another, as the longest name that a category
 can mean, and the removal of one that has methods on other packages' classes: each would leave a method in a file where the next build refuses
-it, or doesn't look. The refusals name the methods, and for a new package the category to save each in first.
+it, or doesn't look. The refusals name the methods, and for a new package the category to save each in first. A program or an evaluation
+is not refused such a package: the sources' writer moves the methods to the new package's files as soon as that one gets its `package.st`.
 
 ## Files on disk
 

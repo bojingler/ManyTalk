@@ -221,5 +221,6 @@ CodeChangeResult >> printOn: aStream [
 	selector isNil ifFalse: [ aStream nextPutAll: ' >> '; print: selector ].
 	aStream nextPutAll: ' epoch '; print: epoch.
 	changes isNil ifFalse: [ aStream nextPutAll: ', '; nextPutAll: changes report ].
-	aStream nextPut: $)
+	aStream nextPut: $).
+	warnings do: [ :each | aStream nextPutAll: '. '; nextPutAll: each asString ]
 ]

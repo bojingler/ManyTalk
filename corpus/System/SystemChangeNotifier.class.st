@@ -84,7 +84,7 @@ SystemChangeNotifier class >> announcingMethods [
 		{ PackageManager. #applyNewVersion:definition: }.
 		{ PackageManager. #reshape:by:to:from: }.
 		{ PackageManager. #abandoned:by:since:advances: }.
-		{ PackageManager. #publish:for: }.
+		{ PackageManager. #publish:for:warnings: }.
 		{ PackageManager. #publishClass:of:replacing:since:advances:newMethods: }.
 		{ PackageManager. #publishChangeOf:properties:lists:since:warnings:changes:methods: }.
 		{ #SourcesWriter. #announce:in: } }

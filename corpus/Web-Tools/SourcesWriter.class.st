@@ -14,7 +14,7 @@ What I never do: write outside the directory or any file but those three kinds (
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer', 'application', 'applicationNames', 'projectNames', 'diverged', 'announced', 'lastPoll', 'walk', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages', 'packageFolders', 'serials', 'returns', 'lastSerial', 'many', 'likeImage' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application', 'applicationNames', 'projectNames', 'diverged', 'announced', 'lastPoll', 'walk', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages', 'packageFolders', 'serials', 'returns', 'lastSerial', 'many', 'likeImage', 'newPackages' ],
 	#category : 'Web-Tools'
 }
 
@@ -85,7 +85,8 @@ SourcesWriter >> setDirectory: aDirectoryString files: aFileAccess [
 	lastSerial := 0.
 	many := false.
 	owed := Dictionary new.
-	owedPackages := Set new
+	owedPackages := Set new.
+	newPackages := Set new
 ]
 
 { #category : #initialization }
@@ -207,7 +208,7 @@ SourcesWriter >> syncPackage: aPackageName [
 { #category : #requests }
 SourcesWriter >> writePackage: aPackageName [
 	"Write <Package>/package.st from PackageManager's record of the package, which under a project joins the application's names first (noteApplicationPackage:). Before it those of the packages that it requires, where an evaluation has defined them and there is none (writePackageFileOf:written:warnings:): without them no build would take this one. Answers a read-only { written. warnings }. ADR-035 B.5."
-	| record path written warnings missing |
+	| record path written warnings missing isNew |
 	record := PackageManager packageNamed: aPackageName asSymbol.
 	record isNil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file for the package ', aPackageName asString, ': PackageManager knows no such package' } ].
 	self noteApplicationPackage: aPackageName.
@@ -221,9 +222,14 @@ SourcesWriter >> writePackage: aPackageName [
 	missing isEmpty ifFalse: [
 		warnings add: path, ' was not written: the package requires ', (missing inject: '' into: [ :all :each | all isEmpty ifTrue: [ each asString ] ifFalse: [ all, ', ', each asString ] ]), ', and with no package.st of ', (missing size = 1 ifTrue: [ 'that one' ] ifFalse: [ 'those' ]), ' no build would take the project'.
 		^ self answerWritten: written asArray warnings: warnings asArray ].
+	isNew := self lacksPackageFile: aPackageName.
+	isNew ifTrue: [ (self editedFormerFilesOf: aPackageName asString) ifNotNil: [ :paths |
+		warnings add: path, ' was not written: methods of ', aPackageName asString, ' are still in ', paths, ', which changed on disk since the image read or wrote it, and with this package.st no build takes them from there. Take the file''s version in first (Load from disk… in the browser, adopt_changes over MCP), then save again'.
+		^ self answerWritten: written asArray warnings: warnings asArray ] ].
 	(self write: (self tonelOfPackage: record) to: path)
 		ifTrue: [
 			owedPackages remove: aPackageName asSymbol.
+			isNew ifTrue: [ newPackages add: aPackageName asString ].
 			written add: path ]
 		ifFalse: [ warnings add: (self notWritten: path) ].
 	^ self answerWritten: written asArray warnings: warnings asArray
@@ -361,11 +367,12 @@ SourcesWriter >> nameOf: aKey in: aClass [
 
 { #category : #syncing }
 SourcesWriter >> withOwed: anAnswer [
-	"anAnswer to a save, with what the files of other classes and packages still lack since an earlier write failed: written now, or said again."
+	"anAnswer to a save, with what goes along to a new package (takeWhatNewPackagesHave), and with what the files of other classes and packages still lack since an earlier write failed: written now, or said again."
 	| report written warnings |
-	(owed isEmpty and: [ owedPackages isEmpty ]) ifTrue: [ ^ anAnswer ].
+	(owed isEmpty and: [ owedPackages isEmpty and: [ newPackages isEmpty ] ]) ifTrue: [ ^ anAnswer ].
 	written := (anAnswer at: 1) asOrderedCollection.
 	warnings := (anAnswer at: 2) asOrderedCollection.
+	self add: self takeWhatNewPackagesHave to: written and: warnings.
 	report := self writeOwed.
 	self
 		add: { report at: 1. ((report at: 2) reject: [ :each | warnings includes: each ]) collect: [ :each | 'From a save before this one: ', each ] }
@@ -385,7 +392,77 @@ SourcesWriter >> writeOwed [
 			ifTrue: [ owedPackages remove: each ]
 			ifFalse: [ self add: (self answerOf: [ self writePackage: each ] for: 'the package ', each) to: written and: warnings ] ].
 	owed keys sorted do: [ :each | self add: (self writeOwedOf: each) to: written and: warnings ].
+	self add: self takeWhatNewPackagesHave to: written and: warnings.
 	^ self answerWritten: written asArray warnings: warnings asArray
+]
+
+{ #category : #syncing }
+SourcesWriter >> takeWhatNewPackagesHave [
+	"A program has defined Shop-Core while Shop had methods in `*Shop-Core-x`. A category names the longest name of a package that there is, so they are Shop-Core's, and no build takes them from Shop's folder once Shop-Core has its package.st, which it has got now. They are owed to its files from here on, and go there as any method that changes its file: into the new one first, then out of the old one. Answers a read-only { written. warnings }, with a sentence for what went."
+	| written warnings |
+	written := OrderedCollection new.
+	warnings := OrderedCollection new.
+	[ newPackages isEmpty ] whileFalse: [ | name |
+		name := newPackages asArray sorted at: 1.
+		newPackages remove: name.
+		(self methodsInFormerFilesOf: name) do: [ :each | | class former keys |
+			class := each at: 1.
+			former := each at: 2.
+			keys := each at: 3.
+			self owe: keys in: { name. former } of: class.
+			self add: (self writeOwedOf: class) to: written and: warnings.
+			(owed includesKey: class) ifFalse: [
+				self say: (self namesOf: keys in: (self boundClassNamed: class)), (keys size = 1 ifTrue: [ ' belongs to ' ] ifFalse: [ ' belong to ' ]), name, ' since that package is there, and went with this save from '
+					, former, '/', class asString, '.extension.st to ', name, '/', class asString, '.extension.st' in: warnings ] ] ].
+	^ self answerWritten: written asArray warnings: warnings asArray
+]
+
+{ #category : #syncing }
+SourcesWriter >> editedFormerFilesOf: aPackageName [
+	"The files with methods of the new package aPackageName that somebody has edited since, as a text, or nil: the methods could not be taken out of them, and would be in two files."
+	| var paths |
+	paths := ((self methodsInFormerFilesOf: aPackageName) collect: [ :each | (each at: 2), '/', (each at: 1) asString, '.extension.st' ]) asArray.
+	paths isEmpty ifTrue: [ ^ nil ].
+	self pollPaths: paths.
+	paths := paths select: [ :each | diverged includesKey: each ].
+	^ paths isEmpty ifTrue: [ nil ] ifFalse: [ paths inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ] ]
+]
+
+{ #category : #syncing }
+SourcesWriter >> methodsInFormerFilesOf: aPackageName [
+	"{ the class's name. the package's name. the keys } for the methods of the new package aPackageName that lie in the files of another package that there is: one whose name aPackageName begins with, up to a hyphen. Only such a one can have had them."
+	| names classes found |
+	names := (((1 to: aPackageName size) select: [ :index | index > 1 and: [ (aPackageName at: index) = $- ] ])
+		collect: [ :index | aPackageName copyFrom: 1 to: index - 1 ])
+		select: [ :each | (self mayWrite: each) and: [ PackageManager includesPackage: each asSymbol ] ].
+	names isEmpty ifTrue: [ ^ #() ].
+	classes := Dictionary new.
+	(PackageManager methodsNamingPackage: aPackageName) do: [ :each | (classes at: (each at: 1) ifAbsentPut: [ OrderedCollection new ]) add: { each at: 2. each at: 3 } ].
+	found := OrderedCollection new.
+	classes keys sorted do: [ :class | names do: [ :name | | there keys |
+		there := self keysOfChunksIn: name, '/', class asString, '.extension.st'.
+		keys := ((classes at: class) select: [ :key | there includes: key ]) asArray.
+		keys isEmpty ifFalse: [ found add: { class. name. keys } ] ] ].
+	^ found
+]
+
+{ #category : #syncing }
+SourcesWriter >> keysOfChunksIn: aPath [
+	"The keys of the methods in the file aPath, a Set; empty where there is none that reads."
+	| bytes split |
+	bytes := self read: aPath.
+	bytes isNil ifTrue: [ ^ Set new ].
+	split := self chunksOf: bytes.
+	^ split isNil ifTrue: [ Set new ] ifFalse: [ ((split at: 2) collect: [ :chunk | { chunk at: 4. chunk at: 5 } ]) asSet ]
+]
+
+{ #category : #syncing }
+SourcesWriter >> namesOf: someKeys in: aClass [
+	"The names of a few of the methods, and how many more there are."
+	| names |
+	names := (someKeys collect: [ :key | self nameOf: key in: aClass ]) asArray sorted.
+	^ ((names copyFrom: 1 to: (names size min: 5)) inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]),
+		(names size > 5 ifTrue: [ ' and ', (names size - 5) printString, ' more' ] ifFalse: [ '' ])
 ]
 
 { #category : #requests }
@@ -500,6 +577,9 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 			self say: path, ' was not written: ', name, ', ', (anUpdate isClassFile ifTrue: [ 'its superclass' ] ifFalse: [ 'the class that it extends' ]), ', is in no file, and no build would take the project' in: warnings.
 			^ anUpdate missed: missed value ] ].
 	self writePackageFileOf: anUpdate package written: written warnings: warnings.
+	(self lacksPackageFile: anUpdate package) ifTrue: [
+		self say: path, ' was not written: ', anUpdate package, ' has no package.st yet, and no build would read it' in: warnings.
+		^ anUpdate missed: missed value ].
 	(self write: text to: path) ifTrue: [
 		(written includes: path) ifFalse: [ written add: path ].
 		^ anUpdate finished ].

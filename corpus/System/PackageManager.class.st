@@ -265,7 +265,7 @@ PackageManager class >> initialize [
 { #category : #constants }
 PackageManager class >> serviceProtocol [
 	"The selectors my service takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6): those my class side sends it. Every other — a private method of mine, instVarAt:put:, perform:with: — is refused before it runs, whoever holds the reference (classVarNamed: 'Service')."
-	^ #(#applied #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:throughTools:expecting: #classesOfPackage: #classesExtendedBy: #classify:package:renamed:against: #classNamesInPackage: #classStateOf: #expectationOf: #implementorsOf: #includesPackage: #objectsOfPackages: #packageCensus #packageNamed: #packageNames #packageOfCategory: #packagesOfCategories: #retiredIndexBuilds #retiredRowsRead #selectorIndexBuilds #sendersOf: #stateTextOf: #versionOf:)
+	^ #(#applied #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:throughTools:expecting: #classesOfPackage: #classesExtendedBy: #classify:package:renamed:against: #classNamesInPackage: #classStateOf: #expectationOf: #implementorsOf: #includesPackage: #objectsOfPackages: #packageCensus #packageNamed: #packageNames #packageOfCategory: #packagesOfCategories: #methodsNamingPackage: #retiredIndexBuilds #retiredRowsRead #selectorIndexBuilds #sendersOf: #stateTextOf: #versionOf:)
 ]
 
 { #category : #constants }
@@ -672,6 +672,12 @@ PackageManager class >> classesExtendedBy: aPackageName [
 PackageManager class >> packagesOfCategories: someCategories [
 	"packageOfCategory: for each of someCategories, a read-only Array in their order (one request)."
 	^ self request: #packagesOfCategories: with: someCategories asArray asReadOnlyCopy
+]
+
+{ #category : #'accessing packages' }
+PackageManager class >> methodsNamingPackage: aPackageName [
+	"{ class. side. selector } of every method whose extension category names the package aPackageName, a read-only Array (one request)."
+	^ self request: #methodsNamingPackage: with: aPackageName asString
 ]
 
 { #category : #'accessing packages' }
@@ -1760,20 +1766,26 @@ PackageManager >> applyMethodRemoval: aMethodRemoval [
 PackageManager >> applyPackageDefinition: aPackageDefinition [
 	"ADR-021 C.6: the definition joins the registry as a Package record — its policies #immutable,
 	code written in the image being ADR-012's and ADR-014's — and #packageDefined is published; a
-	name already defined, a requirement the registry does not know, and a name that would take
-	methods from another package (refusalOfTakingMethods:) is refused. A redefinition
-	is applyPackageRedefinition:'s (slice WS-K42)."
-	| name |
+	name already defined or a requirement the registry does not know is refused. A redefinition
+	is applyPackageRedefinition:'s (slice WS-K42). A program that defines its package at each start
+	finds it there once a class was saved into it, and the same definition again is no change and no
+	refusal for it. A name that takes methods from another package (methodsTakenBy:) is refused where
+	the page or Claude defines it, who can be asked first; a program is not stopped by it, and the
+	result's warning says it."
+	| name taken |
 	aPackageDefinition redefines ifTrue: [ ^ self applyPackageRedefinition: aPackageDefinition ].
 	name := aPackageDefinition name.
-	(packages includesKey: name)
-		ifTrue: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' is already defined' ].
+	(packages includesKey: name) ifTrue: [
+		(ChangeJournal isThroughTools not and: [ self isDefined: name as: aPackageDefinition ]) ifTrue: [
+			^ CodeChangeResult kind: #noChange named: name epoch: RuntimeDiagnostics codeModificationEpoch ].
+		^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' is already defined' ].
 	(Package isFolderName: name asString) ifFalse: [
 		^ self refused: 'a package can not be called `', name asString, '`: its folder has its name, and the tools write folders whose names have ', Package wordsOfFolderNames properties: #(#name) ].
 	aPackageDefinition requires do: [ :each |
 		(packages includesKey: each)
 			ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' requires the unknown package ', each printString ] ].
-	(self refusalOfTakingMethods: name) ifNotNil: [ :refusal | ^ refusal ].
+	taken := self methodsTakenBy: name.
+	(taken notEmpty and: [ ChangeJournal isThroughTools ]) ifTrue: [ ^ self refusalOf: name taking: taken ].
 	names := nil.
 	packages at: name put: (Package
 		name: name
@@ -1782,7 +1794,16 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 		classVariables: aPackageDefinition classVariables
 		comment: aPackageDefinition comment).
 	applied := applied + 1.
-	^ self publish: #packageDefined for: name
+	^ self publish: #packageDefined for: name warnings: (taken isEmpty ifTrue: [ #() ] ifFalse: [ { self wordsOf: name taking: taken } ])
+]
+
+{ #category : #private }
+PackageManager >> isDefined: aName as: aPackageDefinition [
+	"Whether the record of the package aName says what aPackageDefinition does: an empty comment is none, as its package.st has it."
+	| record text |
+	record := packages at: aName.
+	text := [ :comment | comment isNil ifTrue: [ '' ] ifFalse: [ comment asString ] ].
+	^ record requires asArray = aPackageDefinition requires asArray and: [ (text value: record comment) = (text value: aPackageDefinition comment) ]
 ]
 
 { #category : #applying }
@@ -3123,9 +3144,16 @@ PackageManager >> classesInPackage: aName [
 PackageManager >> publish: aKind for: aName [
 	"Publish the change of the package aName as aKind (ADR-021 C.7) and answer its result; the
 	epoch is the code-modification epoch read now, as SystemChange kind:named: reads it."
+	^ self publish: aKind for: aName warnings: #()
+]
+
+{ #category : #private }
+PackageManager >> publish: aKind for: aName warnings: someWarnings [
+	"publish:for: with sentences for the result. The one place that announces a package's change: a
+	workspace's evaluation may announce through it alone (SystemChangeNotifier announcingMethods)."
 	| change |
 	change := SystemChangeNotifier notify: (SystemChange kind: aKind package: aName).
-	^ CodeChangeResult kind: aKind named: aName epoch: change epoch
+	^ CodeChangeResult kind: aKind className: aName side: nil selector: nil category: nil epoch: change epoch warnings: someWarnings
 ]
 
 { #category : #private }
@@ -3195,6 +3223,12 @@ PackageManager >> packagesOfCategories: someCategories [
 ]
 
 { #category : #'accessing packages' }
+PackageManager >> methodsNamingPackage: aPackageName [
+	"A request: { class. side. selector } of every method of a class bound to its name whose extension category names the package aPackageName."
+	^ ((self methodsUnderStarOf: aPackageName where: [ :category | (self packageOfCategory: category) == aPackageName asSymbol ]) collect: [ :each | (each at: 3) asReadOnlyCopy ]) asArray asReadOnlyCopy
+]
+
+{ #category : #'accessing packages' }
 PackageManager >> packageOfCategory: aCategoryOrNil [
 	"A request: the package that an extension category names, *Package or *Package-protocol, the longest of my registry that fits, or nil (Package class >> nameInCategory:known:)."
 	^ Package nameInCategory: aCategoryOrNil known: [ :name | packages includesKey: name asSymbol ]
@@ -3244,7 +3278,7 @@ PackageManager >> wordsInsteadOf: aCategory in: aPackageNameOrNil [
 
 { #category : #private }
 PackageManager >> methodsUnderStarOf: aPackageName where: aBlock [
-	"{ 'Object >> early'. category } of every method of a class bound to its name whose category begins with the star and aPackageName and for whose category aBlock answers true, by the methods' names. A walk over the methods of the classes that the index says have such categories (starred), and not over the image's: 250,000 methods took 0.6 s."
+	"{ 'Object >> early'. category. { #Object. #instance. #early } } of every method of a class bound to its name whose category begins with the star and aPackageName and for whose category aBlock answers true, by the methods' names. A walk over the methods of the classes that the index says have such categories (starred), and not over the image's: 250,000 methods took 0.6 s."
 	| star found classes |
 	star := '*' , aPackageName asString.
 	found := OrderedCollection new.
@@ -3258,26 +3292,44 @@ PackageManager >> methodsUnderStarOf: aPackageName where: aBlock [
 				| category |
 				category := method category.
 				(category notNil and: [ (category asString beginsWith: star) and: [ aBlock value: category asString ] ]) ifTrue: [
-					found add: { (Behavior nameOf: behavior) asString , ' >> ' , selector asString. category asString } ] ] ] ].
+					found add: { (Behavior nameOf: behavior) asString , ' >> ' , selector asString. category asString. { (Behavior nameOf: class) asSymbol. (behavior == class ifTrue: [ #instance ] ifFalse: [ #class ]). selector } } ] ] ] ].
 	^ (found asArray sorted: [ :a :b | (a at: 1) <= (b at: 1) ])
 ]
 
 { #category : #private }
-PackageManager >> refusalOfTakingMethods: aName [
-	"The refusal of a new package aName that would take methods from others, or nil. A category names the longest name of a package that there is: *Shop-Core-x is Shop's as long as there is no Shop-Core, and lies in Shop's folder. With Shop-Core it would be that one's, for the image and for the next build, which refuses it in Shop's folder. Moving it takes three files, and whoever defines a package has not asked for it. Only a package whose name begins as aName does, up to a hyphen, can have such methods."
-	| known taken |
-	(self packageOfCategory: '*' , aName asString) isNil ifTrue: [ ^ nil ].
-	known := [ :name | name = aName asString or: [ packages includesKey: name asSymbol ] ].
-	taken := self methodsUnderStarOf: aName where: [ :category |
-		(Package nameInCategory: category known: known) == aName asSymbol and: [ (self packageOfCategory: category) notNil ] ].
-	taken isEmpty ifTrue: [ ^ nil ].
+PackageManager >> methodsTakenBy: aName [
+	"The methods that a new package aName takes from others, { 'Object >> early'. its category. the category that keeps it where it is } each. A category names the longest name of a package that there is: *Shop-Core-x is Shop's as long as there is no Shop-Core, and lies in Shop's file, and is Shop-Core's from then on, for the image and for the next build, which refuses it in Shop's folder. Only a package whose name begins as aName does, up to a hyphen, can have such methods."
+	| known |
+	(self packageOfCategory: '*' , aName asString) isNil ifTrue: [ ^ #() ].
+	known := [ :each | each = aName asString or: [ packages includesKey: each asSymbol ] ].
+	^ ((self methodsUnderStarOf: aName where: [ :category |
+		(Package nameInCategory: category known: known) == aName asSymbol and: [ (self packageOfCategory: category) notNil ] ])
+		collect: [ :each | { each at: 1. each at: 2. Package categoryOf: (self packageOfCategory: (each at: 2)) asString insteadOf: (each at: 2) known: known } ]) asArray
+]
+
+{ #category : #private }
+PackageManager >> refusalOf: aName taking: someMethods [
+	"The refusal for the page and for Claude: who defines a package has not asked for somebody else's methods, and can save them first."
+	| one |
+	one := someMethods size = 1.
 	^ self
-		refused: 'a package ' , aName asString , ' would take ' , (taken size = 1 ifTrue: [ 'a method' ] ifFalse: [ taken size printString , ' methods' ])
-			, ' from another one, since a category names the longest name of a package that there is. Save first '
-			, (self listOf: (taken collect: [ :each |
-				(each at: 1) , ' under `' , (Package categoryOf: (self packageOfCategory: (each at: 2)) asString insteadOf: (each at: 2) known: known) , '` instead of `' , (each at: 2) , '`' ]))
-			, '. What belongs to ' , aName asString , ' gets its category back once the package is there'
+		refused: 'a package ', aName asString, ' would take ', (one ifTrue: [ 'a method' ] ifFalse: [ someMethods size printString, ' methods' ]),
+			' from another one, since a category names the longest name of a package that there is. Save first ',
+			(self listOf: (someMethods collect: [ :each | (each at: 1), ' under `', (each at: 3), '` instead of `', (each at: 2), '`' ])),
+			'. What belongs to ', aName asString, ' gets its category back once the package is there'
 		properties: #(#name)
+]
+
+{ #category : #private }
+PackageManager >> wordsOf: aName taking: someMethods [
+	"The same for a program, whose definition goes through."
+	| one |
+	one := someMethods size = 1.
+	^ aName asString, ' takes ', (one ifTrue: [ 'a method' ] ifFalse: [ someMethods size printString, ' methods' ]),
+		' from another package, since a category names the longest name of a package that there is: ',
+		(self listOf: ((someMethods copyFrom: 1 to: (someMethods size min: 10)) collect: [ :each | (each at: 1), ' in `', (each at: 2), '`, which `', (each at: 3), '` leaves where it is' ])),
+		(someMethods size > 10 ifTrue: [ ' and ', (someMethods size - 10) printString, ' more' ] ifFalse: [ '' ]),
+		'. ', (one ifTrue: [ 'It stays in its file until a save moves it' ] ifFalse: [ 'They stay in their files until a save moves them' ])
 ]
 
 { #category : #private }

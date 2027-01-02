@@ -91,9 +91,9 @@ PackageCategoryTest >> headerOf: aName under: aSuperclassName variables: aString
 
 { #category : #support }
 PackageCategoryTest >> refusalOf: aCodeChange [
-	"The refusal of aCodeChange, which has to be one."
+	"The refusal of aCodeChange through the tools, which has to be one."
 	| answer |
-	answer := PackageManager apply: aCodeChange ifRefused: [ :each | each ].
+	answer := PackageManager apply: aCodeChange origin: nil filesFollow: false ifRefused: [ :each | each ].
 	self assert: answer isRefusal.
 	self assert: #refused equals: answer tag.
 	^ answer text
@@ -124,10 +124,10 @@ PackageCategoryTest >> testMethodsThatComeWithAClassAreRefusedUnderAStarThatName
 ]
 
 { #category : #tests }
-PackageCategoryTest >> testAPackageThatWouldTakeMethodsFromAnotherIsRefused [
-	"*Shop-Core-x is Shop's as long as there is no Shop-Core, and lies in Shop's folder. With Shop-Core it would be that one's, and the next build would refuse the folder."
+PackageCategoryTest >> testAPackageThatTakesMethodsIsRefusedForTheToolsAlone [
+	"*Shop-Core-x is Shop's as long as there is no Shop-Core, and lies in Shop's folder. With Shop-Core it is that one's, and the next build refuses it in Shop's folder. Who defines Shop-Core in the browser or with Claude is asked to save the method first, since the two can ask. A program is not stopped by it: the answer says which methods go over, and the sources' writer takes them along."
 	self withPackage: [ :package :base :sub |
-		| core star save |
+		| core star save defined words |
 		core := (package, '-Core') asSymbol.
 		star := '*', core, '-x'.
 		save := [ :selector :category | PackageManager apply: (MethodSave behavior: SystemChangeFixture source: selector, ' ^ 1' category: category epoch: nil) ].
@@ -144,7 +144,18 @@ PackageCategoryTest >> testAPackageThatWouldTakeMethodsFromAnotherIsRefused [
 			equals: (self refusalOf: (PackageRemoval name: core)).
 		save value: 'categoryProbe' value: '*', package, '-x'.
 		PackageManager apply: (PackageRemoval name: core).
-		self deny: (PackageManager includesPackage: core) ]
+		self deny: (PackageManager includesPackage: core).
+		"So a package that was just removed has nothing to take, and is defined again."
+		self deny: (PackageManager apply: (PackageDefinition name: core) origin: nil filesFollow: false ifRefused: [ :refusal | refusal ]) isRefusal.
+		PackageManager apply: (PackageRemoval name: core).
+		"A program."
+		save value: 'categoryProbe' value: star.
+		defined := PackageManager apply: (PackageDefinition name: core).
+		words := core, ' takes a method from another package, since a category names the longest name of a package that there is: SystemChangeFixture >> categoryProbe in `', star, '`, which `*', package, '-x` leaves where it is. It stays in its file until a save moves it'.
+		self assert: { words } equals: defined warnings asArray.
+		self assert: (defined printString endsWith: words).
+		save value: 'categoryProbe' value: '*', package, '-x'.
+		PackageManager apply: (PackageRemoval name: core) ]
 ]
 
 { #category : #tests }
@@ -162,7 +173,7 @@ PackageCategoryTest >> testAPackageIsDefinedUnderANameThatItsFolderCanHave [
 PackageCategoryTest >> testAPackageIsJudgedFromTheIndex [
 	"Whether a new package would take methods from another one is asked of the index of extension categories, which each save keeps: no walk over the image's methods for each definition, and no answer of yesterday."
 	| define save var builds |
-	define := [ :name | PackageManager apply: (PackageDefinition name: name requires: #(#'Kernel-Objects') comment: 'A probe.') ifRefused: [ :refusal | refusal ] ].
+	define := [ :name | PackageManager apply: (PackageDefinition name: name requires: #(#'Kernel-Objects') comment: 'A probe.') origin: nil filesFollow: false ifRefused: [ :refusal | refusal ] ].
 	save := [ :category | PackageManager apply: (MethodSave className: #SystemChangeFixture side: #instance source: 'categoryProbe ^ 1' category: category epoch: nil) ifRefused: [ :refusal | self fail: refusal text ] ].
 	[ self deny: (define value: #'Kernel-Tests-ProbeA') isRefusal.
 	builds := PackageManager selectorIndexBuilds.
@@ -174,4 +185,34 @@ PackageCategoryTest >> testAPackageIsJudgedFromTheIndex [
 	self deny: (define value: #'Web-Tools-ProbeB') isRefusal.
 	self assert: builds equals: PackageManager selectorIndexBuilds ]
 		ensure: [ #(#'Kernel-Tests-ProbeA' #'Kernel-Tests-ProbeB' #'Web-Tools-ProbeB') do: [ :each | PackageManager apply: (PackageRemoval name: each) ifRefused: [ :refusal | nil ] ] ]
+]
+
+{ #category : #tests }
+PackageCategoryTest >> testAProgramMayDefineItsPackageAgain [
+	"A script that defines a package at each start went on for as long as that package had no package.st. It gets one with the first class that is saved into it, so the next start has the package, and the script defines it again."
+	| define apply tool |
+	define := [ :comment | PackageDefinition name: #'Kernel-Tests-ProbeA' requires: #(#'Kernel-Objects') comment: comment ].
+	apply := [ :comment | (PackageManager apply: (define value: comment)) kind ].
+	tool := [ :comment | PackageManager apply: (define value: comment) origin: nil filesFollow: false ifRefused: [ :refusal | refusal text ] ].
+	[ self assert: #packageDefined equals: (apply value: nil).
+	self assert: #noChange equals: (apply value: nil).
+	self assert: #noChange equals: (apply value: '').
+	self should: [ apply value: 'Another.' ] raise: CodeChangeRefused.
+	"Whoever defines one with the tools is told."
+	self assert: 'the package #''Kernel-Tests-ProbeA'' is already defined' equals: (tool value: nil) ]
+		ensure: [ PackageManager apply: (PackageRemoval name: #'Kernel-Tests-ProbeA') ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #tests }
+PackageCategoryTest >> testTheKernelExtendsUnderAPackagesNameAlone [
+	"No package that somebody defines takes a method of the kernel's: none stands in a category with more than a package's name behind the star, as *Shop-accessing has. SourcesWriter methodsInFormerFilesOf: counts on it, for the kernel's files are not its to write."
+	| found |
+	found := OrderedCollection new.
+	Smalltalk allClasses do: [ :class | { class. Behavior classOf: class } do: [ :behavior |
+		(Behavior methodDictionaryOf: behavior) valuesDo: [ :method | | category |
+			category := (method category ifNil: [ '' ]) asString.
+			((category beginsWith: '*') and: [ (PackageManager includesPackage: (category copyFrom: 2 to: category size) asSymbol) not and: [
+				(SystemChangeNotifier lastWriterOf: (Behavior nameOf: class) side: (behavior == class ifTrue: [ #instance ] ifFalse: [ #class ]) selector: method selector) isNil ] ]) ifTrue: [
+					found add: (Behavior nameOf: behavior) asString, ' >> ', method selector asString, ' in ', category ] ] ] ].
+	self assert: #() asArray equals: found asArray
 ]
