@@ -7,34 +7,25 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.11.3] - 2027-01-02
+
+ManyTalk 0.11.3, the 0.11 series' third patch release (decision D286), for everybody who saves code in the browser or lets Claude Code save it. In
+the versions before there were cases in which a saved method or class was gone after the next start, or stood in two files so that the project did
+not start, and mostly nothing had said so. They are mended, but for one under Known limits: what is saved is in a file, and in one alone, or the save says that it
+isn't. Projects with thousands of classes start, search and save in seconds. Programs run as they did, and no option and no default is another.
+
+**Build your image again** with `manytalk build`, from the `corpus/` that comes with 0.11.3: most of the repairs are in the kernel's classes, which an
+image carries. With a project, every start of the plugin's server does that by itself. The image format stays 4 and the runtime layout 16. It keeps
+0.11.0's baseline (D286).
+
+**What behaves otherwise:**
+
+- A build warns of methods whose category names another package than their folder. Your project builds and starts as before; the next save puts such a method where its category says.
+- Defining a package that would take methods from another one is refused in the browser and for Claude, and the refusal says what to do. A program may do it.
+- **Before you go back to 0.11.2,** stop the server cleanly. It can't read all of the project's record that 0.11.3 keeps for the time after a crash.
+
 ### Fixed
 
-- **The first question for the senders or implementors of a selector no longer takes minutes in a large program.** With 20,000 classes it took 17 s, and
-  where all of them define the same selectors more than five minutes. Now it takes 1.4 s in both. The names were copied for each class that came.
-- **A save into a class with many methods no longer takes the longer by the square of their number.** Under a project it took 1.5 s in a class of 1,000
-  methods and 5.3 s in one of 2,000, and takes 0.2 and 0.4 now. What is written is the same.
-- **An extension of a class that 2,000 packages extend, `Object` for instance, is saved in a second.** It took more than a minute, so that the image was taken for hung and started anew.
-- **A start that takes long is not taken for hung** (ADR-035's amendment). `mcp --project` and `serve --project --mcp` watch their image and
-  start it again when it hangs. The work on the files of a large project had 120 s for all of it, and now has them for each file, with 1,800 s
-  in all (`work` in [the limits](docs/cli.md#mcp)).
-- **A build says when a method's category names another package than the folder it stands in.** A method on a class of another package is in
-  `*Package` or `*Package-protocol`, and with Shop and Shop-Core `*Shop-Core-accessing` names Shop-Core, the longest name of a package that is there. Where the
-  category names another package, or none, the next save of the browser or of Claude left the method in no file or wrote it into a second one. `build`, `run`,
-  `test`, `serve` and `mcp` warn of the first ten such methods with the category to write, and say how many more there are; `lint` names all. All go on as before.
-- **Where two files define a method, the build says which one stays:** the one whose folder is that of the package that its category names. The message names both files, and the one to delete it in.
-- **`manytalk test --project` chooses the tests of the right package** where one's name begins as another's.
-- **The start says when a package's folder has another name than the package.** What you save in the browser or what Claude saves goes into the folder of the
-  package's name. Where the `package.st` lies in another one, no build read it, and it was missing after the next start without a word. `mcp --project`, `serve
-  --project` and `serve --sources-dir` name the folder to rename as they start, and what was saved before is still in the other one. A second `package.st` for such
-  a package is not written any more, since no build takes two packages of one name.
-- **A hand edit after a crash no longer tears a change apart.** A method that is saved in another category goes from one file to another. If the process
-  was killed and you edited one of the two before the next start, your file stayed and the other one was put back: the method was in both, and the project did not
-  start, or it was in none. The files of one change stay together now, and the start says which change that was.
-- **Packages whose names begin alike no longer take each other's methods.** With Shop and Shop-Core, a method in `*Shop-Core-accessing` went into the files of both, in an
-  export and when the browser saved, and the next build found it twice and did not start. The longest name of a package that is there counts now, everywhere.
-- **An export has all methods of a class that was moved into the package that had added methods to it.** Those stand under that package's star, in its extension file,
-  which the export left out.
-- **The removal of a package names the methods that go with its folder:** those on classes of other packages, which stay in the image until it ends.
 - **What you save in the browser or what Claude saves is in a file, or a warning says that it isn't.** In these cases it was gone after the next start, or nothing started, and mostly nothing had said so:
   - A method in a category whose star names no package, `*Nowhere-x`, or under a project a package of the kernel. It is in the image alone, as before, and each save of it says so,
     with what to do. *To find what was lost:* under `mcp --project` and `serve --project --mcp` the project's record has the source, in `build/journal/journal.jsonl` and in
@@ -46,16 +37,42 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     stays there now until the new file is written. A process that ends between the two leaves it in both, and the next start says where, and what to delete; with a journal it puts the files back by itself.
   - Whatever could not be written, in a read-only folder for instance. The next save of the class succeeded without it. Every save writes now what is still missing, or says it again.
   - A class whose superclass only an evaluation had defined. It had a file, and its superclass had none, so the project did not start. The superclass is written first now.
+- **No save writes a method into a second file.** The tools write a method into the file that its category names. But a category can come to name another file without a save: an evaluation changes it, or
+  somebody defines the package that it names, or one with a longer name, for with a package Shop-Core `*Shop-Core-accessing` is that one's and not Shop's. The next save there wrote the method into the new file as
+  well, and the project did not start. So it was with a class that was removed and made again, with a package that was removed and whose folder stayed, and with files that were written by hand. Now a save looks
+  where a method is before it goes into another file. The method goes over, into the new file first and then out of the old one, and the answer says which ones went. If the old file can't be written, the new one waits.
+- **A new class no longer takes the file of another one whose name differs in capitals alone.** On a Mac and on Windows, where capitals in file names don't count, a class ORDER was written over `Order.class.st`:
+  Order was in no file, and the project did not start. ORDER is in no file now, and the save says so: give it another name. On Linux each gets its file, and the save says that the project can't be opened on the
+  others. So it is with two packages whose names differ in this way.
+- **Packages whose names begin alike no longer take each other's methods.** With Shop and Shop-Core, a method in `*Shop-Core-accessing` went into the files of both, in an
+  export and when the browser saved, and the next build found it twice and did not start. The longest name of a package that is there counts now, everywhere.
+- **A method that you remove does not come back.** If it was in another file than its category said, it stayed there, and after the next start it was in the image again.
 - **The removal of a class names every file to delete:** those with its methods in other packages too. Whoever deleted the class's own file alone had a project that did not start.
 - **After a class is removed and its files are deleted as told, its name is free again.** A new class of the name was refused until the next start, with a conflict about the deleted files, and Load from
   disk and `adopt_changes` did not help. If the class had methods in files of other packages, Claude may have to ask you once whether the files may stay as they are (`checkpoint` with `accept`).
+- **The removal of a package names the methods that go with its folder:** those on classes of other packages, which stay in the image until it ends.
+- **An export has all methods of a class that was moved into the package that had added methods to it.** Those stand under that package's star, in its extension file,
+  which the export left out.
 - **A clean stop writes what earlier saves could not, or says what is missing.** The last word is on standard error, or on the page whose button stops the server. `image_info` lists it as `writesOwed`, and
   `checkpoint` names it.
-- **A large project starts in seconds with `mcp` and `serve --mcp`** (ADR-035's note of 2027-01-02). The first start of one with 20,000 classes answered after
-  112 s on a Mac, and now after 4. Each source file was copied into the project's record and forced to the disk by itself; now they
-  are copied into one file. *If you go back to an earlier version, stop the server cleanly before.* After a crash it can't read that file and puts back only
-  a part of what it should: a method that you had just moved to another category may then be in no file, and only be offered to Claude again. If it has crashed,
-  start this version once more and stop it.
+- **`image_info`, `checkpoint` and a clean stop name what no start would find:** the methods whose category names no package, or one of the kernel, and what is in a folder without a
+  `package.st`. The save alone had said so. What has been put right since is not named.
+- **A new package that would take methods from another one is refused** in the browser and for Claude: Shop has a method in `*Shop-Core-accessing`, and you define Shop-Core. The refusal names each method
+  and the category to save it in first. A program's definition goes through, and so does one of a package that you have just removed; the answer says then which methods go over.
+- **A program may define its package again.** A script that defines a package at each start of `mcp` or `serve` finds it there once a class was saved into it, for it gets a `package.st` now. The same
+  definition again is no refusal for a program, nor is that of a class that is there with the same methods.
+- **A build says when a method's category names another package than the folder it stands in.** A method on a class of another package is in
+  `*Package` or `*Package-protocol`, and with Shop and Shop-Core `*Shop-Core-accessing` names Shop-Core, the longest name of a package that is there. Where the
+  category names another package, or none, the next save of the browser or of Claude left the method in no file or wrote it into a second one. `build`, `run`,
+  `test`, `serve` and `mcp` warn of the first ten such methods with the category to write, and say how many more there are; `lint` names all. All go on as before.
+- **Where two files define a method, the build says which one stays:** the one whose folder is that of the package that its category names. The message names both files, and the one to delete it in.
+- **The start says when a package's folder has another name than the package.** What you save in the browser or what Claude saves goes into the folder of the
+  package's name. Where the `package.st` lies in another one, no build read it, and it was missing after the next start without a word. `mcp --project`, `serve
+  --project` and `serve --sources-dir` name the folder to rename as they start, and what was saved before is still in the other one. A second `package.st` for such
+  a package is not written any more, since no build takes two packages of one name.
+- **A hand edit after a crash no longer tears a change apart.** A method that is saved in another category goes from one file to another. If the process
+  was killed and you edited one of the two before the next start, your file stayed and the other one was put back: the method was in both, and the project did not
+  start, or it was in none. The files of one change stay together now, and the start says which change that was.
 - **After a crash your files go back to the last unit together, or not at all.** If the project's record had lost what one of them was, the others went back without it,
   and nothing but a field of `image_info` said so; so it was if one could not be written. Now they all stay as they are, and standard error says which one it is and why.
   If you edit a file while that goes on, your edit is kept, where it vanished before: in the file, or beside it as `<file>.edited-1`, and the start says so.
@@ -63,20 +80,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   were cleared away, and with them the way back to a unit.
 - **Starts that end at once no longer use up the kept sessions.** Five of them, killed before they had served anything, replaced the four earlier sessions in the
   project's record.
-- **No save writes a method into a second file.** The tools write a method into the file that its category names. But a category can come to name another file without a save: an evaluation changes it, or
-  somebody defines the package that it names, or one with a longer name, for with a package Shop-Core `*Shop-Core-accessing` is that one's and not Shop's. The next save there wrote the method into the new file as
-  well, and the project did not start. So it was with a class that was removed and made again, with a package that was removed and whose folder stayed, and with files that were written by hand. Now a save looks
-  where a method is before it goes into another file. The method goes over, into the new file first and then out of the old one, and the answer says which ones went. If the old file can't be written, the new one waits.
-- **A method that you remove does not come back.** If it was in another file than its category said, it stayed there, and after the next start it was in the image again.
-- **A new class no longer takes the file of another one whose name differs in capitals alone.** On a Mac and on Windows, where capitals in file names don't count, a class ORDER was written over `Order.class.st`:
-  Order was in no file, and the project did not start. ORDER is in no file now, and the save says so: give it another name. On Linux each gets its file, and the save says that the project can't be opened on the
-  others. So it is with two packages whose names differ in this way.
-- **A program may define its package again.** A script that defines a package at each start of `mcp` or `serve` finds it there once a class was saved into it, for it gets a `package.st` now. The same
-  definition again is no refusal for a program, nor is that of a class that is there with the same methods.
-- **`image_info`, `checkpoint` and a clean stop name what no start would find:** the methods whose category names no package, or one of the kernel, and what is in a folder without a
-  `package.st`. The save alone had said so. What has been put right since is not named.
-- **A new package that would take methods from another one is refused** in the browser and for Claude: Shop has a method in `*Shop-Core-accessing`, and you define Shop-Core. The refusal names each method
-  and the category to save it in first. A program's definition goes through, and so does one of a package that you have just removed; the answer says then which methods go over.
+- **A large project starts in seconds with `mcp` and `serve --mcp`** (ADR-035's note of 2027-01-02). The first start of one with 20,000 classes answered after
+  112 s on a Mac, and now after 4. Each source file was copied into the project's record and forced to the disk by itself; now they
+  are copied into one file. *If you go back to an earlier version, stop the server cleanly before.* After a crash it can't read that file and puts back only
+  a part of what it should: a method that you had just moved to another category may then be in no file, and only be offered to Claude again. If it has crashed,
+  start this version once more and stop it.
+- **A start that takes long is not taken for hung** (ADR-035's amendment). `mcp --project` and `serve --project --mcp` watch their image and
+  start it again when it hangs. The work on the files of a large project had 120 s for all of it, and now has them for each file, with 1,800 s
+  in all (`work` in [the limits](docs/cli.md#mcp)).
+- **The first question for the senders or implementors of a selector no longer takes minutes in a large program.** With 20,000 classes it took 17 s, and
+  where all of them define the same selectors more than five minutes. Now it takes 1.4 s in both. The names were copied for each class that came.
+- **A save into a class with many methods no longer takes the longer by the square of their number.** Under a project it took 1.5 s in a class of 1,000
+  methods and 5.3 s in one of 2,000, and takes 0.2 and 0.4 now. What is written is the same.
+- **An extension of a class that 2,000 packages extend, `Object` for instance, is saved in a second.** It took more than a minute, so that the image was taken for hung and started anew.
+- **`manytalk test --project` chooses the tests of the right package** where one's name begins as another's.
+
+### Known limits
+
+- **The rule of a class-side variable reads the other ones by `value`.** In `'once Verbose := [ Level = 3 ]'`, where `Level` is declared with `once`, `local`, or `dynamic`,
+  `Level` is not the value but what holds it, so that the comparison answers false, whatever the level is. Write `[ Level value = 3 ]`, or ask by a method, `[ self level = 3 ]`. It has been so in
+  every version with such rules. 0.12 will read the value, and `Level value` has to become `Level` there again.
+- **Methods in folders that are links, or whose names have an accent, can still come to stand in two files** when they are saved in another category. The project does not start then, and the message names both files.
 
 ## [0.11.2] - 2027-01-01
 

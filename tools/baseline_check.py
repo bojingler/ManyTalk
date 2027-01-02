@@ -22,7 +22,7 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    **re-measure** and fails (J.1: a baseline measured on another tree is not this release's).
    A release that keeps an earlier baseline by the administrator's decision (0.8.1 and 0.8.2:
    D182, D198; 0.9.0 to 0.9.3: D207, D213, D215, D217; 0.10.1 and 0.10.2: D258, D260;
-   0.11.1 and 0.11.2: D275, D280) fails here alone;
+   0.11.1 to 0.11.3: D275, D280, D286) fails here alone;
    its rerun of the three checks (``--with-benches``, item 7) must hold. The tool knows no
    exception: the gate's reader compares the one failure with the decision.
 3. **The categories**: a table whose header's first cell is ``§34.4 category``, one row per

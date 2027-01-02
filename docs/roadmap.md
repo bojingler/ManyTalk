@@ -10,7 +10,7 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.11.2** (2027-01-01; D280) is the current release, after 0.11.1 (D275) the second with repairs alone of 0.11.0 (2026-12-31; D259, D262), which brought
+**ManyTalk 0.11.3** (2027-01-02; D286) is the current release, after 0.11.1 (D275) and 0.11.2 (D280) the third with repairs alone of 0.11.0 (2026-12-31; D259, D262), which brought
 TESSERA into the repository, lends parts of a shared collection, and lifted most of 0.10's known limits. The 0.11 series is the one supported series (D45); it is repaired
 from a branch at its tag, since `main` goes on to 0.12. The 0.10 series, the first on the Foundation Specification of 2026-12-24
 (D221, D241), ended with 0.10.2 (2026-12-28; D260).
@@ -121,7 +121,7 @@ v0.9.0:docs/roadmap.md` the slices one by one.
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
 What is released from `main` from now on is **0.12**. The 0.11 series is repaired from a branch at its last tag, now
-`v0.11.2`.
+`v0.11.3`.
 
 What follows 0.11, in this order (D258, D262): four features that the administrator had decided for 0.11, D243 to D246; the rest of
 what 0.10.0 leaves; and the extensions last.
@@ -597,3 +597,4 @@ age, in full in the release's tag) and `git show v0.4.0:docs/roadmap.md`.
 | TESSERA and the first two parts of what 0.10.0 left | 0.11.0 | 2026-12-31 | ADR-T01, ADR-018, ADR-003, ADR-004 (D256 to D262) | remote objects as an experiment in the repository; parts of a shared collection lent; secured connections; source text and numbers of any size in short steps; image format 4, a full §34.4 baseline |
 | Repairs of 0.11.0 | 0.11.1 | 2027-01-01 | none (D275) | nothing that a right program answers changes; images and TESSERA's files stay as they are, and a group can go back to 0.11.0 |
 | Four repairs of 0.11.1 | 0.11.2 | 2027-01-01 | none (D280) | Claude Code's approvals: no file comes in without a yes, and a new class's methods have a writer; a settled child's lease record goes with its storage; a TESSERA home commits only what it read once it was ready |
+| Repairs of 0.11.2 | 0.11.3 | 2027-01-02 | none (D286) | what is saved under a project is in one file, or the save says that it isn't; the files of a change stay together over a crash; large projects start, search and save in seconds |
