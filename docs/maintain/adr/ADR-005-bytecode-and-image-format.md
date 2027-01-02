@@ -1142,7 +1142,8 @@ table for all of it, and the primitives follow that.
   another's is printed with the class of its method, since its receiver can't be asked.
 - **The source position**, `sourceRange`, is no part of the compiled code: no table of positions in a method, and none in an image. Who asks has the method
   compiled again from its source by a generator that records for each instruction the expression it belongs to (`PositionedGenerator`, `SourcePositions`),
-  at about a millisecond a question. It answers only where the result is the method's code, by the comparison that the fixpoint of the compilers makes, and
+  at about ten microseconds a character of the source. Who asks for a whole stack has each method compiled once and says how many characters it is worth
+  (`SourcePositions class >> ofCharacters:`). It answers only where the result is the method's code, by the comparison that the fixpoint of the compilers makes, and
   `nil` otherwise. For an activation that has ended or is another process's it answers the whole method or block: §28.1 wants a source position of it too,
   nothing writes down where one is when it returns or is unwound, and the last position that somebody asked for would pass for the one where it ended. A table would have cost memory in every image, a new format, and the same work in two compilers, for an answer that tools ask for.
 - **No write and no control.** `contextTempAtPut` is gone. The corpus has the customary selectors, `tempAt:put:`, `sender:`, `return:`, `restart`, `terminate` and

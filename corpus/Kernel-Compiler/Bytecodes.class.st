@@ -21,8 +21,31 @@ Class {
 	#name : #Bytecodes,
 	#superclass : #ValueObject,
 	#kind : #abstract,
+	#classVars : [ 'Rows' ],
 	#category : 'Kernel-Compiler'
 }
+
+{ #category : #'class initialization' }
+Bytecodes class >> initialize [
+	Rows := self makeRows
+]
+
+{ #category : #private }
+Bytecodes class >> makeRows [
+	"Each opcode's row, under its byte and under its mnemonic: that of opcodes, and behind it the stack effect, or nil where that depends on an operand."
+	| rows |
+	rows := IdentityDictionary new.
+	self opcodes do: [ :each | | row |
+		row := { each at: 1. each at: 2. each at: 3. self fixedEffectOf: (each at: 2) }.
+		rows at: (each at: 1) put: row; at: (each at: 2) put: row ].
+	^ rows
+]
+
+{ #category : #private }
+Bytecodes class >> rowOf: aByteOrMnemonic [
+	"Its row, or nil. A compilation asks for it with every instruction, so the rows are kept; an image whose classes are not initialised yet has none."
+	^ (Rows ifNil: [ self makeRows ]) at: aByteOrMnemonic ifAbsent: [ nil ]
+]
 
 { #category : #constants }
 Bytecodes class >> version [
@@ -85,7 +108,7 @@ Bytecodes class >> extPrefix [
 { #category : #accessing }
 Bytecodes class >> entryOf: aByte [
 	"The table row of an opcode byte, or nil."
-	^ self opcodes detect: [ :each | (each at: 1) = aByte ] ifNone: [ nil ]
+	^ self rowOf: aByte
 ]
 
 { #category : #accessing }
@@ -107,9 +130,7 @@ Bytecodes class >> layoutOf: aByte [
 { #category : #accessing }
 Bytecodes class >> opcodeOf: aMnemonic [
 	"The opcode byte of a mnemonic Symbol, or nil."
-	| entry |
-	entry := self opcodes detect: [ :each | (each at: 2) == aMnemonic ] ifNone: [ nil ].
-	^ entry isNil ifTrue: [ nil ] ifFalse: [ entry at: 1 ]
+	^ (self rowOf: aMnemonic) ifNotNil: [ :row | row at: 1 ]
 ]
 
 { #category : #accessing }
@@ -208,10 +229,11 @@ Bytecodes class >> encode: aMnemonic a: anA b: aB into: anOrderedCollection [
 	"Append the encoding of the instruction to a collection of bytes (Instruction::encode): the
 	opcode alone, a little-endian 16-bit jump distance, or the byte operands behind an ext prefix
 	when one of them exceeds 255 (slice WS-B6.2, the CodeGenerator's encoder)."
-	| opcode layout |
-	opcode := self opcodeOf: aMnemonic.
-	opcode isNil ifTrue: [ ^ self error: 'unknown mnemonic ' , aMnemonic printString ].
-	layout := self layoutOf: opcode.
+	| row opcode layout |
+	row := self rowOf: aMnemonic.
+	row isNil ifTrue: [ ^ self error: 'unknown mnemonic ' , aMnemonic printString ].
+	opcode := row at: 1.
+	layout := row at: 3.
 	layout == #none ifTrue: [ anOrderedCollection add: opcode. ^ anOrderedCollection ].
 	layout == #jump ifTrue: [
 		anOrderedCollection add: opcode; add: (anA bitAnd: 255); add: ((anA bitShift: -8) bitAnd: 255).
@@ -234,18 +256,24 @@ Bytecodes class >> stackEffectOf: aMnemonic a: anA b: aB [
 	"{ pops. pushes } of the instruction with the operands (Instruction::stack_effect): a send
 	pops its receiver and arguments, createBlock its copied values, dup is { 1. 2 }, a store
 	{ 1. 1 }."
+	(aMnemonic == #send or: [ aMnemonic == #superSend ]) ifTrue: [ ^ Array with: aB + 1 with: 1 ].
+	aMnemonic == #createBlock ifTrue: [ ^ Array with: aB with: 1 ].
+	^ ((self rowOf: aMnemonic) ifNotNil: [ :row | row at: 4 ]) ifNil: [ self error: 'unknown mnemonic ' , aMnemonic printString ]
+]
+
+{ #category : #private }
+Bytecodes class >> fixedEffectOf: aMnemonic [
+	"{ pops. pushes } of an instruction whose stack effect doesn't depend on an operand, or nil."
 	(#(#pushReceiverVariable #pushTemporary #pushOuterTemporary #pushLiteral #pushGlobal #pushSelf #pushNil #pushTrue #pushFalse #pushThisContext) includes: aMnemonic)
 		ifTrue: [ ^ #(0 1) ].
 	(#(#storeReceiverVariable #storeTemporary #storeOuterTemporary #storeGlobal) includes: aMnemonic)
 		ifTrue: [ ^ #(1 1) ].
 	(#(#popStoreReceiverVariable #popStoreTemporary #popStoreOuterTemporary #popStoreGlobal #popBindTemporary #pop #jumpIfTrue #jumpIfFalse #returnMethod #returnBlock #returnNonLocal) includes: aMnemonic)
 		ifTrue: [ ^ #(1 0) ].
-	(aMnemonic == #send or: [ aMnemonic == #superSend ]) ifTrue: [ ^ Array with: aB + 1 with: 1 ].
 	aMnemonic == #sendSpecial ifTrue: [ ^ #(2 1) ].
 	(aMnemonic == #jump or: [ aMnemonic == #jumpBackward ]) ifTrue: [ ^ #(0 0) ].
-	aMnemonic == #createBlock ifTrue: [ ^ Array with: aB with: 1 ].
 	aMnemonic == #dup ifTrue: [ ^ #(1 2) ].
-	^ self error: 'unknown mnemonic ' , aMnemonic printString
+	^ nil
 ]
 
 { #category : #accessing }

@@ -164,8 +164,9 @@ is shown.
 
 `source?` tells where the activation is (§28.1; `Context >> sourceRange`): the number of the line, in the method's source or the evaluated
 text, in which the expression begins that it evaluates, that line without the white space around it, and the expression's first and last character
-in it, from 1. Of a line of more than 160 characters it is a part. It isn't there where nobody can tell, and for the outer frames of a stack whose
-methods have more than 200,000 characters of source together: for each place the method is compiled again.
+in it, from 1. Of a line of more than 160 characters it is a part. It isn't there where nobody can tell. For a place the method is compiled again,
+each once for a stack and at most 10,000 characters in all, which takes about a tenth of a second; a frame whose method doesn't fit in has
+`sourceLeftOut: true` in its place, and a shorter one further out may still have its line.
 
 **An outcome that the asking connection does not hear**, because it closed meanwhile, goes to the session's next connection as
 `eval.completed { result | error, purpose }`.

@@ -189,8 +189,8 @@ ToolSession class >> stackLimit [
 
 { #category : #constants }
 ToolSession class >> stackSourceLimit [
-	"How many characters of source are compiled again at most to tell where the frames of one stack are: about a tenth of a second. The frames outside have no place then."
-	^ 200000
+	"How many characters of source are compiled again at most to tell where the frames of one stack are, each method once: about a tenth of a second. A frame whose method doesn't fit in says so (sourceLeftOut)."
+	^ 10000
 ]
 
 { #category : #constants }
@@ -1911,10 +1911,10 @@ ToolSession >> evaluationFailure: anException warnings: someWarnings [
 
 { #category : #operations }
 ToolSession >> stackOf: anException [
-	"The logical stack of the evaluation at the signal (ADR-021 D.5; section 31, section 28.1): from the exception's signalerContext outward through Context >> sender, one { className, selector, isBlock, source? } per activation — the class name of its receiver, the selector of its method (a block's home method's), whether it is a block, and where it is in its source (placeOf:) —, at most stackLimit, ending before the session's own frames (the activation of evaluateSource: and those below it, and Compiler's evaluate: that ran the doit). Logical reflection of the session's own process: no values, no addresses, no physical stack."
-	| frames var context var characters |
+	"The logical stack of the evaluation at the signal (ADR-021 D.5; section 31, section 28.1): from the exception's signalerContext outward through Context >> sender, one { className, selector, isBlock, source?, sourceLeftOut? } per activation — the class name of its receiver, the selector of its method (a block's home method's), whether it is a block, and where it is in its source (tellPlaceOf:by:in:) —, at most stackLimit, ending before the session's own frames (the activation of evaluateSource: and those below it, and Compiler's evaluate: that ran the doit). Logical reflection of the session's own process: no values, no addresses, no physical stack."
+	| frames var context positions |
 	frames := OrderedCollection new.
-	characters := 0.
+	positions := SourcePositions ofCharacters: self class stackSourceLimit.
 	"An exception that has been handled already may come from an activation that has ended: no stack then (§28.1)."
 	context := [ anException signalerContext ifNotNil: [ :signaler | signaler isLive ifTrue: [ signaler ] ifFalse: [ nil ] ] ]
 		on: Error
@@ -1922,8 +1922,7 @@ ToolSession >> stackOf: anException [
 	[ context notNil and: [ frames size < self class stackLimit and: [ (self isSessionFrame: context) not ] ] ] whileTrue: [
 		| frame |
 		frame := self describeFrame: context.
-		characters := characters + ((self sourceOfFrame: context) ifNil: [ 0 ] ifNotNil: [ :source | source size ]).
-		characters <= self class stackSourceLimit ifTrue: [ (self placeOf: context) ifNotNil: [ :place | frame at: 'source' put: place ] ].
+		self tellPlaceOf: context by: positions in: frame.
 		frames add: frame.
 		context := context sender ].
 	^ frames asArray
@@ -1948,34 +1947,19 @@ ToolSession >> describeFrame: aContext [
 ]
 
 { #category : #operations }
-ToolSession >> sourceOfFrame: aContext [
-	"The source of the method an activation runs, its home method's for a block, or nil."
-	| code |
-	code := aContext method.
-	^ ((code isKindOf: CompiledBlock) ifTrue: [ code method ] ifFalse: [ code ]) sourceCode
-]
-
-{ #category : #operations }
-ToolSession >> placeOf: aContext [
-	"Where an activation is in its method's source (section 28.1; Context >> sourceRange): see placeOf:in:. nil where nobody can tell; and where an error comes up in asking, for an evaluation that has failed can have left no room."
-	^ [ aContext sourceRange ifNotNil: [ :range | self placeOf: range in: (self sourceOfFrame: aContext) ] ]
+ToolSession >> tellPlaceOf: aContext by: aSourcePositions in: aFrame [
+	"Put in the frame under source where the activation is in its method's source (section 28.1): { line, text, from, to }, the number of the line in which the expression begins, that line, cut to sourceLineLimit, and the first and the last character of the expression in it, from 1. sourceLeftOut is true where the method is too long for what the stack may still cost. Neither where nobody can tell; nor where an error comes up in asking, for an evaluation that has failed can have left no room."
+	[ | line |
+	line := aSourcePositions lineOf: aContext width: self class sourceLineLimit ifTooLong: [ aFrame at: 'sourceLeftOut' put: true. nil ].
+	line ifNotNil: [
+		aFrame at: 'source' put: (Dictionary new
+			at: 'line' put: (line at: 1);
+			at: 'text' put: (line at: 2);
+			at: 'from' put: (line at: 3);
+			at: 'to' put: (line at: 4);
+			yourself) ] ]
 		on: Error
 		do: [ :error | error return: nil ]
-]
-
-{ #category : #operations }
-ToolSession >> placeOf: anInterval in: aString [
-	"{ line, text, from, to }: the number of the line in which the characters begin, that line, cut to sourceLineLimit, and the first and the last of them in it, from 1. A long line shows a little of what is before them."
-	| line start limit |
-	limit := self class sourceLineLimit.
-	line := SourcePositions lineOf: anInterval in: aString.
-	start := (line at: 2) size <= limit ifTrue: [ 1 ] ifFalse: [ (line at: 3) - 40 max: 1 ].
-	^ Dictionary new
-		at: 'line' put: (line at: 1);
-		at: 'text' put: ((line at: 2) copyFrom: start to: ((line at: 2) size min: start + limit - 1));
-		at: 'from' put: (line at: 3) - start + 1;
-		at: 'to' put: ((line at: 4) - start + 1 min: limit);
-		yourself
 ]
 
 { #category : #operations }

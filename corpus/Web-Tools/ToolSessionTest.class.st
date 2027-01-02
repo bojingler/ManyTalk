@@ -1315,22 +1315,26 @@ ToolSessionTest >> markedIn: aFrame [
 ]
 
 { #category : #tests }
-ToolSessionTest >> testTheLineOfALongSource [
-	"The line in which the expression begins, without the white space around it, cut where it is long with a little of what is before; the marked part ends with the line. And a stack whose sources are long tells the places of the innermost frames alone."
-	| session source var place |
-	session := ToolSession basicNew.
-	source := 'first', (String with: (Character value: 10)), '	  self ', (String new: 300 withAll: $a), ' + (1 / 0) ', (String new: 300 withAll: $b), (String with: (Character value: 10)), 'last'.
-	place := session placeOf: (318 to: 324) in: source.
-	self assert: 2 equals: (place at: 'line').
-	self assert: ToolSession sourceLineLimit equals: (place at: 'text') size.
-	self assert: '(1 / 0)' equals: ((place at: 'text') copyFrom: (place at: 'from') to: (place at: 'to')).
-	self assert: 41 equals: (place at: 'from').
-	place := session placeOf: (9 to: source size) in: source.
-	self assert: 2 equals: (place at: 'line').
-	self assert: 1 equals: (place at: 'from').
-	self assert: ToolSession sourceLineLimit equals: (place at: 'to').
-	place := session placeOf: (1 to: source size) in: source.
-	self assert: { 'first'. 1. 5 } equals: { place at: 'text'. place at: 'from'. place at: 'to' }
+ToolSessionTest >> testAStackHasItsPlacesInABoundedTime [
+	"A method that calls itself stands there many times and is compiled once. Where the source is too long for the bound, its frames say so, and those of shorter methods have their places. The evaluated text counts as a method's source."
+	| long text stack deep |
+	text := 'rec := [ :n | n = 0 ifTrue: [ 1 / 0 ] ifFalse: [ (rec value: n - 1) + 1 ] ]. rec value: 30'.
+	deep := (((self replyTo: (self evaluateLine: '| var rec | ', text)) at: 'error') at: 'stack').
+	self assert: deep size > 30.
+	self assert: (deep allSatisfy: [ :each | (each includesKey: 'source') and: [ (each includesKey: 'sourceLeftOut') not ] ]).
+	long := String new: ToolSession stackSourceLimit withAll: $x.
+	stack := (((self replyTo: (self evaluateLine: '"' , long , '" #(7) do: [ :x | x / 0 ]')) at: 'error') at: 'stack').
+	stack do: [ :each | | isText |
+		isText := (each at: 'selector') = 'DoIt'.
+		self assert: isText equals: (each at: 'sourceLeftOut' ifAbsent: [ false ]).
+		self assert: isText not equals: (each includesKey: 'source') ].
+	self assert: (stack anySatisfy: [ :each | (each at: 'selector') = '/' ]).
+	self assert: (stack anySatisfy: [ :each | (each at: 'selector') = 'DoIt' ])
+]
+
+{ #category : #support }
+ToolSessionTest >> evaluateLine: aString [
+	^ Json render: (Dictionary new at: 'id' put: 1; at: 'op' put: 'eval.evaluate'; at: 'args' put: (Dictionary new at: 'source' put: aString; yourself); yourself)
 ]
 
 { #category : #tests }

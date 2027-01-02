@@ -1249,7 +1249,7 @@ waiting '; nextPutAll: (self headOfWaiting: (self withoutStack: waiting)).
 
 { #category : #calls }
 McpEndpoint >> writeStackOf: aDictionary on: aBuilder [
-	"The logical stack of a failed or a waiting evaluation, a line for each frame. Of the innermost ten it has the line of the source, with the expression that is evaluated between « and »."
+	"The logical stack of a failed or a waiting evaluation, a line for each frame. Of the innermost ten it has the line of the source, with the expression that is evaluated between « and », or that the source was too long to look."
 	(aDictionary at: 'stack' ifAbsent: [ nil ]) isArray ifFalse: [ ^ self ].
 	(aDictionary at: 'stack') doWithIndex: [ :frame :index |
 		aBuilder nextPutAll: '
@@ -1262,6 +1262,7 @@ McpEndpoint >> writeStackOf: aDictionary on: aBuilder [
 McpEndpoint >> writePlaceOf: aFrame on: aBuilder [
 	"Where a frame is in its source. In a reply of the workspace's session, so its shape is looked at."
 	| place line from to |
+	(aFrame at: 'sourceLeftOut' ifAbsent: [ false ]) == true ifTrue: [ ^ aBuilder nextPutAll: ' (no line: its source is long)' ].
 	place := aFrame at: 'source' ifAbsent: [ ^ self ].
 	(place isKindOf: Dictionary) ifFalse: [ ^ self ].
 	line := place at: 'text' ifAbsent: [ ^ self ].

@@ -728,6 +728,7 @@ class MtWorkspace extends HTMLElement {
       item.dataset.block = String(frame.isBlock === true);
       const place = this.#placeOf(frame.source);
       if (place) item.append(place);
+      else if (frame.sourceLeftOut === true) item.append(' (no line: its source is long)');
       return item;
     }));
     this.#stack.hidden = frames.length === 0;

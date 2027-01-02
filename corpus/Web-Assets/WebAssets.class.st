@@ -1544,7 +1544,7 @@ customElements.define(''mt-transcript'', MtTranscript);
 
 { #category : #assets }
 WebAssets class >> mtWorkspaceJs [
-	"web/mt-workspace.js, 36442 bytes, in 5 literals of at most 8192 bytes."
+	"web/mt-workspace.js, 36534 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-workspace>: a textarea whose selection (or current line) is evaluated by the image.
 // "Do it" (Ctrl/Cmd-D) shows the result''s printString in the status line; "Print it"
@@ -2279,6 +2279,7 @@ class MtWorkspace extends HTMLElement {
       item.dataset.block = String(frame.isBlock === true);
       const place = this.#placeOf(frame.source);
       if (place) item.append(place);
+      else if (frame.sourceLeftOut === true) item.append('' (no line: its source is long)'');
       return item;
     }));
     this.#stack.hidden = frames.length === 0;
@@ -2341,9 +2342,9 @@ class MtWorkspace extends HTMLElement {
   }
 
   #build() {
-    this.classList.add(''mt-tool'');
 '.
-		'    // On the whole workspace: after a wait the focus is on the status line, and the keys are the same there.
+		'    this.classList.add(''mt-tool'');
+    // On the whole workspace: after a wait the focus is on the status line, and the keys are the same there.
     this.addEventListener(''keydown'', (event) => this.#onKeyDown(event));
     const bar = document.createElement(''div'');
     bar.className = ''mt-toolbar'';

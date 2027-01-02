@@ -131,6 +131,38 @@ SourcePositionsTest >> testNoPositionRatherThanAWrongOne [
 ]
 
 { #category : #tests }
+SourcePositionsTest >> testTheLineOfALongSource [
+	"Cut where it is long, with a little of what is before the expression; the marked part ends with what is shown."
+	| source var line |
+	source := 'first', (String with: (Character value: 10)), '	  self ', (String new: 300 withAll: $a), ' + (1 / 0) ', (String new: 300 withAll: $b), (String with: (Character value: 10)), 'last'.
+	line := SourcePositions lineOf: (318 to: 324) in: source width: 160.
+	self assert: { 2. 160. 41. 47 } equals: { line at: 1. (line at: 2) size. line at: 3. line at: 4 }.
+	self assert: '(1 / 0)' equals: ((line at: 2) copyFrom: 41 to: 47).
+	line := SourcePositions lineOf: (9 to: source size) in: source width: 160.
+	self assert: { 2. 160. 1. 160 } equals: { line at: 1. (line at: 2) size. line at: 3. line at: 4 }.
+	self assert: { 1. 'first'. 1. 5 } equals: (SourcePositions lineOf: (1 to: source size) in: source width: 160).
+	self assert: { 1. 'firs'. 1. 4 } equals: (SourcePositions lineOf: (1 to: 5) in: source width: 4)
+]
+
+{ #category : #tests }
+SourcePositionsTest >> testSeveralQuestionsWithABound [
+	"A method is compiled once, however often it is asked for; and one that is longer than what is left is not."
+	| positions method lines |
+	method := thisContext method.
+	positions := SourcePositions ofCharacters: method sourceCode size.
+	lines := (1 to: 3) collect: [ :i | positions lineOf: thisContext width: 200 ifTooLong: [ #tooLong ] ].
+	self assert: 1 equals: lines asSet size.
+	self assert: 'positions lineOf: thisContext width: 200 ifTooLong: [ #tooLong ]' equals: ((lines first at: 2) copyFrom: (lines first at: 3) to: (lines first at: 4)).
+	self assert: #tooLong equals: (self askedOf: positions).
+	self deny: #tooLong == (positions lineOf: thisContext width: 200 ifTooLong: [ #tooLong ])
+]
+
+{ #category : #support }
+SourcePositionsTest >> askedOf: aSourcePositions [
+	^ aSourcePositions lineOf: thisContext width: 200 ifTooLong: [ #tooLong ]
+]
+
+{ #category : #tests }
 SourcePositionsTest >> testAnActivationThatHasEnded [
 	"The whole method or block, and not where it was asked last: left by an exception, that is before the expression that failed."
 	| context |
@@ -160,10 +192,10 @@ SourcePositionsTest >> testTheLineOfAnExpression [
 	"Its number, itself without the white space around it, and where the expression is in it; an expression of several lines is marked to the end of the first."
 	| text |
 	text := 'sum: x' , (String with: (Character value: 10)) , '	^ x + ä size ' , (String with: (Character value: 10)) , '		* 2'.
-	self assert: { 1. 'sum: x'. 1. 6 } equals: (SourcePositions lineOf: (1 to: 6) in: text).
-	self assert: { 2. '^ x + ä size'. 7. 12 } equals: (SourcePositions lineOf: (15 to: 20) in: text).
-	self assert: { 2. '^ x + ä size'. 3. 12 } equals: (SourcePositions lineOf: (11 to: text size) in: text).
-	self assert: { 3. '* 2'. 3. 3 } equals: (SourcePositions lineOf: (text size to: text size) in: text)
+	self assert: { 1. 'sum: x'. 1. 6 } equals: (SourcePositions lineOf: (1 to: 6) in: text width: 100).
+	self assert: { 2. '^ x + ä size'. 7. 12 } equals: (SourcePositions lineOf: (15 to: 20) in: text width: 100).
+	self assert: { 2. '^ x + ä size'. 3. 12 } equals: (SourcePositions lineOf: (11 to: text size) in: text width: 100).
+	self assert: { 3. '* 2'. 3. 3 } equals: (SourcePositions lineOf: (text size to: text size) in: text width: 100)
 ]
 
 { #category : #tests }

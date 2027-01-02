@@ -121,7 +121,7 @@ Another process that meets a context learns which run it is, its whole method or
 "=> #('(#(1 2) at: 5)' (7 to: 20))"
 ```
 
-The method is compiled again for each such answer, which takes about a millisecond. Where that doesn't give the code that runs, the answer is `nil` and no
+The method is compiled again for each such answer, which takes a few milliseconds, and longer for a long method. Where that doesn't give the code that runs, the answer is `nil` and no
 wrong place: for a method without a source, or one that another version of ManyTalk has compiled.
 
 The block of `ifTrue: [ … ]`, `to: 9 do: [ … ]` and the like is a part of its method and has no context of its own. `[ thisContext ] value` has.
