@@ -78,6 +78,7 @@ pub static ARGUMENTS: &[(&str, u8)] = &[
     ("blockNumArgs", 0),
     ("blockValue", 0),
     ("blockValueWithArguments", 1),
+    ("blockVariableAt", 1),
     ("boundaryAssess", 2),
     ("byteArrayCopyFrom", 2),
     ("byteBufferAsByteArray", 2),

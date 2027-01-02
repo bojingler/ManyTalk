@@ -1690,6 +1690,32 @@ fn the_inspector_describes_an_evaluated_object_over_the_websocket() {
         "no object ID unasked: {reply}"
     );
 
+    // A block: each request is another process than the evaluation, which alone may read what the
+    // block uses (§6.8.11), so that is read where the evaluation answers it.
+    send_text(
+        &mut tab,
+        r#"{"id": 4, "op": "eval.evaluate", "args": {"source": "| x var y b | x := 5. y := 6. b := [ :z | [ x + y ]. z ]. y := 7. b"}}"#,
+    );
+    let reply = read_text(&mut tab);
+    assert!(reply.contains("\"className\":\"BlockClosure\""), "{reply}");
+    let block = number_after(&reply, "\"object\":");
+    send_text(
+        &mut tab,
+        &format!(r#"{{"id": 5, "op": "inspect.fields", "args": {{"ref": {block}}}}}"#),
+    );
+    let reply = read_text(&mut tab);
+    for (name, shown) in [("x", "5"), ("y", "7"), ("method", "UndefinedObject>>DoIt")] {
+        let field = reply
+            .split("{\"name\":")
+            .find(|field| field.starts_with(&format!("\"{name}\"")))
+            .unwrap_or_else(|| panic!("no field {name} in {reply}"));
+        assert!(
+            field.contains(&format!("\"printString\":\"{shown}\""))
+                && field.contains("\"readable\":true"),
+            "{name}: {reply}"
+        );
+    }
+
     // Another tab is a session of its own: the handle names nothing there.
     let mut other = upgrade(port, &token);
     send_text(

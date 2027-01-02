@@ -12098,7 +12098,7 @@ customElements.define(''mt-regions'', MtRegions);
 
 { #category : #assets }
 WebAssets class >> mtInspectorJs [
-	"web/mt-inspector.js, 41314 bytes, in 6 literals of at most 8192 bytes."
+	"web/mt-inspector.js, 41768 bytes, in 6 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-inspector>: the object inspector (ADR-021 D.3, ADR-008; docs/understand/architecture/web-protocol.md). It shows one
 // object at a time, reached through the handles the image''s session hands out:
@@ -12762,7 +12762,12 @@ class MtInspector extends HTMLElement {
       return;
     }
     const readable = fields.filter((field) => field.readable !== false).length;
-    this.#fieldsNote.textContent = `${fields.length} named instance variable${fields.length === 1 ? '''' : ''s''} in slot order${readable < fields.length ? `, ${fields.length - readable} not readable from this session` : ''''}; Inspect opens a field with state.`;
+    const className = this.#object?.className;
+    this.#fieldsNote.textContent = className === ''BlockClosure''
+      ? ''The variables that the block uses of the scopes around it, as they were when it was answered, and its method. A block found inside another object shows the names alone: only the evaluation that made it can read them.''
+      : className === ''Context''
+        ? ''The method alone: only the process whose activation it is can read its variables, while it runs.''
+        : `${fields.length} named instance variable${fields.length === 1 ? '''' : ''s''} in slot order${readable < fields.length ? `, ${fields.length - readable} not readable from this session` : ''''}; Inspect opens a field with state.`;
     const table = document.createElement(''table'');
     table.className = ''mt-table mt-inspector-fields'';
     const head = document.createElement(''thead'');
@@ -12873,7 +12878,8 @@ class MtInspector extends HTMLElement {
       if (Number.isInteger(element.ref)) {
         const button = document.createElement(''button'');
         button.type = ''button'';
-        button.className = ''mt-button mt-button-small'';
+'.
+		'        button.className = ''mt-button mt-button-small'';
         button.textContent = ''Inspect'';
         button.title = `Open the element ${element.index} (handle ${element.ref})`;
         button.addEventListener(''click'', () => this.inspect(element.ref));
@@ -12884,8 +12890,7 @@ class MtInspector extends HTMLElement {
     }
     body.dataset.count = String(elements.length);
     table.append(head, body);
-'.
-		'    this.#elementsHost.append(table);
+    this.#elementsHost.append(table);
   }
 
   #renderOwner() {
@@ -13033,7 +13038,8 @@ export function inspectedObject() {
   return kept !== null && kept.className !== '''' ? { ref: kept.ref, name: `${article(kept.className)} ${kept.className}` } : null;
 }
 
-/** The handle and the trail this tab''s inspector kept, or null (slice WS-E9.0). */
+'.
+		'/** The handle and the trail this tab''s inspector kept, or null (slice WS-E9.0). */
 function keptInspection() {
   try {
     const kept = JSON.parse(sessionStorage.getItem(INSPECTOR_KEY) || ''null'');
@@ -13042,8 +13048,7 @@ function keptInspection() {
         ref: kept.ref,
         trail: Array.isArray(kept.trail) ? kept.trail.filter((each) => Number.isInteger(each)) : [kept.ref],
         className: typeof kept.className === ''string'' ? kept.className : '''',
-'.
-		'      };
+      };
     }
   } catch {
     // Unreadable: nothing kept.

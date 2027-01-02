@@ -411,6 +411,38 @@ pub fn block_home(
     own_home(interp, heap, process, home)
 }
 
+/// `BlockClosure >> primVariableAt: k`: what the `k`-th variable holds that the block takes from the scopes
+/// around it, in the order of its capture manifest, the immutable bindings first. For the process that made
+/// the block alone: of another's the variables can't be read (§6.8.11).
+pub fn block_variable_at(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let closure = call.receiver(process);
+    if !interp.is_runtime_closure(heap, closure) {
+        return Ok(PrimResult::Fail);
+    }
+    let bindings = crate::capture::captures(interp, heap, closure)?.bindings;
+    let wanted = int_arg(call, process, 0)
+        .and_then(|k| usize::try_from(k).ok())
+        .and_then(|k| bindings.get(k.checked_sub(1)?));
+    let Some(&(level, index)) = wanted else {
+        return Ok(PrimResult::Fail);
+    };
+    let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
+    if !interp.is_environment(heap, outer) {
+        return Ok(PrimResult::Fail);
+    }
+    if !process.object.is_null() && rt_slot(heap, outer, environment::PROCESS)? != process.object {
+        return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
+    }
+    ret(crate::capture::captured_value(
+        interp, heap, closure, level, index,
+    )?)
+}
+
 /// `Context >> tempAt:` (arguments first, 1-based).
 pub fn context_temp_at(
     interp: &mut Interpreter,

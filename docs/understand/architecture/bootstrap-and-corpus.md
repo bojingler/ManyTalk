@@ -147,8 +147,8 @@ end of the table, so that no row's index moves.
 - **`objectIsShared`** (WS-K72; D178), `Object >> basicIsShared`, answers whether an object is
   region 0's or a live shared region's (`mt_authority::shares`): `copy` takes such an object's
   copy inside `Transaction atomic:`, and `deepCopy` walks its whole graph inside one.
-- **`contextIsLive`, `contextProcess` and `blockHome`** (§28.1, §6.8.11): whether a context's activation runs, whose it is, and the home
-  of a block for the process that made it. `Context` and `BlockClosure` answer a `HomeDescriptor` where there is no home to show. Who walks a
+- **`contextIsLive`, `contextProcess`, `blockHome` and `blockVariableAt`** (§28.1, §6.8.11): whether a context's activation runs, whose it is, and the home
+  of a block and what its variables hold for the process that made it. `Context` and `BlockClosure` answer a `HomeDescriptor` where there is no home to show. Who walks a
   stack after an exception was handled, as `TestRunner` does for the cause of another one, asks `isLive` first. Where in its source a context is,
   the compiler's package answers (`sourceRange`, [part 7](syntax-sources-image.md)).
 - **`exceptionIsNested`**, ANSI's `isNested`, is a handler search that asks the handlers `outer` would

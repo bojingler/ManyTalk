@@ -115,6 +115,29 @@ BlockClosure >> primHome [
 ]
 
 { #category : #accessing }
+BlockClosure >> variableNames [
+	"The names of the variables that I use of the scopes around me, Symbols: those that I can't store into first. They are the code's, so everybody may ask."
+	| manifest |
+	manifest := self captureManifest.
+	^ manifest immutableBindingNames , manifest mutableCellNames
+]
+
+{ #category : #accessing }
+BlockClosure >> variableNamed: aName [
+	"What that variable holds now. InvalidArgument without one, and OwnershipError for another process than the one that has made me (§6.8.11)."
+	| index |
+	index := self variableNames indexOf: aName asSymbol.
+	index = 0 ifTrue: [ ^ InvalidArgument signal: 'the block uses no variable ' , aName asString , ' of the scopes around it' ].
+	^ self primVariableAt: index
+]
+
+{ #category : #private }
+BlockClosure >> primVariableAt: anInteger [
+	<primitive: #blockVariableAt>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
 BlockClosure >> compiledBlock [
 	"The CompiledBlock whose code I run."
 	<primitive: #blockCompiledBlock>

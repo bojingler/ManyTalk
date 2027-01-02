@@ -502,6 +502,27 @@ McpEndpointTest >> testTheReadOnlyProfileListsAndAnswersOnlyWhatReads [
 ]
 
 { #category : #'tests - workspaces' }
+McpEndpointTest >> testInspectsABlockOfAnEvaluation [
+	"Each call of a workspace is another process's, and only the one that made a block may read its variables (§6.8.11). So what the block of an evaluation uses is read there, when it is answered. Of a block that lies in another object the names are shown, and not what they hold."
+	| handle fieldsOf block holder inner |
+	handle := self open: 'blocks'.
+	fieldsOf := [ :object | | fields |
+		fields := (self structured: (self call: 'inspect' arguments: (Dictionary new at: 'workspace' put: handle; at: 'handle' put: object; yourself))) at: 'fields'.
+		(fields collect: [ :each | { each at: 'name'. each at: 'readable'. each at: 'printString' } ]) asArray ].
+	block := (self structured: (self evaluate: '| x var y b | x := 5. y := OrderedCollection with: 6. b := [ :z | [ x + y ]. z ]. y add: 7. b' in: handle)) at: 'object'.
+	self
+		assert: { { 'x'. true. '5' }. { 'y'. true. 'an OrderedCollection(6 7)' }. { 'method'. true. 'UndefinedObject>>DoIt' } }
+		equals: (fieldsOf value: block).
+	self
+		assert: { { 'receiver'. true. 'nil' }. { 'method'. true. 'UndefinedObject>>DoIt' } }
+		equals: (fieldsOf value: ((self structured: (self evaluate: '[ self ]' in: handle)) at: 'object')).
+	holder := (self structured: (self evaluate: '| x | x := 5. { [ x ] }' in: handle)) at: 'object'.
+	inner := ((((self structured: (self call: 'inspect' arguments: (Dictionary new at: 'workspace' put: handle; at: 'handle' put: holder; yourself))) at: 'elements') at: 'elements') first) at: 'ref'.
+	self assert: { { 'x'. false. nil }. { 'method'. true. 'UndefinedObject>>DoIt' } } equals: (fieldsOf value: inner).
+	self assert: { { 'method'. true. 'UndefinedObject>>DoIt' } } equals: (fieldsOf value: ((self structured: (self evaluate: 'thisContext' in: handle)) at: 'object'))
+]
+
+{ #category : #'tests - workspaces' }
 McpEndpointTest >> testAWorkspaceEvaluatesInspectsAndReleases [
 	"open_workspace answers a handle (w and 16 hex digits), the name and the session's number; evaluate answers the print string, the class and a handle for a value with state; inspect reads the object, its fields, a page of its elements and its owner as a diagnostic; release releases it, after which inspect is a tool error; image_info lists the workspace."
 	| handle evaluated object inspected released again info |

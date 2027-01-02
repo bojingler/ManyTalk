@@ -352,7 +352,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     use a temporary in its place: `| x | x := 3.`
 
     *With an error in the build:* a program whose own package adds a method to `Context` or `BlockClosure` that these classes have now, such as
-    `BlockClosure >> home` or `Context >> isLive`, `process`, `variableNames`, `variableNamed:`, `sourceText` and `sourceRange`. Remove yours, or rename it.
+    `BlockClosure >> home`, `variableNames` and `variableNamed:` or `Context >> isLive`, `process`, `variableNames`, `variableNamed:`, `sourceText` and `sourceRange`.
+    Remove yours, or rename it.
 
 29. **`SharedQueue new: n` is for any number of processes on each side, and who waits at a queue sleeps.** *Without an error.*
 
@@ -509,6 +510,9 @@ them now: rename yours.
 - **The stack of a failed evaluation shows the source.** Below each frame in the workspace stands the line it is in, with the expression underlined that it was
   evaluating, and Claude reads the same in the answer of `evaluate`: `in Order >> total, line 3: sum := sum + «each price»`. Over the protocol it is `source` of a frame.
   Where the methods are so long that the look would take more than about a tenth of a second, the frame says that it has no line.
+- **The inspector shows what a block uses, by name:** the variables of the scopes around it, as they were when the evaluation answered the block, its receiver and its method.
+  Of a block that lies in another object it shows the names alone, since only the process that has made a block may read its variables (§6.8.11). In a program
+  `aBlock variableNames` and `aBlock variableNamed: #total` answer it, to that process.
 - **A context tells where it is in the source** (§28.1): `sourceText` is the expression it evaluates, as it is written, and `sourceRange` the place of its
   characters in the method's `sourceCode`. For a handler's log: `error signalerContext sourceText`. `nil` where the source isn't the code's.
   Once the method or block has returned, it is the whole of it.

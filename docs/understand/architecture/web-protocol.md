@@ -753,7 +753,7 @@ it is released, dropped, or the session ends.
 | Operation | Answers |
 |---|---|
 | `inspect.object { ref }` | `{ ref, className, printString, kind, identityHash, hash, isValue, retired, descriptor? }` |
-| `inspect.fields { ref }` | `[{ name, className, printString, readable, ref? }]`, the named instance variables in the order of their slots |
+| `inspect.fields { ref }` | `[{ name, className, printString, readable, ref? }]`, the named instance variables in the order of their slots. Of a block that an evaluation answered: the variables that it uses of the scopes around it, by name, with what they held then, its `receiver` if it uses one, and its `method`; of any other block the names with `readable: false`, and `method`. Of a context: `method` |
 | `inspect.elements { ref, from?, limit? }` | `{ ref, size, from, limit, elements: [{ index, name, className, printString, readable, ref? }] }`, the indexed elements from `from`; `size` is 0 for an object without any; 64 if `limit` is missing, 256 at most |
 | `inspect.id { ref }` | `{ id }`, the numeric object ID. Asking for it reserves it for good (§2.5), so it is never in another answer |
 | `inspect.release { ref }` | true. The object is kept no longer |

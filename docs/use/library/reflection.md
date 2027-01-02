@@ -126,6 +126,16 @@ wrong place: for a method without a source, or one that another version of ManyT
 
 The block of `ifTrue: [ … ]`, `to: 9 do: [ … ]` and the like is a part of its method and has no context of its own. `[ thisContext ] value` has.
 
+A block tells its variables too, those that it uses of the scopes around it, to the process that has made it:
+
+```smalltalk
+| total tax |
+total := 40.
+tax := [ :rate | total * rate ].
+{ tax variableNames. tax variableNamed: #total }
+"=> #(#(#total) 40)"
+```
+
 So a handler can write a log of where an error was:
 
 ```smalltalk

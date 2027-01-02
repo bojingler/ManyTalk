@@ -5797,7 +5797,7 @@ ToolSession >> doubledQuotes: aString [
 
 { #category : #'operations - inspector' }
 ToolSession >> inspected [
-	"The inspected objects (ADR-021 D.3): an OrderedCollection of { handle. object } pairs, the least recently handed out first; created on its first use."
+	"The inspected objects (ADR-021 D.3): an OrderedCollection of { handle. object. what was read of a block, or nil (variablesOfBlock:) }, the least recently handed out first; created on its first use."
 	inspected isNil ifTrue: [ inspected := OrderedCollection new ].
 	^ inspected
 ]
@@ -5832,7 +5832,7 @@ ToolSession >> handleFor: anObject [
 	index = 0
 		ifTrue: [
 			lastHandle := (lastHandle ifNil: [ 0 ]) + 1.
-			entry := { lastHandle. anObject } ]
+			entry := { lastHandle. anObject. self variablesOfBlock: anObject } ]
 		ifFalse: [ entry := table removeIndex: index ].
 	table addLast: entry.
 	table size > self class inspectedObjectsLimit ifTrue: [ table removeFirst ].
@@ -6005,7 +6005,7 @@ ToolSession >> inspectObject: args id: id [
 
 { #category : #'operations - inspector' }
 ToolSession >> inspectFields: args id: id [
-	"inspect.fields { ref } (ADR-021 D.3; section 28.1): the named instance variables of the object kept under ref, in slot order (Behavior >> allInstanceVariableNames), all read in one step with their names, for the class may change while the answer is made, each as describeField:value: answers it — a field with state gains a handle of its own, so the page navigates through them; [] for an object without named instance variables (a runtime-protected object keeps its state in slots its protocol reads; the indexed elements are inspect.elements', a page at a time since slice WS-E9.2). notReadable when this session's task may not read the object, notFound and badRequest for the ref."
+	"inspect.fields { ref } (ADR-021 D.3; section 28.1): the named instance variables of the object kept under ref, in slot order (Behavior >> allInstanceVariableNames), all read in one step with their names, for the class may change while the answer is made, each as describeField:value: answers it — a field with state gains a handle of its own, so the page navigates through them; of a block and of a context what their protocol tells, and of a class nothing (fieldsByProtocolOf:); [] for an object without named instance variables (any other runtime-protected object keeps its state in slots its protocol reads; the indexed elements are inspect.elements', a page at a time since slice WS-E9.2). notReadable when this session's task may not read the object, notFound and badRequest for the ref."
 	| object failure slots |
 	object := self inspectedFor: args id: id.
 	object isNil ifTrue: [ ^ self ].
@@ -6013,8 +6013,7 @@ ToolSession >> inspectFields: args id: id [
 	failure isNil ifFalse: [ ^ self replyNotReadable: id object: object failure: failure ].
 	(self isStandIn: object) ifTrue: [
 		^ self reply: id result: { self describeField: 'oid' value: object oid. self describeField: 'timeline' value: object timeline } ].
-	"Nobody reads a class by its slots, for it is a protected object (section 28.2); the browser shows its variables."
-	(Behavior isClass: object) ifTrue: [ ^ self reply: id result: #() ].
+	(self fieldsByProtocolOf: object) ifNotNil: [ :fields | ^ self reply: id result: fields ].
 	slots := object basicNamedSlotsAfter: nil names: true.
 	self
 		reply: id
@@ -6022,8 +6021,48 @@ ToolSession >> inspectFields: args id: id [
 ]
 
 { #category : #'operations - inspector' }
+ToolSession >> fieldsByProtocolOf: anObject [
+	"What inspect.fields answers of an object whose state nobody reads by slots, or nil for any other object (section 28.1, 28.2). A block: describeBlock:. A context: its method, since its variables are for its own process while it runs, and a later request is never that. A class: nothing; the browser shows its variables."
+	| class |
+	class := Behavior classOf: anObject.
+	class == BlockClosure ifTrue: [ ^ self describeBlock: anObject ].
+	class == Context ifTrue: [ ^ { self describeField: 'method' value: anObject homeMethod } ].
+	(Behavior isClass: anObject) ifTrue: [ ^ #() ].
+	^ nil
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> describeBlock: aBlock [
+	"The variables that aBlock uses of the scopes around it, its receiver if it uses one, and its method, each as describeField:value: answers it: with what they held when aBlock got its handle (variablesOfBlock:). Where they could not be read then, in a block that lies in another object for instance, the names alone, readable false."
+	| kept fields |
+	kept := self variablesKeptOf: aBlock.
+	fields := kept isNil
+		ifTrue: [ aBlock variableNames collect: [ :each | Dictionary new at: 'name' put: each asString; at: 'className' put: ''; at: 'readable' put: false; at: 'printString' put: nil; yourself ] ]
+		ifFalse: [ kept collect: [ :each | self describeField: each key value: each value ] ].
+	^ fields asArray , { self describeField: 'method' value: aBlock compiledBlock method }
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> variablesKeptOf: aBlock [
+	"What was read of aBlock when it got its handle, or nil."
+	self inspected do: [ :each | (each at: 2) == aBlock ifTrue: [ ^ each at: 3 ] ].
+	^ nil
+]
+
+{ #category : #'operations - inspector' }
+ToolSession >> variablesOfBlock: anObject [
+	"What each variable holds now that a block uses of the scopes around it, and its receiver if it uses one, each name -> value; nil where this process didn't make the block, and for any other object. Nobody but the process that made a block may read them (section 6.8.11). In a served session that is the evaluation's: each request is another turn of my actor, so they are read here, where the evaluation answers the block, and kept with its handle."
+	(Behavior classOf: anObject) == BlockClosure ifFalse: [ ^ nil ].
+	^ [ | fields |
+	fields := anObject variableNames collect: [ :each | each -> (anObject variableNamed: each) ].
+	anObject captureManifest referencesSelf ifTrue: [ fields , { 'receiver' -> (anObject basicAt: 3) } ] ifFalse: [ fields ] ]
+		on: OwnershipError
+		do: [ :error | error return: nil ]
+]
+
+{ #category : #'operations - inspector' }
 ToolSession >> inspectElements: args id: id [
-	"inspect.elements { ref, from?, limit? } (ADR-021 D.3; section 28.1; slice WS-E9.2, the paging the owner cut from 0.1, D37 question 6): one page of the indexed elements of the object kept under ref, read under this session's task's authority through Object >> basicSize and basicAt: — { ref, size, from, limit, elements: [{ index, name, className, printString, readable, ref? }] }, size the object's indexed size (0 for an object without indexed slots, and for a protocol object, whose slots are its protocol's: section 28.2), the elements from from (1 by default) to at most from + limit - 1 (limit 1 to elementsPageMaximum, elementsPageDefault by default), each as describeField:value: answers a field — an element with state gains a handle of its own, an element this session may not read is readable false —, none past the end. notReadable when the task may not read the object; badRequest for a from that is not a positive Integer or a limit out of range; notFound and badRequest for the ref."
+	"inspect.elements { ref, from?, limit? } (ADR-021 D.3; section 28.1; slice WS-E9.2, the paging the owner cut from 0.1, D37 question 6): one page of the indexed elements of the object kept under ref, read under this session's task's authority through Object >> basicSize and basicAt: — { ref, size, from, limit, elements: [{ index, name, className, printString, readable, ref? }] }, size the object's indexed size (0 for an object without indexed slots, and for a protocol object or any other runtime-protected one, whose slots are its protocol's: section 28.2), the elements from from (1 by default) to at most from + limit - 1 (limit 1 to elementsPageMaximum, elementsPageDefault by default), each as describeField:value: answers a field — an element with state gains a handle of its own, an element this session may not read is readable false —, none past the end. notReadable when the task may not read the object; badRequest for a from that is not a positive Integer or a limit out of range; notFound and badRequest for the ref."
 	| object failure from limit size elements |
 	object := self inspectedFor: args id: id.
 	object isNil ifTrue: [ ^ self ].
@@ -6034,7 +6073,7 @@ ToolSession >> inspectElements: args id: id [
 	limit := args at: 'limit' ifAbsent: [ self class elementsPageDefault ].
 	(limit isInteger and: [ limit between: 1 and: self class elementsPageMaximum ]) ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'limit must be an Integer from 1 to ', self class elementsPageMaximum printString ].
-	size := (self isProtocolObject: object) ifTrue: [ 0 ] ifFalse: [ object basicSize ].
+	size := ((self isProtocolObject: object) or: [ object basicIsProtected ]) ifTrue: [ 0 ] ifFalse: [ object basicSize ].
 	elements := OrderedCollection new.
 	from to: (from + limit - 1 min: size) do: [ :index |
 		elements add: ((self describeField: index printString value: (object basicAt: index))

@@ -5066,7 +5066,7 @@ text = "reflection by another process on such a block yielding a non-authorizing
 source = "spec/foundation_specification.md:15266"
 class = "B"
 stage = 1
-tests = ["Conformance-Execution.ConformanceLiveContextTest>>testTheHomeOfAnothersBlock"]
+tests = ["Conformance-Execution.ConformanceLiveContextTest>>testTheHomeOfAnothersBlock", "Conformance-Execution.ConformanceLiveContextTest>>testTheVariablesOfABlock"]
 status = "passing"
 notes = "Not shown: Context >> receiver answers for another process's activation (§28.1)."
 

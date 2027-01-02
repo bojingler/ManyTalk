@@ -204,6 +204,42 @@ ConformanceLiveContextTest >> testAnotherProcessLearnsWhichActivationItIs [
 ]
 
 { #category : #tests }
+ConformanceLiveContextTest >> testTheVariablesOfABlock [
+	<conforms: 'F-34.3-520'>
+	"Those that it uses of the scopes around it, by name, with what they hold now, also where only a block in it uses one, and after its home has ended. Another
+	process learns the names alone."
+	| fixed var changing block region shelf told |
+	fixed := 5.
+	changing := #before.
+	block := [ :own | | another | another := own. { [ fixed ]. changing. another } ].
+	self assert: #(#fixed #changing) asArray equals: block variableNames.
+	self assert: 5 equals: (block variableNamed: #fixed).
+	self assert: #before equals: (block variableNamed: 'changing').
+	changing := #after.
+	self assert: #after equals: (block variableNamed: #changing).
+	self should: [ block variableNamed: #own ] raise: InvalidArgument.
+	self assert: #() asArray equals: [ :x | x ] variableNames.
+	self assert: 7 equals: ((self class blockOver: 7) variableNamed: #anObject).
+	region := OwnedRegion create.
+	shelf := region allocateDuring: [ Array with: block ].
+	told := SharedStorage size: 2 initial: nil.
+	TaskScope run: [ :scope |
+		scope
+			fork: [ | other |
+				other := shelf at: 1.
+				told at: 1 put: other variableNames asLiteralArray.
+				told at: 2 put: (ConformanceLiveContextTest namesOf: { [ other variableNamed: #fixed ]. [ other variableNamed: #changing ] }) asReadOnlyCopy ]
+			under: (BorrowRequest readOnly: (region registerRangeOf: shelf from: 1 length: 1)) ].
+	self assert: #(#fixed #changing) equals: (told at: 1).
+	self assert: #(#OwnershipError) asArray equals: (told at: 2) asArray
+]
+
+{ #category : #support }
+ConformanceLiveContextTest class >> blockOver: anObject [
+	^ [ anObject ]
+]
+
+{ #category : #tests }
 ConformanceLiveContextTest >> testATurnEndsAtItsOwnMethod [
 	"What starts an actor's turn is the runtime's, so the chain of senders doesn't lead to it."
 	| actor |

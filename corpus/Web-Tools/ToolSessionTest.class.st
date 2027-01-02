@@ -1338,6 +1338,31 @@ ToolSessionTest >> evaluateLine: aString [
 ]
 
 { #category : #tests }
+ToolSessionTest >> testInspectsABlockAndAContext [
+	"By their protocol: a block's variables by name with what they held when it got its handle, the receiver where it uses one, and the method; of a context the method alone. No protected object shows a slot, and none makes the inspector fail (§28.1, §28.2, §6.8.11). In one process here; McpEndpointTest>>testInspectsABlockOfAnEvaluation and serve.rs ask as the product does, each request in a process of its own."
+	| session var ref named |
+	session := ToolSession on: connection.
+	ref := nil.
+	named := [ :source | | fields |
+		ref := (self evaluate: source in: session) at: 'object'.
+		fields := (self ask: session op: 'inspect.fields' ref: ref) at: 'result'.
+		self assert: 0 equals: (((self ask: session op: 'inspect.elements' args: (self args: { 'ref'. ref })) at: 'result') at: 'size').
+		(fields collect: [ :each | (each at: 'name') , ' ' , (each at: 'printString') ]) asArray ].
+	self assert: #('method UndefinedObject>>DoIt') asArray equals: (named value: '[ 3 ]').
+	self
+		assert: #('x 5' 'y 7' 'method UndefinedObject>>DoIt') asArray
+		equals: (named value: '| x var y b | x := 5. y := 6. b := [ :z | [ x + y ]. z ]. y := 7. b').
+	self assert: #('receiver nil' 'method UndefinedObject>>DoIt') asArray equals: (named value: '[ self ]').
+	self assert: #('method UndefinedObject>>DoIt') asArray equals: (named value: 'thisContext').
+	#('Task execute: [ 1 ]' 'OwnedRegion create' 'SharedRegion create' 'SharedStorage size: 1 initial: 0' 'Object >> #printString' '[ 3 ] compiledBlock'
+		'[ 3 ] asSafeCallable' '(Task execute: [ 1 ]) observation' '(Task execute: [ 1 ]) cancellation' 'TransferReceiver new' 'Processor activeProcess' 'Processor'
+		'[ 3 ] home' 'OwnedRegion create control' '[ 3 ] captureManifest' 'DynamicBinding default: 3' 'ProcessLocal default: 3') do: [ :source |
+		ref := (self evaluate: source in: session) at: 'object'.
+		#('inspect.object' 'inspect.fields' 'inspect.elements') do: [ :op |
+			self assert: ((self ask: session op: op args: (self args: { 'ref'. ref })) includesKey: 'result') description: source , ': ' , op ] ]
+]
+
+{ #category : #tests }
 ToolSessionTest >> testCancelsAnotherConnectionThroughTheListener [
 	"server.cancelConnection { pid } (ADR-021 D.5; slice WS-E8.4): the session asks the listener actor's reference — here the fixture's — to cancel the connection of pid and answers true; a pid no connection has is notFound; this session's own process is refused with ownConnection before the listener is asked; a missing pid is a badRequest, and without a listener the operation is unavailable."
 	| log listener session replies own |

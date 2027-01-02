@@ -508,7 +508,8 @@ Looks into an object by its number.
 
 **It answers** `object`, its class and what it prints; `fields`, its variables; `elements`, a page of its elements; and
 `owner`, to which process or actor it belongs. Each part with something inside has a number, `ref`, with which it can be
-inspected in turn.
+inspected in turn. Of a block that `evaluate` answered, `fields` has the variables that it uses of the scopes around it, as they were
+then, and its method. Of a block found inside another object it has only their names: only the evaluation that made a block can read them.
 
 ### `release`
 

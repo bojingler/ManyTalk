@@ -2031,6 +2031,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         processes::context_process,
     ),
     entry("blockHome", E::ProcessState, processes::block_home),
+    // What a variable holds that a block takes along (§28.1, §6.8.11).
+    entry(
+        "blockVariableAt",
+        E::ProcessState,
+        processes::block_variable_at,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -3038,8 +3044,8 @@ mod tests {
             + 2
             // `objectIsProtected` (§28.2).
             + 1
-            // `contextProcess` and `blockHome` (§28.1, §6.8.11).
-            + 2;
+            // `contextProcess`, `blockHome` and `blockVariableAt` (§28.1, §6.8.11).
+            + 3;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const RESIDENT_ROWS: usize = 1;

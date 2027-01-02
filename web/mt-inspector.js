@@ -657,7 +657,12 @@ class MtInspector extends HTMLElement {
       return;
     }
     const readable = fields.filter((field) => field.readable !== false).length;
-    this.#fieldsNote.textContent = `${fields.length} named instance variable${fields.length === 1 ? '' : 's'} in slot order${readable < fields.length ? `, ${fields.length - readable} not readable from this session` : ''}; Inspect opens a field with state.`;
+    const className = this.#object?.className;
+    this.#fieldsNote.textContent = className === 'BlockClosure'
+      ? 'The variables that the block uses of the scopes around it, as they were when it was answered, and its method. A block found inside another object shows the names alone: only the evaluation that made it can read them.'
+      : className === 'Context'
+        ? 'The method alone: only the process whose activation it is can read its variables, while it runs.'
+        : `${fields.length} named instance variable${fields.length === 1 ? '' : 's'} in slot order${readable < fields.length ? `, ${fields.length - readable} not readable from this session` : ''}; Inspect opens a field with state.`;
     const table = document.createElement('table');
     table.className = 'mt-table mt-inspector-fields';
     const head = document.createElement('thead');
