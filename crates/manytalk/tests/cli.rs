@@ -93,12 +93,12 @@ fn build_inspect_verify_the_corpus() {
     // version 16, with image format 4 (§4.14.1, §4.11.2): slots for the registered ranges of a shared
     // storage, and another one for what a footprint's descriptor covers;
     // version 17, with image format 5 (ADR-001's amendment on SmallFloats): a Float that fits is an
-    // immediate.
+    // immediate; and version 18 (Foundation §28.1): an activation's environment has a class of its own.
     assert!(
-        out.contains("well-known classes: 82 of 82 present"),
+        out.contains("well-known classes: 83 of 83 present"),
         "{out}"
     );
-    assert!(out.contains("layout version:   17"), "{out}");
+    assert!(out.contains("layout version:   18"), "{out}");
     assert!(out.contains("format version:   5"), "{out}");
     assert!(out.contains("of the ASCII kind"), "{out}");
     assert!(out.contains("segment 2 (heap)"), "{out}");
@@ -222,24 +222,24 @@ fn build_inspect_verify_the_corpus() {
             fresh[bytecode_at..][..2].to_vec(),
             fresh[flags_at..][..2].to_vec()
         ),
-        (vec![2, 0], vec![17, 0]),
-        "the image records bytecode version 2 and runtime layout 17"
+        (vec![2, 0], vec![18, 0]),
+        "the image records bytecode version 2 and runtime layout 18"
     );
     for (at, number, refusal, reads, compares, mismatch) in [
         (
             flags_at,
-            16u8,
-            "unsupported runtime layout version 16: this ManyTalk has runtime layout 17",
-            "layout version:   16",
-            "layout version:   image 16, this build 17",
+            17u8,
+            "unsupported runtime layout version 17: this ManyTalk has runtime layout 18",
+            "layout version:   17",
+            "layout version:   image 17, this build 18",
             "mismatch: runtime layout version",
         ),
         (
             flags_at,
-            18,
-            "unsupported runtime layout version 18: this ManyTalk has runtime layout 17",
-            "layout version:   18",
-            "layout version:   image 18, this build 17",
+            19,
+            "unsupported runtime layout version 19: this ManyTalk has runtime layout 18",
+            "layout version:   19",
+            "layout version:   image 19, this build 18",
             "mismatch: runtime layout version",
         ),
         (
@@ -282,7 +282,7 @@ fn build_inspect_verify_the_corpus() {
         let out = stdout(&inspected);
         assert!(out.contains(reads), "{out}");
         assert!(
-            out.contains("note: this build expects bytecode version 2 and layout version 17"),
+            out.contains("note: this build expects bytecode version 2 and layout version 18"),
             "{out}"
         );
     }
@@ -382,12 +382,12 @@ fn usage_and_unimplemented_commands() {
     // ADR-021 G.2 (slice M7.0): the release version with the image format, bytecode and runtime
     // layout versions beside it, from `version` and from `--version` alike (ADR-005 says what each
     // runtime layout brought; 15 the stand-in of ADR-T01 D.1, 16 the ranges of a shared storage, 17 the
-    // immediate Floats).
+    // immediate Floats, 18 the view of an activation beside its environment).
     let version = manytalk(&["version"]);
     assert!(version.status.success());
     assert_eq!(
         stdout(&version),
-        "manytalk 0.11.0 (image format 5, bytecode 2, runtime layout 17)\n"
+        "manytalk 0.11.0 (image format 5, bytecode 2, runtime layout 18)\n"
     );
     let flag = manytalk(&["--version"]);
     assert!(flag.status.success());

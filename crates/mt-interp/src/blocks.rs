@@ -41,7 +41,8 @@
 
 use mt_bytecode::layout::{block, method};
 use mt_core::layout::{
-    block_closure, capture_manifest_object as cm, context, manifest_entry, well_known_classes,
+    block_closure, capture_manifest_object as cm, context, environment, manifest_entry,
+    well_known_classes,
 };
 use mt_core::{Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
@@ -133,11 +134,64 @@ impl Interpreter {
         // The measuring build `interp-stats` (slice WS-J0A): a context materialised.
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::ContextsMaterialised);
-        let class = self.require_class(well_known_classes::CONTEXT)?;
+        let class = self.require_class(well_known_classes::VARIABLE_ENVIRONMENT)?;
         let num_temps = process.frames[index].num_temps as usize;
-        let mut request =
-            AllocRequest::pointers(class, context::NAMED_SLOTS + num_temps).with_tag(Tag::RUNTIME);
-        // ADR-019 C.3: the context of a frame older than the running attempt (a smaller epoch)
+        let request = AllocRequest::pointers(class, environment::NAMED_SLOTS + num_temps)
+            .with_tag(Tag::RUNTIME);
+        let ctx = self.alloc_for_frame::<F>(heap, process, index, request)?;
+        // Re-read the frame: the collector may have moved everything it refers to.
+        let f = process.frames[index];
+        // C.11 bookkeeping: the fill of a fresh `Context` before anything can reach it — inside
+        // an attempt one of its own frames' (in its chunks) or an older frame's, allocated
+        // outside them to outlive the attempt (C.3, C.6), which takes the frame's temporaries
+        // as they were before the attempt (no older frame runs while it does).
+        let mut fill =
+            |slot: usize, value: Oop| rt_set_bookkeeping_slot_as::<F>(heap, ctx, slot, value);
+        fill(environment::PROCESS, process.object)?;
+        fill(environment::CODE, f.code)?;
+        fill(environment::RECEIVER, f.receiver)?;
+        fill(environment::OUTER, f.outer)?;
+        debug_assert!(
+            !f.home.is_null() || f.kind == FrameKind::Method,
+            "a block's frame names its home, or nil where it has none"
+        );
+        let home = if f.home.is_null() { ctx } else { f.home };
+        fill(environment::HOME, home)?;
+        fill(environment::FRAME_ID, small(index as i64))?;
+        fill(environment::GENERATION, small(f.generation as i64))?;
+        let base = f.base as usize;
+        for i in 0..num_temps {
+            fill(environment::NAMED_SLOTS + i, process.stack[base + i])?;
+        }
+        // ADR-032 F item 1 (slice WS-R1P.5): the stack slots the temporaries left hold `nil`, so
+        // that the process's trace keeps nothing alive through them (the module documentation).
+        process.stack[base..base + num_temps].fill(self.nil);
+        process.frames[index].context = ctx;
+        // ADR-037 D.2's roots (slice WS-Y4): an older frame written (`Context >> sender`'s)
+        // lowers the stack's mark to it, so that the domain's next collection reads it. The off
+        // twins' form has nothing here; the other forms test it out of line.
+        match F::LOCAL {
+            mt_heap::LocalForm::Off => {}
+            mt_heap::LocalForm::On | mt_heap::LocalForm::Flag => {
+                if index + 1 < process.frames.len() {
+                    Self::local_frame_below_top(heap, index);
+                }
+            }
+        }
+        Ok(ctx)
+    }
+
+    /// Allocates what belongs to frame `index` for as long as an object may name it: its environment, or the
+    /// view of it that the environment names.
+    #[inline(always)]
+    fn alloc_for_frame<F: mt_heap::StoreForm>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        mut request: AllocRequest,
+    ) -> Result<Oop, VmError> {
+        // ADR-019 C.3: the environment of a frame older than the running attempt (a smaller epoch)
         // takes the frame's temporaries for good, so it must survive the attempt's discard: it
         // is allocated outside the attempt's chunks, and the attempt's stores into it are
         // undo-logged. A context of one of the attempt's own frames is tentative. Inside
@@ -156,52 +210,77 @@ impl Interpreter {
             Some(_) if epoch < process.epoch => Some(mt_core::AttemptId(epoch)),
             _ => None,
         };
-        let ctx = match enclosing {
-            Some(label) => self.alloc_in_enclosing_label(heap, process, request, label)?,
-            None => self.alloc_as::<F>(heap, process, request)?,
-        };
-        // Re-read the frame: the collector may have moved everything it refers to.
-        let f = process.frames[index];
-        // C.11 bookkeeping: the fill of a fresh `Context` before anything can reach it — inside
-        // an attempt one of its own frames' (in its chunks) or an older frame's, allocated
-        // outside them to outlive the attempt (C.3, C.6), which takes the frame's temporaries
-        // as they were before the attempt (no older frame runs while it does).
-        let mut fill =
-            |slot: usize, value: Oop| rt_set_bookkeeping_slot_as::<F>(heap, ctx, slot, value);
-        fill(context::PROCESS, process.object)?;
-        fill(context::CODE, f.code)?;
-        fill(context::PC, small(i64::from(f.pc)))?;
-        fill(context::RECEIVER, f.receiver)?;
-        fill(context::CLOSURE, f.closure)?;
-        fill(context::OUTER, f.outer)?;
-        debug_assert!(
-            !f.home.is_null() || f.kind == FrameKind::Method,
-            "a block's frame names its home, or nil where it has none"
-        );
-        let home = if f.home.is_null() { ctx } else { f.home };
-        fill(context::HOME, home)?;
-        fill(context::FRAME_ID, small(index as i64))?;
-        fill(context::GENERATION, small(f.generation as i64))?;
-        let base = f.base as usize;
-        for i in 0..num_temps {
-            fill(context::NAMED_SLOTS + i, process.stack[base + i])?;
+        match enclosing {
+            Some(label) => self.alloc_in_enclosing_label(heap, process, request, label),
+            None => self.alloc_as::<F>(heap, process, request),
         }
-        // ADR-032 F item 1 (slice WS-R1P.5): the stack slots the temporaries left hold `nil`, so
-        // that the process's trace keeps nothing alive through them (the module documentation).
-        process.stack[base..base + num_temps].fill(self.nil);
-        process.frames[index].context = ctx;
-        // ADR-037 D.2's roots (slice WS-Y4): an older frame written (`Context >> sender`'s)
-        // lowers the stack's mark to it, so that the domain's next collection reads it. The off
-        // twins' form has nothing here; the other forms test it out of line.
-        match F::LOCAL {
-            mt_heap::LocalForm::Off => {}
-            mt_heap::LocalForm::On | mt_heap::LocalForm::Flag => {
-                if index + 1 < process.frames.len() {
-                    Self::local_frame_below_top(heap, index);
-                }
-            }
+    }
+
+    /// The `Context` of frame `index`'s activation (§28.1): what `thisContext`, a walk of the senders and a signal give
+    /// a program. Two questions about one activation answer the same object, which its environment keeps. It has the
+    /// position of the last question.
+    pub fn view_of_frame(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+    ) -> Result<Oop, VmError> {
+        self.view_as::<mt_heap::ByFlag>(heap, process, index)
+    }
+
+    /// [`view_of_frame`](Self::view_of_frame) in form `F` (ADR-037 F.3).
+    pub(crate) fn view_as<F: mt_heap::StoreForm>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+    ) -> Result<Oop, VmError> {
+        let environment = self.materialise_in::<F>(heap, process, index)?;
+        let pc = small(i64::from(process.frames[index].pc));
+        let view = rt_slot(heap, environment, environment::VIEW)?;
+        if view != self.nil {
+            // ADR-037 C.5: the position is an immediate, which escapes nothing. C.11: no undo entry; it is
+            // no state of the program's.
+            rt_set_bookkeeping_slot_as::<mt_heap::Unengaged>(heap, view, context::PC, pc)?;
+            return Ok(view);
         }
-        Ok(ctx)
+        let class = self.require_class(well_known_classes::CONTEXT)?;
+        let request = AllocRequest::pointers(class, context::SLOT_COUNT).with_tag(Tag::RUNTIME);
+        let view = self.alloc_for_frame::<F>(heap, process, index, request)?;
+        // The allocation was a GC point.
+        let environment = process.frames[index].context;
+        fill_view::<F>(heap, view, environment, pc)?;
+        Ok(view)
+    }
+
+    /// The `Context` of the activation of `environment`, one of the calling process's that may have ended. One that
+    /// nobody had asked for before the end has the position 0: where it ended is not written down.
+    pub(crate) fn view_of_environment(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        environment: Oop,
+    ) -> Result<Oop, VmError> {
+        if let Some(index) = self.live_frame_of_environment(heap, process, environment)? {
+            return self.view_of_frame(heap, process, index);
+        }
+        let view = rt_slot(heap, environment, environment::VIEW)?;
+        if view != self.nil {
+            return Ok(view);
+        }
+        let class = self.require_class(well_known_classes::CONTEXT)?;
+        // The environment can be older than the running attempt, and keeps the view then.
+        let request = AllocRequest::pointers(class, context::SLOT_COUNT)
+            .with_tag(Tag::RUNTIME)
+            .outside_attempt();
+        let mark = self.scratch.len();
+        self.scratch.push(environment);
+        let view = self.alloc(heap, process, request);
+        let environment = self.scratch[mark];
+        self.scratch.truncate(mark);
+        let view = view?;
+        fill_view::<mt_heap::ByFlag>(heap, view, environment, small(0))?;
+        Ok(view)
     }
 
     /// [`materialise_as`](Self::materialise_as)'s note of a frame written below the top (slice
@@ -225,7 +304,7 @@ impl Interpreter {
         self.read_location(
             heap,
             process,
-            process.temp_location(index, i, context::NAMED_SLOTS),
+            process.temp_location(index, i, environment::NAMED_SLOTS),
         )
     }
 
@@ -303,7 +382,7 @@ impl Interpreter {
         i: usize,
         value: Oop,
     ) -> Result<(), VmError> {
-        match process.temp_location(index, i, context::NAMED_SLOTS) {
+        match process.temp_location(index, i, environment::NAMED_SLOTS) {
             TempLocation::Stack(s) => {
                 process.stack[s] = value;
                 Ok(())
@@ -338,7 +417,7 @@ impl Interpreter {
             if ctx.is_null() || ctx == self.nil {
                 return Err(VmError::Layout("outer context chain too short"));
             }
-            ctx = rt_slot(heap, ctx, context::OUTER)?;
+            ctx = rt_slot(heap, ctx, environment::OUTER)?;
         }
         if ctx.is_null() || ctx == self.nil {
             return Err(VmError::Layout("no outer context"));
@@ -462,7 +541,7 @@ impl Interpreter {
             return false;
         };
         self.is_runtime_block(heap, cb)
-            && (outer.is_null() || outer == self.nil || self.is_runtime_context(heap, outer))
+            && (outer.is_null() || outer == self.nil || self.is_environment(heap, outer))
     }
 
     /// Whether `oop` is a `BlockClosure`, its class exactly (slice WS-K40): an object whose slots
@@ -495,9 +574,15 @@ impl Interpreter {
             && self.is_instance_of_well_known(heap, oop, well_known_classes::COMPILED_BLOCK)
     }
 
-    /// Whether `oop` is a `Context` the runtime made (runtime-protected, as
-    /// [`Interpreter::materialise`] allocates every one; slice WS-K34): what a closure's outer
-    /// context must be.
+    /// Whether `oop` is an activation's environment (runtime-protected, as [`Interpreter::materialise`]
+    /// allocates every one; slice WS-K34): what a closure's outer one must be.
+    pub fn is_environment(&self, heap: &Heap, oop: Oop) -> bool {
+        oop.is_reference()
+            && heap.tag(oop) == Tag::RUNTIME
+            && self.is_instance_of_well_known(heap, oop, well_known_classes::VARIABLE_ENVIRONMENT)
+    }
+
+    /// Whether `oop` is a `Context` the runtime made, the view of an activation.
     pub fn is_runtime_context(&self, heap: &Heap, oop: Oop) -> bool {
         oop.is_reference()
             && heap.tag(oop) == Tag::RUNTIME
@@ -561,7 +646,7 @@ impl Interpreter {
         let home = if outer.is_null() || outer == self.nil {
             self.nil
         } else {
-            rt_slot(heap, outer, context::HOME)?
+            rt_slot(heap, outer, environment::HOME)?
         };
         let base = process.stack.len() - nargs;
         let nil = self.nil;
@@ -606,13 +691,13 @@ impl Interpreter {
             return Ok(());
         }
         // Slice WS-K34: an outer context the runtime made, before anything is read through it.
-        if !self.is_runtime_context(heap, outer) {
+        if !self.is_environment(heap, outer) {
             return Err(VmError::ForgedClosure);
         }
         if process.object.is_null() {
             return Ok(());
         }
-        if rt_slot(heap, outer, context::PROCESS)? == process.object {
+        if rt_slot(heap, outer, environment::PROCESS)? == process.object {
             return Ok(());
         }
         if self.in_returned_storage(heap, process, closure) {
@@ -726,7 +811,7 @@ impl Interpreter {
         }
     }
 
-    /// Whether the home context `home` can receive a non-local return from `process`.
+    /// Whether the home environment `home` can receive a non-local return from `process`.
     pub fn home_status(
         &self,
         heap: &Heap,
@@ -736,16 +821,16 @@ impl Interpreter {
         if home.is_null() || home == self.nil {
             return Ok(HomeStatus::Dead);
         }
-        if rt_slot(heap, home, context::PROCESS)? != process.object {
+        if rt_slot(heap, home, environment::PROCESS)? != process.object {
             return Ok(HomeStatus::Foreign);
         }
-        Ok(match self.live_frame_of_context(heap, process, home)? {
+        Ok(match self.live_frame_of_environment(heap, process, home)? {
             Some(index) => HomeStatus::Live(process.frame_ref(index)),
             None => HomeStatus::Dead,
         })
     }
 
-    /// The generation at which `process` entered the activation `home`, live or returned; `None`
+    /// The generation at which `process` entered the activation of `home`, live or returned; `None`
     /// for another process's.
     pub(crate) fn home_generation(
         &self,
@@ -755,31 +840,72 @@ impl Interpreter {
     ) -> Result<Option<u64>, VmError> {
         if home.is_null()
             || home == self.nil
-            || rt_slot(heap, home, context::PROCESS)? != process.object
+            || rt_slot(heap, home, environment::PROCESS)? != process.object
         {
             return Ok(None);
         }
-        Ok(Some(rt_int(heap, home, context::GENERATION)? as u64))
+        Ok(Some(rt_int(heap, home, environment::GENERATION)? as u64))
     }
 
-    /// The index of the live frame `ctx` denotes in `process`, if its stamp still matches.
+    /// The index of the live frame whose environment `environment` is in `process`, if its stamp still matches.
+    pub fn live_frame_of_environment(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        environment: Oop,
+    ) -> Result<Option<usize>, VmError> {
+        if rt_slot(heap, environment, environment::PROCESS)? != process.object {
+            return Ok(None);
+        }
+        let index = rt_int(heap, environment, environment::FRAME_ID)?;
+        let generation = rt_int(heap, environment, environment::GENERATION)?;
+        let live = live_frame(process, index, generation)?;
+        Ok(live.filter(|&i| process.frames[i].context == environment))
+    }
+
+    /// The index of the live frame whose view `view` is in `process`, if its stamp still matches. A frame has an
+    /// environment as soon as there is a view of it.
     pub fn live_frame_of_context(
         &self,
         heap: &Heap,
         process: &Process,
-        ctx: Oop,
+        view: Oop,
     ) -> Result<Option<usize>, VmError> {
-        if rt_slot(heap, ctx, context::PROCESS)? != process.object {
+        if rt_slot(heap, view, context::PROCESS)? != process.object {
             return Ok(None);
         }
-        let index = rt_int(heap, ctx, context::FRAME_ID)?;
-        let generation = rt_int(heap, ctx, context::GENERATION)?;
-        let r = FrameRef {
-            index: u32::try_from(index).map_err(|_| VmError::Layout("FRAME_ID"))?,
-            generation: generation as u64,
-        };
-        Ok(process
-            .live_index(r)
-            .filter(|&i| process.frames[i].context == ctx))
+        let index = rt_int(heap, view, context::FRAME_ID)?;
+        let generation = rt_int(heap, view, context::GENERATION)?;
+        live_frame(process, index, generation)
     }
+}
+
+/// The frame with these numbers, where it still stands.
+fn live_frame(process: &Process, index: i64, generation: i64) -> Result<Option<usize>, VmError> {
+    Ok(process.live_index(FrameRef {
+        index: u32::try_from(index).map_err(|_| VmError::Layout("FRAME_ID"))?,
+        generation: generation as u64,
+    }))
+}
+
+/// Fills the fresh `view` of the activation of `environment`, at the position `pc`, and has the environment keep it.
+/// C.11 bookkeeping, like the fill of an environment: nothing has reached the view, and an environment that outlives
+/// the running attempt names one that does too.
+fn fill_view<F: mt_heap::StoreForm>(
+    heap: &mut Heap,
+    view: Oop,
+    environment: Oop,
+    pc: Oop,
+) -> Result<(), VmError> {
+    for (to, from) in [
+        (context::PROCESS, environment::PROCESS),
+        (context::CODE, environment::CODE),
+        (context::FRAME_ID, environment::FRAME_ID),
+        (context::GENERATION, environment::GENERATION),
+    ] {
+        let value = rt_slot(heap, environment, from)?;
+        rt_set_bookkeeping_slot_as::<F>(heap, view, to, value)?;
+    }
+    rt_set_bookkeeping_slot_as::<F>(heap, view, context::PC, pc)?;
+    rt_set_bookkeeping_slot_as::<F>(heap, environment, environment::VIEW, view)
 }

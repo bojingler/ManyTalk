@@ -341,6 +341,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     | `copy` of a context | `OwnershipError` | `InvalidContextOperation` |
     | `thisContext sender` in the method that an actor's message calls | the runtime's `ActorMessage` | `nil` |
 
+    And one that is kept no longer keeps the objects of its variables in memory. `basicAt: 2` of a block, which answered a context, signals `OwnershipError`.
+    What asks for contexts takes longer for it, a `thisContext sender` by 20 to 30 % and an error that is signalled and handled by 5 %; an activation that makes a block
+    takes 7 to 10 % less.
+
     Read what you need while it runs, in the handler for example, and keep that. `isLive` tells whether it still does. `selector`, `method`,
     `printString` and the new `process` are answered as before, also afterwards and for everybody.
 
@@ -365,7 +369,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     handler to where the request is made.
 
 31. **Rebuild your images, from the `corpus/` that comes with this version.** *With an error:* the image format is 5 and the
-    runtime layout 17. Every command refuses an image of 0.11 and names the remedy, `manytalk build`, and 0.11 refuses an
+    runtime layout 18. Every command refuses an image of 0.11 and names the remedy, `manytalk build`, and 0.11 refuses an
     image of this version. Most Floats are no objects any more, and no program can tell.
 
 32. **Two Floats don't ask a method `+` that you have saved in `Float`.** *Without an error.* This concerns only experiments in a running

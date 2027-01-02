@@ -470,7 +470,7 @@ impl Interpreter {
         self.held_by_host(&mut |what| mine.push(what));
         let this = &*self;
         let mut sort = |what: Held| match what {
-            Held::Any(oop) if this.is_runtime_context(stop, oop) => activations.push(oop),
+            Held::Any(oop) if this.is_environment(stop, oop) => activations.push(oop),
             Held::Displaced {
                 object,
                 slot,

@@ -264,7 +264,7 @@ executor, and costs nothing where it is off
   `Interpreter::step` and `Interpreter::send`. `send_at::<M>` reads the registry's on twin's table
   under the twin (`Mode::LOW_LATENCY`), whose hot store primitives are their `PlainLowLatency`
   instantiations (`LOW_LATENCY_FUNS`). The bytecodes' stores and the interpreter's own on their
-  behalf — a materialised frame's temporaries, a new closure's slots, a `Context` materialised,
+  behalf — a materialised frame's temporaries, a new closure's slots, a frame's environment and its view,
   `doesNotUnderstand:`'s `Message` — go through the `_as::<M::Store>` forms of the barrier's and the
   runtime's stores, and since WS-Y3 its own allocations on those paths (a closure, a context, a
   builder's grown buffer) through `alloc_as::<M::Store>`: global with no test in the off twins and
@@ -272,8 +272,7 @@ executor, and costs nothing where it is off
   attempt freezes the domain first and an attempt's objects are allocated global (WS-Y3; RV-Y2's
   (a), (b)), so that no plain local object exists while it runs; Level 0's modes have none, since
   the switch is refused with `--level0` (the command line, and the public `Interpreter::step` and
-  `send`'s assertions besides `run_level0`'s). A return's `pc` store, an immediate, never tests
-  (C.5).
+  `send`'s assertions besides `run_level0`'s). A return stores nothing into an environment.
 - **The domain at the quantum** (WS-Y3). `run_low_latency` attaches the process's allocation
   domain at the quantum's start (`Heap::local_attach`, the running domain set for the predicate's
   (ii)) and detaches it at its end; `Interpreter::alloc` routes by B.1 and runs the domain's local
@@ -284,8 +283,8 @@ executor, and costs nothing where it is off
   completion, `allocateDuring:`'s return, a parked send reissued, the fault scope's answer and a
   parked access re-executed run as the bytecodes do, the other kinds freeze first —, `send_at`'s
   row class `Handover` escapes the row's closures and the process's dynamic bindings before the
-  call and allocates global while it runs, and the route takes a frame's `Context` under the
-  runtime tag local. Since WS-Y4 a local collection reads the process's roots from **the stack's
+  call and allocates global while it runs, and the route takes a frame's environment, and the
+  `Context` that is the view of it, under the runtime tag local. Since WS-Y4 a local collection reads the process's roots from **the stack's
   low-water mark** (RV-Y3's hazard 7): the topmost frame whose generation stamp the domain's last
   collection that left nothing plain reachable saw (a freeze by marking, the live bound's escape,
   a whole freeze), and every frame above it — the frames below were not returned to since, so

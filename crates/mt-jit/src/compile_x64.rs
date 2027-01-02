@@ -37,7 +37,7 @@ use std::mem::offset_of;
 
 use mt_bytecode::layout::method;
 use mt_bytecode::{Instruction, SpecialSelector};
-use mt_core::layout::{IMAGE_SHARED_TAG, context, global_binding};
+use mt_core::layout::{IMAGE_SHARED_TAG, environment, global_binding};
 use mt_core::{Header0, Header1, Oop, Tag};
 use mt_process::{Frame, FrameKind};
 
@@ -946,8 +946,8 @@ impl Cx {
             self.a.alu_load(Alu::Cmp, Size::Q, RAX, m(CTX, ctx!(nil)));
             self.a.jcc(Cond::E, miss);
             if k + 1 < level {
-                self.checked_object(context::OUTER as u32, miss);
-                let at = imm(BODY + 8 * context::OUTER as u32);
+                self.checked_object(environment::OUTER as u32, miss);
+                let at = imm(BODY + 8 * environment::OUTER as u32);
                 self.a.load(Size::Q, RAX, m(RCX, at));
             }
         }
@@ -1224,31 +1224,15 @@ impl Cx {
     }
 
     /// `returnMethod` or `returnBlock` at `pc` (A.5, B.1; `compile.rs`'s `ret`).
-    fn ret(&mut self, pc: u32, next: u32) {
+    fn ret(&mut self, pc: u32) {
         let stub = self.step_stub(pc, EXIT_STEP_RETURN);
         let linked = self.pending + 1;
         self.pending = 0;
-        let plain = self.a.label();
         let a = &mut self.a;
         a.alu_mem_imm(Alu::Cmp, Size::Q, m(CTX, ctx!(handlers_empty)), 0);
         a.jcc(Cond::E, stub);
         a.alu_mem_imm(Alu::Cmp, Size::B, m(FP, frame!(marker)), 0);
         a.jcc(Cond::Ne, stub);
-        a.load(Size::Q, RAX, m(FP, frame!(context)));
-        a.test(Size::Q, RAX, RAX);
-        a.jcc(Cond::E, plain);
-        // `return_from_top`'s store of the `pc` into the materialised context (`rt_set_slot`: the
-        // slot's check, a completed value refused), a SmallInteger.
-        self.checked_object(context::PC as u32, stub);
-        self.tag();
-        self.a.alu_imm(Alu::Cmp, Size::Q, R10, imm(Tag::VALUE.0));
-        self.a.jcc(Cond::E, stub);
-        let pc_value = Oop::small_integer(i64::from(next)).map_or(0, Oop::raw);
-        self.a.mov_imm(R8, pc_value);
-        // ADR-037 C.5: the `pc` is an immediate, which escapes nothing.
-        self.emit_immediate_store(R8, RCX, imm(BODY + 8 * context::PC as u32), stub);
-        let a = &mut self.a;
-        a.bind(plain);
         // The caller, the record below the top, in `r10`; the frames' header in `r11`, their
         // count in `rdx`.
         a.load(Size::Q, R11, m(CTX, ctx!(frames)));
@@ -1641,7 +1625,7 @@ fn compile_with(
                 cx.a.jmp(done);
                 cx.a.bind(in_ctx);
                 // A materialised frame's temporary, as `read_temp` reads it (`rt_slot`'s check).
-                let slot = context::NAMED_SLOTS as u32 + u32::from(n);
+                let slot = environment::NAMED_SLOTS as u32 + u32::from(n);
                 cx.checked_object(slot, miss);
                 cx.a.load(Size::Q, R8, m(RCX, imm(BODY + 8 * slot)));
                 cx.a.bind(done);
@@ -1661,7 +1645,7 @@ fn compile_with(
                 cx.a.bind(in_ctx);
                 // A materialised frame's temporary, as `write_temp` stores it (`rt_set_slot`: the
                 // slot's check, a completed value refused).
-                let slot = context::NAMED_SLOTS as u32 + u32::from(n);
+                let slot = environment::NAMED_SLOTS as u32 + u32::from(n);
                 cx.checked_object(slot, miss);
                 cx.tag();
                 cx.a.alu_imm(Alu::Cmp, Size::Q, R10, imm(Tag::VALUE.0));
@@ -1717,7 +1701,7 @@ fn compile_with(
             }
             I::PushOuterTemporary { level, index } => {
                 let miss = cx.step_stub(pc, EXIT_STEP_MISS);
-                let slot = context::NAMED_SLOTS as u32 + u32::from(index);
+                let slot = environment::NAMED_SLOTS as u32 + u32::from(index);
                 cx.outer(level, slot, miss);
                 cx.a.load(Size::Q, R8, m(RCX, imm(BODY + 8 * slot)));
                 cx.push(R8);
@@ -1728,7 +1712,7 @@ fn compile_with(
                 // The outer context's slot through `rt_set_owned_slot`'s `Plain` form, the trusted
                 // store (the slot's check, a completed value refused), the store site's helper.
                 let miss = cx.step_stub(pc, EXIT_STEP_MISS);
-                let slot = context::NAMED_SLOTS as u32 + u32::from(index);
+                let slot = environment::NAMED_SLOTS as u32 + u32::from(index);
                 let pop = matches!(ins, I::PopStoreOuterTemporary { .. });
                 // `InAttempt` (slice WS-J3b2): a context older than the attempt's innermost label
                 // is undo-logged (C.3) — outside the window, the store helper.
@@ -1853,7 +1837,7 @@ fn compile_with(
                 cx.a.bind(done);
             }
             I::ReturnMethod | I::ReturnBlock => {
-                cx.ret(pc, next);
+                cx.ret(pc);
             }
             I::CreateBlock { block, .. } => {
                 cx.pending += 1;

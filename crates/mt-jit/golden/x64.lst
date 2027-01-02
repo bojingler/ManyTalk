@@ -1414,11 +1414,11 @@ L4:
 00008f  0f 85 38 40 00 00                 {disp32} jne L3
 000095  49 89 d0                          mov r8, rdx
 000098  49 c1 e8 28                       shr r8, 40
-00009c  49 83 f8 0a                       cmp r8, 10
+00009c  49 83 f8 08                       cmp r8, 8
 0000a0  0f 86 27 40 00 00                 {disp32} jbe L3
-0000a6  49 83 fb 60                       cmp r11, 96
+0000a6  49 83 fb 50                       cmp r11, 80
 0000aa  0f 86 1d 40 00 00                 {disp32} jbe L3
-0000b0  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0000b0  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L5:
 0000b4  4d 89 06                          mov qword ptr [r14], r8
 0000b7  49 83 c6 08                       add r14, 8
@@ -1463,16 +1463,16 @@ L8:
 000153  0f 85 89 3f 00 00                 {disp32} jne L7
 000159  49 89 d0                          mov r8, rdx
 00015c  49 c1 e8 28                       shr r8, 40
-000160  49 83 f8 0b                       cmp r8, 11
+000160  49 83 f8 09                       cmp r8, 9
 000164  0f 86 78 3f 00 00                 {disp32} jbe L7
-00016a  49 83 fb 68                       cmp r11, 104
+00016a  49 83 fb 58                       cmp r11, 88
 00016e  0f 86 6e 3f 00 00                 {disp32} jbe L7
 000174  4c 8b 51 08                       mov r10, qword ptr [rcx + 8]
 000178  49 c1 ea 20                       shr r10, 32
 00017c  49 83 fa 01                       cmp r10, 1
 000180  0f 84 5c 3f 00 00                 {disp32} je L7
 000186  4d 8b 46 f8                       mov r8, qword ptr [r14 - 8]
-00018a  4c 89 41 68                       mov qword ptr [rcx + 104], r8
+00018a  4c 89 41 58                       mov qword ptr [rcx + 88], r8
 L9:
 00018e  49 83 ee 08                       sub r14, 8
 000192  48 83 ef 01                       sub rdi, 1
@@ -1818,16 +1818,16 @@ L26:
 000719  0f 85 41 3a 00 00                 {disp32} jne L25
 00071f  49 89 d0                          mov r8, rdx
 000722  49 c1 e8 28                       shr r8, 40
-000726  49 83 f8 0c                       cmp r8, 12
+000726  49 83 f8 0a                       cmp r8, 10
 00072a  0f 86 30 3a 00 00                 {disp32} jbe L25
-000730  49 83 fb 70                       cmp r11, 112
+000730  49 83 fb 60                       cmp r11, 96
 000734  0f 86 26 3a 00 00                 {disp32} jbe L25
 00073a  4c 8b 51 08                       mov r10, qword ptr [rcx + 8]
 00073e  49 c1 ea 20                       shr r10, 32
 000742  49 83 fa 01                       cmp r10, 1
 000746  0f 84 14 3a 00 00                 {disp32} je L25
 00074c  4d 8b 46 f8                       mov r8, qword ptr [r14 - 8]
-000750  4c 89 41 70                       mov qword ptr [rcx + 112], r8
+000750  4c 89 41 60                       mov qword ptr [rcx + 96], r8
 L27:
 000754  49 83 ee 08                       sub r14, 8
 000758  48 83 ef 01                       sub rdi, 1
@@ -1871,16 +1871,16 @@ L30:
 0007ef  0f 85 80 39 00 00                 {disp32} jne L29
 0007f5  49 89 d0                          mov r8, rdx
 0007f8  49 c1 e8 28                       shr r8, 40
-0007fc  49 83 f8 0a                       cmp r8, 10
+0007fc  49 83 f8 08                       cmp r8, 8
 000800  0f 86 6f 39 00 00                 {disp32} jbe L29
-000806  49 83 fb 60                       cmp r11, 96
+000806  49 83 fb 50                       cmp r11, 80
 00080a  0f 86 65 39 00 00                 {disp32} jbe L29
 000810  4c 8b 51 08                       mov r10, qword ptr [rcx + 8]
 000814  49 c1 ea 20                       shr r10, 32
 000818  49 83 fa 01                       cmp r10, 1
 00081c  0f 84 53 39 00 00                 {disp32} je L29
 000822  4d 8b 46 f8                       mov r8, qword ptr [r14 - 8]
-000826  4c 89 41 60                       mov qword ptr [rcx + 96], r8
+000826  4c 89 41 50                       mov qword ptr [rcx + 80], r8
 L31:
 00082a  48 83 ef 01                       sub rdi, 1
 L32:
@@ -1922,11 +1922,11 @@ L32:
 0008c3  0f 85 c1 38 00 00                 {disp32} jne L33
 0008c9  49 89 d0                          mov r8, rdx
 0008cc  49 c1 e8 28                       shr r8, 40
-0008d0  49 83 f8 0a                       cmp r8, 10
+0008d0  49 83 f8 08                       cmp r8, 8
 0008d4  0f 86 b0 38 00 00                 {disp32} jbe L33
-0008da  49 83 fb 60                       cmp r11, 96
+0008da  49 83 fb 50                       cmp r11, 80
 0008de  0f 86 a6 38 00 00                 {disp32} jbe L33
-0008e4  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0008e4  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 0008e8  4d 89 06                          mov qword ptr [r14], r8
 0008eb  49 83 c6 08                       add r14, 8
 0008ef  48 83 ef 02                       sub rdi, 2
@@ -1968,11 +1968,11 @@ L34:
 000984  0f 85 19 38 00 00                 {disp32} jne L35
 00098a  49 89 d0                          mov r8, rdx
 00098d  49 c1 e8 28                       shr r8, 40
-000991  49 83 f8 06                       cmp r8, 6
+000991  49 83 f8 02                       cmp r8, 2
 000995  0f 86 08 38 00 00                 {disp32} jbe L35
-00099b  49 83 fb 40                       cmp r11, 64
+00099b  49 83 fb 20                       cmp r11, 32
 00099f  0f 86 fe 37 00 00                 {disp32} jbe L35
-0009a5  48 8b 41 40                       mov rax, qword ptr [rcx + 64]
+0009a5  48 8b 41 20                       mov rax, qword ptr [rcx + 32]
 0009a9  48 85 c0                          test rax, rax
 0009ac  0f 84 f1 37 00 00                 {disp32} je L35
 0009b2  48 3b 43 20                       cmp rax, qword ptr [rbx + 32]
@@ -2009,11 +2009,11 @@ L34:
 000a36  0f 85 67 37 00 00                 {disp32} jne L35
 000a3c  49 89 d0                          mov r8, rdx
 000a3f  49 c1 e8 28                       shr r8, 40
-000a43  49 83 f8 0b                       cmp r8, 11
+000a43  49 83 f8 09                       cmp r8, 9
 000a47  0f 86 56 37 00 00                 {disp32} jbe L35
-000a4d  49 83 fb 68                       cmp r11, 104
+000a4d  49 83 fb 58                       cmp r11, 88
 000a51  0f 86 4c 37 00 00                 {disp32} jbe L35
-000a57  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+000a57  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 000a5b  4d 89 06                          mov qword ptr [r14], r8
 000a5e  49 83 c6 08                       add r14, 8
 000a62  48 83 ef 01                       sub rdi, 1
@@ -2055,16 +2055,16 @@ L36:
 000af7  0f 85 bb 36 00 00                 {disp32} jne L37
 000afd  49 89 d0                          mov r8, rdx
 000b00  49 c1 e8 28                       shr r8, 40
-000b04  49 83 f8 0c                       cmp r8, 12
+000b04  49 83 f8 0a                       cmp r8, 10
 000b08  0f 86 aa 36 00 00                 {disp32} jbe L37
-000b0e  49 83 fb 70                       cmp r11, 112
+000b0e  49 83 fb 60                       cmp r11, 96
 000b12  0f 86 a0 36 00 00                 {disp32} jbe L37
 000b18  4c 8b 51 08                       mov r10, qword ptr [rcx + 8]
 000b1c  49 c1 ea 20                       shr r10, 32
 000b20  49 83 fa 01                       cmp r10, 1
 000b24  0f 84 8e 36 00 00                 {disp32} je L37
 000b2a  4d 8b 46 f8                       mov r8, qword ptr [r14 - 8]
-000b2e  4c 89 41 70                       mov qword ptr [rcx + 112], r8
+000b2e  4c 89 41 60                       mov qword ptr [rcx + 96], r8
 000b32  48 83 ef 01                       sub rdi, 1
 L38:
 000b36  49 8b 47 58                       mov rax, qword ptr [r15 + 88]
@@ -2104,11 +2104,11 @@ L38:
 000bc7  0f 85 00 36 00 00                 {disp32} jne L39
 000bcd  49 89 d0                          mov r8, rdx
 000bd0  49 c1 e8 28                       shr r8, 40
-000bd4  49 83 f8 06                       cmp r8, 6
+000bd4  49 83 f8 02                       cmp r8, 2
 000bd8  0f 86 ef 35 00 00                 {disp32} jbe L39
-000bde  49 83 fb 40                       cmp r11, 64
+000bde  49 83 fb 20                       cmp r11, 32
 000be2  0f 86 e5 35 00 00                 {disp32} jbe L39
-000be8  48 8b 41 40                       mov rax, qword ptr [rcx + 64]
+000be8  48 8b 41 20                       mov rax, qword ptr [rcx + 32]
 000bec  48 85 c0                          test rax, rax
 000bef  0f 84 d8 35 00 00                 {disp32} je L39
 000bf5  48 3b 43 20                       cmp rax, qword ptr [rbx + 32]
@@ -2145,16 +2145,16 @@ L38:
 000c79  0f 85 4e 35 00 00                 {disp32} jne L39
 000c7f  49 89 d0                          mov r8, rdx
 000c82  49 c1 e8 28                       shr r8, 40
-000c86  49 83 f8 0a                       cmp r8, 10
+000c86  49 83 f8 08                       cmp r8, 8
 000c8a  0f 86 3d 35 00 00                 {disp32} jbe L39
-000c90  49 83 fb 60                       cmp r11, 96
+000c90  49 83 fb 50                       cmp r11, 80
 000c94  0f 86 33 35 00 00                 {disp32} jbe L39
 000c9a  4c 8b 51 08                       mov r10, qword ptr [rcx + 8]
 000c9e  49 c1 ea 20                       shr r10, 32
 000ca2  49 83 fa 01                       cmp r10, 1
 000ca6  0f 84 21 35 00 00                 {disp32} je L39
 000cac  4d 8b 46 f8                       mov r8, qword ptr [r14 - 8]
-000cb0  4c 89 41 60                       mov qword ptr [rcx + 96], r8
+000cb0  4c 89 41 50                       mov qword ptr [rcx + 80], r8
 000cb4  49 83 ee 08                       sub r14, 8
 000cb8  48 83 ef 01                       sub rdi, 1
 L40:
@@ -2216,11 +2216,11 @@ L42:
 000d96  0f 85 46 34 00 00                 {disp32} jne L41
 000d9c  49 89 d0                          mov r8, rdx
 000d9f  49 c1 e8 28                       shr r8, 40
-000da3  49 83 f8 0a                       cmp r8, 10
+000da3  49 83 f8 08                       cmp r8, 8
 000da7  0f 86 35 34 00 00                 {disp32} jbe L41
-000dad  49 83 fb 60                       cmp r11, 96
+000dad  49 83 fb 50                       cmp r11, 80
 000db1  0f 86 2b 34 00 00                 {disp32} jbe L41
-000db7  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+000db7  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L43:
 000dbb  4d 89 06                          mov qword ptr [r14], r8
 000dbe  49 83 c6 08                       add r14, 8
@@ -2264,11 +2264,11 @@ L46:
 000e56  0f 85 9f 33 00 00                 {disp32} jne L45
 000e5c  49 89 d0                          mov r8, rdx
 000e5f  49 c1 e8 28                       shr r8, 40
-000e63  49 83 f8 0b                       cmp r8, 11
+000e63  49 83 f8 09                       cmp r8, 9
 000e67  0f 86 8e 33 00 00                 {disp32} jbe L45
-000e6d  49 83 fb 68                       cmp r11, 104
+000e6d  49 83 fb 58                       cmp r11, 88
 000e71  0f 86 84 33 00 00                 {disp32} jbe L45
-000e77  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+000e77  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L47:
 000e7b  4d 89 06                          mov qword ptr [r14], r8
 000e7e  49 83 c6 08                       add r14, 8
@@ -2380,11 +2380,11 @@ L59:
 001053  0f 85 e9 31 00 00                 {disp32} jne L58
 001059  49 89 d0                          mov r8, rdx
 00105c  49 c1 e8 28                       shr r8, 40
-001060  49 83 f8 0a                       cmp r8, 10
+001060  49 83 f8 08                       cmp r8, 8
 001064  0f 86 d8 31 00 00                 {disp32} jbe L58
-00106a  49 83 fb 60                       cmp r11, 96
+00106a  49 83 fb 50                       cmp r11, 80
 00106e  0f 86 ce 31 00 00                 {disp32} jbe L58
-001074  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+001074  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L60:
 001078  4d 89 06                          mov qword ptr [r14], r8
 00107b  49 83 c6 08                       add r14, 8
@@ -2428,11 +2428,11 @@ L63:
 001113  0f 85 42 31 00 00                 {disp32} jne L62
 001119  49 89 d0                          mov r8, rdx
 00111c  49 c1 e8 28                       shr r8, 40
-001120  49 83 f8 0b                       cmp r8, 11
+001120  49 83 f8 09                       cmp r8, 9
 001124  0f 86 31 31 00 00                 {disp32} jbe L62
-00112a  49 83 fb 68                       cmp r11, 104
+00112a  49 83 fb 58                       cmp r11, 88
 00112e  0f 86 27 31 00 00                 {disp32} jbe L62
-001134  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+001134  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L64:
 001138  4d 89 06                          mov qword ptr [r14], r8
 00113b  49 83 c6 08                       add r14, 8
@@ -2544,11 +2544,11 @@ L76:
 001310  0f 85 8c 2f 00 00                 {disp32} jne L75
 001316  49 89 d0                          mov r8, rdx
 001319  49 c1 e8 28                       shr r8, 40
-00131d  49 83 f8 0a                       cmp r8, 10
+00131d  49 83 f8 08                       cmp r8, 8
 001321  0f 86 7b 2f 00 00                 {disp32} jbe L75
-001327  49 83 fb 60                       cmp r11, 96
+001327  49 83 fb 50                       cmp r11, 80
 00132b  0f 86 71 2f 00 00                 {disp32} jbe L75
-001331  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+001331  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L77:
 001335  4d 89 06                          mov qword ptr [r14], r8
 001338  49 83 c6 08                       add r14, 8
@@ -2592,11 +2592,11 @@ L80:
 0013d0  0f 85 e5 2e 00 00                 {disp32} jne L79
 0013d6  49 89 d0                          mov r8, rdx
 0013d9  49 c1 e8 28                       shr r8, 40
-0013dd  49 83 f8 0b                       cmp r8, 11
+0013dd  49 83 f8 09                       cmp r8, 9
 0013e1  0f 86 d4 2e 00 00                 {disp32} jbe L79
-0013e7  49 83 fb 68                       cmp r11, 104
+0013e7  49 83 fb 58                       cmp r11, 88
 0013eb  0f 86 ca 2e 00 00                 {disp32} jbe L79
-0013f1  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+0013f1  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L81:
 0013f5  4d 89 06                          mov qword ptr [r14], r8
 0013f8  49 83 c6 08                       add r14, 8
@@ -2711,11 +2711,11 @@ L93:
 0015d8  0f 85 24 2d 00 00                 {disp32} jne L92
 0015de  49 89 d0                          mov r8, rdx
 0015e1  49 c1 e8 28                       shr r8, 40
-0015e5  49 83 f8 0a                       cmp r8, 10
+0015e5  49 83 f8 08                       cmp r8, 8
 0015e9  0f 86 13 2d 00 00                 {disp32} jbe L92
-0015ef  49 83 fb 60                       cmp r11, 96
+0015ef  49 83 fb 50                       cmp r11, 80
 0015f3  0f 86 09 2d 00 00                 {disp32} jbe L92
-0015f9  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0015f9  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L94:
 0015fd  4d 89 06                          mov qword ptr [r14], r8
 001600  49 83 c6 08                       add r14, 8
@@ -2759,11 +2759,11 @@ L97:
 001698  0f 85 7d 2c 00 00                 {disp32} jne L96
 00169e  49 89 d0                          mov r8, rdx
 0016a1  49 c1 e8 28                       shr r8, 40
-0016a5  49 83 f8 0b                       cmp r8, 11
+0016a5  49 83 f8 09                       cmp r8, 9
 0016a9  0f 86 6c 2c 00 00                 {disp32} jbe L96
-0016af  49 83 fb 68                       cmp r11, 104
+0016af  49 83 fb 58                       cmp r11, 88
 0016b3  0f 86 62 2c 00 00                 {disp32} jbe L96
-0016b9  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+0016b9  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L98:
 0016bd  4d 89 06                          mov qword ptr [r14], r8
 0016c0  49 83 c6 08                       add r14, 8
@@ -2885,11 +2885,11 @@ L110:
 0018b8  0f 85 a4 2a 00 00                 {disp32} jne L109
 0018be  49 89 d0                          mov r8, rdx
 0018c1  49 c1 e8 28                       shr r8, 40
-0018c5  49 83 f8 0a                       cmp r8, 10
+0018c5  49 83 f8 08                       cmp r8, 8
 0018c9  0f 86 93 2a 00 00                 {disp32} jbe L109
-0018cf  49 83 fb 60                       cmp r11, 96
+0018cf  49 83 fb 50                       cmp r11, 80
 0018d3  0f 86 89 2a 00 00                 {disp32} jbe L109
-0018d9  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0018d9  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L111:
 0018dd  4d 89 06                          mov qword ptr [r14], r8
 0018e0  49 83 c6 08                       add r14, 8
@@ -2933,11 +2933,11 @@ L114:
 001978  0f 85 fd 29 00 00                 {disp32} jne L113
 00197e  49 89 d0                          mov r8, rdx
 001981  49 c1 e8 28                       shr r8, 40
-001985  49 83 f8 0b                       cmp r8, 11
+001985  49 83 f8 09                       cmp r8, 9
 001989  0f 86 ec 29 00 00                 {disp32} jbe L113
-00198f  49 83 fb 68                       cmp r11, 104
+00198f  49 83 fb 58                       cmp r11, 88
 001993  0f 86 e2 29 00 00                 {disp32} jbe L113
-001999  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+001999  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L115:
 00199d  4d 89 06                          mov qword ptr [r14], r8
 0019a0  49 83 c6 08                       add r14, 8
@@ -3058,11 +3058,11 @@ L127:
 001b8c  0f 85 30 28 00 00                 {disp32} jne L126
 001b92  49 89 d0                          mov r8, rdx
 001b95  49 c1 e8 28                       shr r8, 40
-001b99  49 83 f8 0a                       cmp r8, 10
+001b99  49 83 f8 08                       cmp r8, 8
 001b9d  0f 86 1f 28 00 00                 {disp32} jbe L126
-001ba3  49 83 fb 60                       cmp r11, 96
+001ba3  49 83 fb 50                       cmp r11, 80
 001ba7  0f 86 15 28 00 00                 {disp32} jbe L126
-001bad  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+001bad  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L128:
 001bb1  4d 89 06                          mov qword ptr [r14], r8
 001bb4  49 83 c6 08                       add r14, 8
@@ -3106,11 +3106,11 @@ L131:
 001c4c  0f 85 89 27 00 00                 {disp32} jne L130
 001c52  49 89 d0                          mov r8, rdx
 001c55  49 c1 e8 28                       shr r8, 40
-001c59  49 83 f8 0b                       cmp r8, 11
+001c59  49 83 f8 09                       cmp r8, 9
 001c5d  0f 86 78 27 00 00                 {disp32} jbe L130
-001c63  49 83 fb 68                       cmp r11, 104
+001c63  49 83 fb 58                       cmp r11, 88
 001c67  0f 86 6e 27 00 00                 {disp32} jbe L130
-001c6d  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+001c6d  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L132:
 001c71  4d 89 06                          mov qword ptr [r14], r8
 001c74  49 83 c6 08                       add r14, 8
@@ -3228,11 +3228,11 @@ L144:
 001e54  0f 85 c8 25 00 00                 {disp32} jne L143
 001e5a  49 89 d0                          mov r8, rdx
 001e5d  49 c1 e8 28                       shr r8, 40
-001e61  49 83 f8 0a                       cmp r8, 10
+001e61  49 83 f8 08                       cmp r8, 8
 001e65  0f 86 b7 25 00 00                 {disp32} jbe L143
-001e6b  49 83 fb 60                       cmp r11, 96
+001e6b  49 83 fb 50                       cmp r11, 80
 001e6f  0f 86 ad 25 00 00                 {disp32} jbe L143
-001e75  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+001e75  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L145:
 001e79  4d 89 06                          mov qword ptr [r14], r8
 001e7c  49 83 c6 08                       add r14, 8
@@ -3276,11 +3276,11 @@ L148:
 001f14  0f 85 21 25 00 00                 {disp32} jne L147
 001f1a  49 89 d0                          mov r8, rdx
 001f1d  49 c1 e8 28                       shr r8, 40
-001f21  49 83 f8 0b                       cmp r8, 11
+001f21  49 83 f8 09                       cmp r8, 9
 001f25  0f 86 10 25 00 00                 {disp32} jbe L147
-001f2b  49 83 fb 68                       cmp r11, 104
+001f2b  49 83 fb 58                       cmp r11, 88
 001f2f  0f 86 06 25 00 00                 {disp32} jbe L147
-001f35  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+001f35  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L149:
 001f39  4d 89 06                          mov qword ptr [r14], r8
 001f3c  49 83 c6 08                       add r14, 8
@@ -3391,11 +3391,11 @@ L161:
 00210d  0f 85 6f 23 00 00                 {disp32} jne L160
 002113  49 89 d0                          mov r8, rdx
 002116  49 c1 e8 28                       shr r8, 40
-00211a  49 83 f8 0a                       cmp r8, 10
+00211a  49 83 f8 08                       cmp r8, 8
 00211e  0f 86 5e 23 00 00                 {disp32} jbe L160
-002124  49 83 fb 60                       cmp r11, 96
+002124  49 83 fb 50                       cmp r11, 80
 002128  0f 86 54 23 00 00                 {disp32} jbe L160
-00212e  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+00212e  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L162:
 002132  4d 89 06                          mov qword ptr [r14], r8
 002135  49 83 c6 08                       add r14, 8
@@ -3439,11 +3439,11 @@ L165:
 0021cd  0f 85 c8 22 00 00                 {disp32} jne L164
 0021d3  49 89 d0                          mov r8, rdx
 0021d6  49 c1 e8 28                       shr r8, 40
-0021da  49 83 f8 0b                       cmp r8, 11
+0021da  49 83 f8 09                       cmp r8, 9
 0021de  0f 86 b7 22 00 00                 {disp32} jbe L164
-0021e4  49 83 fb 68                       cmp r11, 104
+0021e4  49 83 fb 58                       cmp r11, 88
 0021e8  0f 86 ad 22 00 00                 {disp32} jbe L164
-0021ee  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+0021ee  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L166:
 0021f2  4d 89 06                          mov qword ptr [r14], r8
 0021f5  49 83 c6 08                       add r14, 8
@@ -3554,11 +3554,11 @@ L178:
 0023c6  0f 85 16 21 00 00                 {disp32} jne L177
 0023cc  49 89 d0                          mov r8, rdx
 0023cf  49 c1 e8 28                       shr r8, 40
-0023d3  49 83 f8 0a                       cmp r8, 10
+0023d3  49 83 f8 08                       cmp r8, 8
 0023d7  0f 86 05 21 00 00                 {disp32} jbe L177
-0023dd  49 83 fb 60                       cmp r11, 96
+0023dd  49 83 fb 50                       cmp r11, 80
 0023e1  0f 86 fb 20 00 00                 {disp32} jbe L177
-0023e7  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0023e7  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L179:
 0023eb  4d 89 06                          mov qword ptr [r14], r8
 0023ee  49 83 c6 08                       add r14, 8
@@ -3602,11 +3602,11 @@ L182:
 002486  0f 85 6f 20 00 00                 {disp32} jne L181
 00248c  49 89 d0                          mov r8, rdx
 00248f  49 c1 e8 28                       shr r8, 40
-002493  49 83 f8 0b                       cmp r8, 11
+002493  49 83 f8 09                       cmp r8, 9
 002497  0f 86 5e 20 00 00                 {disp32} jbe L181
-00249d  49 83 fb 68                       cmp r11, 104
+00249d  49 83 fb 58                       cmp r11, 88
 0024a1  0f 86 54 20 00 00                 {disp32} jbe L181
-0024a7  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+0024a7  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L183:
 0024ab  4d 89 06                          mov qword ptr [r14], r8
 0024ae  49 83 c6 08                       add r14, 8
@@ -3717,11 +3717,11 @@ L195:
 00267f  0f 85 bd 1e 00 00                 {disp32} jne L194
 002685  49 89 d0                          mov r8, rdx
 002688  49 c1 e8 28                       shr r8, 40
-00268c  49 83 f8 0a                       cmp r8, 10
+00268c  49 83 f8 08                       cmp r8, 8
 002690  0f 86 ac 1e 00 00                 {disp32} jbe L194
-002696  49 83 fb 60                       cmp r11, 96
+002696  49 83 fb 50                       cmp r11, 80
 00269a  0f 86 a2 1e 00 00                 {disp32} jbe L194
-0026a0  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0026a0  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L196:
 0026a4  4d 89 06                          mov qword ptr [r14], r8
 0026a7  49 83 c6 08                       add r14, 8
@@ -3765,11 +3765,11 @@ L199:
 00273f  0f 85 16 1e 00 00                 {disp32} jne L198
 002745  49 89 d0                          mov r8, rdx
 002748  49 c1 e8 28                       shr r8, 40
-00274c  49 83 f8 0b                       cmp r8, 11
+00274c  49 83 f8 09                       cmp r8, 9
 002750  0f 86 05 1e 00 00                 {disp32} jbe L198
-002756  49 83 fb 68                       cmp r11, 104
+002756  49 83 fb 58                       cmp r11, 88
 00275a  0f 86 fb 1d 00 00                 {disp32} jbe L198
-002760  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+002760  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L200:
 002764  4d 89 06                          mov qword ptr [r14], r8
 002767  49 83 c6 08                       add r14, 8
@@ -3880,11 +3880,11 @@ L212:
 002938  0f 85 64 1c 00 00                 {disp32} jne L211
 00293e  49 89 d0                          mov r8, rdx
 002941  49 c1 e8 28                       shr r8, 40
-002945  49 83 f8 0a                       cmp r8, 10
+002945  49 83 f8 08                       cmp r8, 8
 002949  0f 86 53 1c 00 00                 {disp32} jbe L211
-00294f  49 83 fb 60                       cmp r11, 96
+00294f  49 83 fb 50                       cmp r11, 80
 002953  0f 86 49 1c 00 00                 {disp32} jbe L211
-002959  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+002959  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L213:
 00295d  4d 89 06                          mov qword ptr [r14], r8
 002960  49 83 c6 08                       add r14, 8
@@ -3928,11 +3928,11 @@ L216:
 0029f8  0f 85 bd 1b 00 00                 {disp32} jne L215
 0029fe  49 89 d0                          mov r8, rdx
 002a01  49 c1 e8 28                       shr r8, 40
-002a05  49 83 f8 0b                       cmp r8, 11
+002a05  49 83 f8 09                       cmp r8, 9
 002a09  0f 86 ac 1b 00 00                 {disp32} jbe L215
-002a0f  49 83 fb 68                       cmp r11, 104
+002a0f  49 83 fb 58                       cmp r11, 88
 002a13  0f 86 a2 1b 00 00                 {disp32} jbe L215
-002a19  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+002a19  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L217:
 002a1d  4d 89 06                          mov qword ptr [r14], r8
 002a20  49 83 c6 08                       add r14, 8
@@ -4043,11 +4043,11 @@ L229:
 002bf1  0f 85 0b 1a 00 00                 {disp32} jne L228
 002bf7  49 89 d0                          mov r8, rdx
 002bfa  49 c1 e8 28                       shr r8, 40
-002bfe  49 83 f8 0a                       cmp r8, 10
+002bfe  49 83 f8 08                       cmp r8, 8
 002c02  0f 86 fa 19 00 00                 {disp32} jbe L228
-002c08  49 83 fb 60                       cmp r11, 96
+002c08  49 83 fb 50                       cmp r11, 80
 002c0c  0f 86 f0 19 00 00                 {disp32} jbe L228
-002c12  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+002c12  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L230:
 002c16  4d 89 06                          mov qword ptr [r14], r8
 002c19  49 83 c6 08                       add r14, 8
@@ -4091,11 +4091,11 @@ L233:
 002cb1  0f 85 64 19 00 00                 {disp32} jne L232
 002cb7  49 89 d0                          mov r8, rdx
 002cba  49 c1 e8 28                       shr r8, 40
-002cbe  49 83 f8 0b                       cmp r8, 11
+002cbe  49 83 f8 09                       cmp r8, 9
 002cc2  0f 86 53 19 00 00                 {disp32} jbe L232
-002cc8  49 83 fb 68                       cmp r11, 104
+002cc8  49 83 fb 58                       cmp r11, 88
 002ccc  0f 86 49 19 00 00                 {disp32} jbe L232
-002cd2  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+002cd2  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L234:
 002cd6  4d 89 06                          mov qword ptr [r14], r8
 002cd9  49 83 c6 08                       add r14, 8
@@ -4206,11 +4206,11 @@ L246:
 002eaa  0f 85 b2 17 00 00                 {disp32} jne L245
 002eb0  49 89 d0                          mov r8, rdx
 002eb3  49 c1 e8 28                       shr r8, 40
-002eb7  49 83 f8 0a                       cmp r8, 10
+002eb7  49 83 f8 08                       cmp r8, 8
 002ebb  0f 86 a1 17 00 00                 {disp32} jbe L245
-002ec1  49 83 fb 60                       cmp r11, 96
+002ec1  49 83 fb 50                       cmp r11, 80
 002ec5  0f 86 97 17 00 00                 {disp32} jbe L245
-002ecb  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+002ecb  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L247:
 002ecf  4d 89 06                          mov qword ptr [r14], r8
 002ed2  49 83 c6 08                       add r14, 8
@@ -4254,11 +4254,11 @@ L250:
 002f6a  0f 85 0b 17 00 00                 {disp32} jne L249
 002f70  49 89 d0                          mov r8, rdx
 002f73  49 c1 e8 28                       shr r8, 40
-002f77  49 83 f8 0b                       cmp r8, 11
+002f77  49 83 f8 09                       cmp r8, 9
 002f7b  0f 86 fa 16 00 00                 {disp32} jbe L249
-002f81  49 83 fb 68                       cmp r11, 104
+002f81  49 83 fb 58                       cmp r11, 88
 002f85  0f 86 f0 16 00 00                 {disp32} jbe L249
-002f8b  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+002f8b  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L251:
 002f8f  4d 89 06                          mov qword ptr [r14], r8
 002f92  49 83 c6 08                       add r14, 8
@@ -4390,11 +4390,11 @@ L267:
 0031ae  0f 85 0e 15 00 00                 {disp32} jne L266
 0031b4  49 89 d0                          mov r8, rdx
 0031b7  49 c1 e8 28                       shr r8, 40
-0031bb  49 83 f8 0a                       cmp r8, 10
+0031bb  49 83 f8 08                       cmp r8, 8
 0031bf  0f 86 fd 14 00 00                 {disp32} jbe L266
-0031c5  49 83 fb 60                       cmp r11, 96
+0031c5  49 83 fb 50                       cmp r11, 80
 0031c9  0f 86 f3 14 00 00                 {disp32} jbe L266
-0031cf  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0031cf  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L268:
 0031d3  4d 89 06                          mov qword ptr [r14], r8
 0031d6  49 83 c6 08                       add r14, 8
@@ -4438,11 +4438,11 @@ L271:
 00326e  0f 85 67 14 00 00                 {disp32} jne L270
 003274  49 89 d0                          mov r8, rdx
 003277  49 c1 e8 28                       shr r8, 40
-00327b  49 83 f8 0b                       cmp r8, 11
+00327b  49 83 f8 09                       cmp r8, 9
 00327f  0f 86 56 14 00 00                 {disp32} jbe L270
-003285  49 83 fb 68                       cmp r11, 104
+003285  49 83 fb 58                       cmp r11, 88
 003289  0f 86 4c 14 00 00                 {disp32} jbe L270
-00328f  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+00328f  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L272:
 003293  4d 89 06                          mov qword ptr [r14], r8
 003296  49 83 c6 08                       add r14, 8
@@ -4765,11 +4765,11 @@ L303:
 0037eb  0f 85 63 0f 00 00                 {disp32} jne L302
 0037f1  49 89 d0                          mov r8, rdx
 0037f4  49 c1 e8 28                       shr r8, 40
-0037f8  49 83 f8 0a                       cmp r8, 10
+0037f8  49 83 f8 08                       cmp r8, 8
 0037fc  0f 86 52 0f 00 00                 {disp32} jbe L302
-003802  49 83 fb 60                       cmp r11, 96
+003802  49 83 fb 50                       cmp r11, 80
 003806  0f 86 48 0f 00 00                 {disp32} jbe L302
-00380c  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+00380c  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L304:
 003810  4d 89 06                          mov qword ptr [r14], r8
 003813  49 83 c6 08                       add r14, 8
@@ -5002,11 +5002,11 @@ L321:
 003bdf  0f 85 b6 0b 00 00                 {disp32} jne L320
 003be5  49 89 d0                          mov r8, rdx
 003be8  49 c1 e8 28                       shr r8, 40
-003bec  49 83 f8 0a                       cmp r8, 10
+003bec  49 83 f8 08                       cmp r8, 8
 003bf0  0f 86 a5 0b 00 00                 {disp32} jbe L320
-003bf6  49 83 fb 60                       cmp r11, 96
+003bf6  49 83 fb 50                       cmp r11, 80
 003bfa  0f 86 9b 0b 00 00                 {disp32} jbe L320
-003c00  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+003c00  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L322:
 003c04  4d 89 06                          mov qword ptr [r14], r8
 003c07  49 83 c6 08                       add r14, 8
@@ -5050,11 +5050,11 @@ L325:
 003c9f  0f 85 0b 0b 00 00                 {disp32} jne L324
 003ca5  49 89 d0                          mov r8, rdx
 003ca8  49 c1 e8 28                       shr r8, 40
-003cac  49 83 f8 0b                       cmp r8, 11
+003cac  49 83 f8 09                       cmp r8, 9
 003cb0  0f 86 fa 0a 00 00                 {disp32} jbe L324
-003cb6  49 83 fb 68                       cmp r11, 104
+003cb6  49 83 fb 58                       cmp r11, 88
 003cba  0f 86 f0 0a 00 00                 {disp32} jbe L324
-003cc0  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+003cc0  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L326:
 003cc4  4d 89 06                          mov qword ptr [r14], r8
 003cc7  49 83 c6 08                       add r14, 8
@@ -5711,7 +5711,7 @@ L0:
 0048fd  ff e1                             jmp rcx
 ## a loop under the exit stress
 L2:
-000000  e9 c1 08 00 00                    {disp32} jmp L3
+000000  e9 fd 07 00 00                    {disp32} jmp L3
 L4:
 000005  49 8b 47 68                       mov rax, qword ptr [r15 + 104]
 000009  48 85 c0                          test rax, rax
@@ -5720,15 +5720,15 @@ L4:
 000015  e9 9f 00 00 00                    {disp32} jmp L7
 L6:
 00001a  a8 07                             test al, 7
-00001c  0f 85 b9 08 00 00                 {disp32} jne L5
+00001c  0f 85 f5 07 00 00                 {disp32} jne L5
 000022  48 85 c0                          test rax, rax
-000025  0f 84 b0 08 00 00                 {disp32} je L5
+000025  0f 84 ec 07 00 00                 {disp32} je L5
 00002b  48 89 c1                          mov rcx, rax
 00002e  48 2b 4b 58                       sub rcx, qword ptr [rbx + 88]
 000032  49 89 c8                          mov r8, rcx
 000035  49 c1 e8 2a                       shr r8, 42
 000039  49 83 f8 03                       cmp r8, 3
-00003d  0f 83 2e 0a 00 00                 {disp32} jae L1
+00003d  0f 83 6a 09 00 00                 {disp32} jae L1
 000043  48 c1 e1 16                       shl rcx, 22
 000047  48 c1 e9 16                       shr rcx, 22
 00004b  49 c1 e0 04                       shl r8, 4
@@ -5738,7 +5738,7 @@ L6:
 00005c  49 c1 e0 03                       shl r8, 3
 000060  4d 89 c3                          mov r11, r8
 000063  49 29 cb                          sub r11, rcx
-000066  0f 86 05 0a 00 00                 {disp32} jbe L1
+000066  0f 86 41 09 00 00                 {disp32} jbe L1
 00006c  4c 01 c9                          add rcx, r9
 00006f  48 8b 11                          mov rdx, qword ptr [rcx]
 000072  49 89 d0                          mov r8, rdx
@@ -5746,22 +5746,22 @@ L6:
 000079  41 83 e0 3f                       and r8d, 63
 00007d  41 b9 39 00 00 00                 mov r9d, 57
 000083  4d 0f a3 c1                       bt r9, r8
-000087  0f 83 4e 08 00 00                 {disp32} jae L5
+000087  0f 83 8a 07 00 00                 {disp32} jae L5
 00008d  48 f7 c2 00 80 00 00              test rdx, 32768
-000094  0f 85 41 08 00 00                 {disp32} jne L5
+000094  0f 85 7d 07 00 00                 {disp32} jne L5
 00009a  49 89 d0                          mov r8, rdx
 00009d  49 c1 e8 28                       shr r8, 40
-0000a1  49 83 f8 0a                       cmp r8, 10
-0000a5  0f 86 30 08 00 00                 {disp32} jbe L5
-0000ab  49 83 fb 60                       cmp r11, 96
-0000af  0f 86 26 08 00 00                 {disp32} jbe L5
-0000b5  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0000a1  49 83 f8 08                       cmp r8, 8
+0000a5  0f 86 6c 07 00 00                 {disp32} jbe L5
+0000ab  49 83 fb 50                       cmp r11, 80
+0000af  0f 86 62 07 00 00                 {disp32} jbe L5
+0000b5  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L7:
 0000b9  4d 89 06                          mov qword ptr [r14], r8
 0000bc  49 83 c6 08                       add r14, 8
 0000c0  48 83 ef 01                       sub rdi, 1
 L8:
-0000c4  e9 27 08 00 00                    {disp32} jmp L9
+0000c4  e9 63 07 00 00                    {disp32} jmp L9
 L10:
 0000c9  49 8b 47 68                       mov rax, qword ptr [r15 + 104]
 0000cd  48 85 c0                          test rax, rax
@@ -5770,15 +5770,15 @@ L10:
 0000da  e9 9f 00 00 00                    {disp32} jmp L13
 L12:
 0000df  a8 07                             test al, 7
-0000e1  0f 85 1e 08 00 00                 {disp32} jne L11
+0000e1  0f 85 5a 07 00 00                 {disp32} jne L11
 0000e7  48 85 c0                          test rax, rax
-0000ea  0f 84 15 08 00 00                 {disp32} je L11
+0000ea  0f 84 51 07 00 00                 {disp32} je L11
 0000f0  48 89 c1                          mov rcx, rax
 0000f3  48 2b 4b 58                       sub rcx, qword ptr [rbx + 88]
 0000f7  49 89 c8                          mov r8, rcx
 0000fa  49 c1 e8 2a                       shr r8, 42
 0000fe  49 83 f8 03                       cmp r8, 3
-000102  0f 83 69 09 00 00                 {disp32} jae L1
+000102  0f 83 a5 08 00 00                 {disp32} jae L1
 000108  48 c1 e1 16                       shl rcx, 22
 00010c  48 c1 e9 16                       shr rcx, 22
 000110  49 c1 e0 04                       shl r8, 4
@@ -5788,7 +5788,7 @@ L12:
 000121  49 c1 e0 03                       shl r8, 3
 000125  4d 89 c3                          mov r11, r8
 000128  49 29 cb                          sub r11, rcx
-00012b  0f 86 40 09 00 00                 {disp32} jbe L1
+00012b  0f 86 7c 08 00 00                 {disp32} jbe L1
 000131  4c 01 c9                          add rcx, r9
 000134  48 8b 11                          mov rdx, qword ptr [rcx]
 000137  49 89 d0                          mov r8, rdx
@@ -5796,33 +5796,33 @@ L12:
 00013e  41 83 e0 3f                       and r8d, 63
 000142  41 b9 39 00 00 00                 mov r9d, 57
 000148  4d 0f a3 c1                       bt r9, r8
-00014c  0f 83 b3 07 00 00                 {disp32} jae L11
+00014c  0f 83 ef 06 00 00                 {disp32} jae L11
 000152  48 f7 c2 00 80 00 00              test rdx, 32768
-000159  0f 85 a6 07 00 00                 {disp32} jne L11
+000159  0f 85 e2 06 00 00                 {disp32} jne L11
 00015f  49 89 d0                          mov r8, rdx
 000162  49 c1 e8 28                       shr r8, 40
-000166  49 83 f8 0b                       cmp r8, 11
-00016a  0f 86 95 07 00 00                 {disp32} jbe L11
-000170  49 83 fb 68                       cmp r11, 104
-000174  0f 86 8b 07 00 00                 {disp32} jbe L11
-00017a  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+000166  49 83 f8 09                       cmp r8, 9
+00016a  0f 86 d1 06 00 00                 {disp32} jbe L11
+000170  49 83 fb 58                       cmp r11, 88
+000174  0f 86 c7 06 00 00                 {disp32} jbe L11
+00017a  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L13:
 00017e  4d 89 06                          mov qword ptr [r14], r8
 000181  49 83 c6 08                       add r14, 8
 000185  48 83 ef 01                       sub rdi, 1
 L14:
-000189  e9 8c 07 00 00                    {disp32} jmp L15
+000189  e9 c8 06 00 00                    {disp32} jmp L15
 L16:
 00018e  48 83 ef 01                       sub rdi, 1
-000192  0f 8c 97 07 00 00                 {disp32} jl L17
+000192  0f 8c d3 06 00 00                 {disp32} jl L17
 000198  41 83 7d 00 00                    cmp dword ptr [r13], 0
-00019d  0f 85 a5 07 00 00                 {disp32} jne L18
+00019d  0f 85 e1 06 00 00                 {disp32} jne L18
 0001a3  4c 8b 53 38                       mov r10, qword ptr [rbx + 56]
 0001a7  41 83 3a 00                       cmp dword ptr [r10], 0
 0001ab  0f 85 0e 00 00 00                 {disp32} jne L19
 0001b1  4c 8b 53 40                       mov r10, qword ptr [rbx + 64]
 0001b5  41 80 3a 00                       cmp byte ptr [r10], 0
-0001b9  0f 85 89 07 00 00                 {disp32} jne L18
+0001b9  0f 85 c5 06 00 00                 {disp32} jne L18
 L19:
 0001bf  4d 8b 46 f0                       mov r8, qword ptr [r14 - 16]
 0001c3  4d 8b 4e f8                       mov r9, qword ptr [r14 - 8]
@@ -5875,17 +5875,17 @@ L24:
 0002af  48 85 c0                          test rax, rax
 0002b2  0f 84 0c 00 00 00                 {disp32} je L22
 0002b8  48 83 f8 10                       cmp rax, 16
-0002bc  0f 82 b4 07 00 00                 {disp32} jb L0
+0002bc  0f 82 f0 06 00 00                 {disp32} jb L0
 0002c2  ff e0                             jmp rax
 L22:
 L25:
-0002c4  e9 98 06 00 00                    {disp32} jmp L26
+0002c4  e9 d4 05 00 00                    {disp32} jmp L26
 L27:
 0002c9  49 8b 46 f8                       mov rax, qword ptr [r14 - 8]
 0002cd  48 3b 43 28                       cmp rax, qword ptr [rbx + 40]
 0002d1  0f 84 17 00 00 00                 {disp32} je L30
 0002d7  48 3b 43 30                       cmp rax, qword ptr [rbx + 48]
-0002db  0f 85 95 06 00 00                 {disp32} jne L28
+0002db  0f 85 d1 05 00 00                 {disp32} jne L28
 0002e1  49 83 ee 08                       sub r14, 8
 0002e5  48 83 ef 01                       sub rdi, 1
 0002e9  e9 9e 03 00 00                    {disp32} jmp L29
@@ -5894,25 +5894,25 @@ L30:
 0002f2  48 83 ef 01                       sub rdi, 1
 L31:
 L32:
-0002f6  e9 90 06 00 00                    {disp32} jmp L33
+0002f6  e9 cc 05 00 00                    {disp32} jmp L33
 L34:
 0002fb  49 8b 47 48                       mov rax, qword ptr [r15 + 72]
 0002ff  49 89 06                          mov qword ptr [r14], rax
 000302  49 83 c6 08                       add r14, 8
 000306  48 83 ef 01                       sub rdi, 1
 L35:
-00030a  e9 91 06 00 00                    {disp32} jmp L36
+00030a  e9 cd 05 00 00                    {disp32} jmp L36
 L37:
 00030f  48 83 ef 01                       sub rdi, 1
-000313  0f 8c 9c 06 00 00                 {disp32} jl L38
+000313  0f 8c d8 05 00 00                 {disp32} jl L38
 000319  41 83 7d 00 00                    cmp dword ptr [r13], 0
-00031e  0f 85 aa 06 00 00                 {disp32} jne L39
+00031e  0f 85 e6 05 00 00                 {disp32} jne L39
 000324  4c 8b 53 38                       mov r10, qword ptr [rbx + 56]
 000328  41 83 3a 00                       cmp dword ptr [r10], 0
 00032c  0f 85 0e 00 00 00                 {disp32} jne L40
 000332  4c 8b 53 40                       mov r10, qword ptr [rbx + 64]
 000336  41 80 3a 00                       cmp byte ptr [r10], 0
-00033a  0f 85 8e 06 00 00                 {disp32} jne L39
+00033a  0f 85 ca 05 00 00                 {disp32} jne L39
 L40:
 000340  41 c7 87 80 00 00 00 0d 00 00 00  mov dword ptr [r15 + 128], 13
 00034b  41 c7 87 8c 00 00 00 0d 00 00 00  mov dword ptr [r15 + 140], 13
@@ -5933,7 +5933,7 @@ L40:
 00039d  4d 89 c1                          mov r9, r8
 0003a0  49 c1 e9 2a                       shr r9, 42
 0003a4  49 83 f9 03                       cmp r9, 3
-0003a8  0f 83 c3 06 00 00                 {disp32} jae L1
+0003a8  0f 83 ff 05 00 00                 {disp32} jae L1
 0003ae  49 c1 e0 16                       shl r8, 22
 0003b2  49 c1 e8 16                       shr r8, 22
 0003b6  49 c1 e1 04                       shl r9, 4
@@ -5943,7 +5943,7 @@ L40:
 0003c7  49 c1 e1 03                       shl r9, 3
 0003cb  4d 89 cb                          mov r11, r9
 0003ce  4d 29 c3                          sub r11, r8
-0003d1  0f 86 9a 06 00 00                 {disp32} jbe L1
+0003d1  0f 86 d6 05 00 00                 {disp32} jbe L1
 0003d7  4d 01 d0                          add r8, r10
 0003da  49 8b 10                          mov rdx, qword ptr [r8]
 0003dd  f6 c2 40                          test dl, 64
@@ -6088,27 +6088,27 @@ L50:
 00062f  48 85 c0                          test rax, rax
 000632  0f 84 0c 00 00 00                 {disp32} je L42
 000638  48 83 f8 10                       cmp rax, 16
-00063c  0f 82 34 04 00 00                 {disp32} jb L0
+00063c  0f 82 70 03 00 00                 {disp32} jb L0
 000642  ff e0                             jmp rax
 L42:
 L51:
-000644  e9 9e 03 00 00                    {disp32} jmp L52
+000644  e9 da 02 00 00                    {disp32} jmp L52
 L53:
 000649  49 83 ee 08                       sub r14, 8
 00064d  48 83 ef 01                       sub rdi, 1
 L54:
-000651  e9 a6 03 00 00                    {disp32} jmp L55
+000651  e9 e2 02 00 00                    {disp32} jmp L55
 L56:
 000656  48 83 ef 01                       sub rdi, 1
-00065a  0f 8c b1 03 00 00                 {disp32} jl L57
+00065a  0f 8c ed 02 00 00                 {disp32} jl L57
 000660  41 83 7d 00 00                    cmp dword ptr [r13], 0
-000665  0f 85 bf 03 00 00                 {disp32} jne L58
+000665  0f 85 fb 02 00 00                 {disp32} jne L58
 00066b  4c 8b 53 38                       mov r10, qword ptr [rbx + 56]
 00066f  41 83 3a 00                       cmp dword ptr [r10], 0
 000673  0f 85 0e 00 00 00                 {disp32} jne L59
 000679  4c 8b 53 40                       mov r10, qword ptr [rbx + 64]
 00067d  41 80 3a 00                       cmp byte ptr [r10], 0
-000681  0f 85 a3 03 00 00                 {disp32} jne L58
+000681  0f 85 df 02 00 00                 {disp32} jne L58
 L59:
 000687  e9 74 f9 ff ff                    {disp32} jmp L2
 L29:
@@ -6116,214 +6116,168 @@ L29:
 000690  49 89 06                          mov qword ptr [r14], rax
 000693  49 83 c6 08                       add r14, 8
 000697  48 83 bb f0 00 00 00 00           cmp qword ptr [rbx + 240], 0
-00069f  0f 84 9e 03 00 00                 {disp32} je L60
+00069f  0f 84 da 02 00 00                 {disp32} je L60
 0006a5  41 80 bf 8a 00 00 00 00           cmp byte ptr [r15 + 138], 0
-0006ad  0f 85 90 03 00 00                 {disp32} jne L60
-0006b3  49 8b 47 68                       mov rax, qword ptr [r15 + 104]
-0006b7  48 85 c0                          test rax, rax
-0006ba  0f 84 b7 00 00 00                 {disp32} je L61
-0006c0  a8 07                             test al, 7
-0006c2  0f 85 7b 03 00 00                 {disp32} jne L60
-0006c8  48 85 c0                          test rax, rax
-0006cb  0f 84 72 03 00 00                 {disp32} je L60
-0006d1  48 89 c1                          mov rcx, rax
-0006d4  48 2b 4b 58                       sub rcx, qword ptr [rbx + 88]
-0006d8  49 89 c8                          mov r8, rcx
-0006db  49 c1 e8 2a                       shr r8, 42
-0006df  49 83 f8 03                       cmp r8, 3
-0006e3  0f 83 88 03 00 00                 {disp32} jae L1
-0006e9  48 c1 e1 16                       shl rcx, 22
-0006ed  48 c1 e9 16                       shr rcx, 22
-0006f1  49 c1 e0 04                       shl r8, 4
-0006f5  4e 8b 4c 03 60                    mov r9, qword ptr [rbx + r8*1 + 96]
-0006fa  4e 8b 44 03 68                    mov r8, qword ptr [rbx + r8*1 + 104]
-0006ff  4d 8b 00                          mov r8, qword ptr [r8]
-000702  49 c1 e0 03                       shl r8, 3
-000706  4d 89 c3                          mov r11, r8
-000709  49 29 cb                          sub r11, rcx
-00070c  0f 86 5f 03 00 00                 {disp32} jbe L1
-000712  4c 01 c9                          add rcx, r9
-000715  48 8b 11                          mov rdx, qword ptr [rcx]
-000718  49 89 d0                          mov r8, rdx
-00071b  49 c1 e8 08                       shr r8, 8
-00071f  41 83 e0 3f                       and r8d, 63
-000723  41 b9 39 00 00 00                 mov r9d, 57
-000729  4d 0f a3 c1                       bt r9, r8
-00072d  0f 83 10 03 00 00                 {disp32} jae L60
-000733  48 f7 c2 00 80 00 00              test rdx, 32768
-00073a  0f 85 03 03 00 00                 {disp32} jne L60
-000740  49 89 d0                          mov r8, rdx
-000743  49 c1 e8 28                       shr r8, 40
-000747  49 83 f8 03                       cmp r8, 3
-00074b  0f 86 f2 02 00 00                 {disp32} jbe L60
-000751  49 83 fb 28                       cmp r11, 40
-000755  0f 86 e8 02 00 00                 {disp32} jbe L60
-00075b  4c 8b 51 08                       mov r10, qword ptr [rcx + 8]
-00075f  49 c1 ea 20                       shr r10, 32
-000763  49 83 fa 01                       cmp r10, 1
-000767  0f 84 d6 02 00 00                 {disp32} je L60
-00076d  41 b8 27 00 00 00                 mov r8d, 39
-000773  4c 89 41 28                       mov qword ptr [rcx + 40], r8
-L61:
-000777  4c 8b 9b a0 00 00 00              mov r11, qword ptr [rbx + 160]
-00077e  49 8b 53 08                       mov rdx, qword ptr [r11 + 8]
-000782  48 83 fa 02                       cmp rdx, 2
-000786  0f 82 b7 02 00 00                 {disp32} jb L60
-00078c  4c 8d 52 fe                       lea r10, [rdx - 2]
-000790  4d 69 d2 a0 00 00 00              imul r10, r10, 160
-000797  4d 03 13                          add r10, qword ptr [r11]
-00079a  41 80 3a 01                       cmp byte ptr [r10], 1
-00079e  0f 87 9f 02 00 00                 {disp32} ja L60
-0007a4  41 80 ba 8a 00 00 00 00           cmp byte ptr [r10 + 138], 0
-0007ac  0f 85 91 02 00 00                 {disp32} jne L60
-0007b2  41 8b 82 94 00 00 00              mov eax, dword ptr [r10 + 148]
-0007b9  3b 83 e8 00 00 00                 cmp eax, dword ptr [rbx + 232]
-0007bf  0f 85 7e 02 00 00                 {disp32} jne L60
-0007c5  49 8b 82 98 00 00 00              mov rax, qword ptr [r10 + 152]
-0007cc  48 85 c0                          test rax, rax
-0007cf  0f 84 6e 02 00 00                 {disp32} je L60
-0007d5  48 83 e8 01                       sub rax, 1
-0007d9  41 8b 8a 80 00 00 00              mov ecx, dword ptr [r10 + 128]
-0007e0  41 3b 8a 8c 00 00 00              cmp ecx, dword ptr [r10 + 140]
-0007e7  0f 85 56 02 00 00                 {disp32} jne L60
-0007ed  45 8b 82 90 00 00 00              mov r8d, dword ptr [r10 + 144]
-0007f4  4c 3b 83 e0 00 00 00              cmp r8, qword ptr [rbx + 224]
-0007fb  0f 83 42 02 00 00                 {disp32} jae L60
-000801  49 c1 e0 04                       shl r8, 4
-000805  4c 03 83 d8 00 00 00              add r8, qword ptr [rbx + 216]
-00080c  4d 8b 48 08                       mov r9, qword ptr [r8 + 8]
-000810  4d 8b 00                          mov r8, qword ptr [r8]
-000813  4c 39 c8                          cmp rax, r9
-000816  0f 83 27 02 00 00                 {disp32} jae L60
-00081c  48 c1 e0 05                       shl rax, 5
-000820  49 01 c0                          add r8, rax
-000823  41 3b 48 08                       cmp ecx, dword ptr [r8 + 8]
-000827  0f 85 16 02 00 00                 {disp32} jne L60
-00082d  49 8b 28                          mov rbp, qword ptr [r8]
-000830  48 85 ed                          test rbp, rbp
-000833  0f 84 0a 02 00 00                 {disp32} je L60
-000839  41 8b 87 84 00 00 00              mov eax, dword ptr [r15 + 132]
-000840  48 85 c0                          test rax, rax
-000843  0f 84 fa 01 00 00                 {disp32} je L60
-000849  48 83 e8 01                       sub rax, 1
-00084d  4d 89 f1                          mov r9, r14
-000850  4d 29 e1                          sub r9, r12
-000853  49 c1 e9 03                       shr r9, 3
-000857  4c 39 c8                          cmp rax, r9
-00085a  0f 83 e3 01 00 00                 {disp32} jae L60
-000860  45 8b 8a 84 00 00 00              mov r9d, dword ptr [r10 + 132]
-000867  41 8b 48 10                       mov ecx, dword ptr [r8 + 16]
-00086b  49 01 c9                          add r9, rcx
-00086e  41 8b 48 0c                       mov ecx, dword ptr [r8 + 12]
-000872  49 01 c9                          add r9, rcx
-000875  48 8d 48 01                       lea rcx, [rax + 1]
-000879  4c 39 c9                          cmp rcx, r9
-00087c  0f 85 c1 01 00 00                 {disp32} jne L60
-000882  48 8b 0b                          mov rcx, qword ptr [rbx]
-000885  48 8b 49 10                       mov rcx, qword ptr [rcx + 16]
-000889  4c 29 c9                          sub rcx, r9
-00088c  45 8b 40 14                       mov r8d, dword ptr [r8 + 20]
-000890  4c 39 c1                          cmp rcx, r8
-000893  0f 82 aa 01 00 00                 {disp32} jb L60
-000899  49 8b 4e f8                       mov rcx, qword ptr [r14 - 8]
-00089d  49 89 0c c4                       mov qword ptr [r12 + rax*8], rcx
-0008a1  4f 8d 34 cc                       lea r14, [r12 + r9*8]
-0008a5  48 83 ea 01                       sub rdx, 1
-0008a9  49 89 53 08                       mov qword ptr [r11 + 8], rdx
-0008ad  4d 89 d7                          mov r15, r10
-0008b0  41 8b 87 84 00 00 00              mov eax, dword ptr [r15 + 132]
-0008b7  49 8d 34 c4                       lea rsi, [r12 + rax*8]
-0008bb  48 83 ef 02                       sub rdi, 2
-0008bf  ff e5                             jmp rbp
-0008c1  e9 96 01 00 00                    {disp32} jmp L62
+0006ad  0f 85 cc 02 00 00                 {disp32} jne L60
+0006b3  4c 8b 9b a0 00 00 00              mov r11, qword ptr [rbx + 160]
+0006ba  49 8b 53 08                       mov rdx, qword ptr [r11 + 8]
+0006be  48 83 fa 02                       cmp rdx, 2
+0006c2  0f 82 b7 02 00 00                 {disp32} jb L60
+0006c8  4c 8d 52 fe                       lea r10, [rdx - 2]
+0006cc  4d 69 d2 a0 00 00 00              imul r10, r10, 160
+0006d3  4d 03 13                          add r10, qword ptr [r11]
+0006d6  41 80 3a 01                       cmp byte ptr [r10], 1
+0006da  0f 87 9f 02 00 00                 {disp32} ja L60
+0006e0  41 80 ba 8a 00 00 00 00           cmp byte ptr [r10 + 138], 0
+0006e8  0f 85 91 02 00 00                 {disp32} jne L60
+0006ee  41 8b 82 94 00 00 00              mov eax, dword ptr [r10 + 148]
+0006f5  3b 83 e8 00 00 00                 cmp eax, dword ptr [rbx + 232]
+0006fb  0f 85 7e 02 00 00                 {disp32} jne L60
+000701  49 8b 82 98 00 00 00              mov rax, qword ptr [r10 + 152]
+000708  48 85 c0                          test rax, rax
+00070b  0f 84 6e 02 00 00                 {disp32} je L60
+000711  48 83 e8 01                       sub rax, 1
+000715  41 8b 8a 80 00 00 00              mov ecx, dword ptr [r10 + 128]
+00071c  41 3b 8a 8c 00 00 00              cmp ecx, dword ptr [r10 + 140]
+000723  0f 85 56 02 00 00                 {disp32} jne L60
+000729  45 8b 82 90 00 00 00              mov r8d, dword ptr [r10 + 144]
+000730  4c 3b 83 e0 00 00 00              cmp r8, qword ptr [rbx + 224]
+000737  0f 83 42 02 00 00                 {disp32} jae L60
+00073d  49 c1 e0 04                       shl r8, 4
+000741  4c 03 83 d8 00 00 00              add r8, qword ptr [rbx + 216]
+000748  4d 8b 48 08                       mov r9, qword ptr [r8 + 8]
+00074c  4d 8b 00                          mov r8, qword ptr [r8]
+00074f  4c 39 c8                          cmp rax, r9
+000752  0f 83 27 02 00 00                 {disp32} jae L60
+000758  48 c1 e0 05                       shl rax, 5
+00075c  49 01 c0                          add r8, rax
+00075f  41 3b 48 08                       cmp ecx, dword ptr [r8 + 8]
+000763  0f 85 16 02 00 00                 {disp32} jne L60
+000769  49 8b 28                          mov rbp, qword ptr [r8]
+00076c  48 85 ed                          test rbp, rbp
+00076f  0f 84 0a 02 00 00                 {disp32} je L60
+000775  41 8b 87 84 00 00 00              mov eax, dword ptr [r15 + 132]
+00077c  48 85 c0                          test rax, rax
+00077f  0f 84 fa 01 00 00                 {disp32} je L60
+000785  48 83 e8 01                       sub rax, 1
+000789  4d 89 f1                          mov r9, r14
+00078c  4d 29 e1                          sub r9, r12
+00078f  49 c1 e9 03                       shr r9, 3
+000793  4c 39 c8                          cmp rax, r9
+000796  0f 83 e3 01 00 00                 {disp32} jae L60
+00079c  45 8b 8a 84 00 00 00              mov r9d, dword ptr [r10 + 132]
+0007a3  41 8b 48 10                       mov ecx, dword ptr [r8 + 16]
+0007a7  49 01 c9                          add r9, rcx
+0007aa  41 8b 48 0c                       mov ecx, dword ptr [r8 + 12]
+0007ae  49 01 c9                          add r9, rcx
+0007b1  48 8d 48 01                       lea rcx, [rax + 1]
+0007b5  4c 39 c9                          cmp rcx, r9
+0007b8  0f 85 c1 01 00 00                 {disp32} jne L60
+0007be  48 8b 0b                          mov rcx, qword ptr [rbx]
+0007c1  48 8b 49 10                       mov rcx, qword ptr [rcx + 16]
+0007c5  4c 29 c9                          sub rcx, r9
+0007c8  45 8b 40 14                       mov r8d, dword ptr [r8 + 20]
+0007cc  4c 39 c1                          cmp rcx, r8
+0007cf  0f 82 aa 01 00 00                 {disp32} jb L60
+0007d5  49 8b 4e f8                       mov rcx, qword ptr [r14 - 8]
+0007d9  49 89 0c c4                       mov qword ptr [r12 + rax*8], rcx
+0007dd  4f 8d 34 cc                       lea r14, [r12 + r9*8]
+0007e1  48 83 ea 01                       sub rdx, 1
+0007e5  49 89 53 08                       mov qword ptr [r11 + 8], rdx
+0007e9  4d 89 d7                          mov r15, r10
+0007ec  41 8b 87 84 00 00 00              mov eax, dword ptr [r15 + 132]
+0007f3  49 8d 34 c4                       lea rsi, [r12 + rax*8]
+0007f7  48 83 ef 02                       sub rdi, 2
+0007fb  ff e5                             jmp rbp
+0007fd  e9 96 01 00 00                    {disp32} jmp L61
 L3:
-0008c6  41 c7 87 80 00 00 00 00 00 00 00  mov dword ptr [r15 + 128], 0
-0008d1  b8 0b 00 00 00                    mov eax, 11
-0008d6  e9 9b 01 00 00                    {disp32} jmp L0
+000802  41 c7 87 80 00 00 00 00 00 00 00  mov dword ptr [r15 + 128], 0
+00080d  b8 0b 00 00 00                    mov eax, 11
+000812  e9 9b 01 00 00                    {disp32} jmp L0
 L5:
-0008db  41 c7 87 80 00 00 00 00 00 00 00  mov dword ptr [r15 + 128], 0
-0008e6  b8 02 00 00 00                    mov eax, 2
-0008eb  e9 86 01 00 00                    {disp32} jmp L0
+000817  41 c7 87 80 00 00 00 00 00 00 00  mov dword ptr [r15 + 128], 0
+000822  b8 02 00 00 00                    mov eax, 2
+000827  e9 86 01 00 00                    {disp32} jmp L0
 L9:
-0008f0  41 c7 87 80 00 00 00 02 00 00 00  mov dword ptr [r15 + 128], 2
-0008fb  b8 0b 00 00 00                    mov eax, 11
-000900  e9 71 01 00 00                    {disp32} jmp L0
+00082c  41 c7 87 80 00 00 00 02 00 00 00  mov dword ptr [r15 + 128], 2
+000837  b8 0b 00 00 00                    mov eax, 11
+00083c  e9 71 01 00 00                    {disp32} jmp L0
 L11:
-000905  41 c7 87 80 00 00 00 02 00 00 00  mov dword ptr [r15 + 128], 2
-000910  b8 02 00 00 00                    mov eax, 2
-000915  e9 5c 01 00 00                    {disp32} jmp L0
+000841  41 c7 87 80 00 00 00 02 00 00 00  mov dword ptr [r15 + 128], 2
+00084c  b8 02 00 00 00                    mov eax, 2
+000851  e9 5c 01 00 00                    {disp32} jmp L0
 L15:
-00091a  41 c7 87 80 00 00 00 04 00 00 00  mov dword ptr [r15 + 128], 4
-000925  b8 0b 00 00 00                    mov eax, 11
-00092a  e9 47 01 00 00                    {disp32} jmp L0
+000856  41 c7 87 80 00 00 00 04 00 00 00  mov dword ptr [r15 + 128], 4
+000861  b8 0b 00 00 00                    mov eax, 11
+000866  e9 47 01 00 00                    {disp32} jmp L0
 L17:
-00092f  48 83 c7 01                       add rdi, 1
-000933  41 c7 87 80 00 00 00 04 00 00 00  mov dword ptr [r15 + 128], 4
-00093e  b8 0a 00 00 00                    mov eax, 10
-000943  e9 2e 01 00 00                    {disp32} jmp L0
+00086b  48 83 c7 01                       add rdi, 1
+00086f  41 c7 87 80 00 00 00 04 00 00 00  mov dword ptr [r15 + 128], 4
+00087a  b8 0a 00 00 00                    mov eax, 10
+00087f  e9 2e 01 00 00                    {disp32} jmp L0
 L18:
-000948  48 83 c7 01                       add rdi, 1
-00094c  41 c7 87 80 00 00 00 04 00 00 00  mov dword ptr [r15 + 128], 4
-000957  b8 03 00 00 00                    mov eax, 3
-00095c  e9 15 01 00 00                    {disp32} jmp L0
+000884  48 83 c7 01                       add rdi, 1
+000888  41 c7 87 80 00 00 00 04 00 00 00  mov dword ptr [r15 + 128], 4
+000893  b8 03 00 00 00                    mov eax, 3
+000898  e9 15 01 00 00                    {disp32} jmp L0
 L26:
-000961  41 c7 87 80 00 00 00 06 00 00 00  mov dword ptr [r15 + 128], 6
-00096c  b8 0b 00 00 00                    mov eax, 11
-000971  e9 00 01 00 00                    {disp32} jmp L0
+00089d  41 c7 87 80 00 00 00 06 00 00 00  mov dword ptr [r15 + 128], 6
+0008a8  b8 0b 00 00 00                    mov eax, 11
+0008ad  e9 00 01 00 00                    {disp32} jmp L0
 L28:
-000976  41 c7 87 80 00 00 00 06 00 00 00  mov dword ptr [r15 + 128], 6
-000981  b8 05 00 00 00                    mov eax, 5
-000986  e9 eb 00 00 00                    {disp32} jmp L0
+0008b2  41 c7 87 80 00 00 00 06 00 00 00  mov dword ptr [r15 + 128], 6
+0008bd  b8 05 00 00 00                    mov eax, 5
+0008c2  e9 eb 00 00 00                    {disp32} jmp L0
 L33:
-00098b  41 c7 87 80 00 00 00 09 00 00 00  mov dword ptr [r15 + 128], 9
-000996  b8 0b 00 00 00                    mov eax, 11
-00099b  e9 d6 00 00 00                    {disp32} jmp L0
+0008c7  41 c7 87 80 00 00 00 09 00 00 00  mov dword ptr [r15 + 128], 9
+0008d2  b8 0b 00 00 00                    mov eax, 11
+0008d7  e9 d6 00 00 00                    {disp32} jmp L0
 L36:
-0009a0  41 c7 87 80 00 00 00 0a 00 00 00  mov dword ptr [r15 + 128], 10
-0009ab  b8 0b 00 00 00                    mov eax, 11
-0009b0  e9 c1 00 00 00                    {disp32} jmp L0
+0008dc  41 c7 87 80 00 00 00 0a 00 00 00  mov dword ptr [r15 + 128], 10
+0008e7  b8 0b 00 00 00                    mov eax, 11
+0008ec  e9 c1 00 00 00                    {disp32} jmp L0
 L38:
-0009b5  48 83 c7 01                       add rdi, 1
-0009b9  41 c7 87 80 00 00 00 0a 00 00 00  mov dword ptr [r15 + 128], 10
-0009c4  b8 0a 00 00 00                    mov eax, 10
-0009c9  e9 a8 00 00 00                    {disp32} jmp L0
+0008f1  48 83 c7 01                       add rdi, 1
+0008f5  41 c7 87 80 00 00 00 0a 00 00 00  mov dword ptr [r15 + 128], 10
+000900  b8 0a 00 00 00                    mov eax, 10
+000905  e9 a8 00 00 00                    {disp32} jmp L0
 L39:
-0009ce  48 83 c7 01                       add rdi, 1
-0009d2  41 c7 87 80 00 00 00 0a 00 00 00  mov dword ptr [r15 + 128], 10
-0009dd  b8 03 00 00 00                    mov eax, 3
-0009e2  e9 8f 00 00 00                    {disp32} jmp L0
+00090a  48 83 c7 01                       add rdi, 1
+00090e  41 c7 87 80 00 00 00 0a 00 00 00  mov dword ptr [r15 + 128], 10
+000919  b8 03 00 00 00                    mov eax, 3
+00091e  e9 8f 00 00 00                    {disp32} jmp L0
 L52:
-0009e7  41 c7 87 80 00 00 00 0d 00 00 00  mov dword ptr [r15 + 128], 13
-0009f2  b8 0b 00 00 00                    mov eax, 11
-0009f7  e9 7a 00 00 00                    {disp32} jmp L0
+000923  41 c7 87 80 00 00 00 0d 00 00 00  mov dword ptr [r15 + 128], 13
+00092e  b8 0b 00 00 00                    mov eax, 11
+000933  e9 7a 00 00 00                    {disp32} jmp L0
 L55:
-0009fc  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
-000a07  b8 0b 00 00 00                    mov eax, 11
-000a0c  e9 65 00 00 00                    {disp32} jmp L0
+000938  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
+000943  b8 0b 00 00 00                    mov eax, 11
+000948  e9 65 00 00 00                    {disp32} jmp L0
 L57:
-000a11  48 83 c7 01                       add rdi, 1
-000a15  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
-000a20  b8 0a 00 00 00                    mov eax, 10
-000a25  e9 4c 00 00 00                    {disp32} jmp L0
+00094d  48 83 c7 01                       add rdi, 1
+000951  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
+00095c  b8 0a 00 00 00                    mov eax, 10
+000961  e9 4c 00 00 00                    {disp32} jmp L0
 L58:
-000a2a  48 83 c7 01                       add rdi, 1
-000a2e  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
-000a39  b8 03 00 00 00                    mov eax, 3
-000a3e  e9 33 00 00 00                    {disp32} jmp L0
+000966  48 83 c7 01                       add rdi, 1
+00096a  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
+000975  b8 03 00 00 00                    mov eax, 3
+00097a  e9 33 00 00 00                    {disp32} jmp L0
 L60:
-000a43  48 83 ef 01                       sub rdi, 1
-000a47  41 c7 87 80 00 00 00 12 00 00 00  mov dword ptr [r15 + 128], 18
-000a52  b8 06 00 00 00                    mov eax, 6
-000a57  e9 1a 00 00 00                    {disp32} jmp L0
-L62:
-000a5c  41 c7 87 80 00 00 00 13 00 00 00  mov dword ptr [r15 + 128], 19
-000a67  b8 01 00 00 00                    mov eax, 1
-000a6c  e9 05 00 00 00                    {disp32} jmp L0
+00097f  48 83 ef 01                       sub rdi, 1
+000983  41 c7 87 80 00 00 00 12 00 00 00  mov dword ptr [r15 + 128], 18
+00098e  b8 06 00 00 00                    mov eax, 6
+000993  e9 1a 00 00 00                    {disp32} jmp L0
+L61:
+000998  41 c7 87 80 00 00 00 13 00 00 00  mov dword ptr [r15 + 128], 19
+0009a3  b8 01 00 00 00                    mov eax, 1
+0009a8  e9 05 00 00 00                    {disp32} jmp L0
 L1:
-000a71  b8 0d 00 00 00                    mov eax, 13
+0009ad  b8 0d 00 00 00                    mov eax, 13
 L0:
-000a76  48 b9 40 00 00 10 00 7f 00 00     movabs rcx, 0x7f0010000040
-000a80  ff e1                             jmp rcx
+0009b2  48 b9 40 00 00 10 00 7f 00 00     movabs rcx, 0x7f0010000040
+0009bc  ff e1                             jmp rcx
 ## every template, InAttempt
 L2:
 000000  49 8b 47 68                       mov rax, qword ptr [r15 + 104]
@@ -6364,11 +6318,11 @@ L4:
 00008f  0f 85 fa 40 00 00                 {disp32} jne L3
 000095  49 89 d0                          mov r8, rdx
 000098  49 c1 e8 28                       shr r8, 40
-00009c  49 83 f8 0a                       cmp r8, 10
+00009c  49 83 f8 08                       cmp r8, 8
 0000a0  0f 86 e9 40 00 00                 {disp32} jbe L3
-0000a6  49 83 fb 60                       cmp r11, 96
+0000a6  49 83 fb 50                       cmp r11, 80
 0000aa  0f 86 df 40 00 00                 {disp32} jbe L3
-0000b0  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0000b0  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L5:
 0000b4  4d 89 06                          mov qword ptr [r14], r8
 0000b7  49 83 c6 08                       add r14, 8
@@ -6413,16 +6367,16 @@ L8:
 000153  0f 85 4b 40 00 00                 {disp32} jne L7
 000159  49 89 d0                          mov r8, rdx
 00015c  49 c1 e8 28                       shr r8, 40
-000160  49 83 f8 0b                       cmp r8, 11
+000160  49 83 f8 09                       cmp r8, 9
 000164  0f 86 3a 40 00 00                 {disp32} jbe L7
-00016a  49 83 fb 68                       cmp r11, 104
+00016a  49 83 fb 58                       cmp r11, 88
 00016e  0f 86 30 40 00 00                 {disp32} jbe L7
 000174  4c 8b 51 08                       mov r10, qword ptr [rcx + 8]
 000178  49 c1 ea 20                       shr r10, 32
 00017c  49 83 fa 01                       cmp r10, 1
 000180  0f 84 1e 40 00 00                 {disp32} je L7
 000186  4d 8b 46 f8                       mov r8, qword ptr [r14 - 8]
-00018a  4c 89 41 68                       mov qword ptr [rcx + 104], r8
+00018a  4c 89 41 58                       mov qword ptr [rcx + 88], r8
 L9:
 00018e  49 83 ee 08                       sub r14, 8
 000192  48 83 ef 01                       sub rdi, 1
@@ -6784,16 +6738,16 @@ L31:
 000769  0f 85 b3 3a 00 00                 {disp32} jne L30
 00076f  49 89 d0                          mov r8, rdx
 000772  49 c1 e8 28                       shr r8, 40
-000776  49 83 f8 0c                       cmp r8, 12
+000776  49 83 f8 0a                       cmp r8, 10
 00077a  0f 86 a2 3a 00 00                 {disp32} jbe L30
-000780  49 83 fb 70                       cmp r11, 112
+000780  49 83 fb 60                       cmp r11, 96
 000784  0f 86 98 3a 00 00                 {disp32} jbe L30
 00078a  4c 8b 51 08                       mov r10, qword ptr [rcx + 8]
 00078e  49 c1 ea 20                       shr r10, 32
 000792  49 83 fa 01                       cmp r10, 1
 000796  0f 84 86 3a 00 00                 {disp32} je L30
 00079c  4d 8b 46 f8                       mov r8, qword ptr [r14 - 8]
-0007a0  4c 89 41 70                       mov qword ptr [rcx + 112], r8
+0007a0  4c 89 41 60                       mov qword ptr [rcx + 96], r8
 L32:
 0007a4  49 83 ee 08                       sub r14, 8
 0007a8  48 83 ef 01                       sub rdi, 1
@@ -6837,16 +6791,16 @@ L35:
 00083f  0f 85 f2 39 00 00                 {disp32} jne L34
 000845  49 89 d0                          mov r8, rdx
 000848  49 c1 e8 28                       shr r8, 40
-00084c  49 83 f8 0a                       cmp r8, 10
+00084c  49 83 f8 08                       cmp r8, 8
 000850  0f 86 e1 39 00 00                 {disp32} jbe L34
-000856  49 83 fb 60                       cmp r11, 96
+000856  49 83 fb 50                       cmp r11, 80
 00085a  0f 86 d7 39 00 00                 {disp32} jbe L34
 000860  4c 8b 51 08                       mov r10, qword ptr [rcx + 8]
 000864  49 c1 ea 20                       shr r10, 32
 000868  49 83 fa 01                       cmp r10, 1
 00086c  0f 84 c5 39 00 00                 {disp32} je L34
 000872  4d 8b 46 f8                       mov r8, qword ptr [r14 - 8]
-000876  4c 89 41 60                       mov qword ptr [rcx + 96], r8
+000876  4c 89 41 50                       mov qword ptr [rcx + 80], r8
 L36:
 00087a  48 83 ef 01                       sub rdi, 1
 L37:
@@ -6888,11 +6842,11 @@ L37:
 000913  0f 85 33 39 00 00                 {disp32} jne L38
 000919  49 89 d0                          mov r8, rdx
 00091c  49 c1 e8 28                       shr r8, 40
-000920  49 83 f8 0a                       cmp r8, 10
+000920  49 83 f8 08                       cmp r8, 8
 000924  0f 86 22 39 00 00                 {disp32} jbe L38
-00092a  49 83 fb 60                       cmp r11, 96
+00092a  49 83 fb 50                       cmp r11, 80
 00092e  0f 86 18 39 00 00                 {disp32} jbe L38
-000934  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+000934  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 000938  4d 89 06                          mov qword ptr [r14], r8
 00093b  49 83 c6 08                       add r14, 8
 00093f  48 83 ef 02                       sub rdi, 2
@@ -6934,11 +6888,11 @@ L39:
 0009d4  0f 85 8b 38 00 00                 {disp32} jne L40
 0009da  49 89 d0                          mov r8, rdx
 0009dd  49 c1 e8 28                       shr r8, 40
-0009e1  49 83 f8 06                       cmp r8, 6
+0009e1  49 83 f8 02                       cmp r8, 2
 0009e5  0f 86 7a 38 00 00                 {disp32} jbe L40
-0009eb  49 83 fb 40                       cmp r11, 64
+0009eb  49 83 fb 20                       cmp r11, 32
 0009ef  0f 86 70 38 00 00                 {disp32} jbe L40
-0009f5  48 8b 41 40                       mov rax, qword ptr [rcx + 64]
+0009f5  48 8b 41 20                       mov rax, qword ptr [rcx + 32]
 0009f9  48 85 c0                          test rax, rax
 0009fc  0f 84 63 38 00 00                 {disp32} je L40
 000a02  48 3b 43 20                       cmp rax, qword ptr [rbx + 32]
@@ -6975,11 +6929,11 @@ L39:
 000a86  0f 85 d9 37 00 00                 {disp32} jne L40
 000a8c  49 89 d0                          mov r8, rdx
 000a8f  49 c1 e8 28                       shr r8, 40
-000a93  49 83 f8 0b                       cmp r8, 11
+000a93  49 83 f8 09                       cmp r8, 9
 000a97  0f 86 c8 37 00 00                 {disp32} jbe L40
-000a9d  49 83 fb 68                       cmp r11, 104
+000a9d  49 83 fb 58                       cmp r11, 88
 000aa1  0f 86 be 37 00 00                 {disp32} jbe L40
-000aa7  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+000aa7  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 000aab  4d 89 06                          mov qword ptr [r14], r8
 000aae  49 83 c6 08                       add r14, 8
 000ab2  48 83 ef 01                       sub rdi, 1
@@ -7021,9 +6975,9 @@ L41:
 000b47  0f 85 2d 37 00 00                 {disp32} jne L42
 000b4d  49 89 d0                          mov r8, rdx
 000b50  49 c1 e8 28                       shr r8, 40
-000b54  49 83 f8 0c                       cmp r8, 12
+000b54  49 83 f8 0a                       cmp r8, 10
 000b58  0f 86 1c 37 00 00                 {disp32} jbe L42
-000b5e  49 83 fb 70                       cmp r11, 112
+000b5e  49 83 fb 60                       cmp r11, 96
 000b62  0f 86 12 37 00 00                 {disp32} jbe L42
 000b68  4c 8b 51 08                       mov r10, qword ptr [rcx + 8]
 000b6c  49 c1 ea 20                       shr r10, 32
@@ -7034,7 +6988,7 @@ L41:
 000b87  48 3b 83 18 01 00 00              cmp rax, qword ptr [rbx + 280]
 000b8e  0f 83 5c 3f 00 00                 {disp32} jae L43
 000b94  4d 8b 46 f8                       mov r8, qword ptr [r14 - 8]
-000b98  4c 89 41 70                       mov qword ptr [rcx + 112], r8
+000b98  4c 89 41 60                       mov qword ptr [rcx + 96], r8
 L44:
 000b9c  48 83 ef 01                       sub rdi, 1
 L45:
@@ -7075,11 +7029,11 @@ L45:
 000c31  0f 85 58 36 00 00                 {disp32} jne L46
 000c37  49 89 d0                          mov r8, rdx
 000c3a  49 c1 e8 28                       shr r8, 40
-000c3e  49 83 f8 06                       cmp r8, 6
+000c3e  49 83 f8 02                       cmp r8, 2
 000c42  0f 86 47 36 00 00                 {disp32} jbe L46
-000c48  49 83 fb 40                       cmp r11, 64
+000c48  49 83 fb 20                       cmp r11, 32
 000c4c  0f 86 3d 36 00 00                 {disp32} jbe L46
-000c52  48 8b 41 40                       mov rax, qword ptr [rcx + 64]
+000c52  48 8b 41 20                       mov rax, qword ptr [rcx + 32]
 000c56  48 85 c0                          test rax, rax
 000c59  0f 84 30 36 00 00                 {disp32} je L46
 000c5f  48 3b 43 20                       cmp rax, qword ptr [rbx + 32]
@@ -7116,9 +7070,9 @@ L45:
 000ce3  0f 85 a6 35 00 00                 {disp32} jne L46
 000ce9  49 89 d0                          mov r8, rdx
 000cec  49 c1 e8 28                       shr r8, 40
-000cf0  49 83 f8 0a                       cmp r8, 10
+000cf0  49 83 f8 08                       cmp r8, 8
 000cf4  0f 86 95 35 00 00                 {disp32} jbe L46
-000cfa  49 83 fb 60                       cmp r11, 96
+000cfa  49 83 fb 50                       cmp r11, 80
 000cfe  0f 86 8b 35 00 00                 {disp32} jbe L46
 000d04  4c 8b 51 08                       mov r10, qword ptr [rcx + 8]
 000d08  49 c1 ea 20                       shr r10, 32
@@ -7129,7 +7083,7 @@ L45:
 000d23  48 3b 83 18 01 00 00              cmp rax, qword ptr [rbx + 280]
 000d2a  0f 83 51 3e 00 00                 {disp32} jae L47
 000d30  4d 8b 46 f8                       mov r8, qword ptr [r14 - 8]
-000d34  4c 89 41 60                       mov qword ptr [rcx + 96], r8
+000d34  4c 89 41 50                       mov qword ptr [rcx + 80], r8
 000d38  49 83 ee 08                       sub r14, 8
 L48:
 000d3c  48 83 ef 01                       sub rdi, 1
@@ -7192,11 +7146,11 @@ L51:
 000e1a  0f 85 84 34 00 00                 {disp32} jne L50
 000e20  49 89 d0                          mov r8, rdx
 000e23  49 c1 e8 28                       shr r8, 40
-000e27  49 83 f8 0a                       cmp r8, 10
+000e27  49 83 f8 08                       cmp r8, 8
 000e2b  0f 86 73 34 00 00                 {disp32} jbe L50
-000e31  49 83 fb 60                       cmp r11, 96
+000e31  49 83 fb 50                       cmp r11, 80
 000e35  0f 86 69 34 00 00                 {disp32} jbe L50
-000e3b  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+000e3b  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L52:
 000e3f  4d 89 06                          mov qword ptr [r14], r8
 000e42  49 83 c6 08                       add r14, 8
@@ -7240,11 +7194,11 @@ L55:
 000eda  0f 85 dd 33 00 00                 {disp32} jne L54
 000ee0  49 89 d0                          mov r8, rdx
 000ee3  49 c1 e8 28                       shr r8, 40
-000ee7  49 83 f8 0b                       cmp r8, 11
+000ee7  49 83 f8 09                       cmp r8, 9
 000eeb  0f 86 cc 33 00 00                 {disp32} jbe L54
-000ef1  49 83 fb 68                       cmp r11, 104
+000ef1  49 83 fb 58                       cmp r11, 88
 000ef5  0f 86 c2 33 00 00                 {disp32} jbe L54
-000efb  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+000efb  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L56:
 000eff  4d 89 06                          mov qword ptr [r14], r8
 000f02  49 83 c6 08                       add r14, 8
@@ -7356,11 +7310,11 @@ L68:
 0010d7  0f 85 27 32 00 00                 {disp32} jne L67
 0010dd  49 89 d0                          mov r8, rdx
 0010e0  49 c1 e8 28                       shr r8, 40
-0010e4  49 83 f8 0a                       cmp r8, 10
+0010e4  49 83 f8 08                       cmp r8, 8
 0010e8  0f 86 16 32 00 00                 {disp32} jbe L67
-0010ee  49 83 fb 60                       cmp r11, 96
+0010ee  49 83 fb 50                       cmp r11, 80
 0010f2  0f 86 0c 32 00 00                 {disp32} jbe L67
-0010f8  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0010f8  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L69:
 0010fc  4d 89 06                          mov qword ptr [r14], r8
 0010ff  49 83 c6 08                       add r14, 8
@@ -7404,11 +7358,11 @@ L72:
 001197  0f 85 80 31 00 00                 {disp32} jne L71
 00119d  49 89 d0                          mov r8, rdx
 0011a0  49 c1 e8 28                       shr r8, 40
-0011a4  49 83 f8 0b                       cmp r8, 11
+0011a4  49 83 f8 09                       cmp r8, 9
 0011a8  0f 86 6f 31 00 00                 {disp32} jbe L71
-0011ae  49 83 fb 68                       cmp r11, 104
+0011ae  49 83 fb 58                       cmp r11, 88
 0011b2  0f 86 65 31 00 00                 {disp32} jbe L71
-0011b8  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+0011b8  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L73:
 0011bc  4d 89 06                          mov qword ptr [r14], r8
 0011bf  49 83 c6 08                       add r14, 8
@@ -7520,11 +7474,11 @@ L85:
 001394  0f 85 ca 2f 00 00                 {disp32} jne L84
 00139a  49 89 d0                          mov r8, rdx
 00139d  49 c1 e8 28                       shr r8, 40
-0013a1  49 83 f8 0a                       cmp r8, 10
+0013a1  49 83 f8 08                       cmp r8, 8
 0013a5  0f 86 b9 2f 00 00                 {disp32} jbe L84
-0013ab  49 83 fb 60                       cmp r11, 96
+0013ab  49 83 fb 50                       cmp r11, 80
 0013af  0f 86 af 2f 00 00                 {disp32} jbe L84
-0013b5  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0013b5  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L86:
 0013b9  4d 89 06                          mov qword ptr [r14], r8
 0013bc  49 83 c6 08                       add r14, 8
@@ -7568,11 +7522,11 @@ L89:
 001454  0f 85 23 2f 00 00                 {disp32} jne L88
 00145a  49 89 d0                          mov r8, rdx
 00145d  49 c1 e8 28                       shr r8, 40
-001461  49 83 f8 0b                       cmp r8, 11
+001461  49 83 f8 09                       cmp r8, 9
 001465  0f 86 12 2f 00 00                 {disp32} jbe L88
-00146b  49 83 fb 68                       cmp r11, 104
+00146b  49 83 fb 58                       cmp r11, 88
 00146f  0f 86 08 2f 00 00                 {disp32} jbe L88
-001475  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+001475  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L90:
 001479  4d 89 06                          mov qword ptr [r14], r8
 00147c  49 83 c6 08                       add r14, 8
@@ -7687,11 +7641,11 @@ L102:
 00165c  0f 85 62 2d 00 00                 {disp32} jne L101
 001662  49 89 d0                          mov r8, rdx
 001665  49 c1 e8 28                       shr r8, 40
-001669  49 83 f8 0a                       cmp r8, 10
+001669  49 83 f8 08                       cmp r8, 8
 00166d  0f 86 51 2d 00 00                 {disp32} jbe L101
-001673  49 83 fb 60                       cmp r11, 96
+001673  49 83 fb 50                       cmp r11, 80
 001677  0f 86 47 2d 00 00                 {disp32} jbe L101
-00167d  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+00167d  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L103:
 001681  4d 89 06                          mov qword ptr [r14], r8
 001684  49 83 c6 08                       add r14, 8
@@ -7735,11 +7689,11 @@ L106:
 00171c  0f 85 bb 2c 00 00                 {disp32} jne L105
 001722  49 89 d0                          mov r8, rdx
 001725  49 c1 e8 28                       shr r8, 40
-001729  49 83 f8 0b                       cmp r8, 11
+001729  49 83 f8 09                       cmp r8, 9
 00172d  0f 86 aa 2c 00 00                 {disp32} jbe L105
-001733  49 83 fb 68                       cmp r11, 104
+001733  49 83 fb 58                       cmp r11, 88
 001737  0f 86 a0 2c 00 00                 {disp32} jbe L105
-00173d  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+00173d  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L107:
 001741  4d 89 06                          mov qword ptr [r14], r8
 001744  49 83 c6 08                       add r14, 8
@@ -7861,11 +7815,11 @@ L119:
 00193c  0f 85 e2 2a 00 00                 {disp32} jne L118
 001942  49 89 d0                          mov r8, rdx
 001945  49 c1 e8 28                       shr r8, 40
-001949  49 83 f8 0a                       cmp r8, 10
+001949  49 83 f8 08                       cmp r8, 8
 00194d  0f 86 d1 2a 00 00                 {disp32} jbe L118
-001953  49 83 fb 60                       cmp r11, 96
+001953  49 83 fb 50                       cmp r11, 80
 001957  0f 86 c7 2a 00 00                 {disp32} jbe L118
-00195d  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+00195d  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L120:
 001961  4d 89 06                          mov qword ptr [r14], r8
 001964  49 83 c6 08                       add r14, 8
@@ -7909,11 +7863,11 @@ L123:
 0019fc  0f 85 3b 2a 00 00                 {disp32} jne L122
 001a02  49 89 d0                          mov r8, rdx
 001a05  49 c1 e8 28                       shr r8, 40
-001a09  49 83 f8 0b                       cmp r8, 11
+001a09  49 83 f8 09                       cmp r8, 9
 001a0d  0f 86 2a 2a 00 00                 {disp32} jbe L122
-001a13  49 83 fb 68                       cmp r11, 104
+001a13  49 83 fb 58                       cmp r11, 88
 001a17  0f 86 20 2a 00 00                 {disp32} jbe L122
-001a1d  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+001a1d  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L124:
 001a21  4d 89 06                          mov qword ptr [r14], r8
 001a24  49 83 c6 08                       add r14, 8
@@ -8034,11 +7988,11 @@ L136:
 001c10  0f 85 6e 28 00 00                 {disp32} jne L135
 001c16  49 89 d0                          mov r8, rdx
 001c19  49 c1 e8 28                       shr r8, 40
-001c1d  49 83 f8 0a                       cmp r8, 10
+001c1d  49 83 f8 08                       cmp r8, 8
 001c21  0f 86 5d 28 00 00                 {disp32} jbe L135
-001c27  49 83 fb 60                       cmp r11, 96
+001c27  49 83 fb 50                       cmp r11, 80
 001c2b  0f 86 53 28 00 00                 {disp32} jbe L135
-001c31  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+001c31  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L137:
 001c35  4d 89 06                          mov qword ptr [r14], r8
 001c38  49 83 c6 08                       add r14, 8
@@ -8082,11 +8036,11 @@ L140:
 001cd0  0f 85 c7 27 00 00                 {disp32} jne L139
 001cd6  49 89 d0                          mov r8, rdx
 001cd9  49 c1 e8 28                       shr r8, 40
-001cdd  49 83 f8 0b                       cmp r8, 11
+001cdd  49 83 f8 09                       cmp r8, 9
 001ce1  0f 86 b6 27 00 00                 {disp32} jbe L139
-001ce7  49 83 fb 68                       cmp r11, 104
+001ce7  49 83 fb 58                       cmp r11, 88
 001ceb  0f 86 ac 27 00 00                 {disp32} jbe L139
-001cf1  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+001cf1  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L141:
 001cf5  4d 89 06                          mov qword ptr [r14], r8
 001cf8  49 83 c6 08                       add r14, 8
@@ -8204,11 +8158,11 @@ L153:
 001ed8  0f 85 06 26 00 00                 {disp32} jne L152
 001ede  49 89 d0                          mov r8, rdx
 001ee1  49 c1 e8 28                       shr r8, 40
-001ee5  49 83 f8 0a                       cmp r8, 10
+001ee5  49 83 f8 08                       cmp r8, 8
 001ee9  0f 86 f5 25 00 00                 {disp32} jbe L152
-001eef  49 83 fb 60                       cmp r11, 96
+001eef  49 83 fb 50                       cmp r11, 80
 001ef3  0f 86 eb 25 00 00                 {disp32} jbe L152
-001ef9  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+001ef9  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L154:
 001efd  4d 89 06                          mov qword ptr [r14], r8
 001f00  49 83 c6 08                       add r14, 8
@@ -8252,11 +8206,11 @@ L157:
 001f98  0f 85 5f 25 00 00                 {disp32} jne L156
 001f9e  49 89 d0                          mov r8, rdx
 001fa1  49 c1 e8 28                       shr r8, 40
-001fa5  49 83 f8 0b                       cmp r8, 11
+001fa5  49 83 f8 09                       cmp r8, 9
 001fa9  0f 86 4e 25 00 00                 {disp32} jbe L156
-001faf  49 83 fb 68                       cmp r11, 104
+001faf  49 83 fb 58                       cmp r11, 88
 001fb3  0f 86 44 25 00 00                 {disp32} jbe L156
-001fb9  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+001fb9  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L158:
 001fbd  4d 89 06                          mov qword ptr [r14], r8
 001fc0  49 83 c6 08                       add r14, 8
@@ -8367,11 +8321,11 @@ L170:
 002191  0f 85 ad 23 00 00                 {disp32} jne L169
 002197  49 89 d0                          mov r8, rdx
 00219a  49 c1 e8 28                       shr r8, 40
-00219e  49 83 f8 0a                       cmp r8, 10
+00219e  49 83 f8 08                       cmp r8, 8
 0021a2  0f 86 9c 23 00 00                 {disp32} jbe L169
-0021a8  49 83 fb 60                       cmp r11, 96
+0021a8  49 83 fb 50                       cmp r11, 80
 0021ac  0f 86 92 23 00 00                 {disp32} jbe L169
-0021b2  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0021b2  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L171:
 0021b6  4d 89 06                          mov qword ptr [r14], r8
 0021b9  49 83 c6 08                       add r14, 8
@@ -8415,11 +8369,11 @@ L174:
 002251  0f 85 06 23 00 00                 {disp32} jne L173
 002257  49 89 d0                          mov r8, rdx
 00225a  49 c1 e8 28                       shr r8, 40
-00225e  49 83 f8 0b                       cmp r8, 11
+00225e  49 83 f8 09                       cmp r8, 9
 002262  0f 86 f5 22 00 00                 {disp32} jbe L173
-002268  49 83 fb 68                       cmp r11, 104
+002268  49 83 fb 58                       cmp r11, 88
 00226c  0f 86 eb 22 00 00                 {disp32} jbe L173
-002272  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+002272  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L175:
 002276  4d 89 06                          mov qword ptr [r14], r8
 002279  49 83 c6 08                       add r14, 8
@@ -8530,11 +8484,11 @@ L187:
 00244a  0f 85 54 21 00 00                 {disp32} jne L186
 002450  49 89 d0                          mov r8, rdx
 002453  49 c1 e8 28                       shr r8, 40
-002457  49 83 f8 0a                       cmp r8, 10
+002457  49 83 f8 08                       cmp r8, 8
 00245b  0f 86 43 21 00 00                 {disp32} jbe L186
-002461  49 83 fb 60                       cmp r11, 96
+002461  49 83 fb 50                       cmp r11, 80
 002465  0f 86 39 21 00 00                 {disp32} jbe L186
-00246b  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+00246b  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L188:
 00246f  4d 89 06                          mov qword ptr [r14], r8
 002472  49 83 c6 08                       add r14, 8
@@ -8578,11 +8532,11 @@ L191:
 00250a  0f 85 ad 20 00 00                 {disp32} jne L190
 002510  49 89 d0                          mov r8, rdx
 002513  49 c1 e8 28                       shr r8, 40
-002517  49 83 f8 0b                       cmp r8, 11
+002517  49 83 f8 09                       cmp r8, 9
 00251b  0f 86 9c 20 00 00                 {disp32} jbe L190
-002521  49 83 fb 68                       cmp r11, 104
+002521  49 83 fb 58                       cmp r11, 88
 002525  0f 86 92 20 00 00                 {disp32} jbe L190
-00252b  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+00252b  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L192:
 00252f  4d 89 06                          mov qword ptr [r14], r8
 002532  49 83 c6 08                       add r14, 8
@@ -8693,11 +8647,11 @@ L204:
 002703  0f 85 fb 1e 00 00                 {disp32} jne L203
 002709  49 89 d0                          mov r8, rdx
 00270c  49 c1 e8 28                       shr r8, 40
-002710  49 83 f8 0a                       cmp r8, 10
+002710  49 83 f8 08                       cmp r8, 8
 002714  0f 86 ea 1e 00 00                 {disp32} jbe L203
-00271a  49 83 fb 60                       cmp r11, 96
+00271a  49 83 fb 50                       cmp r11, 80
 00271e  0f 86 e0 1e 00 00                 {disp32} jbe L203
-002724  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+002724  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L205:
 002728  4d 89 06                          mov qword ptr [r14], r8
 00272b  49 83 c6 08                       add r14, 8
@@ -8741,11 +8695,11 @@ L208:
 0027c3  0f 85 54 1e 00 00                 {disp32} jne L207
 0027c9  49 89 d0                          mov r8, rdx
 0027cc  49 c1 e8 28                       shr r8, 40
-0027d0  49 83 f8 0b                       cmp r8, 11
+0027d0  49 83 f8 09                       cmp r8, 9
 0027d4  0f 86 43 1e 00 00                 {disp32} jbe L207
-0027da  49 83 fb 68                       cmp r11, 104
+0027da  49 83 fb 58                       cmp r11, 88
 0027de  0f 86 39 1e 00 00                 {disp32} jbe L207
-0027e4  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+0027e4  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L209:
 0027e8  4d 89 06                          mov qword ptr [r14], r8
 0027eb  49 83 c6 08                       add r14, 8
@@ -8856,11 +8810,11 @@ L221:
 0029bc  0f 85 a2 1c 00 00                 {disp32} jne L220
 0029c2  49 89 d0                          mov r8, rdx
 0029c5  49 c1 e8 28                       shr r8, 40
-0029c9  49 83 f8 0a                       cmp r8, 10
+0029c9  49 83 f8 08                       cmp r8, 8
 0029cd  0f 86 91 1c 00 00                 {disp32} jbe L220
-0029d3  49 83 fb 60                       cmp r11, 96
+0029d3  49 83 fb 50                       cmp r11, 80
 0029d7  0f 86 87 1c 00 00                 {disp32} jbe L220
-0029dd  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0029dd  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L222:
 0029e1  4d 89 06                          mov qword ptr [r14], r8
 0029e4  49 83 c6 08                       add r14, 8
@@ -8904,11 +8858,11 @@ L225:
 002a7c  0f 85 fb 1b 00 00                 {disp32} jne L224
 002a82  49 89 d0                          mov r8, rdx
 002a85  49 c1 e8 28                       shr r8, 40
-002a89  49 83 f8 0b                       cmp r8, 11
+002a89  49 83 f8 09                       cmp r8, 9
 002a8d  0f 86 ea 1b 00 00                 {disp32} jbe L224
-002a93  49 83 fb 68                       cmp r11, 104
+002a93  49 83 fb 58                       cmp r11, 88
 002a97  0f 86 e0 1b 00 00                 {disp32} jbe L224
-002a9d  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+002a9d  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L226:
 002aa1  4d 89 06                          mov qword ptr [r14], r8
 002aa4  49 83 c6 08                       add r14, 8
@@ -9019,11 +8973,11 @@ L238:
 002c75  0f 85 49 1a 00 00                 {disp32} jne L237
 002c7b  49 89 d0                          mov r8, rdx
 002c7e  49 c1 e8 28                       shr r8, 40
-002c82  49 83 f8 0a                       cmp r8, 10
+002c82  49 83 f8 08                       cmp r8, 8
 002c86  0f 86 38 1a 00 00                 {disp32} jbe L237
-002c8c  49 83 fb 60                       cmp r11, 96
+002c8c  49 83 fb 50                       cmp r11, 80
 002c90  0f 86 2e 1a 00 00                 {disp32} jbe L237
-002c96  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+002c96  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L239:
 002c9a  4d 89 06                          mov qword ptr [r14], r8
 002c9d  49 83 c6 08                       add r14, 8
@@ -9067,11 +9021,11 @@ L242:
 002d35  0f 85 a2 19 00 00                 {disp32} jne L241
 002d3b  49 89 d0                          mov r8, rdx
 002d3e  49 c1 e8 28                       shr r8, 40
-002d42  49 83 f8 0b                       cmp r8, 11
+002d42  49 83 f8 09                       cmp r8, 9
 002d46  0f 86 91 19 00 00                 {disp32} jbe L241
-002d4c  49 83 fb 68                       cmp r11, 104
+002d4c  49 83 fb 58                       cmp r11, 88
 002d50  0f 86 87 19 00 00                 {disp32} jbe L241
-002d56  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+002d56  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L243:
 002d5a  4d 89 06                          mov qword ptr [r14], r8
 002d5d  49 83 c6 08                       add r14, 8
@@ -9182,11 +9136,11 @@ L255:
 002f2e  0f 85 f0 17 00 00                 {disp32} jne L254
 002f34  49 89 d0                          mov r8, rdx
 002f37  49 c1 e8 28                       shr r8, 40
-002f3b  49 83 f8 0a                       cmp r8, 10
+002f3b  49 83 f8 08                       cmp r8, 8
 002f3f  0f 86 df 17 00 00                 {disp32} jbe L254
-002f45  49 83 fb 60                       cmp r11, 96
+002f45  49 83 fb 50                       cmp r11, 80
 002f49  0f 86 d5 17 00 00                 {disp32} jbe L254
-002f4f  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+002f4f  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L256:
 002f53  4d 89 06                          mov qword ptr [r14], r8
 002f56  49 83 c6 08                       add r14, 8
@@ -9230,11 +9184,11 @@ L259:
 002fee  0f 85 49 17 00 00                 {disp32} jne L258
 002ff4  49 89 d0                          mov r8, rdx
 002ff7  49 c1 e8 28                       shr r8, 40
-002ffb  49 83 f8 0b                       cmp r8, 11
+002ffb  49 83 f8 09                       cmp r8, 9
 002fff  0f 86 38 17 00 00                 {disp32} jbe L258
-003005  49 83 fb 68                       cmp r11, 104
+003005  49 83 fb 58                       cmp r11, 88
 003009  0f 86 2e 17 00 00                 {disp32} jbe L258
-00300f  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+00300f  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L260:
 003013  4d 89 06                          mov qword ptr [r14], r8
 003016  49 83 c6 08                       add r14, 8
@@ -9366,11 +9320,11 @@ L276:
 003232  0f 85 4c 15 00 00                 {disp32} jne L275
 003238  49 89 d0                          mov r8, rdx
 00323b  49 c1 e8 28                       shr r8, 40
-00323f  49 83 f8 0a                       cmp r8, 10
+00323f  49 83 f8 08                       cmp r8, 8
 003243  0f 86 3b 15 00 00                 {disp32} jbe L275
-003249  49 83 fb 60                       cmp r11, 96
+003249  49 83 fb 50                       cmp r11, 80
 00324d  0f 86 31 15 00 00                 {disp32} jbe L275
-003253  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+003253  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L277:
 003257  4d 89 06                          mov qword ptr [r14], r8
 00325a  49 83 c6 08                       add r14, 8
@@ -9414,11 +9368,11 @@ L280:
 0032f2  0f 85 a5 14 00 00                 {disp32} jne L279
 0032f8  49 89 d0                          mov r8, rdx
 0032fb  49 c1 e8 28                       shr r8, 40
-0032ff  49 83 f8 0b                       cmp r8, 11
+0032ff  49 83 f8 09                       cmp r8, 9
 003303  0f 86 94 14 00 00                 {disp32} jbe L279
-003309  49 83 fb 68                       cmp r11, 104
+003309  49 83 fb 58                       cmp r11, 88
 00330d  0f 86 8a 14 00 00                 {disp32} jbe L279
-003313  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+003313  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L281:
 003317  4d 89 06                          mov qword ptr [r14], r8
 00331a  49 83 c6 08                       add r14, 8
@@ -9743,11 +9697,11 @@ L312:
 00387c  0f 85 94 0f 00 00                 {disp32} jne L311
 003882  49 89 d0                          mov r8, rdx
 003885  49 c1 e8 28                       shr r8, 40
-003889  49 83 f8 0a                       cmp r8, 10
+003889  49 83 f8 08                       cmp r8, 8
 00388d  0f 86 83 0f 00 00                 {disp32} jbe L311
-003893  49 83 fb 60                       cmp r11, 96
+003893  49 83 fb 50                       cmp r11, 80
 003897  0f 86 79 0f 00 00                 {disp32} jbe L311
-00389d  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+00389d  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L313:
 0038a1  4d 89 06                          mov qword ptr [r14], r8
 0038a4  49 83 c6 08                       add r14, 8
@@ -9982,11 +9936,11 @@ L330:
 003c7d  0f 85 da 0b 00 00                 {disp32} jne L329
 003c83  49 89 d0                          mov r8, rdx
 003c86  49 c1 e8 28                       shr r8, 40
-003c8a  49 83 f8 0a                       cmp r8, 10
+003c8a  49 83 f8 08                       cmp r8, 8
 003c8e  0f 86 c9 0b 00 00                 {disp32} jbe L329
-003c94  49 83 fb 60                       cmp r11, 96
+003c94  49 83 fb 50                       cmp r11, 80
 003c98  0f 86 bf 0b 00 00                 {disp32} jbe L329
-003c9e  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+003c9e  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L331:
 003ca2  4d 89 06                          mov qword ptr [r14], r8
 003ca5  49 83 c6 08                       add r14, 8
@@ -10030,11 +9984,11 @@ L334:
 003d3d  0f 85 2f 0b 00 00                 {disp32} jne L333
 003d43  49 89 d0                          mov r8, rdx
 003d46  49 c1 e8 28                       shr r8, 40
-003d4a  49 83 f8 0b                       cmp r8, 11
+003d4a  49 83 f8 09                       cmp r8, 9
 003d4e  0f 86 1e 0b 00 00                 {disp32} jbe L333
-003d54  49 83 fb 68                       cmp r11, 104
+003d54  49 83 fb 58                       cmp r11, 88
 003d58  0f 86 14 0b 00 00                 {disp32} jbe L333
-003d5e  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+003d5e  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L335:
 003d62  4d 89 06                          mov qword ptr [r14], r8
 003d65  49 83 c6 08                       add r14, 8
@@ -10761,7 +10715,7 @@ L43:
 004af0  48 83 ef 01                       sub rdi, 1
 004af4  41 c7 87 80 00 00 00 19 00 00 00  mov dword ptr [r15 + 128], 25
 004aff  49 89 c0                          mov r8, rax
-004b02  41 b9 0c 00 00 00                 mov r9d, 12
+004b02  41 b9 0a 00 00 00                 mov r9d, 10
 004b08  b8 1c 00 00 00                    mov eax, 28
 004b0d  4c 8b 13                          mov r10, qword ptr [rbx]
 004b10  4d 89 f3                          mov r11, r14
@@ -10792,7 +10746,7 @@ L47:
 004b81  48 83 ef 01                       sub rdi, 1
 004b85  41 c7 87 80 00 00 00 1c 00 00 00  mov dword ptr [r15 + 128], 28
 004b90  49 89 c0                          mov r8, rax
-004b93  41 b9 0a 00 00 00                 mov r9d, 10
+004b93  41 b9 08 00 00 00                 mov r9d, 8
 004b99  48 b8 1f 00 00 00 01 00 00 00     movabs rax, 0x10000001f
 004ba3  4c 8b 13                          mov r10, qword ptr [rbx]
 004ba6  4d 89 f3                          mov r11, r14
@@ -10826,7 +10780,7 @@ L0:
 004c26  ff e1                             jmp rcx
 ## a loop under the exit stress, InAttempt
 L2:
-000000  e9 e5 08 00 00                    {disp32} jmp L3
+000000  e9 21 08 00 00                    {disp32} jmp L3
 L4:
 000005  49 8b 47 68                       mov rax, qword ptr [r15 + 104]
 000009  48 85 c0                          test rax, rax
@@ -10835,15 +10789,15 @@ L4:
 000015  e9 9f 00 00 00                    {disp32} jmp L7
 L6:
 00001a  a8 07                             test al, 7
-00001c  0f 85 dd 08 00 00                 {disp32} jne L5
+00001c  0f 85 19 08 00 00                 {disp32} jne L5
 000022  48 85 c0                          test rax, rax
-000025  0f 84 d4 08 00 00                 {disp32} je L5
+000025  0f 84 10 08 00 00                 {disp32} je L5
 00002b  48 89 c1                          mov rcx, rax
 00002e  48 2b 4b 58                       sub rcx, qword ptr [rbx + 88]
 000032  49 89 c8                          mov r8, rcx
 000035  49 c1 e8 2a                       shr r8, 42
 000039  49 83 f8 03                       cmp r8, 3
-00003d  0f 83 6b 0a 00 00                 {disp32} jae L1
+00003d  0f 83 a7 09 00 00                 {disp32} jae L1
 000043  48 c1 e1 16                       shl rcx, 22
 000047  48 c1 e9 16                       shr rcx, 22
 00004b  49 c1 e0 04                       shl r8, 4
@@ -10853,7 +10807,7 @@ L6:
 00005c  49 c1 e0 03                       shl r8, 3
 000060  4d 89 c3                          mov r11, r8
 000063  49 29 cb                          sub r11, rcx
-000066  0f 86 42 0a 00 00                 {disp32} jbe L1
+000066  0f 86 7e 09 00 00                 {disp32} jbe L1
 00006c  4c 01 c9                          add rcx, r9
 00006f  48 8b 11                          mov rdx, qword ptr [rcx]
 000072  49 89 d0                          mov r8, rdx
@@ -10861,22 +10815,22 @@ L6:
 000079  41 83 e0 3f                       and r8d, 63
 00007d  41 b9 39 00 00 00                 mov r9d, 57
 000083  4d 0f a3 c1                       bt r9, r8
-000087  0f 83 72 08 00 00                 {disp32} jae L5
+000087  0f 83 ae 07 00 00                 {disp32} jae L5
 00008d  48 f7 c2 00 80 00 00              test rdx, 32768
-000094  0f 85 65 08 00 00                 {disp32} jne L5
+000094  0f 85 a1 07 00 00                 {disp32} jne L5
 00009a  49 89 d0                          mov r8, rdx
 00009d  49 c1 e8 28                       shr r8, 40
-0000a1  49 83 f8 0a                       cmp r8, 10
-0000a5  0f 86 54 08 00 00                 {disp32} jbe L5
-0000ab  49 83 fb 60                       cmp r11, 96
-0000af  0f 86 4a 08 00 00                 {disp32} jbe L5
-0000b5  4c 8b 41 60                       mov r8, qword ptr [rcx + 96]
+0000a1  49 83 f8 08                       cmp r8, 8
+0000a5  0f 86 90 07 00 00                 {disp32} jbe L5
+0000ab  49 83 fb 50                       cmp r11, 80
+0000af  0f 86 86 07 00 00                 {disp32} jbe L5
+0000b5  4c 8b 41 50                       mov r8, qword ptr [rcx + 80]
 L7:
 0000b9  4d 89 06                          mov qword ptr [r14], r8
 0000bc  49 83 c6 08                       add r14, 8
 0000c0  48 83 ef 01                       sub rdi, 1
 L8:
-0000c4  e9 4b 08 00 00                    {disp32} jmp L9
+0000c4  e9 87 07 00 00                    {disp32} jmp L9
 L10:
 0000c9  49 8b 47 68                       mov rax, qword ptr [r15 + 104]
 0000cd  48 85 c0                          test rax, rax
@@ -10885,15 +10839,15 @@ L10:
 0000da  e9 9f 00 00 00                    {disp32} jmp L13
 L12:
 0000df  a8 07                             test al, 7
-0000e1  0f 85 42 08 00 00                 {disp32} jne L11
+0000e1  0f 85 7e 07 00 00                 {disp32} jne L11
 0000e7  48 85 c0                          test rax, rax
-0000ea  0f 84 39 08 00 00                 {disp32} je L11
+0000ea  0f 84 75 07 00 00                 {disp32} je L11
 0000f0  48 89 c1                          mov rcx, rax
 0000f3  48 2b 4b 58                       sub rcx, qword ptr [rbx + 88]
 0000f7  49 89 c8                          mov r8, rcx
 0000fa  49 c1 e8 2a                       shr r8, 42
 0000fe  49 83 f8 03                       cmp r8, 3
-000102  0f 83 a6 09 00 00                 {disp32} jae L1
+000102  0f 83 e2 08 00 00                 {disp32} jae L1
 000108  48 c1 e1 16                       shl rcx, 22
 00010c  48 c1 e9 16                       shr rcx, 22
 000110  49 c1 e0 04                       shl r8, 4
@@ -10903,7 +10857,7 @@ L12:
 000121  49 c1 e0 03                       shl r8, 3
 000125  4d 89 c3                          mov r11, r8
 000128  49 29 cb                          sub r11, rcx
-00012b  0f 86 7d 09 00 00                 {disp32} jbe L1
+00012b  0f 86 b9 08 00 00                 {disp32} jbe L1
 000131  4c 01 c9                          add rcx, r9
 000134  48 8b 11                          mov rdx, qword ptr [rcx]
 000137  49 89 d0                          mov r8, rdx
@@ -10911,33 +10865,33 @@ L12:
 00013e  41 83 e0 3f                       and r8d, 63
 000142  41 b9 39 00 00 00                 mov r9d, 57
 000148  4d 0f a3 c1                       bt r9, r8
-00014c  0f 83 d7 07 00 00                 {disp32} jae L11
+00014c  0f 83 13 07 00 00                 {disp32} jae L11
 000152  48 f7 c2 00 80 00 00              test rdx, 32768
-000159  0f 85 ca 07 00 00                 {disp32} jne L11
+000159  0f 85 06 07 00 00                 {disp32} jne L11
 00015f  49 89 d0                          mov r8, rdx
 000162  49 c1 e8 28                       shr r8, 40
-000166  49 83 f8 0b                       cmp r8, 11
-00016a  0f 86 b9 07 00 00                 {disp32} jbe L11
-000170  49 83 fb 68                       cmp r11, 104
-000174  0f 86 af 07 00 00                 {disp32} jbe L11
-00017a  4c 8b 41 68                       mov r8, qword ptr [rcx + 104]
+000166  49 83 f8 09                       cmp r8, 9
+00016a  0f 86 f5 06 00 00                 {disp32} jbe L11
+000170  49 83 fb 58                       cmp r11, 88
+000174  0f 86 eb 06 00 00                 {disp32} jbe L11
+00017a  4c 8b 41 58                       mov r8, qword ptr [rcx + 88]
 L13:
 00017e  4d 89 06                          mov qword ptr [r14], r8
 000181  49 83 c6 08                       add r14, 8
 000185  48 83 ef 01                       sub rdi, 1
 L14:
-000189  e9 b0 07 00 00                    {disp32} jmp L15
+000189  e9 ec 06 00 00                    {disp32} jmp L15
 L16:
 00018e  48 83 ef 01                       sub rdi, 1
-000192  0f 8c bb 07 00 00                 {disp32} jl L17
+000192  0f 8c f7 06 00 00                 {disp32} jl L17
 000198  41 83 7d 00 00                    cmp dword ptr [r13], 0
-00019d  0f 85 c9 07 00 00                 {disp32} jne L18
+00019d  0f 85 05 07 00 00                 {disp32} jne L18
 0001a3  4c 8b 53 38                       mov r10, qword ptr [rbx + 56]
 0001a7  41 83 3a 00                       cmp dword ptr [r10], 0
 0001ab  0f 85 0e 00 00 00                 {disp32} jne L19
 0001b1  4c 8b 53 40                       mov r10, qword ptr [rbx + 64]
 0001b5  41 80 3a 00                       cmp byte ptr [r10], 0
-0001b9  0f 85 ad 07 00 00                 {disp32} jne L18
+0001b9  0f 85 e9 06 00 00                 {disp32} jne L18
 L19:
 0001bf  4d 8b 46 f0                       mov r8, qword ptr [r14 - 16]
 0001c3  4d 8b 4e f8                       mov r9, qword ptr [r14 - 8]
@@ -10990,17 +10944,17 @@ L24:
 0002af  48 85 c0                          test rax, rax
 0002b2  0f 84 0c 00 00 00                 {disp32} je L22
 0002b8  48 83 f8 10                       cmp rax, 16
-0002bc  0f 82 f1 07 00 00                 {disp32} jb L0
+0002bc  0f 82 2d 07 00 00                 {disp32} jb L0
 0002c2  ff e0                             jmp rax
 L22:
 L25:
-0002c4  e9 bc 06 00 00                    {disp32} jmp L26
+0002c4  e9 f8 05 00 00                    {disp32} jmp L26
 L27:
 0002c9  49 8b 46 f8                       mov rax, qword ptr [r14 - 8]
 0002cd  48 3b 43 28                       cmp rax, qword ptr [rbx + 40]
 0002d1  0f 84 17 00 00 00                 {disp32} je L30
 0002d7  48 3b 43 30                       cmp rax, qword ptr [rbx + 48]
-0002db  0f 85 b9 06 00 00                 {disp32} jne L28
+0002db  0f 85 f5 05 00 00                 {disp32} jne L28
 0002e1  49 83 ee 08                       sub r14, 8
 0002e5  48 83 ef 01                       sub rdi, 1
 0002e9  e9 c2 03 00 00                    {disp32} jmp L29
@@ -11009,25 +10963,25 @@ L30:
 0002f2  48 83 ef 01                       sub rdi, 1
 L31:
 L32:
-0002f6  e9 b4 06 00 00                    {disp32} jmp L33
+0002f6  e9 f0 05 00 00                    {disp32} jmp L33
 L34:
 0002fb  49 8b 47 48                       mov rax, qword ptr [r15 + 72]
 0002ff  49 89 06                          mov qword ptr [r14], rax
 000302  49 83 c6 08                       add r14, 8
 000306  48 83 ef 01                       sub rdi, 1
 L35:
-00030a  e9 b5 06 00 00                    {disp32} jmp L36
+00030a  e9 f1 05 00 00                    {disp32} jmp L36
 L37:
 00030f  48 83 ef 01                       sub rdi, 1
-000313  0f 8c c0 06 00 00                 {disp32} jl L38
+000313  0f 8c fc 05 00 00                 {disp32} jl L38
 000319  41 83 7d 00 00                    cmp dword ptr [r13], 0
-00031e  0f 85 ce 06 00 00                 {disp32} jne L39
+00031e  0f 85 0a 06 00 00                 {disp32} jne L39
 000324  4c 8b 53 38                       mov r10, qword ptr [rbx + 56]
 000328  41 83 3a 00                       cmp dword ptr [r10], 0
 00032c  0f 85 0e 00 00 00                 {disp32} jne L40
 000332  4c 8b 53 40                       mov r10, qword ptr [rbx + 64]
 000336  41 80 3a 00                       cmp byte ptr [r10], 0
-00033a  0f 85 b2 06 00 00                 {disp32} jne L39
+00033a  0f 85 ee 05 00 00                 {disp32} jne L39
 L40:
 000340  41 c7 87 80 00 00 00 0d 00 00 00  mov dword ptr [r15 + 128], 13
 00034b  41 c7 87 8c 00 00 00 0d 00 00 00  mov dword ptr [r15 + 140], 13
@@ -11048,7 +11002,7 @@ L40:
 00039d  4d 89 c1                          mov r9, r8
 0003a0  49 c1 e9 2a                       shr r9, 42
 0003a4  49 83 f9 03                       cmp r9, 3
-0003a8  0f 83 00 07 00 00                 {disp32} jae L1
+0003a8  0f 83 3c 06 00 00                 {disp32} jae L1
 0003ae  49 c1 e0 16                       shl r8, 22
 0003b2  49 c1 e8 16                       shr r8, 22
 0003b6  49 c1 e1 04                       shl r9, 4
@@ -11058,7 +11012,7 @@ L40:
 0003c7  49 c1 e1 03                       shl r9, 3
 0003cb  4d 89 cb                          mov r11, r9
 0003ce  4d 29 c3                          sub r11, r8
-0003d1  0f 86 d7 06 00 00                 {disp32} jbe L1
+0003d1  0f 86 13 06 00 00                 {disp32} jbe L1
 0003d7  4d 01 d0                          add r8, r10
 0003da  49 8b 10                          mov rdx, qword ptr [r8]
 0003dd  f6 c2 40                          test dl, 64
@@ -11205,248 +11159,202 @@ L50:
 00063c  48 85 c0                          test rax, rax
 00063f  0f 84 0c 00 00 00                 {disp32} je L42
 000645  48 83 f8 10                       cmp rax, 16
-000649  0f 82 64 04 00 00                 {disp32} jb L0
+000649  0f 82 a0 03 00 00                 {disp32} jb L0
 00064f  ff e0                             jmp rax
 L42:
 L51:
-000651  e9 b5 03 00 00                    {disp32} jmp L52
+000651  e9 f1 02 00 00                    {disp32} jmp L52
 L53:
 000656  49 83 ee 08                       sub r14, 8
 00065a  48 83 ef 01                       sub rdi, 1
 L54:
-00065e  e9 bd 03 00 00                    {disp32} jmp L55
+00065e  e9 f9 02 00 00                    {disp32} jmp L55
 L56:
 000663  48 83 ef 01                       sub rdi, 1
-000667  0f 8c c8 03 00 00                 {disp32} jl L57
+000667  0f 8c 04 03 00 00                 {disp32} jl L57
 00066d  41 83 7d 00 00                    cmp dword ptr [r13], 0
-000672  0f 85 d6 03 00 00                 {disp32} jne L58
+000672  0f 85 12 03 00 00                 {disp32} jne L58
 000678  4c 8b 53 38                       mov r10, qword ptr [rbx + 56]
 00067c  41 83 3a 00                       cmp dword ptr [r10], 0
 000680  0f 85 0e 00 00 00                 {disp32} jne L59
 000686  4c 8b 53 40                       mov r10, qword ptr [rbx + 64]
 00068a  41 80 3a 00                       cmp byte ptr [r10], 0
-00068e  0f 85 ba 03 00 00                 {disp32} jne L58
+00068e  0f 85 f6 02 00 00                 {disp32} jne L58
 L59:
 000694  4c 8b 93 b0 00 00 00              mov r10, qword ptr [rbx + 176]
 00069b  4d 8b 12                          mov r10, qword ptr [r10]
 00069e  4c 3b 93 08 01 00 00              cmp r10, qword ptr [rbx + 264]
-0006a5  0f 85 bc 03 00 00                 {disp32} jne L60
+0006a5  0f 85 f8 02 00 00                 {disp32} jne L60
 0006ab  e9 50 f9 ff ff                    {disp32} jmp L2
 L29:
 0006b0  49 8b 47 48                       mov rax, qword ptr [r15 + 72]
 0006b4  49 89 06                          mov qword ptr [r14], rax
 0006b7  49 83 c6 08                       add r14, 8
 0006bb  48 83 bb f0 00 00 00 00           cmp qword ptr [rbx + 240], 0
-0006c3  0f 84 b7 03 00 00                 {disp32} je L61
+0006c3  0f 84 f3 02 00 00                 {disp32} je L61
 0006c9  41 80 bf 8a 00 00 00 00           cmp byte ptr [r15 + 138], 0
-0006d1  0f 85 a9 03 00 00                 {disp32} jne L61
-0006d7  49 8b 47 68                       mov rax, qword ptr [r15 + 104]
-0006db  48 85 c0                          test rax, rax
-0006de  0f 84 b7 00 00 00                 {disp32} je L62
-0006e4  a8 07                             test al, 7
-0006e6  0f 85 94 03 00 00                 {disp32} jne L61
-0006ec  48 85 c0                          test rax, rax
-0006ef  0f 84 8b 03 00 00                 {disp32} je L61
-0006f5  48 89 c1                          mov rcx, rax
-0006f8  48 2b 4b 58                       sub rcx, qword ptr [rbx + 88]
-0006fc  49 89 c8                          mov r8, rcx
-0006ff  49 c1 e8 2a                       shr r8, 42
-000703  49 83 f8 03                       cmp r8, 3
-000707  0f 83 a1 03 00 00                 {disp32} jae L1
-00070d  48 c1 e1 16                       shl rcx, 22
-000711  48 c1 e9 16                       shr rcx, 22
-000715  49 c1 e0 04                       shl r8, 4
-000719  4e 8b 4c 03 60                    mov r9, qword ptr [rbx + r8*1 + 96]
-00071e  4e 8b 44 03 68                    mov r8, qword ptr [rbx + r8*1 + 104]
-000723  4d 8b 00                          mov r8, qword ptr [r8]
-000726  49 c1 e0 03                       shl r8, 3
-00072a  4d 89 c3                          mov r11, r8
-00072d  49 29 cb                          sub r11, rcx
-000730  0f 86 78 03 00 00                 {disp32} jbe L1
-000736  4c 01 c9                          add rcx, r9
-000739  48 8b 11                          mov rdx, qword ptr [rcx]
-00073c  49 89 d0                          mov r8, rdx
-00073f  49 c1 e8 08                       shr r8, 8
-000743  41 83 e0 3f                       and r8d, 63
-000747  41 b9 39 00 00 00                 mov r9d, 57
-00074d  4d 0f a3 c1                       bt r9, r8
-000751  0f 83 29 03 00 00                 {disp32} jae L61
-000757  48 f7 c2 00 80 00 00              test rdx, 32768
-00075e  0f 85 1c 03 00 00                 {disp32} jne L61
-000764  49 89 d0                          mov r8, rdx
-000767  49 c1 e8 28                       shr r8, 40
-00076b  49 83 f8 03                       cmp r8, 3
-00076f  0f 86 0b 03 00 00                 {disp32} jbe L61
-000775  49 83 fb 28                       cmp r11, 40
-000779  0f 86 01 03 00 00                 {disp32} jbe L61
-00077f  4c 8b 51 08                       mov r10, qword ptr [rcx + 8]
-000783  49 c1 ea 20                       shr r10, 32
-000787  49 83 fa 01                       cmp r10, 1
-00078b  0f 84 ef 02 00 00                 {disp32} je L61
-000791  41 b8 27 00 00 00                 mov r8d, 39
-000797  4c 89 41 28                       mov qword ptr [rcx + 40], r8
-L62:
-00079b  4c 8b 9b a0 00 00 00              mov r11, qword ptr [rbx + 160]
-0007a2  49 8b 53 08                       mov rdx, qword ptr [r11 + 8]
-0007a6  48 83 fa 02                       cmp rdx, 2
-0007aa  0f 82 d0 02 00 00                 {disp32} jb L61
-0007b0  4c 8d 52 fe                       lea r10, [rdx - 2]
-0007b4  4d 69 d2 a0 00 00 00              imul r10, r10, 160
-0007bb  4d 03 13                          add r10, qword ptr [r11]
-0007be  41 80 3a 01                       cmp byte ptr [r10], 1
-0007c2  0f 87 b8 02 00 00                 {disp32} ja L61
-0007c8  41 80 ba 8a 00 00 00 00           cmp byte ptr [r10 + 138], 0
-0007d0  0f 85 aa 02 00 00                 {disp32} jne L61
-0007d6  41 8b 82 94 00 00 00              mov eax, dword ptr [r10 + 148]
-0007dd  3b 83 e8 00 00 00                 cmp eax, dword ptr [rbx + 232]
-0007e3  0f 85 97 02 00 00                 {disp32} jne L61
-0007e9  49 8b 82 98 00 00 00              mov rax, qword ptr [r10 + 152]
-0007f0  48 85 c0                          test rax, rax
-0007f3  0f 84 87 02 00 00                 {disp32} je L61
-0007f9  48 83 e8 01                       sub rax, 1
-0007fd  41 8b 8a 80 00 00 00              mov ecx, dword ptr [r10 + 128]
-000804  41 3b 8a 8c 00 00 00              cmp ecx, dword ptr [r10 + 140]
-00080b  0f 85 6f 02 00 00                 {disp32} jne L61
-000811  45 8b 82 90 00 00 00              mov r8d, dword ptr [r10 + 144]
-000818  4c 3b 83 e0 00 00 00              cmp r8, qword ptr [rbx + 224]
-00081f  0f 83 5b 02 00 00                 {disp32} jae L61
-000825  49 c1 e0 04                       shl r8, 4
-000829  4c 03 83 d8 00 00 00              add r8, qword ptr [rbx + 216]
-000830  4d 8b 48 08                       mov r9, qword ptr [r8 + 8]
-000834  4d 8b 00                          mov r8, qword ptr [r8]
-000837  4c 39 c8                          cmp rax, r9
-00083a  0f 83 40 02 00 00                 {disp32} jae L61
-000840  48 c1 e0 05                       shl rax, 5
-000844  49 01 c0                          add r8, rax
-000847  41 3b 48 08                       cmp ecx, dword ptr [r8 + 8]
-00084b  0f 85 2f 02 00 00                 {disp32} jne L61
-000851  49 8b 28                          mov rbp, qword ptr [r8]
-000854  48 85 ed                          test rbp, rbp
-000857  0f 84 23 02 00 00                 {disp32} je L61
-00085d  41 8b 87 84 00 00 00              mov eax, dword ptr [r15 + 132]
-000864  48 85 c0                          test rax, rax
-000867  0f 84 13 02 00 00                 {disp32} je L61
-00086d  48 83 e8 01                       sub rax, 1
-000871  4d 89 f1                          mov r9, r14
-000874  4d 29 e1                          sub r9, r12
-000877  49 c1 e9 03                       shr r9, 3
-00087b  4c 39 c8                          cmp rax, r9
-00087e  0f 83 fc 01 00 00                 {disp32} jae L61
-000884  45 8b 8a 84 00 00 00              mov r9d, dword ptr [r10 + 132]
-00088b  41 8b 48 10                       mov ecx, dword ptr [r8 + 16]
-00088f  49 01 c9                          add r9, rcx
-000892  41 8b 48 0c                       mov ecx, dword ptr [r8 + 12]
-000896  49 01 c9                          add r9, rcx
-000899  48 8d 48 01                       lea rcx, [rax + 1]
-00089d  4c 39 c9                          cmp rcx, r9
-0008a0  0f 85 da 01 00 00                 {disp32} jne L61
-0008a6  48 8b 0b                          mov rcx, qword ptr [rbx]
-0008a9  48 8b 49 10                       mov rcx, qword ptr [rcx + 16]
-0008ad  4c 29 c9                          sub rcx, r9
-0008b0  45 8b 40 14                       mov r8d, dword ptr [r8 + 20]
-0008b4  4c 39 c1                          cmp rcx, r8
-0008b7  0f 82 c3 01 00 00                 {disp32} jb L61
-0008bd  49 8b 4e f8                       mov rcx, qword ptr [r14 - 8]
-0008c1  49 89 0c c4                       mov qword ptr [r12 + rax*8], rcx
-0008c5  4f 8d 34 cc                       lea r14, [r12 + r9*8]
-0008c9  48 83 ea 01                       sub rdx, 1
-0008cd  49 89 53 08                       mov qword ptr [r11 + 8], rdx
-0008d1  4d 89 d7                          mov r15, r10
-0008d4  41 8b 87 84 00 00 00              mov eax, dword ptr [r15 + 132]
-0008db  49 8d 34 c4                       lea rsi, [r12 + rax*8]
-0008df  48 83 ef 02                       sub rdi, 2
-0008e3  ff e5                             jmp rbp
-0008e5  e9 af 01 00 00                    {disp32} jmp L63
+0006d1  0f 85 e5 02 00 00                 {disp32} jne L61
+0006d7  4c 8b 9b a0 00 00 00              mov r11, qword ptr [rbx + 160]
+0006de  49 8b 53 08                       mov rdx, qword ptr [r11 + 8]
+0006e2  48 83 fa 02                       cmp rdx, 2
+0006e6  0f 82 d0 02 00 00                 {disp32} jb L61
+0006ec  4c 8d 52 fe                       lea r10, [rdx - 2]
+0006f0  4d 69 d2 a0 00 00 00              imul r10, r10, 160
+0006f7  4d 03 13                          add r10, qword ptr [r11]
+0006fa  41 80 3a 01                       cmp byte ptr [r10], 1
+0006fe  0f 87 b8 02 00 00                 {disp32} ja L61
+000704  41 80 ba 8a 00 00 00 00           cmp byte ptr [r10 + 138], 0
+00070c  0f 85 aa 02 00 00                 {disp32} jne L61
+000712  41 8b 82 94 00 00 00              mov eax, dword ptr [r10 + 148]
+000719  3b 83 e8 00 00 00                 cmp eax, dword ptr [rbx + 232]
+00071f  0f 85 97 02 00 00                 {disp32} jne L61
+000725  49 8b 82 98 00 00 00              mov rax, qword ptr [r10 + 152]
+00072c  48 85 c0                          test rax, rax
+00072f  0f 84 87 02 00 00                 {disp32} je L61
+000735  48 83 e8 01                       sub rax, 1
+000739  41 8b 8a 80 00 00 00              mov ecx, dword ptr [r10 + 128]
+000740  41 3b 8a 8c 00 00 00              cmp ecx, dword ptr [r10 + 140]
+000747  0f 85 6f 02 00 00                 {disp32} jne L61
+00074d  45 8b 82 90 00 00 00              mov r8d, dword ptr [r10 + 144]
+000754  4c 3b 83 e0 00 00 00              cmp r8, qword ptr [rbx + 224]
+00075b  0f 83 5b 02 00 00                 {disp32} jae L61
+000761  49 c1 e0 04                       shl r8, 4
+000765  4c 03 83 d8 00 00 00              add r8, qword ptr [rbx + 216]
+00076c  4d 8b 48 08                       mov r9, qword ptr [r8 + 8]
+000770  4d 8b 00                          mov r8, qword ptr [r8]
+000773  4c 39 c8                          cmp rax, r9
+000776  0f 83 40 02 00 00                 {disp32} jae L61
+00077c  48 c1 e0 05                       shl rax, 5
+000780  49 01 c0                          add r8, rax
+000783  41 3b 48 08                       cmp ecx, dword ptr [r8 + 8]
+000787  0f 85 2f 02 00 00                 {disp32} jne L61
+00078d  49 8b 28                          mov rbp, qword ptr [r8]
+000790  48 85 ed                          test rbp, rbp
+000793  0f 84 23 02 00 00                 {disp32} je L61
+000799  41 8b 87 84 00 00 00              mov eax, dword ptr [r15 + 132]
+0007a0  48 85 c0                          test rax, rax
+0007a3  0f 84 13 02 00 00                 {disp32} je L61
+0007a9  48 83 e8 01                       sub rax, 1
+0007ad  4d 89 f1                          mov r9, r14
+0007b0  4d 29 e1                          sub r9, r12
+0007b3  49 c1 e9 03                       shr r9, 3
+0007b7  4c 39 c8                          cmp rax, r9
+0007ba  0f 83 fc 01 00 00                 {disp32} jae L61
+0007c0  45 8b 8a 84 00 00 00              mov r9d, dword ptr [r10 + 132]
+0007c7  41 8b 48 10                       mov ecx, dword ptr [r8 + 16]
+0007cb  49 01 c9                          add r9, rcx
+0007ce  41 8b 48 0c                       mov ecx, dword ptr [r8 + 12]
+0007d2  49 01 c9                          add r9, rcx
+0007d5  48 8d 48 01                       lea rcx, [rax + 1]
+0007d9  4c 39 c9                          cmp rcx, r9
+0007dc  0f 85 da 01 00 00                 {disp32} jne L61
+0007e2  48 8b 0b                          mov rcx, qword ptr [rbx]
+0007e5  48 8b 49 10                       mov rcx, qword ptr [rcx + 16]
+0007e9  4c 29 c9                          sub rcx, r9
+0007ec  45 8b 40 14                       mov r8d, dword ptr [r8 + 20]
+0007f0  4c 39 c1                          cmp rcx, r8
+0007f3  0f 82 c3 01 00 00                 {disp32} jb L61
+0007f9  49 8b 4e f8                       mov rcx, qword ptr [r14 - 8]
+0007fd  49 89 0c c4                       mov qword ptr [r12 + rax*8], rcx
+000801  4f 8d 34 cc                       lea r14, [r12 + r9*8]
+000805  48 83 ea 01                       sub rdx, 1
+000809  49 89 53 08                       mov qword ptr [r11 + 8], rdx
+00080d  4d 89 d7                          mov r15, r10
+000810  41 8b 87 84 00 00 00              mov eax, dword ptr [r15 + 132]
+000817  49 8d 34 c4                       lea rsi, [r12 + rax*8]
+00081b  48 83 ef 02                       sub rdi, 2
+00081f  ff e5                             jmp rbp
+000821  e9 af 01 00 00                    {disp32} jmp L62
 L3:
-0008ea  41 c7 87 80 00 00 00 00 00 00 00  mov dword ptr [r15 + 128], 0
-0008f5  b8 0b 00 00 00                    mov eax, 11
-0008fa  e9 b4 01 00 00                    {disp32} jmp L0
+000826  41 c7 87 80 00 00 00 00 00 00 00  mov dword ptr [r15 + 128], 0
+000831  b8 0b 00 00 00                    mov eax, 11
+000836  e9 b4 01 00 00                    {disp32} jmp L0
 L5:
-0008ff  41 c7 87 80 00 00 00 00 00 00 00  mov dword ptr [r15 + 128], 0
-00090a  b8 02 00 00 00                    mov eax, 2
-00090f  e9 9f 01 00 00                    {disp32} jmp L0
+00083b  41 c7 87 80 00 00 00 00 00 00 00  mov dword ptr [r15 + 128], 0
+000846  b8 02 00 00 00                    mov eax, 2
+00084b  e9 9f 01 00 00                    {disp32} jmp L0
 L9:
-000914  41 c7 87 80 00 00 00 02 00 00 00  mov dword ptr [r15 + 128], 2
-00091f  b8 0b 00 00 00                    mov eax, 11
-000924  e9 8a 01 00 00                    {disp32} jmp L0
+000850  41 c7 87 80 00 00 00 02 00 00 00  mov dword ptr [r15 + 128], 2
+00085b  b8 0b 00 00 00                    mov eax, 11
+000860  e9 8a 01 00 00                    {disp32} jmp L0
 L11:
-000929  41 c7 87 80 00 00 00 02 00 00 00  mov dword ptr [r15 + 128], 2
-000934  b8 02 00 00 00                    mov eax, 2
-000939  e9 75 01 00 00                    {disp32} jmp L0
+000865  41 c7 87 80 00 00 00 02 00 00 00  mov dword ptr [r15 + 128], 2
+000870  b8 02 00 00 00                    mov eax, 2
+000875  e9 75 01 00 00                    {disp32} jmp L0
 L15:
-00093e  41 c7 87 80 00 00 00 04 00 00 00  mov dword ptr [r15 + 128], 4
-000949  b8 0b 00 00 00                    mov eax, 11
-00094e  e9 60 01 00 00                    {disp32} jmp L0
+00087a  41 c7 87 80 00 00 00 04 00 00 00  mov dword ptr [r15 + 128], 4
+000885  b8 0b 00 00 00                    mov eax, 11
+00088a  e9 60 01 00 00                    {disp32} jmp L0
 L17:
-000953  48 83 c7 01                       add rdi, 1
-000957  41 c7 87 80 00 00 00 04 00 00 00  mov dword ptr [r15 + 128], 4
-000962  b8 0a 00 00 00                    mov eax, 10
-000967  e9 47 01 00 00                    {disp32} jmp L0
+00088f  48 83 c7 01                       add rdi, 1
+000893  41 c7 87 80 00 00 00 04 00 00 00  mov dword ptr [r15 + 128], 4
+00089e  b8 0a 00 00 00                    mov eax, 10
+0008a3  e9 47 01 00 00                    {disp32} jmp L0
 L18:
-00096c  48 83 c7 01                       add rdi, 1
-000970  41 c7 87 80 00 00 00 04 00 00 00  mov dword ptr [r15 + 128], 4
-00097b  b8 03 00 00 00                    mov eax, 3
-000980  e9 2e 01 00 00                    {disp32} jmp L0
+0008a8  48 83 c7 01                       add rdi, 1
+0008ac  41 c7 87 80 00 00 00 04 00 00 00  mov dword ptr [r15 + 128], 4
+0008b7  b8 03 00 00 00                    mov eax, 3
+0008bc  e9 2e 01 00 00                    {disp32} jmp L0
 L26:
-000985  41 c7 87 80 00 00 00 06 00 00 00  mov dword ptr [r15 + 128], 6
-000990  b8 0b 00 00 00                    mov eax, 11
-000995  e9 19 01 00 00                    {disp32} jmp L0
+0008c1  41 c7 87 80 00 00 00 06 00 00 00  mov dword ptr [r15 + 128], 6
+0008cc  b8 0b 00 00 00                    mov eax, 11
+0008d1  e9 19 01 00 00                    {disp32} jmp L0
 L28:
-00099a  41 c7 87 80 00 00 00 06 00 00 00  mov dword ptr [r15 + 128], 6
-0009a5  b8 05 00 00 00                    mov eax, 5
-0009aa  e9 04 01 00 00                    {disp32} jmp L0
+0008d6  41 c7 87 80 00 00 00 06 00 00 00  mov dword ptr [r15 + 128], 6
+0008e1  b8 05 00 00 00                    mov eax, 5
+0008e6  e9 04 01 00 00                    {disp32} jmp L0
 L33:
-0009af  41 c7 87 80 00 00 00 09 00 00 00  mov dword ptr [r15 + 128], 9
-0009ba  b8 0b 00 00 00                    mov eax, 11
-0009bf  e9 ef 00 00 00                    {disp32} jmp L0
+0008eb  41 c7 87 80 00 00 00 09 00 00 00  mov dword ptr [r15 + 128], 9
+0008f6  b8 0b 00 00 00                    mov eax, 11
+0008fb  e9 ef 00 00 00                    {disp32} jmp L0
 L36:
-0009c4  41 c7 87 80 00 00 00 0a 00 00 00  mov dword ptr [r15 + 128], 10
-0009cf  b8 0b 00 00 00                    mov eax, 11
-0009d4  e9 da 00 00 00                    {disp32} jmp L0
+000900  41 c7 87 80 00 00 00 0a 00 00 00  mov dword ptr [r15 + 128], 10
+00090b  b8 0b 00 00 00                    mov eax, 11
+000910  e9 da 00 00 00                    {disp32} jmp L0
 L38:
-0009d9  48 83 c7 01                       add rdi, 1
-0009dd  41 c7 87 80 00 00 00 0a 00 00 00  mov dword ptr [r15 + 128], 10
-0009e8  b8 0a 00 00 00                    mov eax, 10
-0009ed  e9 c1 00 00 00                    {disp32} jmp L0
+000915  48 83 c7 01                       add rdi, 1
+000919  41 c7 87 80 00 00 00 0a 00 00 00  mov dword ptr [r15 + 128], 10
+000924  b8 0a 00 00 00                    mov eax, 10
+000929  e9 c1 00 00 00                    {disp32} jmp L0
 L39:
-0009f2  48 83 c7 01                       add rdi, 1
-0009f6  41 c7 87 80 00 00 00 0a 00 00 00  mov dword ptr [r15 + 128], 10
-000a01  b8 03 00 00 00                    mov eax, 3
-000a06  e9 a8 00 00 00                    {disp32} jmp L0
+00092e  48 83 c7 01                       add rdi, 1
+000932  41 c7 87 80 00 00 00 0a 00 00 00  mov dword ptr [r15 + 128], 10
+00093d  b8 03 00 00 00                    mov eax, 3
+000942  e9 a8 00 00 00                    {disp32} jmp L0
 L52:
-000a0b  41 c7 87 80 00 00 00 0d 00 00 00  mov dword ptr [r15 + 128], 13
-000a16  b8 0b 00 00 00                    mov eax, 11
-000a1b  e9 93 00 00 00                    {disp32} jmp L0
+000947  41 c7 87 80 00 00 00 0d 00 00 00  mov dword ptr [r15 + 128], 13
+000952  b8 0b 00 00 00                    mov eax, 11
+000957  e9 93 00 00 00                    {disp32} jmp L0
 L55:
-000a20  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
-000a2b  b8 0b 00 00 00                    mov eax, 11
-000a30  e9 7e 00 00 00                    {disp32} jmp L0
+00095c  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
+000967  b8 0b 00 00 00                    mov eax, 11
+00096c  e9 7e 00 00 00                    {disp32} jmp L0
 L57:
-000a35  48 83 c7 01                       add rdi, 1
-000a39  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
-000a44  b8 0a 00 00 00                    mov eax, 10
-000a49  e9 65 00 00 00                    {disp32} jmp L0
+000971  48 83 c7 01                       add rdi, 1
+000975  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
+000980  b8 0a 00 00 00                    mov eax, 10
+000985  e9 65 00 00 00                    {disp32} jmp L0
 L58:
-000a4e  48 83 c7 01                       add rdi, 1
-000a52  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
-000a5d  b8 03 00 00 00                    mov eax, 3
-000a62  e9 4c 00 00 00                    {disp32} jmp L0
+00098a  48 83 c7 01                       add rdi, 1
+00098e  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
+000999  b8 03 00 00 00                    mov eax, 3
+00099e  e9 4c 00 00 00                    {disp32} jmp L0
 L60:
-000a67  48 83 c7 01                       add rdi, 1
-000a6b  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
-000a76  b8 02 00 00 00                    mov eax, 2
-000a7b  e9 33 00 00 00                    {disp32} jmp L0
+0009a3  48 83 c7 01                       add rdi, 1
+0009a7  41 c7 87 80 00 00 00 0e 00 00 00  mov dword ptr [r15 + 128], 14
+0009b2  b8 02 00 00 00                    mov eax, 2
+0009b7  e9 33 00 00 00                    {disp32} jmp L0
 L61:
-000a80  48 83 ef 01                       sub rdi, 1
-000a84  41 c7 87 80 00 00 00 12 00 00 00  mov dword ptr [r15 + 128], 18
-000a8f  b8 06 00 00 00                    mov eax, 6
-000a94  e9 1a 00 00 00                    {disp32} jmp L0
-L63:
-000a99  41 c7 87 80 00 00 00 13 00 00 00  mov dword ptr [r15 + 128], 19
-000aa4  b8 01 00 00 00                    mov eax, 1
-000aa9  e9 05 00 00 00                    {disp32} jmp L0
+0009bc  48 83 ef 01                       sub rdi, 1
+0009c0  41 c7 87 80 00 00 00 12 00 00 00  mov dword ptr [r15 + 128], 18
+0009cb  b8 06 00 00 00                    mov eax, 6
+0009d0  e9 1a 00 00 00                    {disp32} jmp L0
+L62:
+0009d5  41 c7 87 80 00 00 00 13 00 00 00  mov dword ptr [r15 + 128], 19
+0009e0  b8 01 00 00 00                    mov eax, 1
+0009e5  e9 05 00 00 00                    {disp32} jmp L0
 L1:
-000aae  b8 0d 00 00 00                    mov eax, 13
+0009ea  b8 0d 00 00 00                    mov eax, 13
 L0:
-000ab3  48 b9 40 00 00 10 00 7f 00 00     movabs rcx, 0x7f0010000040
-000abd  ff e1                             jmp rcx
+0009ef  48 b9 40 00 00 10 00 7f 00 00     movabs rcx, 0x7f0010000040
+0009f9  ff e1                             jmp rcx

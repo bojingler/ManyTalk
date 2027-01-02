@@ -27,9 +27,10 @@ use crate::{Interpreter, VmError};
 /// The classes of protected runtime objects, by their places among the well-known classes. A class
 /// below one of them is protected with it. Nor does the layout of any of them change (§28.3): the runtime
 /// reads and writes their instances by slot number.
-const PROTECTED: [usize; 30] = [
+const PROTECTED: [usize; 31] = [
     wk::BLOCK_CLOSURE,
     wk::CONTEXT,
+    wk::VARIABLE_ENVIRONMENT,
     wk::COMPILED_METHOD,
     wk::COMPILED_BLOCK,
     wk::SAFE_CALLABLE,

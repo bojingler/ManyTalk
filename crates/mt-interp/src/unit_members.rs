@@ -64,7 +64,7 @@ use std::ops::Range;
 
 use mt_authority::boundary::{Holders, Holding, Member, Receiving, Units, Violation, judge_member};
 use mt_authority::{AuthorityTables, IdHasher, Principal, RegionId};
-use mt_core::layout::{block_closure, context};
+use mt_core::layout::{block_closure, environment};
 use mt_core::{Format, Oop, Tag};
 use mt_heap::{Heap, Held, Reached, Roots, StretchWalk, Visit, WorldStop};
 use mt_ledger::ActorRecord;
@@ -210,7 +210,7 @@ pub(crate) struct UnitWalk {
     displaced: HashMap<(Oop, usize), (u64, Oop)>,
     /// The storage, outside the unit, that the owner holds, or anybody.
     storage: Found,
-    /// The contexts of activations that have ended, which a block or another context still leads to.
+    /// The environments of activations that have ended, which a block or another environment still leads to.
     ended: Found,
     /// What only slots that hold nothing designate, of the owner's, and what that leads to.
     doubts: Found,
@@ -489,7 +489,7 @@ impl UnitWalk {
         Ok(())
     }
 
-    /// The owner holds `oop`. Of a context it holds the object, and not what an activation that has ended held.
+    /// The owner holds `oop`. Of an environment it holds the object, and not what an activation that has ended held.
     fn hold(&mut self, at: &At, oop: Oop) -> Result<(), Refused> {
         if !oop.is_reference() || self.storage.contains(oop) {
             return Ok(());
@@ -503,7 +503,7 @@ impl UnitWalk {
                     member: Some(oop),
                 })?;
             }
-            Holding::Context => {
+            Holding::Environment => {
                 self.ended.add(oop)?;
             }
             Holding::Closure | Holding::Storage | Holding::Value => self.keep(oop)?,
@@ -862,8 +862,9 @@ impl UnitWalk {
         self.hold(at, outer)
     }
 
-    /// Looks at the slots of `oop`, the context of an activation that has ended. It holds nothing, but a program
-    /// that gets hold of it can still read it. So they are noted like weak references.
+    /// Looks at the slots of `oop`, the environment of an activation that has ended. Of what no block has captured it
+    /// holds nothing that a program could reach. So they are noted like weak references, and a unit that has gone is
+    /// not kept in memory by its old owner's blocks.
     fn look_into_ended(
         &mut self,
         at: &At,
@@ -874,8 +875,10 @@ impl UnitWalk {
         let len = at.heap.len(oop);
         for i in self.ended.paid(from, len, budget) {
             let referent = self.contents(at.heap, oop, i);
-            if matches!(i, context::PROCESS | context::CODE | context::CLOSURE)
-                || !referent.is_reference()
+            if matches!(
+                i,
+                environment::PROCESS | environment::CODE | environment::VIEW
+            ) || !referent.is_reference()
             {
                 continue;
             }
@@ -885,7 +888,7 @@ impl UnitWalk {
                     self.weak.push((oop, i));
                 }
                 Holding::Foreign => {}
-                Holding::Context => self.hold(at, referent)?,
+                Holding::Environment => self.hold(at, referent)?,
                 // Nobody but this variable loses a value or a read-only object by it.
                 Holding::Value => self.weak.push((oop, i)),
                 holding => {
@@ -1018,9 +1021,11 @@ fn captured_by(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<Captured> 
 
 /// The context `outer` and those around it.
 fn contexts_from(interp: &Interpreter, heap: &Heap, outer: Oop) -> Vec<Oop> {
-    let is_context = |&oop: &Oop| interp.is_runtime_context(heap, oop);
+    let is_context = |&oop: &Oop| interp.is_environment(heap, oop);
     std::iter::successors(Some(outer).filter(is_context), |&oop| {
-        rt_slot(heap, oop, context::OUTER).ok().filter(is_context)
+        rt_slot(heap, oop, environment::OUTER)
+            .ok()
+            .filter(is_context)
     })
     .collect()
 }

@@ -6198,7 +6198,7 @@ text = "a context retained after its activation has exited testing as dead, its 
 source = "spec/foundation_specification.md:15419"
 class = "B"
 stage = 1
-tests = ["Conformance-Execution.ConformanceLiveContextTest>>testAnActivationThatHasEnded"]
+tests = ["Conformance-Execution.ConformanceLiveContextTest>>testAContextKeepsNothingOfItsActivation", "Conformance-Execution.ConformanceLiveContextTest>>testAnActivationThatHasEnded"]
 status = "passing"
 
 [[requirement]]

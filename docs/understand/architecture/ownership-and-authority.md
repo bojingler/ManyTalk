@@ -89,7 +89,7 @@ the session holds weakly for it, by manager (`mt_interp::storage_descriptors`). 
 lives on in an image, and a restored session never issues the number of a saved footprint again.
 
 **Another process's block.** A block reached through storage is checked at its activation, and only
-where the process of its outer context is another (`Interpreter::admit_foreign`, §6.8.11): refused
+where the process of its environment is another (`Interpreter::admit_foreign`, §6.8.11): refused
 with `OwnershipError` when it lies in the storage of an allocation lease the process has returned or
 its environment holds a mutable cell, with `CannotReturn` when its code contains a `^`; otherwise it
 runs with the evaluating process's authority. What is made of a block — a safe callable, a future or
@@ -103,7 +103,7 @@ same way (`Interpreter::in_returned_storage`).
 - liveness is ordinary reachability, so the collector reclaims unreachable members of a region
   or a sealed unit at any time;
 - escrow publication validates only what the root reaches — its outgoing references, and that no
-  block, `Context` or exception which a settled child left there moves (§4.17.4) —, and explicit
+  block, `Context`, environment or exception which a settled child left there moves (§4.17.4) —, and explicit
   registrations are the one structure that keeps members alive.
 
 ## The authority tables and the tag budget
@@ -384,12 +384,13 @@ first moment. The session sets the rules when it begins; an image says nothing a
 
 ## Closures and method installation
 
-The rule takes a closure's block and outer context each as the runtime's. What binds them as the
+The rule takes a closure's block and its environment each as the runtime's. What binds them as the
 pair the closure was made over is that **a closure's slots are written by the runtime alone**
 (WS-K40; §6.8.1, §6.8.4):
 
 - `createBlock` fills them.
-- No reflection copies a `BlockClosure` or stores into it ("Protected classes"). The string builder and `exceptionSignal` fail into their methods
+- No reflection copies a `BlockClosure` or stores into it ("Protected classes"), and `basicAt:` doesn't show its environment
+  (§28.1; `OwnershipError`). The string builder and `exceptionSignal` fail into their methods
   (`Interpreter::is_closure`). A closure is its creator's own object, and the barrier alone
   admits those stores.
 - No receiver-variable store reaches a closure, without a check per store, because **a method is

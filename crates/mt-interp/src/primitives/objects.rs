@@ -834,6 +834,13 @@ pub fn basic_at<M: Mode>(
     call: &PrimCall,
 ) -> Out {
     match read_element::<M>(interp, heap, process, call) {
+        // §28.1: no program gets an activation's environment. A block names one, and nothing else that can be read.
+        Ok(value)
+            if interp.is_closure(heap, call.receiver(process))
+                && interp.is_environment(heap, value) =>
+        {
+            Ok(fault(interp, heap, process, call, AccessFault::Ownership))
+        }
         Ok(value) => ret(value),
         Err(unmade) => signal_unmade(interp, heap, process, call, unmade),
     }
@@ -975,7 +982,9 @@ impl Interpreter {
         let Ok(object) = self.class_object(heap, class) else {
             return false;
         };
-        let plain = [
+        // `basicAt:` looks at what a block names ([`basic_at`]), so `at:` has to send it.
+        let of_block = self.well_known_class(well_known_classes::BLOCK_CLOSURE) == Some(class);
+        let plain = !of_block && [
             (self.selectors.basic_at, "basicAt"),
             (self.selectors.basic_at_put, "basicAtPut"),
         ]

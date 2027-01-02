@@ -7,7 +7,9 @@ isLive                                           | true                         
 receiver, tempAt:, variableNamed:, sender, home  | answered                       | InvalidContextOperation  | OwnershipError
 tempAt:put:, return:, restart, copy and the like | InvalidContextOperation        | InvalidContextOperation  | OwnershipError
 
-An activation is entered once and ends once, so I never become live again. No process transfers me: I belong to the one that runs the activation.
+An activation is entered once and ends once, so I never become live again. No process transfers me: I belong to the one that runs the activation. Who keeps
+me keeps none of its objects: the variables that its blocks share lie in a VariableEnvironment, which I don't refer to. Two questions about one activation
+answer the same object. Of a home that had ended before anybody asked, pc is 0.
 
 In the body of a child and of a safe callable home answers a HomeDescriptor, which tells the method that the block is written in, for that activation is
 another's. tempNames there are the names of what the capture plan brought in, and no others (F-34.3-041). A block that stands in the code as the receiver

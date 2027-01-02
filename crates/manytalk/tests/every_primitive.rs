@@ -2,7 +2,8 @@
 //!
 //! Any method may name any primitive. So each primitive of the registry becomes a method of `Object` here and is
 //! sent to each kind of protected object, and with each as an argument to ordinary receivers. What reflection
-//! shows of the protected object has to be as before, and the answer is no other object of its class. Of the value classes
+//! shows of the protected object has to be as before, and the answer is no other object of its class, and never an
+//! activation's environment (§28.1). Of the value classes
 //! whose instances the runtime alone completes the answer is a good one or none. The list is the registry's: a
 //! primitive that is added later is asked without anybody thinking of it.
 

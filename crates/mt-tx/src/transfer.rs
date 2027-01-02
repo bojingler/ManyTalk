@@ -29,7 +29,7 @@
 
 use std::collections::HashMap;
 
-use mt_core::layout::{block_closure, context, well_known_classes};
+use mt_core::layout::{block_closure, environment, well_known_classes};
 use mt_core::{AllocationClass, Branch, Format, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_interp::{Abandoned, Interpreter, VmError, capture};
@@ -219,12 +219,12 @@ impl Planner<'_> {
             }
             // The receiver of a block is that of the method around it, and so is its contexts'.
             if captures.uses_receiver
-                && self.heap.slot(ctx, context::RECEIVER) == own
+                && self.heap.slot(ctx, environment::RECEIVER) == own
                 && let Node::Context { receiver, .. } = &mut self.plan.nodes[at]
             {
                 *receiver = used;
             }
-            ctx = self.heap.slot(ctx, context::OUTER);
+            ctx = self.heap.slot(ctx, environment::OUTER);
             level += 1;
         }
         let ended = ctx.is_null() || ctx == self.interp.nil();
@@ -245,7 +245,7 @@ impl Planner<'_> {
             },
             _ => return Err(missing.into()),
         }
-        let link = self.link(self.heap.slot(ctx, context::NAMED_SLOTS + index))?;
+        let link = self.link(self.heap.slot(ctx, environment::NAMED_SLOTS + index))?;
         if let Node::Context { named, .. } = &mut self.plan.nodes[at] {
             named[index] = link;
         }
@@ -255,9 +255,9 @@ impl Planner<'_> {
     /// Links the context at `position` to the activations around it.
     fn context(&mut self, position: usize) -> Result<(), Stop> {
         let ctx = self.plan.originals[position];
-        self.survives(self.heap.slot(ctx, context::CODE))?;
-        let around = self.activation(self.heap.slot(ctx, context::OUTER))?;
-        let returned = self.activation(self.heap.slot(ctx, context::HOME))?;
+        self.survives(self.heap.slot(ctx, environment::CODE))?;
+        let around = self.activation(self.heap.slot(ctx, environment::OUTER))?;
+        let returned = self.activation(self.heap.slot(ctx, environment::HOME))?;
         if let Node::Context { outer, home, .. } = &mut self.plan.nodes[position] {
             (*outer, *home) = (around, returned);
         }
@@ -278,10 +278,12 @@ impl Planner<'_> {
         if let Some(&position) = self.positions.get(&ctx.raw()) {
             return Ok(position);
         }
-        let is_context =
-            self.interp
-                .is_instance_of_well_known(self.heap, ctx, well_known_classes::CONTEXT);
-        let named = self.heap.len(ctx).checked_sub(context::NAMED_SLOTS);
+        let is_context = self.interp.is_instance_of_well_known(
+            self.heap,
+            ctx,
+            well_known_classes::VARIABLE_ENVIRONMENT,
+        );
+        let named = self.heap.len(ctx).checked_sub(environment::NAMED_SLOTS);
         let (true, Some(named)) = (is_context, named) else {
             return Err(VmError::Layout("an activation that is no context").into());
         };
@@ -425,23 +427,21 @@ fn fill(
             named,
         } => {
             // The activation keeps its process, code, frame and generation, by which a `^` finds that
-            // it is over; who sent it and the closure it ran go with the scope.
+            // it is over. Its view goes with the scope: who asks again gets another.
             for slot in [
-                context::PROCESS,
-                context::CODE,
-                context::PC,
-                context::FRAME_ID,
-                context::GENERATION,
+                environment::PROCESS,
+                environment::CODE,
+                environment::FRAME_ID,
+                environment::GENERATION,
             ] {
                 put(slot, Link::Same);
             }
-            put(context::SENDER, Link::Nil);
-            put(context::CLOSURE, Link::Nil);
-            put(context::OUTER, *outer);
-            put(context::HOME, *home);
-            put(context::RECEIVER, *receiver);
+            put(environment::VIEW, Link::Nil);
+            put(environment::OUTER, *outer);
+            put(environment::HOME, *home);
+            put(environment::RECEIVER, *receiver);
             for (i, link) in named.iter().enumerate() {
-                put(context::NAMED_SLOTS + i, *link);
+                put(environment::NAMED_SLOTS + i, *link);
             }
             // The shared environment of a safe callable's invocations is read-only (§6.9.4).
             if heap.tag(from) != heap.tag(to) {

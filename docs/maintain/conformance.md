@@ -3473,9 +3473,10 @@ machine).
 ADR-021 A.2 as ADR-022 A.3 and ADR-028 A.4 change it (§21.1, §21.4, §21.6, §34.1, §34.2; slices
 WS-D7.1, WS-D8.1, WS-D8.2, WS-H2.2, WS-D9.1, WS-H5.2, WS-H6.1, WS-RCH, WS-FCH, WS-MCH,
 WS-J5a and WS-R090; the Foundation revision of 2026-12-24). ManyTalk 0.11 is a staged implementation of
-the reference language. It does not claim full baseline conformance: since the revision of 2026-12-24
-the specification requires what ManyTalk does not meet yet, and "The known deviations (stage 10)" below
-lists it. Every
+the reference language. It does not claim full baseline conformance. Of what the revision of 2026-12-24
+requires and a test of §34.3 asks for, nothing is known to be missing: "The known deviations (stage 10)"
+below is empty. But two refusals are stricter than the text and meant to stay ("Stricter than §28.3's table"),
+and nobody has held against the code each sentence of the specification that no row tests. Every
 execution without `--level0` is a reference execution, as 0.1's to 0.8's were, with the JIT as
 without it (ADR-036 B). With `--level0` (`--level0=restricted`) it runs
 **restricted Level 0** (stage 7): speculative pure prefetch with deferred references, off by
@@ -3714,8 +3715,13 @@ rows that wait for it. `docs/maintain/coverage.md` lists the rows.
 ### The known deviations (stage 10)
 
 What the specification requires since the revision of 2026-12-24 and ManyTalk does not meet yet, with
-the number of rows that wait for it. The rows were put here by reading the text against the code,
-not by a test of each: a row that turns out to be met gets its test and stage 1.
+the number of rows that wait for it: none. A row that a later revision brings, or that turns out not to be met,
+is listed here again, and `StagedConformance current deviations` names what it waits for.
+
+One point has no row and is open. §28.1 wants the chain of senders to show the activations of a process's methods and blocks, and a block that the compiler
+merges into its method has none: the method that it calls sees the method as its sender. These are the blocks of `ifTrue:`, `and:`, `whileTrue:`, `to:do:`,
+`ifNil:` and the other control messages, as in every Smalltalk, and a literal block that is evaluated where it stands (`[ … ] value`) and doesn't name
+`thisContext`.
 
 Met since the revision, of those that were listed here: **a changed class layout that reaches the instances that exist** (§28.3;
 F-34.3-248, F-34.3-591 to F-34.3-596 and E-33.6-59). On 2027-01-01 the tests of these eight rows passed 1,000 seeds each under the reference
@@ -3723,10 +3729,7 @@ executor, in parallel and with `--low-latency`. And **the waiting-access selecti
 F-34.3-610 to F-34.3-614), on 2027-01-01 the accesses and on 2027-01-02 the allocations and copies. And **direct shared allocation by
 children** (§4.21.2; F-34.3-524, F-34.3-538, F-34.3-544, F-34.3-545, F-34.3-548 to F-34.3-550 and E-33.6-43), on 2027-01-02. And **protected runtime objects** (§28.2; F-34.3-618 to
 F-34.3-621), on 2027-01-02. And **contexts of live activations only** (§28.1, §6.8.11; F-34.3-520 and F-34.3-600 to F-34.3-604), on
-2027-01-02. With these the list is empty.
-
-One sentence of §28.1 that no row tests is not met yet: a context "keeps alive nothing that the activation held". A context that is kept still keeps the
-objects of its variables from being collected, though nobody can read them.
+2027-01-02.
 
 ### Stricter than §28.3's table
 

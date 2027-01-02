@@ -42,7 +42,7 @@ use mt_authority::{
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{Instruction, SpecialSelector};
 use mt_core::Oop;
-use mt_core::layout::{class_object, context, special_objects};
+use mt_core::layout::{class_object, environment, special_objects};
 use mt_heap::Heap;
 use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState, RetryWait};
 
@@ -653,7 +653,7 @@ fn exec<M: Mode>(
                     mt_process::DropCause::Guard,
                 )));
             }
-            let v = rt_slot(heap, ctx, context::NAMED_SLOTS + index as usize)?;
+            let v = rt_slot(heap, ctx, environment::NAMED_SLOTS + index as usize)?;
             process.stack.push(v);
             Ok(Exec::Next)
         }
@@ -751,8 +751,8 @@ fn exec<M: Mode>(
             // ADR-029 A.2 (`level0-bound`): `g` on every activation on the side stack.
             #[cfg(feature = "level0-bound")]
             crate::level0_bound::guard_event();
-            let ctx = interp.materialise_in::<M::Store>(heap, process, fi)?;
-            process.stack.push(ctx);
+            let view = interp.view_as::<M::Store>(heap, process, fi)?;
+            process.stack.push(view);
             Ok(Exec::Next)
         }
         I::StoreReceiverVariable(n) | I::PopStoreReceiverVariable(n) => {
@@ -920,7 +920,7 @@ fn exec<M: Mode>(
             // ADR-029 A.2 (`level0-bound`): a store into a context older than the extent.
             #[cfg(feature = "level0-bound")]
             crate::level0_bound::outer_write(heap, process, ctx);
-            let slot = context::NAMED_SLOTS + index as usize;
+            let slot = environment::NAMED_SLOTS + index as usize;
             // C.3: a store into an older `Context` — the defining context of the `atomic:` block
             // or of a block created before the attempt — is undo-logged like an object slot,
             // through the mode (ADR-019 C.11); the attempt's own contexts need nothing, since a

@@ -76,7 +76,7 @@ The corpus is ManyTalk-native rather than an import of a standard library:
 ## The classes the runtime knows by name
 
 The runtime makes and reads instances of kernel classes, signals them and sends to them. The image's
-table of well-known classes has 80 of them by position. Some forty others it knows by name
+table of well-known classes has 83 of them by position. Some forty others it knows by name
 (`KERNEL_CLASSES` in `mt-interp/src/kernel_classes.rs`): the errors it signals, `RegionDescriptor`,
 `CapturePlan`, `ChangeJournalBinding`, whose bindings go along with a message, and the like. Each is the first class of its name in the heap's class table, found
 once, when the session begins, and `Interpreter::global_class`, `signal_named` and

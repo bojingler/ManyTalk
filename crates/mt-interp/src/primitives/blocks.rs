@@ -3,7 +3,7 @@
 
 use mt_authority::Recipient;
 use mt_bytecode::layout::{block, method};
-use mt_core::layout::{block_closure, context, safe_callable, well_known_classes};
+use mt_core::layout::{block_closure, environment, safe_callable, well_known_classes};
 use mt_core::{Oop, Tag};
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_process::{Frame, FrameKind, Process};
@@ -554,13 +554,14 @@ pub(crate) fn build_environment(
     if levels == 0 {
         return Ok(Oop::NULL);
     }
-    let class = interp.require_class(well_known_classes::CONTEXT)?;
+    let class = interp.require_class(well_known_classes::VARIABLE_ENVIRONMENT)?;
     let mark = interp.scratch.len();
     let built = (|| -> Result<Oop, VmError> {
         // Outermost first so each level can point at the one outside it.
         for level in (0..levels).rev() {
-            let mut request = AllocRequest::pointers(class, context::NAMED_SLOTS + width[level])
-                .with_tag(Tag::RUNTIME);
+            let mut request =
+                AllocRequest::pointers(class, environment::NAMED_SLOTS + width[level])
+                    .with_tag(Tag::RUNTIME);
             if shared {
                 // A structure of the callable, as its template is (ADR-018 C.2): never charged
                 // to an allocation lease.
@@ -574,13 +575,13 @@ pub(crate) fn build_environment(
                 None => interp.alloc(heap, process, request)?,
             };
             if !shared {
-                rt_set_slot(heap, ctx, context::PROCESS, process.object)?;
+                rt_set_slot(heap, ctx, environment::PROCESS, process.object)?;
             }
             if let Some(&outer) = interp.scratch.get(mark..).and_then(|s| s.last()) {
-                rt_set_slot(heap, ctx, context::OUTER, outer)?;
+                rt_set_slot(heap, ctx, environment::OUTER, outer)?;
             }
-            rt_set_slot(heap, ctx, context::FRAME_ID, small(-1))?;
-            rt_set_slot(heap, ctx, context::GENERATION, small(0))?;
+            rt_set_slot(heap, ctx, environment::FRAME_ID, small(-1))?;
+            rt_set_slot(heap, ctx, environment::GENERATION, small(0))?;
             interp.scratch.push(ctx);
         }
         // scratch[mark + k] is the context for level `levels - k`.
@@ -590,7 +591,7 @@ pub(crate) fn build_environment(
             let index = rt_int(heap, template, e * 3 + 1)? as usize;
             let value = rt_slot(heap, template, e * 3 + 2)?;
             let ctx = interp.scratch[mark + levels - level];
-            rt_set_slot(heap, ctx, context::NAMED_SLOTS + index, value)?;
+            rt_set_slot(heap, ctx, environment::NAMED_SLOTS + index, value)?;
         }
         if shared {
             for k in 0..levels {

@@ -691,7 +691,9 @@ fn the_signal_primitive_writes_no_closure() {
         &k40_attack(
             "mine mine2",
             "mine := 3 k40mk. mine2 := mine shallowCopy. r := mine2 k40signal. \
-             { r. (1 to: 3) allSatisfy: [ :i | (mine2 basicAt: i) == (mine basicAt: i) ]. \
+             { r. (mine2 home == mine home \
+                 and: [ (mine2 basicAt: 1) == (mine basicAt: 1) \
+                 and: [ (mine2 basicAt: 3) == (mine basicAt: 3) ] ]). \
                mine2 value: 7 }",
         ),
         "#(#failed true 7)",

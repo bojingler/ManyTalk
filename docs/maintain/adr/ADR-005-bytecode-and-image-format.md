@@ -1151,5 +1151,37 @@ table for all of it, and the primitives follow that.
 - **`[ … ] value` with `thisContext` in the block** is a closure and has an activation of its own. ADR-004 merges such a block into its method, which nobody
   sees but `thisContext`. The blocks of the control messages stay merged, and `thisContext` there is the method's, as in other Smalltalks. What a method that is
   called from a merged block finds with `thisContext sender` is the method around the block: to show the block there every such block would have to be a closure.
-- **Not yet:** the heap object is still the environment that the activation's blocks use, so a kept context keeps what the variables hold.
 
+## Amendment (runtime layout version 18: an activation's environment and the view of it are two objects, 2027-01-02)
+
+Until now one object did two jobs: it was where the variables lie that an activation's blocks share, and what `thisContext` answered. §28.1 wants the second to
+"keep alive nothing that the activation held", and the first has to outlive the activation as long as a block does. One object can't do both, since the collector
+can't tell who holds it.
+
+- **`VariableEnvironment`**, the well-known class 82, appended: `PROCESS`, `CODE`, `OUTER`, `HOME`, `FRAME_ID`, `GENERATION`, `RECEIVER`, `VIEW`, then the arguments and temporaries.
+  Made where a `Context` was. `PC`, `SENDER` and `CLOSURE` are gone: nobody read the closure, `sender` is found in the stack, and the position belongs to the view.
+- **`Context`**: `PROCESS`, `CODE`, `PC`, `FRAME_ID`, `GENERATION`, and no variables. Made when it is asked for; `VIEW` keeps it, so that one activation has one. It doesn't refer
+  back. A live view reads through its frame.
+- **A return stores nothing any more.** It wrote the position into each environment, in the interpreter and in both code generators. So the position of a view is that of the
+  last question, and an activation that ended before anybody had asked has none (0).
+- **In a transaction** both lie with the frame: outside the attempt for a frame that is older, in the enclosing label for a layer's. The store into `VIEW` is bookkeeping, without an undo
+  entry, which a view that outlives the attempt allows.
+- **Who reads a closure by number** doesn't get its environment: `basicAt:` signals `OwnershipError`.
+
+Against the commit before, on a quiet arm64 machine, eleven runs of each by turns; the middle time, and the instructions of the whole process:
+
+| | compiled | interpreted |
+|---|---|---|
+| sends | -1.1 %, instructions -0.3 % | +1.2 %, +4.5 % (0.0 and -0.3 % in two other counts) |
+| the value of a block | 0.0 %, 0.0 % | +1.2 %, +0.1 % |
+| a loop | -0.1 %, +1.0 % | +2.8 %, 0.0 % |
+| an enumeration with a block | 0.0 %, -0.7 % | 0.0 %, 0.0 % |
+| an activation that makes a block | -9.6 %, -9.8 % | -6.6 %, -7.8 % |
+| `thisContext sender` | +30 %, +29 % | +20 %, +17 % |
+| a walk of 50 senders | +28 %, +25 % | +12 %, +12 % |
+| an error, signalled and handled | +5.1 %, +5.3 % | +4.5 %, +2.9 % |
+
+The interpreted loop takes longer for the same instructions. Nothing that it runs was changed, so it is probably where the code lies in the binary; such a
+swing is reported and not hunted (D75). Dearer are those who look, by a second object each time.
+
+The image format stays 5, which no release has had yet, and an image has neither object.

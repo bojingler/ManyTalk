@@ -267,8 +267,8 @@ The runtime's trusted accessors bypass the mode as well as the authority, so the
 - **Trusted stores.** Inside an attempt a trusted store writes only an object the attempt
   allocated, or runtime bookkeeping that §16.7.2 keeps out of snapshot data. Bookkeeping says so
   with `rt_set_bookkeeping_slot` (`mt_authority::write_bookkeeping_slot_trusted`) and its reason:
-  the symbol table, an older frame's `Context`, the export's allocations outside the chunks (C.6),
-  the process's own name, a live context's sender link.
+  the symbol table, an older frame's environment and the view of it, with its position, the export's allocations outside the
+  chunks (C.6), the process's own name.
 - **Stores on the program's behalf** into storage the program could write itself go through the
   mode (`rt_set_owned_slot`, `rt_set_owned_byte`: `write_owned` first): `StoreOuterTemporary`,
   `contextTempAt:put:`, an exception's `signalContext` (so that an abort restores it, §17.4) and
@@ -706,10 +706,10 @@ slice NF1, ADR-040 F); only the block's value and a non-local return commit.
   allocated after the rollback, where a shortage could no longer be reported at the send.
   `Interpreter::extract_arguments` does so for the arguments of a restart, all in one call, so that
   what they share arrives once, and makes the Array that carries them in the same place.
-- **A rebuilt block** (ADR-040 F.2) has its old code. A `Context` it closes over that lies outside the
+- **A rebuilt block** (ADR-040 F.2) has its old code. An environment it closes over that lies outside the
   scopes stays, and with it the bindings, as the rollback leaves them, and the home of a `^`. One that
-  lies inside is replaced by a context with the slots that the capture manifests name, carried as an
-  operand is, and `nil` elsewhere; it denotes an activation that has ended, so a `^` to it signals
+  lies inside is replaced by one with the slots that the capture manifests name, carried as an
+  operand is, and `nil` elsewhere, and without a view; it denotes an activation that has ended, so a `^` to it signals
   `CannotReturn`. One plan covers all operands: what two blocks shared they share again.
 - **At each boundary**, innermost first and after the scope's cleanups, the frame finds a pending
   transfer that abandons (`Pending::abandons`). A layer is discarded and its reads stay in the read

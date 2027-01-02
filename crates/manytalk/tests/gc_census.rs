@@ -3,7 +3,7 @@
 //! against counts known by hand, not calibrated against what it predicts: rung 1's and rung 2's
 //! samples (ADR-031 G.1, H row 2), since slice WS-P8.0b rung 3's (H row 3, a window of 100 slots)
 //! and since slice WS-P8.0c rung 4's two forms (H row 4, real blocks; the kinds with their class,
-//! `Context`, `BlockClosure` or `other`, and the allocations by class; since slice WS-P8.0d the
+//! `VariableEnvironment`, `BlockClosure` or `other`, and the allocations by class; since slice WS-P8.0d the
 //! census's names of every class, its `cstore` and `calloc` lines; since slice WS-P8.0e rung 10's,
 //! H row 10, churn over a retained heap of two pages, in the doit's frame and forked as `gc_costs`
 //! measures it) run at two iteration counts, and the difference of the two
@@ -481,33 +481,38 @@ fn the_census_reproduces_the_hand_count_of_rung_three() {
 /// Rung 4's two forms against their hand counts (ADR-031 J.3, H row 4; the slice's notes of
 /// WS-P8.0c, written before the census ran them), per iteration, with the census's class axis.
 /// The doit's frame is materialised in both runs (4a at its first iteration, 4b before the loop),
-/// so every temporary of the loop is read and written in its heap `Context` (`blocks.rs`,
+/// so every temporary of the loop is read and written in its heap `VariableEnvironment` (`blocks.rs`,
 /// "Materialisation rules"), and no collection ages it: every holder made in the run is young.
 ///
 /// Counted anew for slice WS-SP1 (rung 2's note): in each form one `at:` and one `at:put:` lost their
 /// bodies, 9 steps, and 6 loads of an immediate and 4 of a reference, all of them the image's.
 ///
+/// And on 2027-01-02, again before the census ran, for runtime layout 18, whose environment has neither a
+/// PC nor the closure, and a slot for the view that is not written when it is made. 4a has the same counts
+/// with the other class. 4b has one store less, the PC at the return, and two initialising ones less; `add`'s
+/// environment is two words shorter.
+///
 /// 4a, 38 steps (47 before): the doit's 27 (rung 1's 26 with the block's five steps and the temporary's
 /// reset in place of the sum's six), `new:` 4, the block 7 (it reads `checksum` and
 /// `buffer` one scope out and stores `checksum` there). 42 loads (52 before): rung 1's 22 (the
-/// literal `1` and `#at:` read from the block), eight from the `Context` (`i` three times, the
+/// literal `1` and `#at:` read from the block), eight from the environment (`i` three times, the
 /// limit, `buffer`, `step`, and the block's `checksum` and `buffer`), the block literal, the
 /// `value` send's two and `activate_block`'s nine (the closure's COMPILED_BLOCK, OUTER_CONTEXT
-/// twice and RECEIVER; the block's NUM_ARGS, NUM_TEMPS, BYTECODES; the `Context`'s PROCESS and
-/// HOME). Five stores a barrier sees, all into the doit's `Context`: `step := nil` over the last
+/// twice and RECEIVER; the block's NUM_ARGS, NUM_TEMPS, BYTECODES; the environment's PROCESS and
+/// HOME). Five stores a barrier sees, all into the doit's environment: `step := nil` over the last
 /// closure, `buffer`, `step :=` the closure over `nil`, `checksum` and `i`. The closure's three
 /// initialising stores. Two objects: the buffer (6 words), the closure (5).
 ///
 /// 4b, 40 steps (49 before): the doit's 24, `new:` 4, `add`'s block 5, the inner block 7.
 /// 57 loads (67 before): the doit frame's 37 (rung 1's literals, global and sends but `at:`, seven from the
-/// doit's `Context`, the `value:` send's two and `activate_block`'s nine), `add`'s frame's 13 (the
-/// block literal, `step` from its `Context`, the `value` send's two, `activate_block`'s nine), the
+/// doit's environment, the `value:` send's two and `activate_block`'s nine), `add`'s frame's 13 (the
+/// block literal, `step` from its environment, the `value` send's two, `activate_block`'s nine), the
 /// inner block's 7 (`checksum` two scopes out — the `OUTER` slot, then the slot —, `b`, the
-/// literal, `at:`'s selector and `CLASS_INDEX`, the store's `OUTER`). Five stores a barrier sees,
-/// all into `Context`s: the doit's `buffer`, `checksum` and `i`, `add`'s `step` and its PC at the
-/// return (`return_from_top` of a materialised frame). Fourteen initialising stores: `add`'s new
-/// `Context` (nine named slots and its two temporaries) and the closure's three. Three objects:
-/// the buffer, `add`'s `Context` (2 + 10 + 2 words) and the closure.
+/// literal, `at:`'s selector and `CLASS_INDEX`, the store's `OUTER`). Four stores a barrier sees (5
+/// before), all into environments: the doit's `buffer`, `checksum` and `i`, and `add`'s `step`.
+/// Twelve initialising stores (14 before): `add`'s new environment (seven named slots and its two
+/// temporaries) and the closure's three. Three objects: the buffer, `add`'s environment (2 + 8 + 2
+/// words, 14 before) and the closure.
 #[test]
 fn the_census_reproduces_the_hand_counts_of_rung_four() {
     let image = image();
@@ -551,11 +556,11 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
                 1,
             ),
             (
-                "load path=plain holder=runtime/young/self/Context value=imm",
+                "load path=plain holder=runtime/young/self/VariableEnvironment value=imm",
                 5,
             ),
             (
-                "load path=plain holder=runtime/young/self/Context value=ref",
+                "load path=plain holder=runtime/young/self/VariableEnvironment value=ref",
                 5,
             ),
             // The closures' COMPILED_BLOCK and OUTER_CONTEXT twice; their RECEIVER, `nil`, apart.
@@ -568,19 +573,19 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
                 1,
             ),
             (
-                "store path=plain init=0 holder=runtime/young/self/Context value=nil vkind=- old=ref",
+                "store path=plain init=0 holder=runtime/young/self/VariableEnvironment value=nil vkind=- old=ref",
                 1,
             ),
             (
-                "store path=plain init=0 holder=runtime/young/self/Context value=ref vkind=own/young/self/other old=ref",
+                "store path=plain init=0 holder=runtime/young/self/VariableEnvironment value=ref vkind=own/young/self/other old=ref",
                 1,
             ),
             (
-                "store path=plain init=0 holder=runtime/young/self/Context value=ref vkind=own/young/self/BlockClosure old=nil",
+                "store path=plain init=0 holder=runtime/young/self/VariableEnvironment value=ref vkind=own/young/self/BlockClosure old=nil",
                 1,
             ),
             (
-                "store path=plain init=0 holder=runtime/young/self/Context value=imm vkind=- old=imm",
+                "store path=plain init=0 holder=runtime/young/self/VariableEnvironment value=imm vkind=- old=imm",
                 2,
             ),
             (
@@ -588,7 +593,7 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
                 1,
             ),
             (
-                "store path=plain init=1 holder=own/young/self/BlockClosure value=ref vkind=runtime/young/self/Context old=nil",
+                "store path=plain init=1 holder=own/young/self/BlockClosure value=ref vkind=runtime/young/self/VariableEnvironment old=nil",
                 1,
             ),
             (
@@ -605,18 +610,18 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
             ("steps", 40),
             ("loads", 57),
             ("refloads", 32),
-            ("stores", 5),
+            ("stores", 4),
             ("refstores", 2),
-            ("initstores", 14),
+            ("initstores", 12),
             ("units", 2),
             ("objects", 3),
-            ("words", 25),
+            ("words", 23),
             ("alloc class=other what=objects", 1),
             ("alloc class=other what=words", 6),
             ("alloc class=BlockClosure what=objects", 1),
             ("alloc class=BlockClosure what=words", 5),
-            ("alloc class=Context what=objects", 1),
-            ("alloc class=Context what=words", 14),
+            ("alloc class=VariableEnvironment what=objects", 1),
+            ("alloc class=VariableEnvironment what=words", 12),
             // The doit's method (4 / 5), `add`'s block (2 / 3) and the inner block (3 / 2).
             (
                 "load path=plain holder=runtime/young/runtime/other value=imm",
@@ -639,11 +644,11 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
                 1,
             ),
             (
-                "load path=plain holder=runtime/young/self/Context value=imm",
+                "load path=plain holder=runtime/young/self/VariableEnvironment value=imm",
                 5,
             ),
             (
-                "load path=plain holder=runtime/young/self/Context value=ref",
+                "load path=plain holder=runtime/young/self/VariableEnvironment value=ref",
                 11,
             ),
             // The closures' COMPILED_BLOCK and OUTER_CONTEXT twice; their RECEIVER, `nil`, apart.
@@ -656,41 +661,37 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
                 2,
             ),
             (
-                "store path=plain init=0 holder=runtime/young/self/Context value=ref vkind=own/young/self/other old=ref",
+                "store path=plain init=0 holder=runtime/young/self/VariableEnvironment value=ref vkind=own/young/self/other old=ref",
                 1,
             ),
             (
-                "store path=plain init=0 holder=runtime/young/self/Context value=imm vkind=- old=imm",
-                3,
+                "store path=plain init=0 holder=runtime/young/self/VariableEnvironment value=imm vkind=- old=imm",
+                2,
             ),
             (
-                "store path=plain init=0 holder=runtime/young/self/Context value=ref vkind=own/young/self/BlockClosure old=nil",
+                "store path=plain init=0 holder=runtime/young/self/VariableEnvironment value=ref vkind=own/young/self/BlockClosure old=nil",
                 1,
             ),
-            // `add`'s new `Context`: PROCESS and CODE, PC, FRAME_ID and GENERATION, RECEIVER and
-            // `step`, CLOSURE, OUTER and HOME, `b`.
+            // `add`'s new environment: PROCESS and CODE, FRAME_ID and GENERATION, RECEIVER and `step`,
+            // OUTER and HOME, `b`.
             (
-                "store path=plain init=1 holder=runtime/young/self/Context value=ref vkind=runtime/young/runtime/other old=nil",
+                "store path=plain init=1 holder=runtime/young/self/VariableEnvironment value=ref vkind=runtime/young/runtime/other old=nil",
                 2,
             ),
             (
-                "store path=plain init=1 holder=runtime/young/self/Context value=imm vkind=- old=nil",
-                3,
-            ),
-            (
-                "store path=plain init=1 holder=runtime/young/self/Context value=nil vkind=- old=nil",
+                "store path=plain init=1 holder=runtime/young/self/VariableEnvironment value=imm vkind=- old=nil",
                 2,
             ),
             (
-                "store path=plain init=1 holder=runtime/young/self/Context value=ref vkind=own/young/self/BlockClosure old=nil",
-                1,
-            ),
-            (
-                "store path=plain init=1 holder=runtime/young/self/Context value=ref vkind=runtime/young/self/Context old=nil",
+                "store path=plain init=1 holder=runtime/young/self/VariableEnvironment value=nil vkind=- old=nil",
                 2,
             ),
             (
-                "store path=plain init=1 holder=runtime/young/self/Context value=ref vkind=own/young/self/other old=nil",
+                "store path=plain init=1 holder=runtime/young/self/VariableEnvironment value=ref vkind=runtime/young/self/VariableEnvironment old=nil",
+                2,
+            ),
+            (
+                "store path=plain init=1 holder=runtime/young/self/VariableEnvironment value=ref vkind=own/young/self/other old=nil",
                 1,
             ),
             // The inner closure's.
@@ -699,7 +700,7 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
                 1,
             ),
             (
-                "store path=plain init=1 holder=own/young/self/BlockClosure value=ref vkind=runtime/young/self/Context old=nil",
+                "store path=plain init=1 holder=own/young/self/BlockClosure value=ref vkind=runtime/young/self/VariableEnvironment old=nil",
                 1,
             ),
             (
@@ -714,10 +715,10 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
 /// lines per iteration against the hand count, written before their first run: rung 2's one store
 /// a barrier sees has an `Array` holder (its aged `holder`) and a `ByteBuffer` value over the last
 /// buffer, and its one object is a `ByteBuffer` of six words; rung 4a's five go into the doit's
-/// `Context`, young here (no collection) — `step := nil` over the last closure, `buffer` over the
+/// environment, young here (no collection) — `step := nil` over the last closure, `buffer` over the
 /// last buffer, `step :=` the new `BlockClosure` over `nil`, `checksum` and `i` immediates over
 /// immediates —, and the closure's three initialising stores into the `BlockClosure`: its
-/// `CompiledBlock`, its outer `Context` and its `nil` receiver.
+/// `CompiledBlock`, its outer environment and its `nil` receiver.
 #[test]
 fn the_census_names_every_class() {
     let image = image();
@@ -740,19 +741,19 @@ fn the_census_names_every_class() {
         "rung 4a, named",
         &[
             (
-                "cstore init=0 holder=Context age=young value=nil old=ref",
+                "cstore init=0 holder=VariableEnvironment age=young value=nil old=ref",
                 1,
             ),
             (
-                "cstore init=0 holder=Context age=young value=ByteBuffer old=ref",
+                "cstore init=0 holder=VariableEnvironment age=young value=ByteBuffer old=ref",
                 1,
             ),
             (
-                "cstore init=0 holder=Context age=young value=BlockClosure old=nil",
+                "cstore init=0 holder=VariableEnvironment age=young value=BlockClosure old=nil",
                 1,
             ),
             (
-                "cstore init=0 holder=Context age=young value=imm old=imm",
+                "cstore init=0 holder=VariableEnvironment age=young value=imm old=imm",
                 2,
             ),
             (
@@ -760,7 +761,7 @@ fn the_census_names_every_class() {
                 1,
             ),
             (
-                "cstore init=1 holder=BlockClosure age=young value=Context old=nil",
+                "cstore init=1 holder=BlockClosure age=young value=VariableEnvironment old=nil",
                 1,
             ),
             (

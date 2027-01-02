@@ -534,6 +534,8 @@ pub struct BoundaryKinds {
     closure: Option<ClassIndex>,
     /// `Context`.
     context: Option<ClassIndex>,
+    /// `VariableEnvironment`: where an activation's variables lie, of which no program has one.
+    environment: Option<ClassIndex>,
     /// `Exception`, for itself and its subclasses.
     exception: Option<ClassIndex>,
     /// `TransferResult`.
@@ -594,6 +596,7 @@ impl BoundaryKinds {
             reject: collect(&[w::SHARED_STORAGE, w::ACTOR_MESSAGE]),
             closure: lookup(w::BLOCK_CLOSURE),
             context: lookup(w::CONTEXT),
+            environment: lookup(w::VARIABLE_ENVIRONMENT),
             exception: lookup(w::EXCEPTION),
             transfer_result: lookup(w::TRANSFER_RESULT),
             identities: collect(&[w::PROCESS, w::TRUE_CLASS, w::FALSE_CLASS]),
@@ -878,7 +881,7 @@ fn classify(
         if Some(class) == kinds.closure {
             return Err(Violation::OrdinaryClosure);
         }
-        if Some(class) == kinds.context {
+        if Some(class) == kinds.context || Some(class) == kinds.environment {
             return Err(Violation::Context);
         }
         if Some(class) == kinds.transfer_result && mode == Mode::RepeatedSharing {
@@ -1052,9 +1055,9 @@ pub enum Holding {
     Member,
     /// An ordinary block of the owner: it holds what it has captured.
     Closure,
-    /// A `Context`. It holds its receiver and its variables while its activation runs, and nothing afterwards
-    /// (§28.1).
-    Context,
+    /// An activation's environment. It holds its receiver and its variables while the activation runs or a block
+    /// of it is there. Its `Context` holds nothing (§28.1) and is [`Foreign`](Self::Foreign).
+    Environment,
     /// Any other storage of the owner, or an object that the runtime keeps for it: it holds what it refers to.
     Storage,
     /// A completed value or a read-only object. It holds what it refers to, and others may hold it too.
@@ -1099,9 +1102,12 @@ impl AuthorityTables {
         let among = |classes: &[ClassIndex]| class.is_some_and(|class| classes.contains(&class));
         let tag = heap.tag(oop);
         if tag == Tag::RUNTIME {
-            return if class == kinds.context {
-                Holding::Context
-            } else if among(&kinds.pass) || among(&kinds.reject) || kinds.is_class_object(heap, oop)
+            return if class == kinds.environment {
+                Holding::Environment
+            } else if class == kinds.context
+                || among(&kinds.pass)
+                || among(&kinds.reject)
+                || kinds.is_class_object(heap, oop)
             {
                 Holding::Foreign
             } else {
@@ -1544,6 +1550,7 @@ mod tests {
     const LIVE_OFFER: usize = 16;
     const REQUEST: usize = 17;
     const DESCRIPTOR: usize = 18;
+    const ENVIRONMENT: usize = 19;
 
     struct World {
         heap: Heap,
@@ -1573,7 +1580,7 @@ mod tests {
                 ..HeapConfig::default()
             });
             let mut roots = RootSet::new();
-            for i in 0..=DESCRIPTOR {
+            for i in 0..=ENVIRONMENT {
                 let record = ClassRecord {
                     name_symbol: Oop::NULL,
                     class_object: Oop::NULL,
@@ -1588,7 +1595,7 @@ mod tests {
             }
             // Class objects: `Thing`'s class object is an instance of META_OF_THING, whose class
             // object is an instance of METACLASS.
-            let mut class_objects = vec![Oop::NULL; DESCRIPTOR + 1];
+            let mut class_objects = vec![Oop::NULL; ENVIRONMENT + 1];
             for (i, meta) in [(THING, META_OF_THING), (META_OF_THING, METACLASS)] {
                 let req = AllocRequest::pointers(class(meta), 1).with_tag(Tag::RUNTIME);
                 let oop = heap.alloc(WorkerId(0), &mut roots, req).unwrap();
@@ -1614,6 +1621,7 @@ mod tests {
                     w::TASK => Some(class(TASK)),
                     w::BLOCK_CLOSURE => Some(class(CLOSURE)),
                     w::CONTEXT => Some(class(CONTEXT)),
+                    w::VARIABLE_ENVIRONMENT => Some(class(ENVIRONMENT)),
                     w::EXCEPTION => Some(class(EXCEPTION)),
                     w::TRANSFER_RESULT => Some(class(RESULT)),
                     w::PROCESS => Some(class(PROCESS)),
@@ -2037,6 +2045,7 @@ mod tests {
             for (kind, violation) in [
                 (CLOSURE, Violation::OrdinaryClosure),
                 (CONTEXT, Violation::Context),
+                (ENVIRONMENT, Violation::Context),
                 (EXCEPTION, Violation::Exception),
                 (ERROR, Violation::Exception),
             ] {
@@ -2179,7 +2188,8 @@ mod tests {
         let inside = w.object(THING, w.tag_a(), &[]);
         let plain = w.object(THING, home_tag, &[inside]);
         let block = w.object(CLOSURE, home_tag, &[]);
-        let context = w.object(CONTEXT, Tag::RUNTIME, &[inside]);
+        let environment = w.object(ENVIRONMENT, Tag::RUNTIME, &[inside]);
+        let view = w.object(CONTEXT, Tag::RUNTIME, &[]);
         let future = w.object(FUTURE, Tag::RUNTIME, &[inside]);
         let task = w.object(TASK, Tag::RUNTIME, &[inside]);
         let value = w.value(&[inside]);
@@ -2190,7 +2200,8 @@ mod tests {
             (inside, Holding::Member, Holding::Member),
             (plain, Holding::Storage, Holding::Storage),
             (block, Holding::Closure, Holding::Closure),
-            (context, Holding::Context, Holding::Context),
+            (environment, Holding::Environment, Holding::Environment),
+            (view, Holding::Foreign, Holding::Foreign),
             (future, Holding::Foreign, Holding::Foreign),
             (task, Holding::Storage, Holding::Storage),
             (value, Holding::Value, Holding::Value),

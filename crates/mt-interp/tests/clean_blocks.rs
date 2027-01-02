@@ -17,7 +17,7 @@ use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
     plan_corpus,
 };
-use mt_core::layout::{block_closure, context};
+use mt_core::layout::{block_closure, environment};
 use mt_core::{Oop, Tag};
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::Level0Form;
@@ -480,31 +480,31 @@ fn a_rebuilt_closures_environment_is_the_runtimes_own() {
     let class_of = |s: &Session, oop: Oop| s.heap.class_index_of(oop);
     let context_class = s
         .interp
-        .well_known_class(mt_core::layout::well_known_classes::CONTEXT);
+        .well_known_class(mt_core::layout::well_known_classes::VARIABLE_ENVIRONMENT);
     let closure_class = s
         .interp
         .well_known_class(mt_core::layout::well_known_classes::BLOCK_CLOSURE);
     assert_eq!(class_of(&s, closure), closure_class);
     assert_eq!(s.heap.slot(closure, block_closure::RECEIVER), nil);
     let level1 = s.heap.slot(closure, block_closure::OUTER_CONTEXT);
-    let level2 = s.heap.slot(level1, context::OUTER);
+    let level2 = s.heap.slot(level1, environment::OUTER);
     for (ctx, value) in [(level1, 1), (level2, 2)] {
         assert_eq!(class_of(&s, ctx), context_class);
         assert_eq!(s.heap.tag(ctx), Tag::RUNTIME);
-        assert_eq!(s.heap.slot(ctx, context::HOME), nil);
+        assert_eq!(s.heap.slot(ctx, environment::HOME), nil);
         assert_eq!(
-            s.heap.slot(ctx, context::FRAME_ID),
+            s.heap.slot(ctx, environment::FRAME_ID),
             Oop::small_integer(-1).unwrap()
         );
-        assert_ne!(s.heap.slot(ctx, context::PROCESS), nil);
+        assert_ne!(s.heap.slot(ctx, environment::PROCESS), nil);
         let len = s.heap.len(ctx);
-        assert!(len > context::NAMED_SLOTS);
+        assert!(len > environment::NAMED_SLOTS);
         assert_eq!(
             s.heap.slot(ctx, len - 1),
             Oop::small_integer(value).unwrap()
         );
     }
-    assert_eq!(s.heap.slot(level2, context::OUTER), nil);
+    assert_eq!(s.heap.slot(level2, environment::OUTER), nil);
     // A block that captures nothing is rebuilt without an environment.
     let bare =
         s.run("| p | p := [ :x :y | x * y ] cleanParts. (p at: 1) cleanBlockAt: 1 copying: #()");

@@ -47,7 +47,7 @@
 //! (C.3), whose plain load is what the attempt's mode itself does (C.1).
 
 use mt_bytecode::layout::block;
-use mt_core::layout::{block_closure, capture_manifest_object as cm, context, manifest_entry};
+use mt_core::layout::{block_closure, capture_manifest_object as cm, environment, manifest_entry};
 use mt_core::layout::{safe_callable_template, well_known_classes};
 use mt_core::{Oop, Tag};
 use mt_heap::Heap;
@@ -450,7 +450,7 @@ pub fn resolve_plan(
         let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
         !process.object.is_null()
             && !is_nil(interp, outer)
-            && rt_slot(heap, outer, context::PROCESS)? != process.object
+            && rt_slot(heap, outer, environment::PROCESS)? != process.object
     };
     if foreign && interp.in_returned_storage(heap, process, closure) {
         return Ok(Err(PlanError::ReturnedStorage));
@@ -641,12 +641,12 @@ pub(crate) fn captured_place(
         if is_nil(interp, ctx) {
             return Err(VmError::Layout("captured binding beyond the context chain"));
         }
-        ctx = rt_slot(heap, ctx, context::OUTER)?;
+        ctx = rt_slot(heap, ctx, environment::OUTER)?;
     }
     if is_nil(interp, ctx) {
         return Err(VmError::Layout("captured binding without a context"));
     }
-    Ok((ctx, context::NAMED_SLOTS + index as usize))
+    Ok((ctx, environment::NAMED_SLOTS + index as usize))
 }
 
 /// The boundary engine's verdict on `value`, shared with `recipient` (§7, §6.9.4).

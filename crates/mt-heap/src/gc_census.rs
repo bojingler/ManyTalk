@@ -52,18 +52,19 @@
 //! allocated it** (`self`: the running process, in one of its steps; `process`: another process's
 //! step; `runtime`: outside any step; `before`: no record, the image's objects); and, since slice
 //! WS-P8.0c (ADR-031 I.2, H row 4), its **class**, read from its header's class index for every
-//! object: `Context` (a materialised frame, `mt_core::layout::context`), `BlockClosure`, or `other`
+//! object: `VariableEnvironment` (a materialised frame, `mt_core::layout::environment`; the class of a
+//! `Context` until runtime layout 18), `BlockClosure`, or `other`
 //! — the two classes `mt_interp` registers with [`set_classes`] (the image's well-known classes;
 //! every object is `other` before it does). A kind is written `region/age/allocator/class`
-//! (`runtime/old/self/Context`). ADR-030's three holder kinds follow only in part: a `global` holder
+//! (`runtime/old/self/VariableEnvironment`). ADR-030's three holder kinds follow only in part: a `global` holder
 //! is every one not `own`; a plain level-one holder is an `own` one that has not escaped, which
 //! needs ADR-030 D.2's escape tracking and its routing (D.1), neither of which this census
-//! simulates; its one exception to the global route, a `Context` (D.1), the class axis tells apart.
+//! simulates; its one exception to the global route, a materialised frame (D.1), the class axis tells apart.
 //!
 //! # Every class by name (slice WS-P8.0d; ADR-031 I.2, H row 11)
 //!
 //! Real code stores into many classes, which `other` would hide. Beside the kind lines, whose class
-//! axis stays `Context`, `BlockClosure` or `other`, the census counts the stores a barrier sees
+//! axis stays `VariableEnvironment`, `BlockClosure` or `other`, the census counts the stores a barrier sees
 //! and the initialising ones by the **holder's class**, its age, the **value's class** (for a
 //! reference other than `nil`; else the word's class, `imm`, `nil`, `null`) and the word
 //! overwritten, and the objects and words allocated by **class**, each class by its index. A name
@@ -175,11 +176,11 @@ impl By {
 }
 
 /// The class axis of a kind (slice WS-P8.0c; ADR-031 I.2, H row 4): what ADR-030 routes apart
-/// (D.1: a `Context` is its one exception to the global route) and what pins a block in ADR-030A.
+/// (D.1: a materialised frame is its one exception to the global route) and what pins a block in ADR-030A.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Class {
-    /// A `Context`: a materialised frame (`mt_core::layout::context`).
-    Context,
+    /// A `VariableEnvironment`: a materialised frame (`mt_core::layout::environment`).
+    Environment,
     /// A `BlockClosure`.
     BlockClosure,
     /// Any other class, and every object before the classes are registered.
@@ -189,7 +190,7 @@ pub enum Class {
 impl Class {
     fn name(self) -> &'static str {
         match self {
-            Class::Context => "Context",
+            Class::Environment => "VariableEnvironment",
             Class::BlockClosure => "BlockClosure",
             Class::Other => "other",
         }
@@ -199,13 +200,13 @@ impl Class {
 /// No class registered.
 const NO_CLASS: u32 = u32::MAX;
 
-/// The class indices of `Context` and `BlockClosure` ([`set_classes`]).
+/// The class indices of `VariableEnvironment` and `BlockClosure` ([`set_classes`]).
 static CLASSES: [AtomicU32; 2] = [AtomicU32::new(NO_CLASS), AtomicU32::new(NO_CLASS)];
 
-/// Registers the class indices of `Context` and `BlockClosure` for the class axis: `mt_interp`
+/// Registers the class indices of `VariableEnvironment` and `BlockClosure` for the class axis: `mt_interp`
 /// passes the image's well-known classes when its interpreter is made (slice WS-P8.0c).
-pub fn set_classes(context: Option<u32>, block_closure: Option<u32>) {
-    CLASSES[0].store(context.unwrap_or(NO_CLASS), Ordering::Relaxed);
+pub fn set_classes(environment: Option<u32>, block_closure: Option<u32>) {
+    CLASSES[0].store(environment.unwrap_or(NO_CLASS), Ordering::Relaxed);
     CLASSES[1].store(block_closure.unwrap_or(NO_CLASS), Ordering::Relaxed);
 }
 
@@ -218,7 +219,7 @@ fn class_of(heap: &SharedHeap, oop: Oop) -> Class {
 /// The class axis of class index `index`.
 fn class_by_index(index: u32) -> Class {
     if index == CLASSES[0].load(Ordering::Relaxed) {
-        Class::Context
+        Class::Environment
     } else if index == CLASSES[1].load(Ordering::Relaxed) {
         Class::BlockClosure
     } else {
@@ -1337,7 +1338,7 @@ mod tests {
         let alloc = |c: &Counts, words: bool| {
             sum(c, |k| {
                 *k == Key::Alloc {
-                    class: Class::Context,
+                    class: Class::Environment,
                     words,
                 }
             })
@@ -1346,7 +1347,7 @@ mod tests {
         assert_eq!(alloc(&after, true) - alloc(&before, true), 5);
         assert_eq!(
             classes,
-            [Class::Context, Class::BlockClosure, Class::Other],
+            [Class::Environment, Class::BlockClosure, Class::Other],
             "the class axis"
         );
         assert_eq!(class_of(&heap, objects[0]), Class::Other, "none registered");
@@ -1354,8 +1355,8 @@ mod tests {
             region: Region::Runtime,
             young: false,
             by: By::Running,
-            class: Class::Context,
+            class: Class::Environment,
         };
-        assert_eq!(kind.text(), "runtime/old/self/Context");
+        assert_eq!(kind.text(), "runtime/old/self/VariableEnvironment");
     }
 }

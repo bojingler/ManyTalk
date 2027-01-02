@@ -1130,7 +1130,8 @@ fn emission_digest(compile: CompileFn) -> u64 {
 /// Slice WS-SP1 wrote them anew: a send that isn't to `super` looks through the site's three other
 /// entries before it goes to the helper, and an entry's `extra` has 16 bits. Nothing else in the
 /// x86-64 listing changed. Slice WS-SP5 as well: where a special selector's SmallInteger path has no
-/// answer, the site asks the Float routine before it sends.
+/// answer, the site asks the Float routine before it sends. And runtime layout 18 (Foundation §28.1): a return
+/// no longer stores the `pc` into an environment, whose variables begin two slots earlier.
 #[test]
 fn the_off_emission_is_the_emitters_before_the_switch() {
     if mt_heap::STORE_SITE_OBSERVED {
@@ -1141,11 +1142,11 @@ fn the_off_emission_is_the_emitters_before_the_switch() {
     // The send prelude's mask is the stand-in's bit (`Header0::REMOTE`; ADR-T01 D.2, ADR-036's
     // amendment of 2026-12-04), so every compiled cache hit but a super send's tests it. The first
     // pair of digests holds under the mask 0, the one before TESSERA was merged (taken on
-    // 2027-01-01 with the mask set to 0 for the run).
+    // 2027-01-02 with the mask set to 0 for the run).
     let expected = if mt_core::Header0::SEND_PRELUDE_MASK == 0 {
-        (0x4362_C278_CA88_82F1, 0x54F0_BE2F_04CD_F6FA)
+        (0xF20F_722D_4A56_0C2C, 0x24AF_E55A_33D7_4E06)
     } else {
-        (0x1A22_7D20_9847_20D6, 0x45DB_B1FA_CE67_6476)
+        (0x034D_9802_7F2A_DDC5, 0x496C_D274_2672_0A04)
     };
     assert_eq!(
         (arm64, x64),
@@ -1160,8 +1161,8 @@ fn the_off_emission_is_the_emitters_before_the_switch() {
 /// x86-64's with `mov r9, r8` and the subtraction of the base, its third instruction the shift,
 /// and ends at the label its first branch goes to, the store right after it. Counted per method
 /// over the golden methods and 500 generated ones, the two architectures' predicates agree;
-/// x86-64's stores are the same with the switch as without it, each reference store behind a
-/// predicate and the others the returns' `pc` (C.5: an immediate, which escapes nothing, put
+/// x86-64's stores are the same with the switch as without it, each behind a
+/// predicate (C.5: one of an immediate needs none, which escapes nothing and is put
 /// into `r8` by the instruction before). Without the switch neither emits a predicate, nor in
 /// `InAttempt` code compiled without it (the region asks for the predicate in `Plain` code
 /// alone).

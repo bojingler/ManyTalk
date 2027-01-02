@@ -38,9 +38,21 @@ across a logical suspension point. A step reads its frame's bytecodes at the pla
 located them, valid until the next round of the handshake, and decodes the instruction inline
 (WS-T0; ADR-005's amendment). Where a class's layout changes, each frame takes its code's new
 bytecodes in the visit of that stop and goes on at its `pc` (`Frame::renew`;
-[part 7](syntax-sources-image.md#code-under-a-changed-class-layout)). `thisContext` is a lazy
-`ContextRef`, the view of one activation
-(§28.1). Its reads ask first whether the activation is the asking process's (`OwnershipError`), then whether its
+[part 7](syntax-sources-image.md#code-under-a-changed-class-layout)).
+
+**An activation has up to two objects of its own in the heap**, and most have none (ADR-005's amendment; §28.1).
+
+- **The environment**, a `VariableEnvironment`, is made when the frame makes a block, and before a view
+  (`Interpreter::materialise`; `Frame::context` names it). The arguments and temporaries move into it for good, and the
+  frame's own code uses them there too. Closures name it, and its `OUTER` and `HOME` are environments. It lives as long as one
+  of the activation's blocks does. No program gets one.
+- **The view**, a `Context`, is made when somebody asks: `thisContext`, a walk of the senders, a home, a signal
+  (`Interpreter::view_of_frame`). It names the process, the code, the frame with its stamp and the position when it was last
+  asked for, and nothing that the activation holds, so a kept one keeps nothing alive. The environment names it, and two questions
+  about one activation answer the same object. Of an activation that ended before anybody had asked, the position is 0: a return
+  writes nothing down.
+
+A view's reads ask first whether the activation is the asking process's (`OwnershipError`), then whether its
 frame still stands (`live_frame_of_context`: the frame's stamp, which no other activation of the process
 gets; `InvalidContextOperation`), and only then look. Which activation it is, everybody may know. No primitive
 stores into a context, and none moves control to one.

@@ -2629,15 +2629,18 @@ fn hand_built_callable(w: &mut World, method_selector: &str, slots: usize, initi
 /// A hand-built shared environment (slice WS-K91, `build_environment`'s `shared` form): one
 /// read-only synthetic `Context`, `PROCESS` nil, holding `value` in its slot 0.
 fn hand_built_environment(w: &mut World, value: i64) -> Handle {
-    use mt_core::layout::context;
-    let environment = w.instance("Context", 1);
+    use mt_core::layout::environment;
+    let environment = w.instance("VariableEnvironment", 1);
     let e = w.oop(environment);
     w.heap
-        .set_slot(e, context::FRAME_ID, Oop::small_integer(-1).unwrap());
+        .set_slot(e, environment::FRAME_ID, Oop::small_integer(-1).unwrap());
     w.heap
-        .set_slot(e, context::GENERATION, Oop::small_integer(0).unwrap());
-    w.heap
-        .set_slot(e, context::NAMED_SLOTS, Oop::small_integer(value).unwrap());
+        .set_slot(e, environment::GENERATION, Oop::small_integer(0).unwrap());
+    w.heap.set_slot(
+        e,
+        environment::NAMED_SLOTS,
+        Oop::small_integer(value).unwrap(),
+    );
     w.heap.set_tag(e, Tag::VALUE);
     environment
 }
@@ -2681,7 +2684,7 @@ fn every_invocation_reads_a_shared_environment_and_a_store_into_it_faults() {
     // (`capture::ResolvedPlan::shares_environment`, the verifier's manifest rule); seeded with one
     // here, scBlock2's `t := t + a` faults on the read-only environment instead of reaching the
     // next invocation: the run ends with the store's error and the environment keeps 10.
-    use mt_core::layout::context;
+    use mt_core::layout::environment;
     let mut w = World::new();
     safe_callable_scripts(&mut w);
     script(
@@ -2717,7 +2720,7 @@ fn every_invocation_reads_a_shared_environment_and_a_store_into_it_faults() {
     );
     let e = w.oop(seeded);
     assert_eq!(
-        w.heap.slot(e, context::NAMED_SLOTS),
+        w.heap.slot(e, environment::NAMED_SLOTS),
         Oop::small_integer(10).unwrap()
     );
 }
@@ -2727,8 +2730,7 @@ fn every_reader_of_a_shared_environments_process_slot_answers_another_process() 
     // Slice WS-K91: a shared environment's PROCESS is nil — it belongs to no process. No closure
     // or frame has it as its own context, so none of these reaches it; each answers "another
     // process's" for it, the direction that refuses: the home check of a non-local return
-    // (Foreign), the live frame a context denotes (none), and a `Context` primitive, which takes
-    // a runtime-protected context only and so fails for the read-only environment.
+    // (Foreign) and the live frame an environment denotes (none).
     let mut w = World::new();
     safe_callable_scripts(&mut w);
     w.finish();
@@ -2744,18 +2746,10 @@ fn every_reader_of_a_shared_environments_process_slot_answers_another_process() 
         mt_interp::blocks::HomeStatus::Foreign
     );
     assert_eq!(
-        interp.live_frame_of_context(&w.heap, &process, e).unwrap(),
+        interp
+            .live_frame_of_environment(&w.heap, &process, e)
+            .unwrap(),
         None
-    );
-    let step = run_with_callable(&mut w, "tempOf:", environment);
-    let Step::Done(answer) = step else {
-        panic!("tempOf: {step:?}");
-    };
-    let failed = w.intern("outOfBounds");
-    assert_eq!(
-        answer,
-        w.oop(failed),
-        "contextTempAt refuses the environment"
     );
 }
 

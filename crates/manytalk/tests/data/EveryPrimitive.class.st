@@ -98,6 +98,8 @@ EveryPrimitive class >> asReceiver: aNumber selector: aSelector row: aRow [
 		given := ((self argumentsWith: other) at: aRow) copyFrom: 1 to: aSelector numArgs.
 		before := self fieldsOf: object.
 		answer := [ object perform: aSelector withArguments: given ] on: Error do: [ :e | e return: nil ].
+		"§28.1: what an activation's blocks share is shown to nobody."
+		(Behavior classOf: answer) == VariableEnvironment ifTrue: [ ^ #environment ].
 		(self is: before as: (self fieldsOf: object))
 			ifFalse: [ #changed ]
 			ifTrue: [

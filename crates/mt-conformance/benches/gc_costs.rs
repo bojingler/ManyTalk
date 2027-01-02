@@ -3644,8 +3644,9 @@ fn derived_tables(
         let by_holder = own * 0.155 + (stores - own) * 0.863;
         // Slice WS-P8.0c: ADR-030 D.1 routes a `Context` to level one, its one exception to the
         // global route; every other store takes the global holder's path.
-        let into_context =
-            r.whole_loop(r.sum("store ", |k| seen(k) && holder_class(k) == "Context")) / secs;
+        let into_context = r.whole_loop(r.sum("store ", |k| {
+            seen(k) && holder_class(k) == "VariableEnvironment"
+        })) / secs;
         let by_routing = into_context * 0.155 + (stores - into_context) * 0.863;
         println!(
             "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
@@ -3707,7 +3708,7 @@ fn census_context_table(grid: &str, rows: &[CensusRow]) {
         let seen = |k: &str| k.starts_with("store ") && k.contains(" init=0 ");
         let init = |k: &str| k.starts_with("store ") && k.contains(" init=1 ");
         let count = |f: &dyn Fn(&str) -> bool| r.sum("store ", |k| f(k)) / n;
-        let ctx = |k: &str| holder_class(k) == "Context";
+        let ctx = |k: &str| holder_class(k) == "VariableEnvironment";
         let alloc =
             |class: &str, what: &str| r.get(&format!("alloc class={class} what={what}")) / n;
         println!(
@@ -3734,8 +3735,8 @@ fn census_context_table(grid: &str, rows: &[CensusRow]) {
             f3(count(&|k| init(k) && ctx(k))),
             f3(count(&|k| init(k) && holder_class(k) == "BlockClosure")),
             f3(count(&|k| init(k) && holder_class(k) == "other")),
-            f3(alloc("Context", "objects")),
-            f3(alloc("Context", "words")),
+            f3(alloc("VariableEnvironment", "objects")),
+            f3(alloc("VariableEnvironment", "words")),
             f3(alloc("BlockClosure", "objects")),
             f3(alloc("BlockClosure", "words")),
             f3(alloc("other", "objects")),
@@ -5226,7 +5227,7 @@ fn rung11_census_tables(grid: &str, rows: &[Census11], timed: Option<&Timed11>) 
         let seen = |k: &str| k.contains(" init=0 ");
         let init = |k: &str| k.contains(" init=1 ");
         let count = |f: &dyn Fn(&str) -> bool| r.sum("store ", |k| f(k)) as i64;
-        let ctx = |k: &str| holder_class(k) == "Context";
+        let ctx = |k: &str| holder_class(k) == "VariableEnvironment";
         let other = |k: &str| holder_class(k) == "other";
         let stores = r.get("stores");
         let into = count(&|k| seen(k) && ctx(k));
@@ -5417,7 +5418,9 @@ fn rung11_census_tables(grid: &str, rows: &[Census11], timed: Option<&Timed11>) 
         let own = r.sum("store ", |k| seen(k) && k.contains(" holder=own/")) / secs;
         let by_old = old_ref * 3.165 + (stores - old_ref) * 0.874;
         let by_holder = own * 0.155 + (stores - own) * 0.863;
-        let into_context = r.sum("store ", |k| seen(k) && holder_class(k) == "Context") / secs;
+        let into_context = r.sum("store ", |k| {
+            seen(k) && holder_class(k) == "VariableEnvironment"
+        }) / secs;
         let by_routing = into_context * 0.155 + (stores - into_context) * 0.863;
         println!(
             "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",

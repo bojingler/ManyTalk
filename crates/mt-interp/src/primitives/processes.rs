@@ -4,7 +4,7 @@
 use std::sync::atomic::{Ordering, fence};
 
 use mt_authority::AccessFault;
-use mt_core::layout::{block_closure, context, process_object, well_known_classes};
+use mt_core::layout::{block_closure, context, environment, process_object, well_known_classes};
 use mt_core::{AllocationClass, Oop, Tag};
 use mt_heap::Heap;
 use mt_process::Process;
@@ -241,7 +241,7 @@ fn foreign_context(heap: &Heap, process: &Process, ctx: Oop) -> Result<bool, VmE
     Ok(!process.object.is_null() && rt_slot(heap, ctx, context::PROCESS)? != process.object)
 }
 
-/// The context and the frame of `call`'s receiver where a read of §28.1 may go on: a live activation of the
+/// The frame of `call`'s receiver where a read of §28.1 may go on: a live activation of the
 /// calling process. Another process's is refused first, whether it lives or not, with `OwnershipError`, and
 /// one that has ended with `InvalidContextOperation`.
 macro_rules! live_activation {
@@ -259,7 +259,7 @@ macro_rules! live_activation {
             ));
         }
         match $interp.live_frame_of_context($heap, $process, ctx)? {
-            Some(index) => (ctx, index),
+            Some(index) => index,
             None => {
                 return $interp.signal_from_primitive(
                     $heap,
@@ -313,14 +313,14 @@ pub fn context_sender(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let (_, index) = live_activation!(interp, heap, process, call);
+    let index = live_activation!(interp, heap, process, call);
     let Some(sender) = (0..index).rev().find(|&j| !process.frames[j].is_native()) else {
         return ret(interp.nil);
     };
     if interp.is_callback_entry(heap, process, sender) {
         return ret(interp.nil);
     }
-    ret(interp.materialise(heap, process, sender)?)
+    ret(interp.view_of_frame(heap, process, sender)?)
 }
 
 /// `Context >> method`, for everybody (§28.1).
@@ -343,8 +343,8 @@ pub fn context_receiver(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let (ctx, _) = live_activation!(interp, heap, process, call);
-    ret(rt_slot(heap, ctx, context::RECEIVER)?)
+    let index = live_activation!(interp, heap, process, call);
+    ret(process.frames[index].receiver)
 }
 
 /// `Context >> pc`, for everybody (§28.1): of a live activation of the calling process where it is, and
@@ -364,11 +364,15 @@ pub fn context_pc(
     }
 }
 
-/// `context` where it is an activation of `process`, and `nil` for another's and for none: who asks for a home
-/// gets its description then (§6.8.8, §6.8.11).
-fn own_home(interp: &Interpreter, heap: &Heap, process: &Process, home: Oop) -> Out {
-    let own = interp.is_runtime_context(heap, home) && !foreign_context(heap, process, home)?;
-    ret(if own { home } else { interp.nil })
+/// The context of the activation whose environment `home` is, where it is one of `process`, and `nil` for another's and
+/// for none: who asks for a home gets its description then (§6.8.8, §6.8.11).
+fn own_home(interp: &mut Interpreter, heap: &mut Heap, process: &mut Process, home: Oop) -> Out {
+    if !interp.is_environment(heap, home)
+        || rt_slot(heap, home, environment::PROCESS)? != process.object
+    {
+        return ret(interp.nil);
+    }
+    ret(interp.view_of_environment(heap, process, home)?)
 }
 
 /// `Context >> primHome`: the home of a live block activation, itself for a method's, and `nil` where the
@@ -379,8 +383,12 @@ pub fn context_home(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let (ctx, _) = live_activation!(interp, heap, process, call);
-    own_home(interp, heap, process, rt_slot(heap, ctx, context::HOME)?)
+    let index = live_activation!(interp, heap, process, call);
+    let frame = process.frames[index];
+    if frame.kind == mt_process::FrameKind::Method {
+        return ret(call.receiver(process));
+    }
+    own_home(interp, heap, process, frame.home)
 }
 
 /// `BlockClosure >> primHome`: the home activation of the block for the process that has made the block, and
@@ -396,14 +404,11 @@ pub fn block_home(
         return Ok(PrimResult::Fail);
     }
     let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
-    if !interp.is_runtime_context(heap, outer) {
+    if !interp.is_environment(heap, outer) {
         return ret(interp.nil);
     }
-    own_home(interp, heap, process, rt_slot(heap, outer, context::HOME)?)
-}
-
-fn temp_count(heap: &Heap, ctx: Oop) -> usize {
-    heap.len(ctx).saturating_sub(context::NAMED_SLOTS)
+    let home = rt_slot(heap, outer, environment::HOME)?;
+    own_home(interp, heap, process, home)
 }
 
 /// `Context >> tempAt:` (arguments first, 1-based).
@@ -413,10 +418,10 @@ pub fn context_temp_at(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let (ctx, _) = live_activation!(interp, heap, process, call);
+    let index = live_activation!(interp, heap, process, call);
     match int_arg(call, process, 0) {
-        Some(i) if i >= 1 && (i as usize) <= temp_count(heap, ctx) => {
-            ret(rt_slot(heap, ctx, context::NAMED_SLOTS + i as usize - 1)?)
+        Some(i) if i >= 1 && i <= i64::from(process.frames[index].num_temps) => {
+            ret(interp.read_temp(heap, process, index, i as usize - 1)?)
         }
         _ => Ok(PrimResult::Fail),
     }

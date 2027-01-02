@@ -1523,7 +1523,7 @@ impl Interpreter {
             use mt_core::layout::well_known_classes as wk;
             mt_heap::gc_census::set_classes(
                 interp
-                    .well_known_class(wk::CONTEXT)
+                    .well_known_class(wk::VARIABLE_ENVIRONMENT)
                     .map(mt_core::ClassIndex::get),
                 interp
                     .well_known_class(wk::BLOCK_CLOSURE)

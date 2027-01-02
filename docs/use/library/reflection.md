@@ -100,7 +100,7 @@ signalled it:
 | `sourceText`, `sourceRange` | the expression that it evaluates, as it is written; the place of these characters in the method's `sourceCode` | the whole method or block |
 | `home` | the run of the method in which the block stands; in a child process a `HomeDescriptor`, which only tells the method | `InvalidContextOperation` |
 
-So keep what you need of a context, and not the context: when its method or block has returned, it shows nothing any more.
+So keep what you need of a context, and not the context: when its method or block has returned, it shows nothing any more, and keeps nothing in memory.
 
 ```smalltalk
 | block kept |

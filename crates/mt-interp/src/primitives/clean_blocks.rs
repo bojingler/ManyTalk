@@ -44,7 +44,7 @@ use mt_bytecode::layout::{block, method};
 use mt_core::Oop;
 use mt_core::Tag;
 use mt_core::layout::{
-    block_closure, capture_manifest_object as cm, context, global_binding, globals_table,
+    block_closure, capture_manifest_object as cm, environment, global_binding, globals_table,
     special_objects, well_known_classes,
 };
 use mt_heap::{AllocRequest, Heap};
@@ -423,19 +423,19 @@ pub fn method_clean_block_at_copying(
     interp.scratch.extend(values);
     let contexts = interp.scratch.len();
     let made = (|| -> Result<Oop, VmError> {
-        let context_class = interp.require_class(well_known_classes::CONTEXT)?;
+        let context_class = interp.require_class(well_known_classes::VARIABLE_ENVIRONMENT)?;
         for level in (0..levels).rev() {
             let request =
-                AllocRequest::pointers(context_class, context::NAMED_SLOTS + width[level])
+                AllocRequest::pointers(context_class, environment::NAMED_SLOTS + width[level])
                     .with_tag(Tag::RUNTIME);
             let ctx = interp.alloc(heap, process, request)?;
-            rt_set_slot(heap, ctx, context::PROCESS, process.object)?;
+            rt_set_slot(heap, ctx, environment::PROCESS, process.object)?;
             if interp.scratch.len() > contexts {
                 let outer = interp.scratch[interp.scratch.len() - 1];
-                rt_set_slot(heap, ctx, context::OUTER, outer)?;
+                rt_set_slot(heap, ctx, environment::OUTER, outer)?;
             }
-            rt_set_slot(heap, ctx, context::FRAME_ID, small(-1))?;
-            rt_set_slot(heap, ctx, context::GENERATION, small(0))?;
+            rt_set_slot(heap, ctx, environment::FRAME_ID, small(-1))?;
+            rt_set_slot(heap, ctx, environment::GENERATION, small(0))?;
             interp.scratch.push(ctx);
         }
         // A closure is an object the runtime creates for the execution itself (ADR-018 C.2), as
@@ -462,7 +462,12 @@ pub fn method_clean_block_at_copying(
     for (k, &(level, index)) in slots.iter().enumerate() {
         let value = interp.scratch[mark + 1 + k];
         let ctx = interp.scratch[contexts + levels - usize::from(level)];
-        rt_set_slot(heap, ctx, context::NAMED_SLOTS + usize::from(index), value)?;
+        rt_set_slot(
+            heap,
+            ctx,
+            environment::NAMED_SLOTS + usize::from(index),
+            value,
+        )?;
     }
     let outer = if levels == 0 {
         interp.nil

@@ -300,3 +300,107 @@ ConformanceLiveContextTest >> testALiteralBlockIsAnActivationWhereItNamesItsCont
 	true ifTrue: [ self assert: thisContext == method ].
 	1 to: 1 do: [ :i | self assert: thisContext == method ]
 ]
+
+{ #category : #support }
+ConformanceLiveContextTest class >> contextAfterFilling: aWeakArray [
+	"A context of an activation whose receiver stays, and whose variables were the only ones to hold what is in aWeakArray."
+	| var captured kept var plain |
+	captured := Array new: 1000.
+	plain := Array new: 1000.
+	aWeakArray at: 1 put: captured; at: 2 put: plain.
+	kept := [ captured size ].
+	self assertSize: kept value.
+	^ thisContext
+]
+
+{ #category : #support }
+ConformanceLiveContextTest class >> assertSize: anInteger [
+	anInteger = 1000 ifFalse: [ self error: 'the block saw another Array' ]
+]
+
+{ #category : #tests }
+ConformanceLiveContextTest >> testAContextKeepsNothingOfItsActivation [
+	<conforms: 'F-34.3-600'>
+	"§28.1: a context that is kept keeps alive nothing that the activation held, whether a block had captured it or not."
+	| held context |
+	held := WeakArray new: 2.
+	context := self class contextAfterFilling: held.
+	RuntimeDiagnostics collectGarbage.
+	self assert: (held at: 1) isNil.
+	self assert: (held at: 2) isNil.
+	self deny: context isLive.
+	self assert: #contextAfterFilling: equals: context selector
+]
+
+{ #category : #tests }
+ConformanceLiveContextTest >> testOneActivationHasOneContext [
+	"Whoever asks, and in whichever way. What an activation's blocks share is shown to nobody."
+	| here block |
+	here := thisContext.
+	block := [ thisContext home ].
+	self assert: here == thisContext.
+	self assert: block value == here.
+	self assert: block home == here.
+	self assert: [ thisContext sender ] value == here.
+	self assert: [ 1 / 0 ] home == here.
+	self assert: (self class nameOf: [ block basicAt: 2 ]) equals: #OwnershipError.
+	self assert: (self class nameOf: [ block instVarAt: 2 ]) equals: #SubscriptOutOfBounds
+]
+
+{ #category : #tests }
+ConformanceLiveContextTest >> testAViewThatATransactionHasAskedFor [
+	"The activation is older than the transaction. What it asks for stays valid after the transaction has been discarded and a collection has passed, and
+	the transaction's own activations are over."
+	| here inner kept |
+	here := OrderedCollection new.
+	kept := [ thisContext ].
+	inner := [ Transaction atomic: [
+		| var context |
+		context := thisContext.
+		[ context isNil ] whileFalse: [ context := context sender ].
+		Error signal: 'discard' ] ] on: Error do: [ :e | e return: e signalerContext ].
+	RuntimeDiagnostics collectGarbage.
+	here add: thisContext.
+	self assert: here first isLive.
+	self assert: here first == kept home.
+	self assert: #testAViewThatATransactionHasAskedFor equals: here first selector.
+	self assert: (here first variableNamed: #here) == here.
+	self assert: (inner isNil or: [ inner isLive not ])
+]
+
+{ #category : #support }
+ConformanceLiveContextTest class >> askedTwice [
+	| first |
+	first := thisContext.
+	^ { first. thisContext }
+]
+
+{ #category : #tests }
+ConformanceLiveContextTest >> testAContextThatIsAskedForTwiceIsOne [
+	"One activation has one context. Where it ended in the source nobody writes down, so it tells its whole method."
+	| asked |
+	asked := self class askedTwice.
+	self assert: (asked at: 1) == (asked at: 2).
+	self deny: (asked at: 1) isLive.
+	self assert: (asked at: 1) method sourceCode equals: (asked at: 1) sourceText
+]
+
+{ #category : #tests }
+ConformanceLiveContextTest >> testAHomeThatNobodyHadLookedAt [
+	"Its activation has ended before anybody asked: it tells which one it was, and its whole method in the source. Asked for the first time by a transaction that is
+	discarded, it is there afterwards."
+	| home block |
+	block := self class endedHome.
+	[ Transaction atomic: [ block home. Error signal: 'discard' ] ] on: Error do: [ :e | e return: nil ].
+	RuntimeDiagnostics collectGarbage.
+	(1 to: 2000) collect: [ :i | Array new: 5 ].
+	self assert: #endedHome equals: block home selector.
+	self assert: block home == block home.
+	home := self class endedHome home.
+	self deny: home isLive.
+	self assert: #endedHome equals: home selector.
+	self deny: home == self class endedHome home.
+	self assert: home process == Processor activeProcess.
+	self assert: 0 equals: home pc.
+	self assert: home method sourceCode equals: home sourceText
+]

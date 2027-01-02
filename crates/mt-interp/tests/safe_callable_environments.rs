@@ -13,7 +13,7 @@ use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
     plan_corpus,
 };
-use mt_core::layout::{context, safe_callable, well_known_classes};
+use mt_core::layout::{environment, safe_callable, well_known_classes};
 use mt_core::{Oop, Tag};
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::{
@@ -230,24 +230,24 @@ impl Session {
 fn shared_context(s: &Session, environment: Oop) -> Vec<i64> {
     let class = s
         .interp
-        .well_known_class(well_known_classes::CONTEXT)
+        .well_known_class(well_known_classes::VARIABLE_ENVIRONMENT)
         .unwrap();
     assert_eq!(s.heap.class_index(environment), class);
     assert_eq!(s.heap.tag(environment), Tag::VALUE, "read-only");
     let nil = s.interp.nil();
     for slot in [
-        context::PROCESS,
-        context::HOME,
-        context::CODE,
-        context::SENDER,
+        environment::PROCESS,
+        environment::HOME,
+        environment::CODE,
+        environment::VIEW,
     ] {
         assert_eq!(s.heap.slot(environment, slot), nil, "slot {slot}");
     }
     assert_eq!(
-        s.small(s.heap.slot(environment, context::FRAME_ID)),
+        s.small(s.heap.slot(environment, environment::FRAME_ID)),
         Some(-1)
     );
-    (context::NAMED_SLOTS..s.heap.len(environment))
+    (environment::NAMED_SLOTS..s.heap.len(environment))
         .filter_map(|i| s.small(s.heap.slot(environment, i)))
         .collect()
 }
@@ -260,7 +260,7 @@ fn a_callable_over_immutable_bindings_carries_one_read_only_environment() {
         .environment_of("| l | l := 7. [ :x | x + l ] asSafeCallable")
         .expect("an environment");
     assert_eq!(shared_context(&s, environment), vec![7]);
-    assert_eq!(s.heap.slot(environment, context::OUTER), s.interp.nil());
+    assert_eq!(s.heap.slot(environment, environment::OUTER), s.interp.nil());
     // Two: `e` an argument of the enclosing block, `l` the doit's; the inner context's OUTER is
     // the outer one, each read-only and of no process.
     let inner = s
@@ -269,7 +269,7 @@ fn a_callable_over_immutable_bindings_carries_one_read_only_environment() {
         )
         .expect("an environment");
     assert_eq!(shared_context(&s, inner), vec![5]);
-    let outer = s.heap.slot(inner, context::OUTER);
+    let outer = s.heap.slot(inner, environment::OUTER);
     assert_eq!(shared_context(&s, outer), vec![7]);
     // A snapshotted cell: each invocation builds its own (§6.9.4); no capture: none to build.
     assert_eq!(
@@ -295,7 +295,7 @@ fn an_invocation_in_a_shared_environment_allocates_nothing() {
     // twin over a snapshotted cell, after a collection: the words the active semispace carved
     // meanwhile (`RuntimeDiagnostics heap`'s fourth element), no collection in between. The
     // shared environment's invocations carve nothing beyond the diagnostics' own record; the
-    // private ones at least the two contexts each builds (12 words and more apiece).
+    // private ones at least the two environments each builds (10 words and more apiece).
     let mut s = Session::open(1);
     let measure = |callable: &str| {
         format!(
@@ -313,7 +313,7 @@ fn an_invocation_in_a_shared_environment_allocates_nothing() {
         "| var z | z := 0. [ :x | x + l + e + z ] asSafeCallableUnder: #(z)",
     ));
     assert!(
-        private >= 20_000 * 2 * 12,
+        private >= 20_000 * 2 * 10,
         "the private environments: {private} words"
     );
     assert!(

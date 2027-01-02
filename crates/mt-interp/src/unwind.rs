@@ -45,7 +45,7 @@
 
 use mt_authority::{AccessFault, AccessMode};
 use mt_bytecode::{Instruction, layout::method};
-use mt_core::layout::{class_object, context, future_object, well_known_classes};
+use mt_core::layout::{class_object, environment, future_object, well_known_classes};
 use mt_core::{ClassIndex, Oop};
 use mt_heap::Heap;
 use mt_ledger::MessageKind;
@@ -57,7 +57,7 @@ use mt_process::{
 use crate::answer_plans::governs_in_place;
 use crate::placeholders::{exception_object, global_names};
 use crate::primitives::{PrimCall, PrimResult};
-use crate::runtime::{require, rt_bytes, rt_set_slot, rt_set_slot_as, rt_slot, small};
+use crate::runtime::{require, rt_bytes, rt_set_slot, rt_slot, small};
 use crate::send::activate_method;
 use crate::structured::NextStop;
 use crate::transactions::Mode;
@@ -162,8 +162,7 @@ impl Interpreter {
         Step::Done(value)
     }
 
-    /// Local return of `value` from the top frame: writes the pc back into a materialised
-    /// context, delivers the value into the receiver slot and, when the frame below is an
+    /// Local return of `value` from the top frame: delivers the value into the receiver slot and, when the frame below is an
     /// `ensure:` activation whose protected block this return completes, marks it and raises the
     /// cancellation mask for the cleanup its body runs itself from here on
     /// ([`Process::protected_block_returned`]).
@@ -176,22 +175,13 @@ impl Interpreter {
         // The measuring build `interp-stats` (slice WS-J0A): a local return.
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::LocalReturns);
-        let Some(top) = process.top_index() else {
+        if process.top_index().is_none() {
             return Step::Error(VmError::NotRunnable);
-        };
-        let f = process.frames[top];
-        // ADR-037 C.5 (slice WS-Y2): the `pc` is an immediate, which escapes nothing — the store
-        // without the space's post-write half, whatever the mode.
-        if f.is_materialised()
-            && let Err(e) = rt_set_slot_as::<mt_heap::Unengaged>(
-                heap,
-                f.context,
-                context::PC,
-                small(i64::from(f.pc)),
-            )
-        {
-            return Step::Error(e);
         }
+        #[cfg(feature = "level0-bound")]
+        let f = process.frames[process.frames.len() - 1];
+        #[cfg(not(feature = "level0-bound"))]
+        let _ = heap;
         process.return_value(value);
         // ADR-029 A.2 (`level0-bound`): the normal return, with the caller's next bytecode.
         #[cfg(feature = "level0-bound")]
@@ -365,7 +355,7 @@ impl Interpreter {
             return Step::Continue;
         }
         if let Some(NextStop::Cleanup(i)) = stop {
-            let location = process.arm_cleanup(i, pending, self.nil, context::NAMED_SLOTS);
+            let location = process.arm_cleanup(i, pending, self.nil, environment::NAMED_SLOTS);
             let block = match self.read_location(heap, process, location) {
                 Ok(b) => b,
                 Err(e) => return Step::Error(e),
@@ -443,7 +433,7 @@ impl Interpreter {
                     f.receiver = block;
                     process.stack[receiver_slot] = block;
                     if !ctx.is_null()
-                        && let Err(e) = rt_set_slot(heap, ctx, context::RECEIVER, block)
+                        && let Err(e) = rt_set_slot(heap, ctx, environment::RECEIVER, block)
                     {
                         return Step::Error(e);
                     }
@@ -1270,7 +1260,7 @@ impl Interpreter {
         else {
             return PrimResult::Control(Step::Error(VmError::NotRunnable));
         };
-        let ctx = match self.materialise(heap, process, top) {
+        let ctx = match self.view_of_frame(heap, process, top) {
             Ok(c) if names_context => c,
             Ok(_) => self.nil,
             Err(e) => return PrimResult::Control(Step::Error(e)),

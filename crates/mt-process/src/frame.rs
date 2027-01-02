@@ -851,11 +851,11 @@ pub struct Frame {
     pub closure: Oop,
     /// The defining `Context` of a block frame (the closure's outer context), else `Oop::NULL`.
     pub outer: Oop,
-    /// The home method `Context` of a block frame, `nil` where it has none in its process (the
+    /// The environment of a block frame's home method, `nil` where it has none in its process (the
     /// body of a child or of a safe callable's invocation, and the blocks made in it; §6.8.8);
     /// `Oop::NULL` for a method frame alone, which is its own home.
     pub home: Oop,
-    /// The materialised `Context` of this frame, or `Oop::NULL`.
+    /// The environment of this frame (`VariableEnvironment`), once it has one, or `Oop::NULL`.
     pub context: Oop,
     /// Generation stamp; a `FrameRef` with another stamp is stale.
     pub generation: u64,
@@ -921,7 +921,7 @@ impl Frame {
         matches!(self.kind, FrameKind::Native(_))
     }
 
-    /// Whether the temporaries live in a heap `Context`.
+    /// Whether the temporaries live in an environment in the heap.
     pub fn is_materialised(&self) -> bool {
         !self.context.is_null()
     }

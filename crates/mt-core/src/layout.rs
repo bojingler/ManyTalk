@@ -169,7 +169,11 @@ use crate::Format;
 ///
 /// The same version, which no release has had yet, gives a [`transfer_receiver`] two slots more,
 /// [`transfer_receiver::DOMAIN`] and [`transfer_receiver::REGION`] (Foundation §4.17.5, §4.19.2).
-pub const RUNTIME_LAYOUT_VERSION: u16 = 17;
+///
+/// 18 since an activation's variables and the view of it are two objects (Foundation §28.1; ADR-005's amendment): an
+/// [`environment`], of the new well-known class 82, and a [`context`] of five slots. The image format stays 5, which no
+/// release has had yet; an image has neither object, since no process travels in one.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 18;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -397,8 +401,10 @@ pub mod well_known_classes {
     /// send to a receiver with H0's `REMOTE` bit looks its selector up in, without a superclass
     /// walk (`mt_interp`'s `send_at`). Abstract and never instantiated.
     pub const REMOTE_STAND_IN: usize = 81;
+    /// `VariableEnvironment` ([`super::environment`]; position 82 came with layout version 18).
+    pub const VARIABLE_ENVIRONMENT: usize = 82;
     /// Number of well-known classes.
-    pub const COUNT: usize = 82;
+    pub const COUNT: usize = 83;
 
     /// Corpus class name at each position.
     pub const NAMES: [&str; COUNT] = [
@@ -484,6 +490,7 @@ pub mod well_known_classes {
         "AnswerPlan",
         "RemoteObject",
         "RemoteStandIn",
+        "VariableEnvironment",
     ];
 }
 
@@ -727,35 +734,51 @@ pub mod process_object {
     pub const SLOT_COUNT: usize = 3;
 }
 
-/// A materialised frame (`thisContext`, or the defining context captured by a block). Frames
-/// live on the process's logical stack until they are reified or captured; a materialised frame
-/// keeps its arguments and temporaries in the indexed part of this object.
+/// The environment of an activation (`VariableEnvironment`): what the blocks made in it reach its arguments,
+/// its temporaries and its receiver by, as long as one of them lives. Frames live on the process's logical
+/// stack; a frame that makes a block, or of which somebody asks for the view ([`context`]), moves its variables
+/// into the indexed part of this object, for good. The runtime's own: no program gets one (Foundation §28.1).
+pub mod environment {
+    /// The owning `Process` object.
+    pub const PROCESS: usize = 0;
+    /// The `CompiledMethod` or `CompiledBlock` being executed.
+    pub const CODE: usize = 1;
+    /// The defining (outer) environment of a block's activation, else `nil`.
+    pub const OUTER: usize = 2;
+    /// The home method's environment (non-local-return target); a method activation's own oop; `nil` for the
+    /// body of a child or of a safe callable's invocation and the blocks made in it, whose home no
+    /// return reaches (§6.8.8).
+    pub const HOME: usize = 3;
+    /// SmallInteger: the frame id in the process's logical stack.
+    pub const FRAME_ID: usize = 4;
+    /// SmallInteger: the generation stamp; a stale stamp means the frame has returned
+    /// (`CannotReturn`, §5.4).
+    pub const GENERATION: usize = 5;
+    /// The receiver.
+    pub const RECEIVER: usize = 6;
+    /// The activation's [`context`](super::context), once somebody has asked for it, else `nil`: two questions about one
+    /// activation answer the same object.
+    pub const VIEW: usize = 7;
+    /// Number of named slots; the indexed part holds `num_args + num_temps` slots.
+    pub const NAMED_SLOTS: usize = 8;
+}
+
+/// A `Context`: the view of one activation that `thisContext` answers (Foundation §28.1). It tells which activation
+/// it is and holds nothing of it, neither its variables nor its [`environment`]: whoever keeps one keeps nothing alive
+/// that the activation held. What the activation holds is read through its frame, as long as that stands.
 pub mod context {
     /// The owning `Process` object.
     pub const PROCESS: usize = 0;
-    /// The sender context, or `nil` until materialised.
-    pub const SENDER: usize = 1;
     /// The `CompiledMethod` or `CompiledBlock` being executed.
-    pub const CODE: usize = 2;
-    /// SmallInteger: the program counter.
-    pub const PC: usize = 3;
-    /// The receiver.
-    pub const RECEIVER: usize = 4;
-    /// The `BlockClosure` for a block context, else `nil`.
-    pub const CLOSURE: usize = 5;
-    /// The defining (outer) context of a block context, else `nil`.
-    pub const OUTER: usize = 6;
-    /// The home method context (non-local-return target); a method context's own oop; `nil` for the
-    /// body of a child or of a safe callable's invocation and the blocks made in it, whose home no
-    /// return reaches (§6.8.8).
-    pub const HOME: usize = 7;
+    pub const CODE: usize = 1;
+    /// SmallInteger: the program counter when the view was last asked for; 0 where the activation had ended before.
+    pub const PC: usize = 2;
     /// SmallInteger: the frame id in the process's logical stack.
-    pub const FRAME_ID: usize = 8;
-    /// SmallInteger: the generation stamp; a stale stamp means the frame has returned
-    /// (`CannotReturn`, §5.4).
-    pub const GENERATION: usize = 9;
-    /// Number of named slots; the indexed part holds `num_args + num_temps` slots.
-    pub const NAMED_SLOTS: usize = 10;
+    pub const FRAME_ID: usize = 3;
+    /// SmallInteger: the generation stamp, which no other activation of the process gets.
+    pub const GENERATION: usize = 4;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 5;
 }
 
 /// A block closure: compiled code plus its defining context and receiver (ADR-005: closures
@@ -763,7 +786,7 @@ pub mod context {
 pub mod block_closure {
     /// The `CompiledBlock`.
     pub const COMPILED_BLOCK: usize = 0;
-    /// The defining [`super::context`] object.
+    /// The defining [`super::environment`].
     pub const OUTER_CONTEXT: usize = 1;
     /// The receiver (`self` of the home method).
     pub const RECEIVER: usize = 2;
@@ -2068,7 +2091,9 @@ mod tests {
         assert_eq!(REMOTE_OBJECT, ANSWER_PLAN + 1);
         assert_eq!(NAMES[REMOTE_OBJECT], "RemoteObject");
         assert_eq!(NAMES[REMOTE_STAND_IN], "RemoteStandIn");
-        assert_eq!(COUNT, REMOTE_STAND_IN + 1);
+        // Layout version 18 (Foundation §28.1) appended the environment of an activation.
+        assert_eq!(NAMES[VARIABLE_ENVIRONMENT], "VariableEnvironment");
+        assert_eq!(COUNT, VARIABLE_ENVIRONMENT + 1);
         let mut sorted = NAMES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -2507,7 +2532,7 @@ mod tests {
                 well_known_classes::REMOTE_STAND_IN,
                 well_known_classes::COUNT
             ),
-            (80, 81, 82)
+            (80, 81, 83)
         );
         assert_eq!(
             well_known_classes::NAMES[well_known_classes::REMOTE_OBJECT],
@@ -2574,7 +2599,16 @@ mod tests {
             [session_marks::FOOTPRINT_COUNT, session_marks::SLOT_COUNT],
             [3, 4]
         );
-        assert_eq!(well_known_classes::COUNT, 82);
+    }
+
+    #[test]
+    fn layout_version_18_parts_an_activations_environment_from_the_view_of_it() {
+        // Foundation §28.1: a class for the environment, two slots fewer before the variables, and a view
+        // without a slot that could hold anything of the activation's.
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 18) };
+        assert_eq!(well_known_classes::VARIABLE_ENVIRONMENT, 82);
+        assert_eq!(environment::NAMED_SLOTS, 8);
+        assert_eq!(context::SLOT_COUNT, 5);
     }
 
     #[test]
@@ -2875,13 +2909,17 @@ mod tests {
     }
 
     #[test]
-    fn context_slots_are_dense() {
+    fn the_slots_of_an_activations_objects_are_dense() {
+        {
+            use environment::*;
+            distinct(
+                &[
+                    PROCESS, CODE, OUTER, HOME, FRAME_ID, GENERATION, RECEIVER, VIEW,
+                ],
+                NAMED_SLOTS,
+            );
+        }
         use context::*;
-        distinct(
-            &[
-                PROCESS, SENDER, CODE, PC, RECEIVER, CLOSURE, OUTER, HOME, FRAME_ID, GENERATION,
-            ],
-            NAMED_SLOTS,
-        );
+        distinct(&[PROCESS, CODE, PC, FRAME_ID, GENERATION], SLOT_COUNT);
     }
 }

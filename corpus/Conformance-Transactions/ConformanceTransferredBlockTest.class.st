@@ -273,6 +273,32 @@ ConformanceTransferredBlockTest >> testTheHomeOfARebuiltBlock [
 		self assert: #cannotReturn equals: answer ]
 ]
 
+{ #category : #fixtures }
+ConformanceTransferredBlockTest >> leaveAfterLookingAtMe: anException [
+	"Somebody has asked for the context of my activation, which goes with the transaction."
+	| here |
+	here := thisContext selector.
+	anException retryUsing: [
+		RuntimeDiagnostics collectGarbage.
+		(1 to: 2000) do: [ :i | Array new: 5 ].
+		{ here. thisContext home } ]
+]
+
+{ #category : #tests }
+ConformanceTransferredBlockTest >> testTheContextOfTheHomeOfARebuiltBlock [
+	"§28.1: the block sees which activation its home was, and that it has ended. The context that was asked for inside is gone with the scope, and the
+	one that it gets now is found again."
+	#(#transaction #child) do: [ :way |
+		| seen home |
+		seen := [ Warning signal: 'outside' ] on: Warning do: [ :w | self run: [ self leaveAfterLookingAtMe: w ] in: way ].
+		home := seen at: 2.
+		self assert: #leaveAfterLookingAtMe: equals: (seen at: 1).
+		self assert: #leaveAfterLookingAtMe: equals: home selector.
+		self deny: home isLive.
+		RuntimeDiagnostics collectGarbage.
+		self assert: #leaveAfterLookingAtMe: equals: home selector ]
+]
+
 { #category : #tests }
 ConformanceTransferredBlockTest >> testTheReceiverOfARebuiltBlock [
 	"§18.5: a receiver that the transaction allocated cannot leave it; one that the block does not use

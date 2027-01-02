@@ -126,7 +126,7 @@ binary there takes the `kernel.mtimage` beside it and writes nothing.
 `inspect` and `verify` take their image as an argument. Every command refuses an image of another
 image format, with the remedy: format 5 is read, and 0.11 wrote format 4. Within a format, `run`,
 `test`, `serve` and `mcp` refuse an image of another runtime layout or bytecode version in the same
-way, older or newer (`unsupported runtime layout version 16: this ManyTalk has runtime layout 17;
+way, older or newer (`unsupported runtime layout version 16: this ManyTalk has runtime layout 18;
 rebuild it with …`). Their refusal says when `$MANYTALK_IMAGE` named the image, and has the whole
 command that rebuilds it where it lies, with its paths quoted as
 [above](#where-the-image-comes-from): `manytalk build --project` for a project's image, and for any

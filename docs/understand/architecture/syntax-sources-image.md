@@ -144,7 +144,7 @@ from M4 `fork:under:` and the parallel collection operations. The corpus passes 
   (`mt_interp::capture::resolve_plan`).
 - **Invocation environments** (ADR-011 D.1 and its amendment of slice WS-K91). A safe callable's
   read-only template records `(level, index, value)` per capture; an invocation runs in an
-  environment of synthetic `Context`s, one per captured scope level. A template that snapshots a
+  environment of synthetic `VariableEnvironment`s, one per captured scope level. A template that snapshots a
   cell gets a fresh environment per invocation (§6.9.4's private cells), as a one-shot callable
   (a child's, a fork's) does. A template of immutable bindings only — the common case since
   temporaries are assign-once bindings (ADR-012) — gets one environment, built with the template
@@ -154,7 +154,7 @@ from M4 `fork:under:` and the parallel collection operations. The corpus passes 
 - **Clean blocks** (ADR-T01 F row H10, TESSERA's decision T18; ADR-005's
   amendment). A clean closure's captured values are read with the capture engine's own readers
   (`capture::manifest_entries`, `captured_value`), in its manifest's order of immutable bindings,
-  and a closure rebuilt from them in another process or actor gets one synthetic `Context` per
+  and a closure rebuilt from them in another process or actor gets one synthetic `VariableEnvironment` per
   scope level, as a safe callable's activation builds its environment. Neither compiler records
   anything new ([part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions)).
 
@@ -351,6 +351,10 @@ runtime layout or bytecode version, by every command that would run it
 (`mt_boot::open_image_bytes_with`). The kernel's sources name their runtime layout too, in
 `corpus/Kernel-Objects/runtime-layout.st`, and a binary of another layout does not build them
 (`session::check_kernel_layout`): they would compile, and read the wrong slots.
+
+**Runtime layout 18** parts an activation's environment from the view of it ([part 4](processes-and-scheduler.md)): a well-known
+class more, `VariableEnvironment`. An image holds neither object, so the format stays 5, and the kernel's code is the same. It is
+a layout of its own because every binary reads these slots.
 
 **Image format 3**, with runtime layout 14 (ADR-042 B), is format 2 with other literals: an array
 literal, a capture plan's names and an array literal among a pragma's arguments are completed

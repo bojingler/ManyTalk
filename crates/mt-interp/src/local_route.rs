@@ -316,7 +316,14 @@ impl Interpreter {
             Some(_) => false,
             None => process.authority.has_home() && process.authority.home_tag() == request.tag,
         };
-        own || (request.tag == Tag::RUNTIME && self.well_known_class(wk::CONTEXT) == class)
+        own || (request.tag == Tag::RUNTIME && self.is_class_of_activations(class))
+    }
+
+    /// Whether `class` is that of an activation's environment or of its view.
+    #[inline]
+    fn is_class_of_activations(&self, class: Option<mt_core::ClassIndex>) -> bool {
+        self.well_known_class(wk::VARIABLE_ENVIRONMENT) == class
+            || self.well_known_class(wk::CONTEXT) == class
     }
 
     /// [`alloc_low_latency`](Self::alloc_low_latency)'s slow path (slice WS-Y7: its body before
@@ -430,10 +437,10 @@ impl Interpreter {
             Some(_) => false,
             None => process.authority.has_home() && process.authority.home_tag() == request.tag,
         };
-        // A frame's `Context` (`materialise`: runtime-protected, never `for_runtime`, slice
+        // A frame's environment and the view of it (`materialise`: runtime-protected, never `for_runtime`, slice
         // WS-Y3b's finding — the suite's 67 M words the tag rule left global were these): the
         // process's own record, B.1's hint.
-        if own || (request.tag == Tag::RUNTIME && self.well_known_class(wk::CONTEXT) == class) {
+        if own || (request.tag == Tag::RUNTIME && self.is_class_of_activations(class)) {
             Ok(())
         } else {
             Err(2)
