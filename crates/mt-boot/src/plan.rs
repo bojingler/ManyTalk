@@ -14,7 +14,8 @@ use mt_compiler::{
 use mt_syntax::tonel::{
     ClassDef, ClassKind, ClassSideForm, ClassSideList, ClassVariablesPolicy, DeclaredRule,
     EscapeSchema, ExportProjectionDecl, InstanceShape, MethodDef, TemporariesPolicy, TonelError,
-    TonelPackage, WEAK_INSTANCE_VARIABLES_REFUSED, read_corpus, read_roots, unsubclassable_message,
+    TonelPackage, WEAK_INSTANCE_VARIABLES_REFUSED, extension_package, read_corpus, read_roots,
+    unsubclassable_message,
 };
 use mt_syntax::{Span, line_columns};
 
@@ -276,6 +277,13 @@ pub enum BootErrorKind {
     /// until the collector handled them — `#weak` until slice WS-W2.1, `#ephemeron` until
     /// WS-W2.2 —, and every shape is planned since.
     Shape,
+    /// A warning, not an error: a method whose category does not name the package in whose directory it
+    /// stands, so that the next save of the tools leaves it in no file or writes it into another's. In the
+    /// image the category alone says to which package a method belongs, so a method on a class
+    /// of another package has to stand in `*Package` or `*Package-protocol`
+    /// ([`mt_syntax::tonel::extension_package`]), and a star on a method of its own class may not name
+    /// another package, or none.
+    Category,
     /// A warning, not an error: a block literal sent to a boundary operation captures a `var`
     /// cell without a snapshot or a process-owned `self` (slice A13,
     /// [`mt_compiler::boundaries`]).
@@ -516,7 +524,8 @@ pub struct BootPlan {
     pub corpus_hash: [u8; 32],
     /// Problems found; an image is built only from a plan without errors.
     pub errors: Vec<BootError>,
-    /// Warnings (kind [`BootErrorKind::BoundaryCapture`]): reported, never fatal.
+    /// Warnings (kinds [`BootErrorKind::BoundaryCapture`] and [`BootErrorKind::Category`]): reported, never
+    /// fatal.
     pub warnings: Vec<BootError>,
     /// Counts.
     pub summary: BootSummary,
@@ -1381,6 +1390,111 @@ impl<'a> Planner<'a> {
         methods
     }
 
+    /// For a method `def` that the file `first` defines too: `:` and the line of that one, and where both are
+    /// the same text, what may have happened and what to do. The tools write a method that changes its file
+    /// into the new one before they take it out of the old one, and a process that ends between the two
+    /// leaves it in both.
+    fn first_definition(
+        &self,
+        class_name: &str,
+        def: &MethodDef,
+        first: &Path,
+    ) -> (String, String) {
+        let other = self
+            .packages
+            .iter()
+            .flat_map(|package| {
+                let classes = package.classes.iter().map(|c| (&c.path, &c.methods));
+                let extensions = package.extensions.iter();
+                classes.chain(extensions.map(|e| (&e.path, &e.methods)))
+            })
+            .filter(|(path, _)| *path == first)
+            .flat_map(|(_, methods)| methods)
+            .find(|m| m.class_side == def.class_side && m.selector == def.selector);
+        let Some(other) = other else {
+            return (String::new(), String::new());
+        };
+        let line = format!(":{}", other.line);
+        if other.source.trim_end() != def.source.trim_end() {
+            return (line, String::new());
+        }
+        let category = |def: &MethodDef| match &def.category {
+            Some(category) => format!("in `{category}`"),
+            None => "in no category".to_string(),
+        };
+        let side = if def.class_side { " class" } else { "" };
+        let interrupted = format!(
+            ", with the same text: there {}, here {}. If saving {class_name}{side} >> {} in another category was interrupted between the two files, delete it in the one whose category you don't want",
+            category(other),
+            category(def),
+            def.selector
+        );
+        (line, interrupted)
+    }
+
+    /// Why the category of `def`, a method in the directory of `package` on `class_name`, does not say
+    /// that the method is of that package ([`BootErrorKind::Category`]), with the one to write.
+    fn category_problem(&self, class_name: &str, def: &MethodDef, package: &str) -> Option<String> {
+        let is_package = |name: &str| self.packages.iter().any(|p| p.name == name);
+        let category = def.category.as_deref().unwrap_or("");
+        let named = extension_package(category, is_package);
+        let owner = self.defs.get(class_name).map(|(_, owner)| *owner)?;
+        let own = owner == package;
+        if named == Some(package) || own && !category.starts_with('*') {
+            return None;
+        }
+        // What the category says beside a package: all of a plain one, and behind a star what
+        // follows the package it names, or this package written with other capitals.
+        let protocol = match (category.strip_prefix('*'), named) {
+            (None, _) => category,
+            (Some(rest), Some(named)) => rest[named.len()..].trim_start_matches('-'),
+            (Some(rest), None) => (rest.get(..package.len()))
+                .filter(|start| start.eq_ignore_ascii_case(package))
+                .map(|_| &rest[package.len()..])
+                .filter(|rest| rest.is_empty() || rest.starts_with('-'))
+                .map_or("", |rest| rest.trim_start_matches('-')),
+        };
+        let longest =
+            named.filter(|named| named.len() > package.len() && named.starts_with(package));
+        let says = match named {
+            Some(named) if longest.is_some() => {
+                format!("`{category}` names {named}, the longest name of a package that is there")
+            }
+            Some(named) => format!("`{category}` names {named}"),
+            None if category.is_empty() => "it has none".to_string(),
+            None if category.starts_with('*') => {
+                format!("`{category}` names no package (capitals count)")
+            }
+            None => format!("`{category}` names none"),
+        };
+        let side = if def.class_side { " class" } else { "" };
+        let method = format!("{class_name}{side} >> {}", def.selector);
+        if own {
+            let write = if protocol.is_empty() {
+                "a protocol without a star".to_string()
+            } else {
+                format!("#'{protocol}'")
+            };
+            return Some(format!(
+                "{method}: {class_name} is a class of {package} itself, and {says}. Write {write}"
+            ));
+        }
+        let with_protocol = format!("*{package}-{protocol}");
+        let write = if protocol.is_empty()
+            || extension_package(&with_protocol, is_package) != Some(package)
+        {
+            format!("*{package}")
+        } else {
+            with_protocol
+        };
+        let or = longest.map_or(String::new(), |named| {
+            format!(", or move the method into the folder of {named} if it is that one's")
+        });
+        Some(format!(
+            "{method}: {package} adds this method to a class of {owner}, so its category has to name {package}, and {says}. Write {{ #category : #'{write}' }}{or}"
+        ))
+    }
+
     /// Compiles one method under its package's policy for plain temporaries (ADR-012 §6; an
     /// extension method follows the package that defines it).
     #[allow(clippy::too_many_arguments)]
@@ -1399,8 +1513,9 @@ impl<'a> Planner<'a> {
         let key = (class_name.to_string(), def.class_side, def.selector.clone());
         if let Some(first) = seen.get(&key) {
             let side = if def.class_side { " class" } else { "" };
+            let (line, interrupted) = self.first_definition(class_name, def, first);
             let message = format!(
-                "{class_name}{side} >> {} is already defined in {}",
+                "{class_name}{side} >> {} is already defined in {}{line}{interrupted}",
                 def.selector,
                 first.display()
             );
@@ -1414,6 +1529,15 @@ impl<'a> Planner<'a> {
             return;
         }
         seen.insert(key, path.clone());
+        if let Some(message) = self.category_problem(class_name, def, &package.name) {
+            self.warnings.push(BootError {
+                kind: BootErrorKind::Category,
+                path: path.clone(),
+                line: def.line,
+                column: 1,
+                message,
+            });
+        }
         if !def.class_side
             && ["=", "hash"].contains(&def.selector.as_str())
             && self.defines_no_equality(class_name)
@@ -1868,7 +1992,7 @@ mod tests {
                     "Class { #name : #Text, #superclass : #ValueObject, #kind : #value, #domain : #text, #type : #variableByte }",
                 ],
                 &[
-                    "Extension { #name : #Object }\n{ #category : #'*Kernel-Values' }\nObject >> asPoint [ ^ Point x: 0 y: 0 ]\nObject class >> pointClass [ ^ Point ]",
+                    "Extension { #name : #Object }\n{ #category : #'*Kernel-Values' }\nObject >> asPoint [ ^ Point x: 0 y: 0 ]\n{ #category : #'*Kernel-Values-points' }\nObject class >> pointClass [ ^ Point ]",
                 ],
             ),
         ]
@@ -1881,6 +2005,7 @@ mod tests {
         let reassigning = "Class { #name : #Counter, #superclass : nil, #instVars : [ 'n' ] }
 Counter >> bump [ | t | t := n. t := t + 1. n := t ]";
         let extension = "Extension { #name : #Counter }
+{ #category : #'*Native-Extension' }
 Counter >> twice [ | t | t := 1. t := t + 1. ^ t ]";
         let mut classic = package("Legacy-Thing", &[], &[], &[reassigning], &[]);
         classic.temporaries = mt_syntax::TemporariesPolicy::Classic;
@@ -2151,6 +2276,74 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             name: "Default".into(),
         }));
         assert!(plan.methods_of("SubRegistry", true).next().is_some());
+    }
+
+    /// The category of a method names the package in whose directory it stands: the message says what
+    /// it names and what to write, for every method at once. `PackageCategoryTest` in the corpus has the
+    /// same sentences.
+    #[test]
+    fn a_category_that_names_another_package_is_a_warning_with_the_one_to_write() {
+        let object = [
+            "Class { #name : #Object, #superclass : nil }",
+            "Class { #name : #IdentityObject, #superclass : #Object }",
+        ];
+        let order = ["Class { #name : #Order, #superclass : #IdentityObject }
+{ #category : #'*Nowhere-adding' }
+Order >> a [ ^ 1 ]
+{ #category : #'*Shop-adding' }
+Order >> own [ ^ 1 ]
+{ #category : #'*Shop-Core' }
+Order class >> b [ ^ 1 ]
+{ #category : #adding }
+Order >> right [ ^ 1 ]
+Order >> bare [ ^ 1 ]"];
+        let shop = ["Extension { #name : #Object }
+{ #category : #'*Shop-Core---asking' }
+Object >> c [ ^ 1 ]
+{ #category : #'Core-asking' }
+Object >> d [ ^ 1 ]
+{ #category : #'*Shop-more' }
+Object >> e [ ^ 1 ]"];
+        let core = ["Extension { #name : #Object }
+{ #category : #'*Kernel-Objects-shop' }
+Object >> f [ ^ 1 ]
+{ #category : #accessing }
+Object class >> g [ ^ 1 ]
+{ #category : #'*shop-core-asking' }
+Object >> h [ ^ 1 ]
+Object >> i [ ^ 1 ]
+{ #category : #'*Nowhere' }
+Object >> j [ ^ 1 ]
+{ #category : #'*Shop-Core' }
+Object >> k [ ^ 1 ]
+{ #category : #'*Shop-Core-a-b' }
+Object >> l [ ^ 1 ]"];
+        let plan = BootPlan::build(
+            &[
+                package("Kernel-Objects", &[], &[], &object, &[]),
+                package("Shop", &["Kernel-Objects"], &[], &order, &shop),
+                package("Shop-Core", &["Shop"], &[], &[], &core),
+            ],
+            &BootOptions::default(),
+        );
+        assert!(plan.is_ok(), "{:#?}", plan.errors);
+        assert!((plan.warnings.iter()).all(|w| w.kind == BootErrorKind::Category));
+        let messages: Vec<&str> = plan.warnings.iter().map(|w| w.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "Order >> a: Order is a class of Shop itself, and `*Nowhere-adding` names no package (capitals count). Write a protocol without a star",
+                "Order class >> b: Order is a class of Shop itself, and `*Shop-Core` names Shop-Core, the longest name of a package that is there. Write a protocol without a star",
+                "Object >> c: Shop adds this method to a class of Kernel-Objects, so its category has to name Shop, and `*Shop-Core---asking` names Shop-Core, the longest name of a package that is there. Write { #category : #'*Shop-asking' }, or move the method into the folder of Shop-Core if it is that one's",
+                "Object >> d: Shop adds this method to a class of Kernel-Objects, so its category has to name Shop, and `Core-asking` names none. Write { #category : #'*Shop' }",
+                "Object >> f: Shop-Core adds this method to a class of Kernel-Objects, so its category has to name Shop-Core, and `*Kernel-Objects-shop` names Kernel-Objects. Write { #category : #'*Shop-Core-shop' }",
+                "Object class >> g: Shop-Core adds this method to a class of Kernel-Objects, so its category has to name Shop-Core, and `accessing` names none. Write { #category : #'*Shop-Core-accessing' }",
+                "Object >> h: Shop-Core adds this method to a class of Kernel-Objects, so its category has to name Shop-Core, and `*shop-core-asking` names no package (capitals count). Write { #category : #'*Shop-Core-asking' }",
+                "Object >> i: Shop-Core adds this method to a class of Kernel-Objects, so its category has to name Shop-Core, and it has none. Write { #category : #'*Shop-Core' }",
+                "Object >> j: Shop-Core adds this method to a class of Kernel-Objects, so its category has to name Shop-Core, and `*Nowhere` names no package (capitals count). Write { #category : #'*Shop-Core' }",
+            ]
+        );
+        assert_eq!(plan.warnings[0].line, 3);
     }
 
     #[test]

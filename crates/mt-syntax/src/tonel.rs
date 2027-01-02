@@ -1040,6 +1040,21 @@ impl ClassDef {
     }
 }
 
+/// The package that a method's category names: `*Package` or `*Package-protocol`, Tonel's convention
+/// for a method on a class of another package. It is the longest name that `is_package` knows, so that
+/// with Shop and Shop-Core `*Shop-Core-accessing` names Shop-Core, wherever it stands. `None` for a
+/// category without a star and for one that names no package; capitals count. The image decides by the
+/// same rule (`Package class >> nameInCategory:known:`).
+pub fn extension_package(category: &str, is_package: impl Fn(&str) -> bool) -> Option<&str> {
+    let named = category.strip_prefix('*')?;
+    let ends = named.match_indices('-').map(|(at, _)| at);
+    let mut ends: Vec<usize> = ends.chain([named.len()]).collect();
+    ends.reverse();
+    ends.into_iter()
+        .map(|end| &named[..end])
+        .find(|name| is_package(name))
+}
+
 /// Extension methods for a class defined in another package (`.extension.st`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExtensionDef {
@@ -2495,19 +2510,42 @@ fn read_root(root: &Path) -> Result<Vec<TonelPackage>> {
 /// `package.st`), read from their manifests, in directory-name order: an application's package
 /// set (ADR-035 B.4), read without reading the class files.
 pub fn package_names(root: &Path) -> Result<Vec<String>> {
+    package_dirs(root)?
+        .iter()
+        .map(|dir| package_name(dir))
+        .collect()
+}
+
+/// The first package directory under `root` that has another name than its package, with the package's:
+/// the tools of a running image write a package's files into the directory of its name. Only packages
+/// whose names `is_written` takes are asked, those that the tools write: what they refuse goes into no
+/// directory. A manifest that doesn't read is the build's to report.
+pub fn misnamed_package_dir(
+    root: &Path,
+    is_written: impl Fn(&str) -> bool,
+) -> Result<Option<(PathBuf, String)>> {
+    Ok(package_dirs(root)?.into_iter().find_map(|dir| {
+        let name = package_name(&dir).ok().filter(|name| is_written(name))?;
+        (dir.file_name() != Some(name.as_ref())).then_some((dir, name))
+    }))
+}
+
+/// The directories under `root` that hold a `package.st`, by their names.
+fn package_dirs(root: &Path) -> Result<Vec<PathBuf>> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
         .map_err(|error| TonelError::file(root, format!("cannot read directory: {error}")))?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| path.is_dir() && path.join("package.st").is_file())
         .collect();
     dirs.sort();
-    dirs.iter()
-        .map(|dir| {
-            let manifest = dir.join("package.st");
-            let text = read_text(&manifest)?;
-            Ok(parse_package(&manifest, &text)?.name)
-        })
-        .collect()
+    Ok(dirs)
+}
+
+/// The name that the manifest in `dir` gives its package.
+fn package_name(dir: &Path) -> Result<String> {
+    let manifest = dir.join("package.st");
+    let text = read_text(&manifest)?;
+    Ok(parse_package(&manifest, &text)?.name)
 }
 
 /// Orders packages so that every package follows its requirements.
@@ -3799,6 +3837,31 @@ Registry >> count [ ^ count ]
             Some(TemporariesPolicy::Immutable)
         );
         assert_eq!(TemporariesPolicy::from_symbol("other"), None);
+    }
+
+    #[test]
+    fn a_category_names_the_longest_package_there_is() {
+        // The same table is `PackageCategoryTest`'s in the corpus.
+        let packages = ["Shop", "Shop-Core", "Shop-Core-Tests", "Kernel-Objects"];
+        let named = |category| extension_package(category, |name| packages.contains(&name));
+        for (category, package) in [
+            ("*Shop", Some("Shop")),
+            ("*Shop-accessing", Some("Shop")),
+            ("*Shop-Core", Some("Shop-Core")),
+            ("*Shop-Core-accessing", Some("Shop-Core")),
+            ("*Shop-Core-Tests-a-b", Some("Shop-Core-Tests")),
+            ("*Shop-Cores", Some("Shop")),
+            ("*Shop-", Some("Shop")),
+            ("*Shops", None),
+            ("*shop-core", None),
+            ("*Nowhere-Shop", None),
+            ("*", None),
+            ("", None),
+            ("accessing", None),
+            ("Shop-Core", None),
+        ] {
+            assert_eq!(named(category), package, "{category:?}");
+        }
     }
 
     #[test]

@@ -671,6 +671,9 @@ struct TestClass {
 /// those that `--filter` names, when it is given.
 struct Keep<'a> {
     application: Option<&'a [String]>,
+    /// The packages of the image that have a class: a category names one of them or of the
+    /// application's ([`crate::project::is_extension_of`]).
+    packages: BTreeSet<String>,
     filters: &'a [String],
 }
 
@@ -680,7 +683,10 @@ impl Keep<'_> {
     fn test(&self, name: &str, category: Option<&str>) -> bool {
         self.application.is_none_or(|application| {
             crate::project::is_test_of(name, application)
-                || crate::project::is_extension_of(category, application)
+                || crate::project::is_extension_of(category, application, |name| {
+                    self.packages.contains(name)
+                        || application.iter().any(|package| package == name)
+                })
         }) && (self.filters.is_empty() || self.filters.iter().any(|f| name.contains(f.as_str())))
     }
 
@@ -715,6 +721,18 @@ fn understood(view: &ImageView, chain: &[Oop]) -> BTreeMap<String, Oop> {
         }
     }
     methods
+}
+
+/// The packages of the image's classes.
+fn package_names(session: &Session) -> BTreeSet<String> {
+    let Ok(view) = ImageView::new(&session.heap) else {
+        return BTreeSet::new();
+    };
+    let classes = view.class_table().into_iter();
+    classes
+        .filter_map(|class| view.slot(class, class_object::PACKAGE))
+        .filter_map(|package| view.text(package))
+        .collect()
 }
 
 /// The category of a compiled method, which `--project`'s extension test reads.
@@ -2433,6 +2451,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
     // keeps an asked class's error entry.
     let keep = Keep {
         application: project.as_ref().map(|p| p.application.as_slice()),
+        packages: package_names(&session),
         filters: &args.filters,
     };
     let mut selection_left = 0;

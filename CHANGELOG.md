@@ -16,6 +16,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **A start that takes long is not taken for hung** (ADR-035's amendment). `mcp --project` and `serve --project --mcp` watch their image and
   start it again when it hangs. The work on the files of a large project had 120 s for all of it, and now has them for each file, with 1,800 s
   in all (`work` in [the limits](docs/cli.md#mcp)).
+- **A build says when a method's category names another package than the folder it stands in.** A method on a class of another package is in
+  `*Package` or `*Package-protocol`, and with Shop and Shop-Core `*Shop-Core-accessing` names Shop-Core, the longest name of a package that is there. Where the
+  category names another package, or none, the next save of the browser or of Claude left the method in no file or wrote it into a second one. `build`, `run`,
+  `test`, `serve`, `mcp` and `lint` warn of each such method with the category to write, and go on as before.
+- **A method that two files define with the same text says so.** The message names both lines, both categories, and what to delete.
+- **`manytalk test --project` chooses the tests of the right package** where one's name begins as another's.
 
 ## [0.11.2] - 2027-01-01
 

@@ -57,7 +57,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use mt_boot::{BootError, BootOptions, BootPlan};
+use mt_boot::{BootError, BootErrorKind, BootOptions, BootPlan};
 use mt_compiler::convert::{TextEdit, apply_edits};
 use mt_compiler::plans::{PlanCheck, PlanFinding, plan_findings};
 use mt_syntax::Span;
@@ -434,6 +434,9 @@ struct Analysis {
     files: Vec<FileFindings>,
     /// The plan's boundary-capture warnings (check `boundary-capture`).
     boundary: Vec<BootError>,
+    /// The plan's warnings of a method's category. They are said as every build says them, and are no findings:
+    /// what passes without them passes with them.
+    categories: Vec<BootError>,
     /// The checks of the sources: comments and code-modification primitives.
     sources: Vec<SourceFinding>,
 }
@@ -592,6 +595,12 @@ fn analyse(scope: &Scope) -> Result<Analysis, ExitCode> {
         }
     }
     let in_reported = |path: &Path| reported.iter().any(|p| path.starts_with(&p.dir));
+    let warnings = |kind: BootErrorKind| -> Vec<BootError> {
+        (plan.warnings.iter())
+            .filter(|w| w.kind == kind && in_reported(&w.path))
+            .cloned()
+            .collect()
+    };
     Ok(Analysis {
         methods: plan
             .methods
@@ -599,12 +608,8 @@ fn analyse(scope: &Scope) -> Result<Analysis, ExitCode> {
             .filter(|m| scope.reports(&m.package))
             .count(),
         files,
-        boundary: plan
-            .warnings
-            .iter()
-            .filter(|w| in_reported(&w.path))
-            .cloned()
-            .collect(),
+        boundary: warnings(BootErrorKind::BoundaryCapture),
+        categories: warnings(BootErrorKind::Category),
         sources: source_findings(&reported, scope.citation()),
     })
 }
@@ -737,6 +742,9 @@ pub fn run(args: &LintArgs) -> ExitCode {
         for line in report(file, offset, finding) {
             outln!("{line}");
         }
+    }
+    for warning in &analysis.categories {
+        errln!("warning: {warning}");
     }
     for line in analysis.boundary_lines() {
         outln!("{line}");
