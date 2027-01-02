@@ -25,6 +25,7 @@ A tool that fails answers an error whose text begins with its tag:
 | `awaitingApproval` | A write of this workspace waits for the user's answer |
 | `refused` | Refused before effect, the fix in the text: a kernel change under a project, among others |
 | `notFound` | No such class, method, package, workspace or handle |
+| `tooLong` | The export is longer than a reply holds; the text says where to read it: the project's files, or class by class |
 | `closed` | The workspace was closed: open another |
 
 A malformed call (a missing required argument, an unknown tool) is a protocol error instead, which
@@ -48,6 +49,8 @@ Claude Code shows as the call's failure.
 `changesNotWritten` lists the changes made by evaluation that no file holds; `writesOwed` what was saved
 and could not be written yet, gone when the image ends: tell the user; `changesLost` counts
 change records the endpoint could not follow. `note` says when the server runs without a project.
+`diverged` lists the files that changed on disk with their targets, 50 at most. Of more, after a branch was
+switched, `divergedMore` counts the rest, and `divergedByPackage` has the `files` and `changes` of each package.
 
 ## Browsing
 
@@ -83,7 +86,9 @@ class side:
 
 `implementors` and `senders` answer a page of methods (`from`, `limit`, `total`), each with its
 `package`, `class`, `side`, `protocol` and `selector`; an extension shows its `*Package` protocol
-under the kernel's package. `find_class` answers matches with their packages.
+under the kernel's package. `list_packages` and `list_classes` answer pages too. In all five `next` is there when
+more follow, and is the `from` of the next page; without it you have the end. A page has fewer rows than `limit` where
+they would not fit into a reply. `find_class` answers matches with their packages.
 
 ## Evaluating
 

@@ -767,8 +767,13 @@ McpEndpointTest >> packageArguments: aName in: aHandle base: aBase with: somePai
 { #category : #support }
 McpEndpointTest >> packageBaseOf: aName in: aHandle [
 	"The base list_packages answers for the package aName in the workspace aHandle — a read that registers the packages and delivers the workspace's notices."
-	^ (((self structured: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: aHandle; yourself))) at: 'packages')
-		detect: [ :each | (each at: 'name') = aName ]) at: 'base'
+	^ (self packageRowOf: aName in: aHandle) at: 'base'
+]
+
+{ #category : #support }
+McpEndpointTest >> packageRowOf: aName in: aHandle [
+	"What list_packages has of the package aName, on whatever page: other tests leave packages in the image."
+	^ (self pagesOf: 'list_packages' rows: 'packages' arguments: (Dictionary new at: 'workspace' put: aHandle; yourself) limit: 1000) detect: [ :each | (each at: 'name') = aName ]
 ]
 
 { #category : #'tests - packages' }
@@ -898,7 +903,7 @@ McpEndpointTest >> testAProjectsPackageRemovedIsTheApplicationsAgainOnceDefinedA
 	self assert: #() asArray equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
 	self assert: ((self text: (self evaluate: '(PackageManager apply: (PackageDefinition name: #', name, ' requires: #() comment: nil)) kind' in: b)) includesSubstring: 'packageDefined').
 	self assert: { name } equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
-	listed := ((self structured: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself))) at: 'packages') detect: [ :each | (each at: 'name') = name ].
+	listed := self packageRowOf: name in: b.
 	self assert: 'application' equals: (listed at: 'origin') ]
 		ensure: [ PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]
 ]
@@ -6827,4 +6832,128 @@ McpEndpointTest >> testAHandlerThatGoesOverManyFilesBreathes [
 	self assert: (rounds between: 5 and: 90).
 	self assert: (transport responseTo: 'ping') notNil.
 	self assert: 0 equals: endpoint callsInFlight
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> pagesOf: aTool rows: aKey arguments: someArguments limit: anInteger [
+	"All rows of a list, page by page as next says."
+	| all var from |
+	all := OrderedCollection new.
+	from := 1.
+	[ from isNil ] whileFalse: [ | page |
+		page := self structured: (self call: aTool arguments: (someArguments copy at: 'from' put: from; at: 'limit' put: anInteger; yourself)).
+		self assert: (page at: aKey) size <= anInteger.
+		self assert: from equals: (page at: 'from').
+		all addAll: (page at: aKey).
+		from := page at: 'next' ifAbsent: [ self assert: all size equals: (page at: 'total'). nil ] ].
+	^ all asArray
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testTheListsAreAnsweredByPages [
+	"list_packages and list_classes, as implementors: from and limit, the total, and where to go on. A program of 5,000 classes in a package got 805,000 characters."
+	| names var whole past |
+	names := [ :rows | rows collect: [ :each | each at: 'name' ] ].
+	whole := names value: (self pagesOf: 'list_packages' rows: 'packages' arguments: Dictionary new limit: 1000).
+	self assert: (PackageManager packageNames allSatisfy: [ :each | whole includes: each asString ]).
+	self assert: whole equals: (names value: (self pagesOf: 'list_packages' rows: 'packages' arguments: Dictionary new limit: 7)).
+	whole := self pagesOf: 'list_classes' rows: 'classes' arguments: (Dictionary new at: 'package' put: 'Mcp-Server'; yourself) limit: 1000.
+	self assert: ((names value: whole) includes: 'McpEndpoint').
+	self assert: (names value: whole) asArray sorted equals: (names value: whole).
+	self assert: (names value: whole) equals: (names value: (self pagesOf: 'list_classes' rows: 'classes' arguments: (Dictionary new at: 'package' put: 'Mcp-Server'; yourself) limit: 5)).
+	past := self structured: (self call: 'list_classes' arguments: (Dictionary new at: 'package' put: 'Mcp-Server'; at: 'from' put: whole size + 1; yourself)).
+	self assert: #() asArray equals: (past at: 'classes').
+	self assert: whole size equals: (past at: 'total').
+	self deny: (past includesKey: 'next').
+	self assert: 'badRequest' equals: (self tagOf: (self call: 'list_packages' arguments: (Dictionary new at: 'limit' put: 0; yourself)))
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testAPageIsNotLongerThanAReplyShows [
+	"Whatever limit asks for: what is cut off comes with next. A row that is too long by itself comes alone."
+	| page shown |
+	page := [ :count :size | ((endpoint
+		fitting: (Dictionary new at: 'result' put: (Dictionary new
+			at: 'total' put: count + 10; at: 'from' put: 11; at: 'limit' put: 1000;
+			at: 'rows' put: ((1 to: count) collect: [ :each | Dictionary new at: 'name' put: (String new: size withAll: $x); yourself ]) asArray; yourself); yourself)
+		rows: 'rows') at: 'result') ].
+	shown := #(500 1000) collect: [ :count | | result |
+		result := page value: count value: 150.
+		self assert: (Json render: result) size <= (McpEndpoint textLimit + 20).
+		self assert: 11 + (result at: 'rows') size equals: (result at: 'next').
+		(result at: 'rows') size ].
+	self assert: shown first equals: shown last.
+	self assert: shown first > 200.
+	self deny: ((page value: 200 value: 150) includesKey: 'next').
+	self assert: 1 equals: ((page value: 3 value: McpEndpoint textLimit) at: 'rows') size
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testAnExportThatNoReplyHoldsIsRefused [
+	"With what to do instead: here no file of the project has it, so its classes one by one."
+	| refused |
+	refused := self call: 'export_tonel' arguments: (Dictionary new at: 'package' put: 'Kernel-Collections'; yourself).
+	self assert: 'tooLong' equals: (self tagOf: refused).
+	self assert: ((self text: refused) includesSubstring: 'export its classes one by one').
+	self deny: ((self text: refused) includesSubstring: 'Read the files').
+	self deny: ((self call: 'export_tonel' arguments: (Dictionary new at: 'class' put: 'Set'; yourself)) at: 'isError')
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testAnExportThatIsInTheFilesNamesThem [
+	| refused |
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: (RecordingFiles new takeBases; yourself) applicationPackages: #(#System)); start; yourself.
+	refused := self call: 'export_tonel' arguments: (Dictionary new at: 'class' put: 'PackageManager'; yourself).
+	self assert: 'tooLong' equals: (self tagOf: refused).
+	self assert: ((self text: refused) includesSubstring: 'Read the files instead: System/PackageManager.class.st')
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> filesChanged: aNumber [
+	"An endpoint over files of which aNumber differ from what was read, a third of them in the package Many-A and the rest in Many-B; each has a class that the image doesn't have, with one method changed. Answers the files."
+	| files write |
+	files := RecordingFiles new.
+	write := [ :answer |
+		1 to: aNumber do: [ :index | | package name |
+			package := index \\ 3 = 0 ifTrue: [ 'Many-A' ] ifFalse: [ 'Many-B' ].
+			name := 'ManyProbe', index printString.
+			files at: '/sources/', package, '/', name, '.class.st' put: 'Class {
+	#name : #', name, ',
+	#superclass : #IdentityObject,
+	#category : ''', package, '''
+}
+
+{ #category : #probe }
+', name, ' >> answer [
+	^ ', answer, '
+]
+' ] ].
+	write value: '1'.
+	files takeBases.
+	write value: '2'.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	^ files
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testImageInfoCountsManyChangedFilesByPackage [
+	"Up to fifty are named. Of more the first fifty, and how many files and changes each package has. 2,000 changed files were 428,000 characters."
+	| var info sizes |
+	self filesChanged: 30.
+	info := self structured: (self call: 'image_info' arguments: Dictionary new).
+	self assert: 30 equals: (info at: 'diverged') size.
+	self deny: (info includesKey: 'divergedMore').
+	self deny: (info includesKey: 'divergedByPackage').
+	sizes := #(120 240) collect: [ :count | | reply |
+		self filesChanged: count.
+		reply := self call: 'image_info' arguments: Dictionary new.
+		info := self structured: reply.
+		self assert: 50 equals: (info at: 'diverged') size.
+		self assert: count - 50 equals: (info at: 'divergedMore').
+		self assert: { 'Many-B'. 'Many-A' } equals: ((info at: 'divergedByPackage') collect: [ :each | each at: 'package' ]) asArray.
+		self assert: { count * 2 // 3. count // 3 } equals: ((info at: 'divergedByPackage') collect: [ :each | each at: 'files' ]) asArray.
+		(self text: reply) size ].
+	self assert: sizes last - sizes first < 200 description: sizes printString
 ]

@@ -10880,3 +10880,18 @@ Tests: `McpEndpointTest`, category *tests - work beside*; `SystemChangeNotifierT
 `a_call_that_takes_long_is_no_hang_and_leaves_the_others_served`, the same over HTTP,
 `an_adoption_cancelled_before_it_begins_takes_nothing_in` and `a_call_whose_work_stands_still_is_found`. `McpWork
 class >> delay:millis:` makes the next work long, or lets it wait for ever.
+
+## Note (2027-01-02): replies and notices in a large program
+
+*(E.2, E.6, K.4, K.8.)* A survey with 20,000 classes, and with 5,000 in one package, found replies that no model reads: Claude Code puts a text
+of more than 50,000 characters into a file.
+
+**Lists come in pages, all of them.** `list_packages` and `list_classes` answered everything; 5,000 classes were 805,000 characters. They take `from` and `limit` now, as `implementors` has them, 100
+rows if the call says nothing. Two optional arguments, so the toolset stays 2. In all five lists a page ends where the text would pass 45,000 characters, whatever `limit` says, and `next` says where to
+go on (`McpEndpoint >> fitting:rows:`). The browser asks `code.packages` and `code.classes` without a page and gets everything, as before.
+
+**What changed on disk is counted beyond fifty files.** `image_info` named each file and each change in it, 428,000 characters after a branch with 2,000 changed files. It names fifty files now with two
+hundred changes, and has the number of files and changes of each package (`divergedByPackage`). The comparison with the unit, which every reply carries while the files differ, names fifty of each kind.
+
+**An export that no reply holds is refused** (`tooLong`, above 190,000 characters) before it is sent, and says what to do: read the project's files, which have the same text, or ask for the classes one
+by one. Turned down: pages of an export. The files are there, and Claude Code reads them by parts itself.

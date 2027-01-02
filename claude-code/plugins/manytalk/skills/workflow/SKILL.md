@@ -103,8 +103,8 @@ build/                      git-ignored: the image and the server's files
    workspaces and the toolset. Then browse: `list_packages`, `list_classes`, `find_class`,
    `describe_class` (the Tonel header, the comment, the protocols with their selectors),
    `method_source`, `implementors`, `senders`, `class_references`, `export_tonel` (a class's or a
-   package's whole text). Read the project's files with Claude Code's own tools too: they are the
-   same text the image was built from.
+   package's whole text). Lists come in pages of 100: while a reply has `next`, more follow from there. Read the
+   project's files with Claude Code's own tools too: they are the same text the image was built from.
 2. **Change in the image, through the code tools** (section 4): `define_package`,
    `define_class` (a header with its comment and methods), `save_method`, `remove_method`,
    `remove_protocol`, `remove_class`, `remove_package`; `classify_class` tells, before a header
@@ -229,7 +229,7 @@ Which tool for what:
 - **Files edited on disk while the server runs** — a hand edit, a checkout, your own `Edit` of a
   Tonel file, another process — are noticed before your next call, never overwritten: a notice
   `changed on disk by a file on disk` names each method or header that differs, `image_info`
-  lists the files under `diverged`, and a write of such a class is refused (`conflict`, or
+  lists the files under `diverged` (beyond 50 counted by package, `divergedByPackage`), and a write of such a class is refused (`conflict`, or
   `filesChanged` under the change journal). A notice marked `returned` (`returned on disk`) says
   the file is back to what the image last read or wrote there: nothing to take in, and the writes
   go through again (a change an evaluation made and no tool wrote still differs from the file). A

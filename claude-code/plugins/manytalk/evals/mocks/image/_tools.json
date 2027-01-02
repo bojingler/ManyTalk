@@ -283,10 +283,18 @@
     "readOnlyHint": true,
     "title": "List packages"
    },
-   "description": "The packages of the image with their class counts, each the application's or the kernel's, with its base, which remove_package takes back.",
+   "description": "The packages of the image with their class counts, each the application's or the kernel's, with its base, which remove_package takes back; a page at a time: next, where more follow, is the from of the next one.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
+     "from": {
+      "description": "Optional: the first, 1 by default.",
+      "type": "integer"
+     },
+     "limit": {
+      "description": "Optional: how many, 100 by default; a page is cut where a reply would be too long.",
+      "type": "integer"
+     },
      "workspace": {
       "description": "Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).",
       "type": "string"
@@ -305,10 +313,18 @@
     "readOnlyHint": true,
     "title": "List classes"
    },
-   "description": "The classes of a package with their superclass, the superclass's package, kind, version and whether retired.",
+   "description": "The classes of a package with their superclass, the superclass's package, kind, version and whether retired, a page at a time: next, where more follow, is the from of the next one.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {
+     "from": {
+      "description": "Optional: the first, 1 by default.",
+      "type": "integer"
+     },
+     "limit": {
+      "description": "Optional: how many, 100 by default; a page is cut where a reply would be too long.",
+      "type": "integer"
+     },
      "package": {
       "description": "The package name.",
       "type": "string"
@@ -557,7 +573,7 @@
     "readOnlyHint": true,
     "title": "Export Tonel"
    },
-   "description": "The Tonel text of a class or of a package, as its files hold it.",
+   "description": "The Tonel text of a class or of a package, as its files hold it. One of more than 190 000 characters is refused (tooLong) and says where to read it: in the project's files, or class by class.",
    "inputSchema": {
     "additionalProperties": false,
     "properties": {

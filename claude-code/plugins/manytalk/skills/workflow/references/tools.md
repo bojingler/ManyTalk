@@ -15,8 +15,8 @@ annotations; none reaches beyond the image (`openWorldHint` false everywhere).
 | `inspect` | `workspace`, `handle`, `from`?, `limit`? | read-only, idempotent | Inspect an object |
 | `release` | `workspace`, `handles` | idempotent | Release handles |
 | `transcript` | `since`? | read-only, idempotent | Read the transcript |
-| `list_packages` | `workspace`? | read-only, idempotent | List packages |
-| `list_classes` | `package`, `workspace`? | read-only, idempotent | List classes |
+| `list_packages` | `from`?, `limit`?, `workspace`? | read-only, idempotent | List packages |
+| `list_classes` | `package`, `from`?, `limit`?, `workspace`? | read-only, idempotent | List classes |
 | `find_class` | `pattern`, `limit`?, `workspace`? | read-only, idempotent | Find a class |
 | `describe_class` | `class`, `identityHash`?, `workspace`? | read-only, idempotent | Describe a class |
 | `method_source` | `class`, `side`, `selector`, `workspace`? | read-only, idempotent | Read a method |
@@ -115,15 +115,19 @@ A page of the image's Transcript output after a cursor, from any process: at mos
 
 ### `list_packages`
 
-The packages of the image with their class counts, each the application's or the kernel's, with its base, which remove_package takes back.
+The packages of the image with their class counts, each the application's or the kernel's, with its base, which remove_package takes back; a page at a time: next, where more follow, is the from of the next one.
 
+- `from` (integer; optional): Optional: the first, 1 by default.
+- `limit` (integer; optional): Optional: how many, 100 by default; a page is cut where a reply would be too long.
 - `workspace` (string; optional): Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).
 
 ### `list_classes`
 
-The classes of a package with their superclass, the superclass's package, kind, version and whether retired.
+The classes of a package with their superclass, the superclass's package, kind, version and whether retired, a page at a time: next, where more follow, is the from of the next one.
 
 - `package` (string; required): The package name.
+- `from` (integer; optional): Optional: the first, 1 by default.
+- `limit` (integer; optional): Optional: how many, 100 by default; a page is cut where a reply would be too long.
 - `workspace` (string; optional): Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).
 
 ### `find_class`
@@ -180,7 +184,7 @@ The methods that refer to a class, a page at a time; apart, under retired, the m
 
 ### `export_tonel`
 
-The Tonel text of a class or of a package, as its files hold it.
+The Tonel text of a class or of a package, as its files hold it. One of more than 190 000 characters is refused (tooLong) and says where to read it: in the project's files, or class by class.
 
 - `class` (string; optional): A class name (or package).
 - `package` (string; optional): A package name (or class).

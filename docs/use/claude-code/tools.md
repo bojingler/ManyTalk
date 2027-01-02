@@ -64,7 +64,7 @@ What runs here: the version, the project, who writes it, and what is open. Claud
 - `project` and `applicationPackages`; `project` is `null` if the folder has no `project.st`
 - `executor` and `workers`: `reference` and 1 for the plugin's image, `parallel` and a number for others
 - `writeGrant`, the folder of the sources; `readOnly`, who else writes the project, or `null`; `tookOverFrom`, who did before
-- `changesNotWritten`, what evaluations changed and no file has; `writesOwed`, what was saved and could not be written yet; `diverged` and `filesChanged`, which files differ from the image
+- `changesNotWritten`, what evaluations changed and no file has; `writesOwed`, what was saved and could not be written yet; `diverged` and `filesChanged`, which files differ from the image. Of more than 50 it names the first 50, and `divergedByPackage` counts all by package
 - `workspaces` and `workspaceLimit`; `journal`, with the last units, their names and times, and `linesSetAside` and `setAsideIn` where a start could not read all of it; `recovery`, what is offered after
   a crash; `restarted`, why the image started anew
 - `writer`, the common name of the sessions, or `null`; `watch`, `approveIn`, `profile`, `transport`: how the server was started
@@ -146,12 +146,15 @@ All packages.
 <!-- tool: list_packages -->
 *read-only, idempotent*
 
+- `from` (integer): The first, 1 by default.
+- `limit` (integer): How many, 100 by default; a page is cut where a reply would be too long.
 - `workspace` (string)
 
 <!-- /tool -->
 
 **It answers** `packages`, each with its `name`, the number of its `classes`, its `base`, and as `origin` either
-`application` or `kernel`, which is ManyTalk's own code.
+`application` or `kernel`, which is ManyTalk's own code. `total` says how many there are in all, and `next`, if more
+follow, the `from` of the next page.
 
 ### `list_classes`
 
@@ -161,11 +164,14 @@ The classes of one package.
 *read-only, idempotent*
 
 - `package` (string, required): The package name.
+- `from` (integer): The first, 1 by default.
+- `limit` (integer): How many, 100 by default; a page is cut where a reply would be too long.
 - `workspace` (string)
 
 <!-- /tool -->
 
-**It answers** `classes`, each with `name`, `superclass`, `superclassPackage`, `kind`, `version`, `category` and `retired`.
+**It answers** `classes`, each with `name`, `superclass`, `superclassPackage`, `kind`, `version`, `category` and `retired`;
+`total` and `next` are as for the packages.
 
 ### `find_class`
 
@@ -280,7 +286,8 @@ The text of a class or a package as its files have it. Give one of the two.
 
 <!-- /tool -->
 
-**It answers** `tonel`, the whole text, and `files`, file by file.
+**It answers** `tonel`, the whole text, and `files`, file by file. A text of more than 190,000 characters is refused, with what
+Claude can read instead: your files, or the classes one by one.
 
 ## Change code
 
@@ -743,6 +750,7 @@ The text of an error begins with one of these words.
 | `refused` | not allowed, and nothing has changed; for example a change of ManyTalk's own code | the text says what is possible instead |
 | `readOnly` | another program writes the project | [work there, or stop it](troubleshooting.md#the-project-is-read-only) |
 | `unavailable` | this image doesn't have what the tool needs, such as a project with a record | |
+| `tooLong` | the export is too long for a reply | read the files, or class by class |
 | `compileFailed` | the method or the header has a mistake | the text has the line and the column |
 | `evaluationFailed` | the expression signalled an error or didn't compile | the stack is below it |
 | `evaluationCancelled` | somebody ended it, or the call was given up | |

@@ -311,6 +311,10 @@ implementation:
   requests (`inspect` sends four), one call at a time; its cancel names the first and the last of them, and the
   session ends them all, the running one last (`ToolSession >> cancelRequestsFrom:through:in:`).
 
+**No reply is longer than a model reads** (ADR-035 E.6). Lists come in pages that end where the text would pass 45 000
+characters (`fitting:rows:`), the files that changed on disk are named up to fifty and counted by package beyond (`putDivergedInto:`), and an
+export of more than 190 000 characters is refused as soon as it passes them.
+
 `answer_evaluation` is `eval.choose` for an evaluation that `evaluate` with `waitAtError` left waiting at its error
 (D243, D267; [above](#where-a-debugger-would-be)). The first call has been answered, no call is open, and the
 workspace is busy. The session says with every error meanwhile what waits, and the endpoint words the choices from

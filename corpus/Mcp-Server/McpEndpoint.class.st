@@ -1189,7 +1189,7 @@ Since slice WS-MV3 (ADR-035 K.4 item 1, the administrator's decision D140): a su
 McpEndpoint >> inlineLimitOf: aCall isError: aBoolean [
 	"The most characters a reply's text may take for its notices to reach the model whole (K.4 item 1; the review of slice WS-MV3, M2), with room to spare under Claude Code's limits (its MCP page, (MCP output limits and warnings), read 2026-11-24): an error result's text beyond about 11 000 characters keeps only its first and last 5 000, so an error reply stays within errorTextLimit; a successful one is saved to a file beyond 50 000 (export_tonel declares 200 000 for itself, E.6), so it stays within textLimit (or 190 000)."
 	aBoolean ifTrue: [ ^ self class errorTextLimit ].
-	^ aCall toolName = 'export_tonel' ifTrue: [ 190000 ] ifFalse: [ self class textLimit ]
+	^ aCall toolName = 'export_tonel' ifTrue: [ self class exportLimit ] ifFalse: [ self class textLimit ]
 ]
 
 { #category : #calls }
@@ -1726,10 +1726,10 @@ McpEndpoint >> imageInfo: aCall [
 { #category : #tools }
 McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 	"What image_info answers (E.2) — since slice WS-MV5 also readOnly, the process that writes the project when this one serves it read-only (ADR-035 K6 (b)), and diverged, the files that changed on disk with their targets (K.8) —: the release and the formats the host named, the statement, the executor, its workers and Level 0's mode, the project, its packages and the write grant — since slice WS-MV3 with whose it is (writeGrantHolder: under the read-only profile the browser tabs' alone, WS-CC2's review, n1) —, the changes not written (F.3), the open workspaces, the toolset, the profile, the protocol, the calls in flight, whether the journal records, and whether the watch task is on and how an approval is asked (watch, approval; K.4 items 5 and 6) — since slice WS-MV8 the one writer name of all of one's Claude Code sessions, or nil for a writer per session (writer; D146)."
-	| workers application |
+	| workers application information |
 	workers := self answerOf: (self ask: 'diag.workers' args: Dictionary new origin: nil).
 	application := session applicationPackages.
-	^ Dictionary new
+	information := Dictionary new
 		at: 'release' put: self release;
 		at: 'statement' put: StagedConformance current printString;
 		at: 'imageFormat' put: (host at: 'imageFormat' ifAbsent: [ nil ]);
@@ -1738,7 +1738,7 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 		at: 'workers' put: ((workers isKindOf: Dictionary) ifTrue: [ workers at: 'total' ifAbsent: [ nil ] ] ifFalse: [ nil ]);
 		at: 'levelZero' put: RuntimeDiagnostics levelZeroMode asString;
 		at: 'project' put: (host at: 'project' ifAbsent: [ nil ]);
-		at: 'applicationPackages' put: (application isNil ifTrue: [ nil ] ifFalse: [ (application collect: [ :each | each asString ]) asArray ]);
+		at: 'applicationPackages' put: (application isNil ifTrue: [ nil ] ifFalse: [ ((application first: (application size min: self class applicationPackagesListed)) collect: [ :each | each asString ]) asArray ]);
 		at: 'writeGrant' put: (sourcesWriter isNil ifTrue: [ nil ] ifFalse: [ host at: 'sourcesRoot' ifAbsent: [ 'granted' ] ]);
 		at: 'writeGrantHolder' put: (sourcesWriter isNil ifTrue: [ nil ] ifFalse: [
 			floorWords
@@ -1746,7 +1746,6 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 				ifNotNil: [ :writer | 'nobody in this process: it serves the project read-only, and ', writer, ' writes it' ] ]);
 		at: 'readOnly' put: floorWords;
 		at: 'tookOverFrom' put: (floorWords isNil ifTrue: [ floorBefore ] ifFalse: [ nil ]);
-		at: 'diverged' put: self divergedInformation;
 		at: 'watch' put: watchOn;
 		at: 'approval' put: approvalMode asString;
 		at: 'writer' put: writerName;
@@ -1768,10 +1767,14 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 		at: 'callsInFlight' put: self callsInFlight;
 		at: 'journal' put: self journalInformation;
 		at: 'recovery' put: (recovery ifNotNil: [ :report | self summaryOfRecovery: report ]);
-		at: 'filesChanged' put: filesState;
+		at: 'filesChanged' put: (self shownOf: filesState);
 		at: 'note' put: (host at: 'note' ifAbsent: [ nil ]);
 		at: 'restarted' put: self restarted;
-		yourself
+		yourself.
+	(application notNil and: [ application size > self class applicationPackagesListed ]) ifTrue: [
+		information at: 'applicationPackagesMore' put: application size - self class applicationPackagesListed ].
+	self putDivergedInto: information.
+	^ information
 ]
 
 { #category : #tools }
@@ -2215,19 +2218,51 @@ McpEndpoint >> completeRelease: aCall [
 
 { #category : #tools }
 McpEndpoint >> listPackages: aCall [
-	"list_packages (E.2): code.packages, each package the application's or the kernel's, and since slice WS-MV3 its base, which remove_package takes back (K.4 item 3)."
-	| reply application packages |
+	"list_packages { from?, limit? } (E.2): code.packages, a page, each package the application's or the kernel's, and since slice WS-MV3 its base, which remove_package takes back (K.4 item 3)."
+	| reply application |
 	(self prepare: aCall) ifFalse: [ ^ self ].
-	reply := self ask: 'code.packages' args: Dictionary new for: aCall.
+	reply := self ask: 'code.packages' args: (self withPage: (self args: aCall keys: #(#('from' 'from') #('limit' 'limit')))) for: aCall.
 	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
 	application := (session applicationPackages ifNil: [ #() ]) asSet.
-	packages := (reply at: 'result') collect: [ :each |
+	((reply at: 'result') at: 'packages') do: [ :each |
 		"origin says what the browser's kernel says (slice WS-K45), so that the tool's answer is as it was."
 		each removeKey: 'kernel' ifAbsent: [ nil ].
 		each at: 'origin' put: (self originOfPackage: (each at: 'name') among: application).
-		each at: 'base' put: (self tokenOf: (self packageTarget: (each at: 'name'))).
-		each ].
-	self finish: aCall structured: (Dictionary new at: 'packages' put: packages; yourself) text: (Json render: packages)
+		each at: 'base' put: (self tokenOf: (self packageTarget: (each at: 'name'))) ].
+	self finish: aCall reply: (self fitting: reply rows: 'packages') wrap: nil
+]
+
+{ #category : #tools }
+McpEndpoint >> session: aCall op: anOperation args: someArguments page: aKey [
+	"session:op:args:wrap: for a list that is answered by pages, its rows under aKey (fitting:rows:)."
+	| reply |
+	(self prepare: aCall) ifFalse: [ ^ self ].
+	reply := self ask: anOperation args: (self withPage: someArguments) for: aCall.
+	self finish: aCall reply: (self fitting: reply rows: aKey) wrap: nil
+]
+
+{ #category : #tools }
+McpEndpoint >> withPage: someArguments [
+	"someArguments with the first page where the call names none: without from and limit the two lists of the browser answer everything."
+	(someArguments includesKey: 'from') ifFalse: [ someArguments at: 'from' put: 1 ].
+	^ someArguments
+]
+
+{ #category : #tools }
+McpEndpoint >> fitting: aReply rows: aKey [
+	"aReply of a list by pages (total, from, limit, and its rows under aKey) with as many of its rows as its text shows whole, textLimit characters, one at least: Claude Code puts a longer one into a file. Where more
+	follow, next says from where to ask."
+	| result rows var room var shown next |
+	result := aReply at: 'result' ifAbsent: [ ^ aReply ].
+	rows := result at: aKey.
+	result at: aKey put: #().
+	room := self class textLimit - (Json render: result) size.
+	shown := 0.
+	[ shown < rows size and: [ room := room - (Json render: (rows at: shown + 1)) size - 2. room >= 0 or: [ shown = 0 ] ] ] whileTrue: [ shown := shown + 1 ].
+	result at: aKey put: (rows copyFrom: 1 to: shown).
+	next := (result at: 'from') + shown.
+	(shown > 0 and: [ next <= (result at: 'total') ]) ifTrue: [ result at: 'next' put: next ].
+	^ aReply
 ]
 
 { #category : #tools }
@@ -2239,8 +2274,8 @@ McpEndpoint >> originOfPackage: aName among: someApplicationPackages [
 
 { #category : #tools }
 McpEndpoint >> listClasses: aCall [
-	"list_classes { package } (E.2): code.classes."
-	self session: aCall op: 'code.classes' args: (self args: aCall keys: #(#('package' 'package'))) wrap: 'classes'
+	"list_classes { package, from?, limit? } (E.2): code.classes, a page."
+	self session: aCall op: 'code.classes' args: (self args: aCall keys: #(#('package' 'package') #('from' 'from') #('limit' 'limit'))) page: 'classes'
 ]
 
 { #category : #tools }
@@ -2293,30 +2328,55 @@ McpEndpoint >> methodSource: aCall [
 { #category : #tools }
 McpEndpoint >> implementors: aCall [
 	"implementors { selector, from?, limit? } (E.2): code.implementors."
-	self session: aCall op: 'code.implementors' args: (self args: aCall keys: #(#('selector' 'selector') #('from' 'from') #('limit' 'limit'))) wrap: nil
+	self session: aCall op: 'code.implementors' args: (self args: aCall keys: #(#('selector' 'selector') #('from' 'from') #('limit' 'limit'))) page: 'methods'
 ]
 
 { #category : #tools }
 McpEndpoint >> senders: aCall [
 	"senders { selector, from?, limit? } (E.2): code.senders."
-	self session: aCall op: 'code.senders' args: (self args: aCall keys: #(#('selector' 'selector') #('from' 'from') #('limit' 'limit'))) wrap: nil
+	self session: aCall op: 'code.senders' args: (self args: aCall keys: #(#('selector' 'selector') #('from' 'from') #('limit' 'limit'))) page: 'methods'
 ]
 
 { #category : #tools }
 McpEndpoint >> classReferences: aCall [
 	"class_references { class, from?, limit? } (E.2): code.references."
-	self session: aCall op: 'code.references' args: (self args: aCall keys: #(#('class' 'name') #('from' 'from') #('limit' 'limit'))) wrap: nil
+	self session: aCall op: 'code.references' args: (self args: aCall keys: #(#('class' 'name') #('from' 'from') #('limit' 'limit'))) page: 'methods'
 ]
 
 { #category : #tools }
 McpEndpoint >> exportTonel: aCall [
-	"export_tonel { class | package } (E.2, E.6): code.export, the Tonel text as plain text."
-	| reply result |
+	"export_tonel { class | package } (E.2, E.6): code.export, the Tonel text as plain text. One that no reply holds (exportLimit) is refused with what to do instead."
+	| args reply error result |
 	(self prepare: aCall) ifFalse: [ ^ self ].
-	reply := self ask: 'code.export' args: (self args: aCall keys: #(#('class' 'name') #('package' 'package'))) for: aCall.
-	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
+	args := self args: aCall keys: #(#('class' 'name') #('package' 'package')).
+	args at: 'atMost' put: self class exportLimit.
+	reply := self ask: 'code.export' args: args for: aCall.
+	error := reply at: 'error' ifAbsent: [ nil ].
+	error isNil ifFalse: [
+		^ (error at: 'tag' ifAbsent: [ nil ]) = 'tooLong'
+			ifTrue: [ self fail: aCall tag: 'tooLong' text: (self textOfLongExport: (error at: 'path') of: aCall) ]
+			ifFalse: [ self fail: aCall error: error ] ].
 	result := reply at: 'result'.
 	self finish: aCall structured: result text: (result at: 'tonel' ifAbsent: [ '' ])
+]
+
+{ #category : #tools }
+McpEndpoint >> textOfLongExport: aPath of: aCall [
+	"Why an export is refused, and where its text can be read: in the project's files where they are written, and otherwise in parts."
+	| package text |
+	package := aPath copyUpTo: $/.
+	text := StringBuilder new.
+	text nextPutAll: 'the export has more than '; nextPutAll: self class exportLimit printString; nextPutAll: ' characters, and a reply holds no more. '.
+	(sourcesWriter notNil and: [ (session applicationPackages ifNil: [ #() ]) includes: package asSymbol ])
+		ifTrue: [
+			text nextPutAll: 'Read the files instead: '; nextPutAll: ((aCall argument: 'package') isNil ifTrue: [ aPath ] ifFalse: [ 'those in ', package, '/' ]);
+				nextPutAll: ' under '; nextPutAll: (host at: 'sourcesRoot' ifAbsent: [ 'the sources root' ]) asString;
+				nextPutAll: '; what an evaluation installed is in none of them (image_info: changesNotWritten). Or ' ]
+		ifFalse: [ text nextPutAll: 'No file of this project has it: ' ].
+	text nextPutAll: ((aCall argument: 'package') isNil
+		ifTrue: [ 'read its methods one by one: describe_class names them, method_source has their text' ]
+		ifFalse: [ 'export its classes one by one: list_classes names them' ]).
+	^ text contents
 ]
 
 { #category : #tools }
@@ -3596,7 +3656,7 @@ McpEndpoint >> reportJournalOf: aCall into: aDictionary text: aBuilder [
 	"What every reply says of the journal: the files that no longer match (refusesForFiles:), the recovery's report once — in the first reply after a recovery —, a journal closed at its cap (J.3: recovery is down to snapshots) and a note."
 	| status |
 	aCall filesChanged isNil ifFalse: [
-		aDictionary at: 'filesChanged' put: aCall filesChanged.
+		aDictionary at: 'filesChanged' put: (self shownOf: aCall filesChanged).
 		aBuilder nextPutAll: '
 '; nextPutAll: (self textOfFiles: aCall filesChanged) ].
 	(recovery notNil and: [ recoveryReported == false ]) ifTrue: [
@@ -3662,8 +3722,9 @@ McpEndpoint >> checkFloor [
 { #category : #floor }
 McpEndpoint >> tookOverNote: aSetAsideOrNil [
 	"What the reply after the take-over says (slice WS-MV10): this process writes the project now, the writer before that ended, whether the change journal records, the writer this endpoint's changes are written as (D144, D146), and the files the writer before changed that this image has not taken in — each refused until it is taken in with adopt_changes, after the user's approval, or the server restarts from the files —; since the slice's review, aSetAsideOrNil, where the session the writer before left without its stop was set aside, unrecovered, with what that loses. ADR-035 K.7."
-	| diverged text |
-	diverged := self divergedInformation.
+	| diverged shown text |
+	diverged := self divergedFiles collect: [ :each | each at: 1 ].
+	shown := (diverged first: (diverged size min: self class filesListed)) asArray.
 	text := StringBuilder new.
 	text
 		nextPutAll: 'This process writes the project now: ';
@@ -3689,14 +3750,15 @@ McpEndpoint >> tookOverNote: aSetAsideOrNil [
 				nextPutAll: diverged size printString;
 				nextPutAll: (diverged size = 1 ifTrue: [ ' file the writer before changed differs' ] ifFalse: [ ' files the writer before changed differ' ]);
 				nextPutAll: ' from this image: ';
-				nextPutAll: ((diverged collect: [ :each | each at: 'path' ]) inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]);
+				nextPutAll: (self named: diverged);
 				nextPutAll: '. Their writes are refused until they are taken in: call adopt_changes (it asks the user), or restart the server to start from the files.' ].
 	^ Dictionary new
 		at: 'writes' put: true;
 		at: 'before' put: floorBefore;
 		at: 'recording' put: journal notNil;
 		at: 'writer' put: writerName;
-		at: 'diverged' put: (diverged collect: [ :each | each at: 'path' ]) asArray;
+		at: 'diverged' put: shown;
+		at: 'divergedMore' put: diverged size - shown size;
 		at: 'setAside' put: aSetAsideOrNil;
 		at: 'text' put: text contents;
 		yourself
@@ -4326,6 +4388,30 @@ McpEndpoint class >> noticeSourceLimit [
 McpEndpoint class >> errorTextLimit [
 	"The most characters an error reply's text takes when it heads notices: Claude Code keeps an error text of about 11 000 characters whole, beyond it only the first and last 5 000 (the review of slice WS-MV3, M2)."
 	^ 9500
+]
+
+{ #category : #constants }
+McpEndpoint class >> filesListed [
+	"How many files that changed on disk a reply names one by one, and how many packages it counts them by."
+	^ 50
+]
+
+{ #category : #constants }
+McpEndpoint class >> targetsListed [
+	"How many changes in such files image_info names in all."
+	^ 200
+]
+
+{ #category : #constants }
+McpEndpoint class >> applicationPackagesListed [
+	"How many of the application's packages image_info names; list_packages has all of them by pages."
+	^ 200
+]
+
+{ #category : #constants }
+McpEndpoint class >> exportLimit [
+	"The most characters of an export's text: export_tonel declares 200 000 for itself (E.6), and the rest is for what else a reply says."
+	^ 190000
 ]
 
 { #category : #constants }
@@ -6145,14 +6231,72 @@ McpEndpoint >> divergedFiles [
 ]
 
 { #category : #'disk changes' }
-McpEndpoint >> divergedInformation [
-	"image_info's diverged (ADR-035 K.8): each file that changed on disk with the keys and states of its targets — disk, changed on disk; both, in the image too —, which adopt_changes takes in."
-	^ (self divergedFiles collect: [ :entry |
-		Dictionary new
+McpEndpoint >> putDivergedInto: aDictionary [
+	"image_info's diverged (ADR-035 K.8): each file that changed on disk with the keys and states of its targets — disk, changed on disk; both, in the image too —, which adopt_changes takes in. Of more than filesListed files the
+	first, with targetsListed targets in all, and beside them how many files and changes each package has (divergedByPackage): a branch switched in git changes thousands, and Claude reads no reply of that size."
+	| files var room |
+	files := self divergedFiles.
+	room := self class targetsListed.
+	aDictionary at: 'diverged' put: ((files first: (files size min: self class filesListed)) collect: [ :entry |
+		| targets shown row |
+		targets := entry at: 3.
+		shown := targets size min: room.
+		room := room - shown.
+		row := Dictionary new
 			at: 'path' put: (entry at: 1);
-			at: 'targets' put: ((entry at: 3) collect: [ :target |
+			at: 'targets' put: ((targets copyFrom: 1 to: shown) collect: [ :target |
 				Dictionary new at: 'key' put: (target at: 1); at: 'state' put: (target at: 6) asString; yourself ]) asArray;
-			yourself ]) asArray
+			yourself.
+		shown < targets size ifTrue: [ row at: 'more' put: targets size - shown ].
+		row ]) asArray.
+	files size > self class filesListed ifTrue: [ | packages |
+		packages := self byPackage: files.
+		aDictionary
+			at: 'divergedMore' put: files size - self class filesListed;
+			at: 'divergedByPackage' put: (packages first: (packages size min: self class filesListed)).
+		packages size > self class filesListed ifTrue: [ aDictionary at: 'divergedPackagesMore' put: packages size - self class filesListed ] ]
+]
+
+{ #category : #tools }
+McpEndpoint >> named: somePaths [
+	"somePaths with commas, the first filesListed of them, and how many more."
+	| text |
+	text := StringBuilder new.
+	(somePaths first: (somePaths size min: self class filesListed)) do: [ :each | text nextPutAll: each ] separatedBy: [ text nextPutAll: ', ' ].
+	somePaths size > self class filesListed ifTrue: [ text nextPutAll: ' and '; nextPutAll: (somePaths size - self class filesListed) printString; nextPutAll: ' more' ].
+	^ text contents
+]
+
+{ #category : #tools }
+McpEndpoint >> byPackage: someFiles [
+	"{ package, files, changes } for each package directory of someFiles (divergedFiles), the one with the most files first."
+	| counts |
+	counts := Dictionary new.
+	someFiles do: [ :entry | | name count |
+		name := (entry at: 1) copyFrom: 1 to: ((entry at: 1) indexOf: $/) - 1.
+		count := counts at: name ifAbsentPut: [ Dictionary new at: 'package' put: name; at: 'files' put: 0; at: 'changes' put: 0; yourself ].
+		count at: 'files' put: (count at: 'files') + 1; at: 'changes' put: (count at: 'changes') + (entry at: 3) size ].
+	^ (counts values asArray sorted: [ :a :b |
+		(a at: 'files') > (b at: 'files') or: [ (a at: 'files') = (b at: 'files') and: [ (a at: 'package') <= (b at: 'package') ] ] ])
+]
+
+{ #category : #tools }
+McpEndpoint >> shownOf: aComparisonOrNil [
+	"The rewind's comparison (compareFiles) as a reply carries it: of each of its lists, the paths and the units of files, filesListed at most, the others counted under more."
+	| shown var more |
+	aComparisonOrNil isNil ifTrue: [ ^ nil ].
+	shown := aComparisonOrNil copy.
+	more := shown at: 'more' ifAbsent: [ 0 ].
+	#('changed' 'added' 'removed') do: [ :key | | paths |
+		paths := shown at: key ifAbsent: [ #() ].
+		paths size > self class filesListed ifTrue: [
+			more := more + paths size - self class filesListed.
+			shown at: key put: (paths first: self class filesListed) ] ].
+	more = (shown at: 'more' ifAbsent: [ 0 ]) ifTrue: [ ^ shown ].
+	shown at: 'more' put: more.
+	(shown at: 'files' ifAbsent: [ nil ]) ifNotNil: [ :files |
+		shown at: 'files' put: (files select: [ :file | #('changed' 'added' 'removed') anySatisfy: [ :key | (shown at: key ifAbsent: [ #() ]) includes: (file at: 'path') ] ]) asArray ].
+	^ shown
 ]
 
 { #category : #'disk changes' }

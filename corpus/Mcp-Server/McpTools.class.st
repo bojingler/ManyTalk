@@ -12,7 +12,9 @@ Slice WS-K42 (ADR-035 K.4 item 3) lets define_package take the base list_package
 
 Slice WS-K43 (ADR-021 C.5, C.6; section 28.6.2) words two descriptions anew, no schema changed (toolset 2 kept): class_references answers apart, under retired, the methods still compiled against a removed class of the name, and remove_class's reply counts the methods that still refer to the removed class.
 
-An evaluation that waits at its error (the administrator's decisions D243 and D267): evaluate takes waitAtError, and answer_evaluation (#workspace) says how the evaluation goes on, toolset 2 kept: an optional argument and a tool added."
+An evaluation that waits at its error (the administrator's decisions D243 and D267): evaluate takes waitAtError, and answer_evaluation (#workspace) says how the evaluation goes on, toolset 2 kept: an optional argument and a tool added.
+
+list_packages and list_classes answer a page (2027-01-02), as implementors does: two optional arguments, from and limit, toolset 2 kept. A program of 5,000 classes in one package got 805,000 characters."
 Class {
 	#name : #McpTools,
 	#superclass : #ValueObject,
@@ -79,11 +81,11 @@ McpTools class >> rows [
 			'A page of the image''s Transcript output after a cursor, from any process: at most 10 000 characters, the next cursor and whether more follows.'.
 			#(#('since' #integer 'Optional: the cursor a previous call answered; 0 or absent for all that is kept.')). #() }.
 		{ 'list_packages'. 'List packages'. #session. #(#readOnly #idempotent). #read. #listPackages:.
-			'The packages of the image with their class counts, each the application''s or the kernel''s, with its base, which remove_package takes back.'.
-			{ optionalWorkspace }. #() }.
+			'The packages of the image with their class counts, each the application''s or the kernel''s, with its base, which remove_package takes back; a page at a time: next, where more follow, is the from of the next one.'.
+			{ #('from' #integer 'Optional: the first, 1 by default.'). #('limit' #integer 'Optional: how many, 100 by default; a page is cut where a reply would be too long.'). optionalWorkspace }. #() }.
 		{ 'list_classes'. 'List classes'. #session. #(#readOnly #idempotent). #read. #listClasses:.
-			'The classes of a package with their superclass, the superclass''s package, kind, version and whether retired.'.
-			{ #('package' #string 'The package name.'). optionalWorkspace }. #('package') }.
+			'The classes of a package with their superclass, the superclass''s package, kind, version and whether retired, a page at a time: next, where more follow, is the from of the next one.'.
+			{ #('package' #string 'The package name.'). #('from' #integer 'Optional: the first, 1 by default.'). #('limit' #integer 'Optional: how many, 100 by default; a page is cut where a reply would be too long.'). optionalWorkspace }. #('package') }.
 		{ 'find_class'. 'Find a class'. #session. #(#readOnly #idempotent). #read. #findClass:.
 			'Classes whose name matches a pattern: exactly, as a prefix, by its capitals (OC finds OrderedCollection) or as a substring, with their packages.'.
 			{ #('pattern' #string 'The pattern.'). #('limit' #integer 'Optional: at most this many, 50 by default.'). optionalWorkspace }. #('pattern') }.
@@ -103,7 +105,7 @@ McpTools class >> rows [
 			'The methods that refer to a class, a page at a time; apart, under retired, the methods still compiled against a removed class of that name, which saving them again with their source rebinds.'.
 			{ #('class' #string 'The class name.'). #('from' #integer 'Optional: the first, 1 by default.'). #('limit' #integer 'Optional: how many, 100 by default.'). optionalWorkspace }. #('class') }.
 		{ 'export_tonel'. 'Export Tonel'. #session. #(#readOnly #idempotent). #read. #exportTonel:.
-			'The Tonel text of a class or of a package, as its files hold it.'.
+			'The Tonel text of a class or of a package, as its files hold it. One of more than 190 000 characters is refused (tooLong) and says where to read it: in the project''s files, or class by class.'.
 			{ #('class' #string 'A class name (or package).'). #('package' #string 'A package name (or class).'). optionalWorkspace }. #() }.
 		{ 'classify_class'. 'Classify a class header'. #session. #(#readOnly #idempotent). #read. #classifyClass:.
 			'The dry run of a class header edit: whether it changes nothing (noChange), is ordinary, changes the instance variables of the class and of the objects that exist (layoutChanging, with objects, about how many), changes the descriptor (a new version) or is refused, with the deciding properties and, as reason, what to write instead. For other instance variables changes says what becomes of each: removed, with how many objects have a value in it, which goes too; users, the methods that use one of them and have to come along corrected; renamed and methods, which get the new name by themselves; open, where nobody has said yet whether a new one is an old one under another name. Ask the user before values go. Changes nothing. Where instance variables change it counts the objects in a short stop of the image.'.

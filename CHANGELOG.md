@@ -666,6 +666,12 @@ them now: rename yours.
 
 ### Changed
 
+- **`list_packages` and `list_classes` answer in pages,** as `implementors` and `senders` do: 100 at a time, or as many as `limit` says, from
+  the one that `from` names. `total` says how many there are, and `next` where to go on. A package of 5,000 classes was a reply of 805,000
+  characters, which Claude Code puts into a file. All five lists end a page where the reply would be longer than Claude sees.
+- **`image_info` names at most 50 of the files that changed on disk.** If there are more, as after a branch was switched in git, it has the number of
+  files and changes of each package, in `divergedByPackage`. An `export_tonel` of more than 190,000 characters is refused as `tooLong`, and says
+  where Claude can read the text: in your files, or class by class.
 - **A `SharedQueue` waits without work, and `SharedQueue new:` is for several on each side** (ADR-011's and ADR-019's amendments). `next` of an
   empty queue and `nextPut:` of a full one look a few times and then sleep until the other side has done something. Such a wait
   is part of a deadlock report, which names the queue: `deadlock: process 1 waiting for an element of a SharedQueue (its reference's

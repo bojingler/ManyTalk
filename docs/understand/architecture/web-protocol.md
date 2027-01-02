@@ -351,16 +351,16 @@ missing, or `class`.
 
 | Operation | Answers |
 |---|---|
-| `code.packages {}` | `[{ name, classes, kernel? }]` by name: every package of the registry and, as `(unpackaged)`, the classes that belong to none. `kernel` is there under a project |
+| `code.packages { from?, limit? }` | `[{ name, classes, kernel? }]` by name: every package of the registry and, as `(unpackaged)`, the classes that belong to none. `kernel` is there under a project. With `from` or `limit`, as the MCP endpoint asks, a page: `{ total, from, limit, packages }` |
 | `code.package { name }` | `{ name, requires, comment, temporaries, classVariables, classes, kernel, kernelText?, state }`: the package's record. `kernelText` is the refusal that a change would meet under a project; `state` goes back in a [base](#bases-nothing-is-overwritten-unseen) |
-| `code.classes { package }` | `[{ name, superclass, superclassPackage, kind, category, retired, version, identityHash? }]` by name; under one name first the class that it finds, then the retired versions, the latest first |
+| `code.classes { package, from?, limit? }` | `[{ name, superclass, superclassPackage, kind, category, retired, version, identityHash? }]` by name; under one name first the class that it finds, then the retired versions, the latest first. With `from` or `limit` a page: `{ total, from, limit, classes }` |
 | `code.class { name, identityHash? }` | one class, [below](#a-class) |
 | `code.protocols { class, side?, identityHash? }` | `[{ name, selectors }]`, both sorted. Methods without a protocol stand under `as yet unclassified` |
 | `code.source { class, side?, selector, identityHash? }` | `{ source, category, primitive, pragmas, epoch, generated, retired }`, [below](#a-method) |
 | `code.findClass { pattern, limit? }` | `{ pattern, total, limit, classes: [{ name, package, match }] }` |
 | `code.implementors { selector, from?, limit? }`, `code.senders { selector, from?, limit? }` | `{ selector, kind, note, total, from, limit, methods }`, [below](#lists-of-methods) |
 | `code.references { name, from?, limit? }` | `{ name, total, from, limit, methods, retired?, retiredTotal?, retiredText? }`, [below](#lists-of-methods) |
-| `code.export { name }` or `{ package }` | `{ tonel, files: [{ path, tonel }] }`: the class, or every class of the package and its extensions of others, as the files of a project. `tonel` has them all, with an empty line between |
+| `code.export { name }` or `{ package }` | `{ tonel, files: [{ path, tonel }] }`: the class, or every class of the package and its extensions of others, as the files of a project. `tonel` has them all, with an empty line between. With `atMost`, a number of characters, as the MCP endpoint asks, a longer one is the error `tooLong { path }` and ends where it passes that |
 
 ### A class
 

@@ -1576,7 +1576,7 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'eval.evaluate' ifTrue: [ ^ self evaluate: args id: id ].
 	op = 'eval.choose' ifTrue: [ ^ self choose: args id: id ].
 	op = 'test.run' ifTrue: [ ^ self runTests: args id: id ].
-	op = 'code.packages' ifTrue: [ ^ self reply: id result: self packages ].
+	op = 'code.packages' ifTrue: [ ^ self packages: args id: id ].
 	op = 'code.package' ifTrue: [ ^ self packageRecord: args id: id ].
 	op = 'code.classes' ifTrue: [ ^ self classes: args id: id ].
 	op = 'code.class' ifTrue: [ ^ self classDescription: args id: id ].
@@ -2333,6 +2333,43 @@ ToolSession >> kindOf: aClass [
 
 { #category : #'operations - browsing' }
 ToolSession >> packages [
+	"code.packages without a page: every package (packagesPage:)."
+	^ self packagesPage: nil
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> packages: args id: id [
+	"code.packages { from?, limit? }: every package, or with one of the two a page of them (page:of:under:entries:), which the mcp endpoint asks for."
+	| page |
+	(self asksForAPage: args) ifFalse: [ ^ self reply: id result: self packages ].
+	page := self pageArgumentsOf: args id: id.
+	page isNil ifFalse: [ self reply: id result: (self packagesPage: page) ]
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> asksForAPage: args [
+	^ (args includesKey: 'from') or: [ args includesKey: 'limit' ]
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> page: aPageOrNil of: sortedRows under: aKey entries: aBlock [
+	"The entries that aBlock makes of sortedRows: of all, an Array, where aPageOrNil is nil, as the browser asks; else of the page { from. limit } alone, under aKey in a Dictionary with total, from and limit, so
+	that a list of thousands costs what is read of it."
+	| from |
+	aPageOrNil isNil ifTrue: [ ^ sortedRows collect: aBlock ].
+	from := aPageOrNil at: 1.
+	^ Dictionary new
+		at: 'total' put: sortedRows size;
+		at: 'from' put: from;
+		at: 'limit' put: (aPageOrNil at: 2);
+		at: aKey put: (from > sortedRows size
+			ifTrue: [ #() ]
+			ifFalse: [ (sortedRows copyFrom: from to: (from + (aPageOrNil at: 2) - 1 min: sortedRows size)) collect: aBlock ]) asArray;
+		yourself
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> packagesPage: aPageOrNil [
 	"code.packages: every package with its number of classes, sorted by name — the packages of the classes the image links, a retired version among them (ADR-021 C.5), the classes declared at run time under (unpackaged), and since slice WS-E8.2 every package PackageManager's registry holds, one defined at run time without a class yet among them (ADR-021 C.6); a package with neither a record nor a class bound to its name — one removed with its classes, which stay linked, retired — is not listed. Since slice WS-K46 counted from PackageManager packageCensus (packageCensus): its live classes from the global table, its retired versions from the retired index, so that no retired version is visited. Since slice WS-K45 under a project each entry also says whether it is a package of the kernel (kernel, isKernelPackage:among:), whose record the page's Edit package… is disabled for."
 	| rows application |
 	rows := OrderedCollection new.
@@ -2344,8 +2381,8 @@ ToolSession >> packages [
 				with: ((each at: 1) == nil ifTrue: [ self unpackagedName ] ifFalse: [ (each at: 1) asString ])
 				with: count) ] ].
 	application := self applicationPackages ifNotNil: [ :names | names asSet ].
-	^ (rows asArray sorted: [ :a :b | (a at: 1) <= (b at: 1) ])
-		collect: [ :row | | entry |
+	^ self page: aPageOrNil of: (rows asArray sorted: [ :a :b | (a at: 1) <= (b at: 1) ]) under: 'packages' entries:
+		[ :row | | entry |
 			entry := Dictionary new at: 'name' put: (row at: 1); at: 'classes' put: (row at: 2); yourself.
 			"Since slice WS-K45 under a project: whether the package is the kernel's, whose record the page's Edit package… does not offer to change (B.5)."
 			application isNil ifFalse: [ entry at: 'kernel' put: (self isKernelPackage: (row at: 1) among: application) ].
@@ -2370,18 +2407,21 @@ ToolSession >> packageCensus [
 
 { #category : #'operations - browsing' }
 ToolSession >> classes: args id: id [
-	"code.classes: the classes of one package, sorted by name — under one name the class bound to it first, then its retired versions, the latest first —, each { name, superclass, kind, category, retired, version } (classEntry:version:, retiredEntryOf:); [] for a package PackageManager's registry holds without a class (slice WS-E8.2), notFound for a package the browser does not list (isListedPackage:in:). Since slice WS-K46 (ADR-021 C.5's amendment) the classes come from PackageManager's retired index (classesOfPackageNamed:): the live ones are read, the retired versions' entries made from the rows the manager read once, so that a listing reads the package's live classes alone, after the manager's walk of the global table (every bound name, none a retired version), however many retired versions it has, and asks no version of the manager class by class."
-	| package census live retired entries |
+	"code.classes { package, from?, limit? }: the classes of one package, or with one of the two a page of them (page:of:under:entries:), sorted by name — under one name the class bound to it first, then its retired versions, the latest first —, each { name, superclass, kind, category, retired, version } (classEntry:version:, retiredEntryOf:); [] for a package PackageManager's registry holds without a class (slice WS-E8.2), notFound for a package the browser does not list (isListedPackage:in:). Since slice WS-K46 (ADR-021 C.5's amendment) the classes come from PackageManager's retired index (classesOfPackageNamed:): the live ones are read, the retired versions' entries made from the rows the manager read once, so that a listing reads the package's live classes alone, after the manager's walk of the global table (every bound name, none a retired version), however many retired versions it has, and asks no version of the manager class by class."
+	| package page census live retired rows |
 	package := self stringArgument: 'package' of: args.
 	package isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.classes needs a package string' ].
+	page := (self asksForAPage: args) ifTrue: [ self pageArgumentsOf: args id: id ] ifFalse: [ nil ].
+	(page isNil and: [ self asksForAPage: args ]) ifTrue: [ ^ self ].
 	census := self classesOfPackageNamed: package.
 	(self isListedPackage: package in: census) ifFalse: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', package ].
 	live := census at: 2.
 	retired := census at: 3.
-	entries := OrderedCollection new: live size + retired size.
-	live do: [ :row | entries add: (self classEntry: (row at: 1) version: (row at: 2)) ].
-	retired do: [ :row | entries add: (self retiredEntryOf: row) ].
-	self reply: id result: (entries asArray sorted: [ :a :b | self entry: a precedes: b ])
+	rows := OrderedCollection new: live size + retired size.
+	live do: [ :row | rows add: (Dictionary new at: 'name' put: (Behavior nameOf: (row at: 1)) asString; at: 'retired' put: false; at: 'version' put: (row at: 2); at: 'row' put: row; yourself) ].
+	retired do: [ :row | rows add: (Dictionary new at: 'name' put: (row at: 2) asString; at: 'retired' put: true; at: 'version' put: (row at: 6); at: 'row' put: row; yourself) ].
+	self reply: id result: (self page: page of: (rows asArray sorted: [ :a :b | self entry: a precedes: b ]) under: 'classes' entries: [ :each |
+		(each at: 'retired') ifTrue: [ self retiredEntryOf: (each at: 'row') ] ifFalse: [ self classEntry: ((each at: 'row') at: 1) version: (each at: 'version') ] ])
 ]
 
 { #category : #'operations - browsing' }
@@ -2853,11 +2893,11 @@ ToolSession >> selectorNoteOf: aSymbol operation: anOperation [
 
 { #category : #'operations - references' }
 ToolSession >> pageArgumentsOf: args id: id [
-	"{ from. limit } of a paged method list (code.implementors, code.senders, code.references): from a positive Integer, 1 when absent, limit an Integer from 1 to methodListLimitMaximum, methodListLimit when absent; nil after a badRequest reply for either mistyped."
+	"{ from. limit } of a list that is asked for by pages (code.implementors, code.senders, code.references; code.packages and code.classes where one of the two is given): from a positive Integer, 1 when absent, limit an Integer from 1 to methodListLimitMaximum, methodListLimit when absent; nil after a badRequest reply for either mistyped."
 	| from limit |
 	from := args at: 'from' ifAbsent: [ 1 ].
 	(from isInteger and: [ from >= 1 ]) ifFalse: [
-		self replyError: id tag: 'badRequest' text: 'from must be an Integer of at least 1: the position of the first method answered'.
+		self replyError: id tag: 'badRequest' text: 'from must be an Integer of at least 1: the position of the first one answered'.
 		^ nil ].
 	limit := args at: 'limit' ifAbsent: [ self class methodListLimit ].
 	(limit isInteger and: [ limit between: 1 and: self class methodListLimitMaximum ]) ifFalse: [
@@ -5463,7 +5503,7 @@ ToolSession >> releaseRegistrations [
 
 { #category : #'operations - export' }
 ToolSession >> export: args id: id [
-	"code.export { name } or { package } → { tonel, files } (ADR-021 D.1): the Tonel text of one class in the corpus's file form (tonelOfClass:) as files [{ path, tonel }] of one, or of every class of a package, sorted by name — the classes bound to their names: a retired version has no file of its own, its name being another's or none (slice WS-E8.2) —, and the package's extension methods on other classes as <Class>.extension.st (extensionFilesOfPackage:), tonel being the files' texts joined by a blank line; the user pastes it into corpus/ — the sources stay the truth (D2). notFound for an unknown class or a package without a class bound to its name, badRequest without either, unavailable in an image built without sources (manytalk build --no-sources)."
+	"code.export { name } or { package }, atMost? → { tonel, files } (ADR-021 D.1): the Tonel text of one class in the corpus's file form (tonelOfClass:) as files [{ path, tonel }] of one, or of every class of a package, sorted by name — the classes bound to their names: a retired version has no file of its own, its name being another's or none (slice WS-E8.2) —, and the package's extension methods on other classes as <Class>.extension.st (extensionFilesOfPackage:), tonel being the files' texts joined by a blank line; the user pastes it into corpus/ — the sources stay the truth (D2). notFound for an unknown class or a package without a class bound to its name, badRequest without either, unavailable in an image built without sources (manytalk build --no-sources)."
 	| name package var class classes |
 	name := self stringArgument: 'name' of: args.
 	package := self stringArgument: 'package' of: args.
@@ -5472,13 +5512,34 @@ ToolSession >> export: args id: id [
 	name notNil ifTrue: [
 		class := self classNamed: name.
 		class == nil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no class named ', name ].
-		^ self replyExport: id files: { self tonelFileOf: class } ].
+		^ self replyExport: id classes: { class } package: nil atMost: (args at: 'atMost' ifAbsent: [ nil ]) ].
 	classes := (package = self unpackagedName
 		ifTrue: [ Smalltalk allClasses select: [ :each | (Behavior packageOf: each) == nil ] ]
 		ifFalse: [ ((self classesOfPackageNamed: package) at: 2) collect: [ :each | each at: 1 ] ])
 		sorted: [ :a :b | (Behavior nameOf: a) asString <= (Behavior nameOf: b) asString ].
 	classes isEmpty ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', package, (package = self unpackagedName ifTrue: [ '' ] ifFalse: [ ' with a class bound to its name' ]) ].
-	self replyExport: id files: (classes collect: [ :each | self tonelFileOf: each ]) asArray, (self extensionFilesOfPackage: package)
+	self replyExport: id classes: classes package: package atMost: (args at: 'atMost' ifAbsent: [ nil ])
+]
+
+{ #category : #'operations - export' }
+ToolSession >> replyExport: id classes: someClasses package: aPackageNameOrNil atMost: anIntegerOrNil [
+	"The export of someClasses and of what aPackageNameOrNil adds to others. Where the asker takes anIntegerOrNil characters at most (the mcp endpoint), a longer one ends with the class that passes them, as the error
+	tooLong { path }, the path of the first file."
+	| files var size add |
+	files := OrderedCollection new.
+	size := 0.
+	add := [ :file |
+		files add: file.
+		size := size + (file at: 'tonel') size + 1.
+		(anIntegerOrNil isInteger and: [ size > anIntegerOrNil ]) ifTrue: [
+			^ self replyError: id details: (Dictionary new
+				at: 'tag' put: 'tooLong';
+				at: 'text' put: 'the export has more than ', anIntegerOrNil printString, ' characters';
+				at: 'path' put: (files first at: 'path');
+				yourself) ] ].
+	someClasses do: [ :each | add value: (self tonelFileOf: each) ].
+	aPackageNameOrNil isNil ifFalse: [ (self extensionFilesOfPackage: aPackageNameOrNil) do: add ].
+	self replyExport: id files: files asArray
 ]
 
 { #category : #'operations - export' }

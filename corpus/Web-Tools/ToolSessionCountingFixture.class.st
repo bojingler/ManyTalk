@@ -2,7 +2,7 @@
 Class {
 	#name : #ToolSessionCountingFixture,
 	#superclass : #ToolSession,
-	#instVars : [ 'read', 'rows', 'walks' ],
+	#instVars : [ 'read', 'rows', 'walks', 'rendered' ],
 	#category : 'Web-Tools'
 }
 
@@ -18,6 +18,19 @@ ToolSessionCountingFixture >> retiredEntryOf: aRow [
 	"Count a retired version's row."
 	rows := self rows + 1.
 	^ super retiredEntryOf: aRow
+]
+
+{ #category : #counting }
+ToolSessionCountingFixture >> tonelFileOf: aClass [
+	"Count a class rendered for an export."
+	rendered := self rendered + 1.
+	^ super tonelFileOf: aClass
+]
+
+{ #category : #accessing }
+ToolSessionCountingFixture >> rendered [
+	"How many classes were rendered for an export."
+	^ rendered == nil ifTrue: [ 0 ] ifFalse: [ rendered ]
 ]
 
 { #category : #counting }
@@ -51,5 +64,6 @@ ToolSessionCountingFixture >> forget [
 	"Start the counts again."
 	read := nil.
 	rows := nil.
-	walks := nil
+	walks := nil.
+	rendered := nil
 ]

@@ -6469,3 +6469,24 @@ ToolSessionTest >> testAMethodThatComesWithAHeaderOnDiskHasToNameItsPackage [
 			PackageManager apply: (ClassRemoval className: name) ifRefused: [ :each | nil ].
 			PackageManager apply: (PackageRemoval name: package asSymbol) ifRefused: [ :each | nil ] ]
 ]
+
+{ #category : #'tests - code' }
+ToolSessionTest >> testAPageReadsItsOwnClassesAlone [
+	"code.classes with from and limit makes no entry of a class beyond its page, and code.export with atMost ends where it passes that: an export of 5,000 classes took 19 s before it was refused."
+	| counting answer var page whole |
+	counting := ToolSessionCountingFixture on: connection.
+	answer := [ :operation :pairs |
+		counting forget.
+		self ask: counting op: operation args: (self args: pairs) ].
+	whole := (answer value: 'code.classes' value: { 'package'. 'Web-Tools' }) at: 'result'.
+	self assert: whole size > 10.
+	self assert: whole size equals: counting read size + counting rows.
+	page := (answer value: 'code.classes' value: { 'package'. 'Web-Tools'. 'from'. 4. 'limit'. 3 }) at: 'result'.
+	self assert: 3 equals: counting read size + counting rows.
+	self assert: whole size equals: (page at: 'total').
+	self assert: ((whole copyFrom: 4 to: 6) collect: [ :each | each at: 'name' ]) equals: ((page at: 'classes') collect: [ :each | each at: 'name' ]).
+	page := (answer value: 'code.export' value: { 'package'. 'Web-Tools'. 'atMost'. 10 }) at: 'error'.
+	self assert: 'tooLong' equals: (page at: 'tag').
+	self assert: 'Web-Tools/', ((whole detect: [ :each | (each at: 'retired') not ]) at: 'name'), '.class.st' equals: (page at: 'path').
+	self assert: 1 equals: counting rendered
+]
