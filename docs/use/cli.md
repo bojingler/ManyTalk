@@ -1714,6 +1714,8 @@ all the same.
 
 After the **end of the input** the image first answers every line that came before it, however long that takes,
 and the 5 s count from there. So a script may pipe in its calls and close the input.
+On Windows the server asks each second from then on whether somebody still reads, by MCP's `ping`: a line with a
+`method` among the answers is that question, and a script needn't answer it.
 
 - An `evaluate` or `run_tests` has its own limit (`timeoutSeconds`, 60 s by default). For an evaluation that waits at
   its error, and for an approval, nobody is there any more who could choose: the image doesn't wait for those.
