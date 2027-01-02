@@ -189,6 +189,14 @@ pub fn divert_stderr(limit: usize) -> Arc<StderrSink> {
     Arc::clone(DIVERTED.get_or_init(|| StderrSink::over(io::stderr(), limit)))
 }
 
+/// Before the process exits at once: what the diverted standard error holds is written, for at most
+/// `deadline`, since a reader that doesn't read must not hold the exit up.
+pub fn end_stderr(deadline: Duration) {
+    if let Some(sink) = DIVERTED.get() {
+        let _ = sink.close(deadline);
+    }
+}
+
 /// What the sink holds.
 #[derive(Default)]
 struct SinkState {

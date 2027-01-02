@@ -80,8 +80,8 @@
 //! [`Limits::restarts`] restarts within [`Limits::window`] stop the restarting: the requests in
 //! flight are answered so, and the parent exits 1. A first child that never got ready is no
 //! restart: its status is the command's. A child whose parent vanished without a word — killed,
-//! crashed — ends at once, with no clean stop, as a killed `manytalk mcp` always ended; every
-//! orderly stop is a control line.
+//! crashed — ends at once, with no clean stop, as a killed `manytalk mcp` always ended, also where the
+//! client's input had ended before; every orderly stop is a control line.
 //!
 //! # The held port (`serve --project --mcp`, J5 (b))
 //!
@@ -552,7 +552,18 @@ pub(crate) fn child_start(feeder: Option<Feeder>) -> Result<ChildLink, String> {
     let controls = control.clone();
     let spawned = std::thread::Builder::new()
         .name("supervised-input".to_string())
-        .spawn(move || demultiplex(std::io::stdin(), feeder.as_ref(), &started, &controls));
+        .spawn(move || {
+            if demultiplex(std::io::stdin(), feeder.as_ref(), &started, &controls) {
+                // The parent is gone without a word — killed or crashed —: the image ends at once, as
+                // its parent did, with no clean stop, as a killed `manytalk mcp` or `serve` always
+                // ended (the journal keeps no stop line, so the next start recovers the session, J.4);
+                // a child left working would write on while the next start takes the project.
+                errln!("manytalk: the supervising process is gone; the image ends at once");
+                // The sentence is another thread's to write, and the image works on meanwhile.
+                crate::output::end_stderr(Duration::from_millis(50));
+                std::process::exit(1);
+            }
+        });
     if spawned.is_err() {
         return Err("cannot read the parent's pipe".to_string());
     }
@@ -591,17 +602,20 @@ fn ignores_stop() -> bool {
     false
 }
 
-/// The child's demultiplexer: every line of its standard input read, its frame handed on; the end
-/// of the input (the parent closed the pipe, or died) ends the channel's input and stops.
+/// The child's demultiplexer: every line of its standard input read, its frame handed on. Answers
+/// whether the parent is gone. It closes the pipe after a signal's stop line alone: after the line for
+/// the end of the client's input it keeps it open until the child has ended, which may take as long as the
+/// calls that came before it. So any other end of the pipe is the parent's own.
 fn demultiplex<R: Read>(
     reader: R,
     feeder: Option<&Feeder>,
     started: &Sender<Value>,
     control: &ChildControl,
-) {
+) -> bool {
     let stop = &control.stop;
     let mut reader = BufReader::new(reader);
     let mut told = false;
+    let mut signalled = false;
     loop {
         match channel::read_line(&mut reader, MAX_LINE + MESSAGE.len()) {
             Ok(Some(Read1::Line(line))) => match Frame::read(&trimmed(line)) {
@@ -628,6 +642,7 @@ fn demultiplex<R: Read>(
                             continue;
                         }
                         if how.as_str() == Some("signal") {
+                            signalled = true;
                             CHILD_STOP.store(true, Ordering::Release);
                         }
                         stop.store(true, Ordering::Release);
@@ -657,15 +672,7 @@ fn demultiplex<R: Read>(
             Ok(None) | Err(_) => break,
         }
     }
-    if !told {
-        // The parent is gone without a word — killed or crashed —: the image ends at once, as its
-        // parent did, with no clean stop, as a killed `manytalk mcp` or `serve` always ended (the
-        // journal keeps no stop line, so the next start recovers the session, J.4); a child left
-        // stopping would write on while the next start takes the project.
-        errln!("manytalk: the supervising process is gone; the image ends at once");
-        std::process::exit(1);
-    }
-    if ignores_stop() {
+    if told && ignores_stop() {
         // The test knob: told to stop, the child serves on, its input never ending — for
         // `IGNORED_STOP_LIFE` at most, so that a parent that never kills it (a failed test, the
         // parent killed) leaves nothing running.
@@ -673,10 +680,7 @@ fn demultiplex<R: Read>(
         errln!("manytalk: the ignored stop's time is up; the image ends");
         std::process::exit(1);
     }
-    stop.store(true, Ordering::Release);
-    if let Some(feeder) = feeder {
-        feeder.end();
-    }
+    !signalled
 }
 
 /// What a child's `ready` line carries beside its unit — `serve`'s private port —, set by the body
@@ -2877,7 +2881,6 @@ pub(crate) fn serve_http(
                                             "stop",
                                             Value::str("input"),
                                         )]));
-                                        running.close_input();
                                         let _ = running.child.wait();
                                         break Ok(code);
                                     }
@@ -3744,6 +3747,24 @@ mod tests {
             &control,
         );
         assert_eq!(control.requests.load(Ordering::Acquire), 2);
+    }
+
+    /// The end of the pipe is the parent's own end, but for a signal's stop, after which it closes it.
+    #[test]
+    fn the_end_of_the_pipe_is_the_parents_unless_a_signal_came() {
+        let (started, _start) = mpsc::channel();
+        let gone = |lines: &[u8]| {
+            let control = ChildControl::default();
+            let gone = demultiplex(lines, None, &started, &control);
+            (gone, control.stop.load(Ordering::Acquire))
+        };
+        assert_eq!(gone(b""), (true, false));
+        assert_eq!(gone(b"c {\"stop\":\"input\"}\n"), (true, true));
+        assert_eq!(gone(b"c {\"stop\":\"signal\"}\n"), (false, true));
+        assert_eq!(
+            gone(b"c {\"stop\":\"input\"}\nc {\"stop\":\"signal\"}\n"),
+            (false, true)
+        );
     }
 
     #[test]

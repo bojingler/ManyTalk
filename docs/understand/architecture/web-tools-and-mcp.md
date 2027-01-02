@@ -445,7 +445,8 @@ and both tokens. The child runs the body over a framed pipe pair:
   checks before it forwards a byte. A passed deadline makes the parent ping the endpoint, and only
   one that does not answer is hung. The image serves the adopted handle
   (`McpHttp serveOn:listenerHandle:…`).
-- **Ending.** A child whose parent vanished ends at once. After the end of the client's input the
+- **Ending.** A child whose parent vanished ends at once, whatever it does: the end of its pipe means nothing else, since the
+  parent closes it only after a signal's stop. After the end of the client's input the
   child answers what was queued and then begins its stop. The host can't see from its queue when that is: beside a call that takes
   long the endpoint takes what waits, and puts it aside. So the endpoint says how many lines it has taken and not done
   (`McpEndpoint >> owes:`, over `SystemStdio class >> owes:`), with each message and while it waits for a work, and the stop, its

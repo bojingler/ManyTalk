@@ -938,6 +938,8 @@ them now: rename yours.
 - **A script that pipes its calls into `manytalk mcp` and closes the input gets every answer.** If the last call took longer than five seconds, it was cut off without an answer. The five
   seconds are for the stop, and count from the moment when every call before the end of the input is answered, an evaluation and a run of tests too. What a stop still cuts off, after a signal or
   because a call stands still, is answered as well, with the tag `stopped`: that it was not begun, or that nobody can say how far it came. Standard error names it.
+- **An image ends with its supervisor after the end of the input too.** If the supervisor of `manytalk mcp` or `serve --project --mcp` was killed while its image was still working through the last calls, the image
+  went on without it, and the next start could take the project meanwhile. Now it ends at once, as it did before the end of the input.
 - **A call that hangs right after a long start is noticed in time.** The supervisor of `manytalk mcp` doesn't count the time of a call while the image builds, loads or
   collects. To a call that came during such a time it gave back all of it, also what had passed before the call. So it asked that much later whether the image was alive.
 - **Classes whose files were removed or moved to another package come in completely, and fast.** After such a branch was switched, `adopt_changes` and

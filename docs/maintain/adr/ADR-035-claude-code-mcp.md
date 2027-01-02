@@ -11006,6 +11006,10 @@ input too, after 250 ms. Then the 5 s began with everything put aside: of 595 sa
 - A rewind as the last line is done on the files when the input has ended. The next image is started all the same, and answers it (`Inbox::owes` from the host, until the image speaks).
 - An evaluation that was given up and runs on for ever in a cleanup is no sign that a work moves, once the input has ended (`McpWork >> ignore:`). Evaluations that are still open are: the image waits for them anyway, at most as
   long as their limits.
+- **An image whose supervisor is gone ends at once, after the end of the input too.** The end of its pipe meant that, but only until the word `stop` had come: after it the end was taken for the ordinary one. So an image
+  whose supervisor was killed in that time went on, and the project's lock, the supervisor's, was free. Since J.6 the 5 s bounded that, and the first answer that nobody took. Since the stop begins when everything is
+  done, it lasted as long as the call under way. Now the supervisor keeps the pipe open until the image has ended, but for a signal's stop, which has 350 ms. So its end has one meaning (`demultiplex`). The image ends some
+  milliseconds after the supervisor. For those the lock is free and a write under way can still come to its end. A lock of the image's own would close that too, and isn't built.
 - **An evaluation or a test run from before the end of the input goes to its end too**, within its own limit, and so does one that waits for it in the workspace (`McpEndpoint >> finishCalls`). Until then a stop answered them
   `closed`, and a script that piped one in and closed the input got no result. One that waits at its error has answered its call already, and nobody can choose any more; nor can anybody give an approval. Nobody waits for those.
 - A signal and an output that nobody reads end all of it at once, as before: `stdioReadLine` answers 0 then, and no empty ByteArray. So does Claude Code on macOS, which sends a signal first. On Windows it closes the input

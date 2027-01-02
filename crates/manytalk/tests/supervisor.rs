@@ -1101,6 +1101,89 @@ fn a_signal_right_behind_many_calls_leaves_none_that_was_read_without_an_answer(
     );
 }
 
+/// The image ends at once when its supervisor is killed, whatever it does at that moment: the project's
+/// lock is the supervisor's and is free then, and an image that went on would write beside the next start.
+/// Before the end of the input and after it, when the supervisor has already told the end; while a save, an
+/// evaluation takes ten minutes; and in the stop, which would end by itself. That the image has ended shows in its standard error, the
+/// supervisor's, which ends with the last process that holds it.
+#[test]
+fn an_image_whose_supervisor_is_killed_ends_at_once() {
+    // Less than a stop may take in a debug build (15 s).
+    const AT_ONCE: Duration = Duration::from_secs(10);
+    let save = |workspace: &str| queued_saves(workspace, 1);
+    let evaluation = |workspace: &str| {
+        let arguments = format!(
+            r#"{{"workspace":"{workspace}","source":"SystemClock sleepMillis: 600000","timeoutSeconds":600}}"#
+        );
+        format!("{}\n", call(100, "evaluate", &arguments))
+    };
+    let nothing = |_: &str| String::new();
+    let long_save = "McpWork delay: #computes millis: 600000";
+    // It waits at its error, for which the end of the input doesn't wait, and the stop ends it: its cleanup
+    // holds the stop up for the grace that a workspace has (`McpEndpoint class >> closeGraceMillis`).
+    let in_the_stop = |workspace: &str| {
+        let source = "[ Error signal: 'asks' ] ensure: [ Transcript show: 'the stop began'; cr. SystemClock sleepMillis: 600000 ]";
+        let arguments =
+            format!(r#"{{"workspace":"{workspace}","source":"{source}","waitAtError":true}}"#);
+        format!("{}\n", call(100, "evaluate", &arguments))
+    };
+    type Lines<'a> = &'a (dyn Fn(&str) -> String + Sync);
+    let moments: [(&str, &str, Lines, bool); 6] = [
+        ("idle", "1", &nothing, false),
+        ("in-a-save", long_save, &save, false),
+        ("in-a-save-after-the-end", long_save, &save, true),
+        ("in-an-evaluation", "1", &evaluation, false),
+        ("in-an-evaluation-after-the-end", "1", &evaluation, true),
+        ("in-its-stop", "1", &in_the_stop, true),
+    ];
+    std::thread::scope(|scope| {
+        for (name, before, lines, closes) in moments {
+            scope.spawn(move || {
+                let Some(project) = shapes(&format!("orphan-{name}")) else {
+                    return;
+                };
+                let mut mcp = Mcp::start(&project_args(&project));
+                mcp.initialize();
+                let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+                let workspace = json_string(&opened, "workspace").expect("a handle");
+                let arguments = format!(r#"{{"workspace":"{workspace}","source":"{before}. 1"}}"#);
+                let prepared = mcp.ask(2, &call(2, "evaluate", &arguments));
+                assert!(prepared.contains("\"isError\":false"), "{name}: {prepared}");
+                let stdin = mcp.stdin.as_mut().expect("standard input is open");
+                stdin.write_all(lines(&workspace).as_bytes()).unwrap();
+                stdin.flush().unwrap();
+                if closes {
+                    mcp.close();
+                }
+                if name == "in-its-stop" {
+                    mcp.stderr_until("the stop began");
+                } else {
+                    // The supervisor has read what there is by now, and told the image of the end.
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+                let image = mcp.child_pid(1);
+                let errors = Arc::clone(&mcp.stderr);
+                mcp.child.kill().unwrap();
+                mcp.child.wait().unwrap();
+                let killed = Instant::now();
+                let deadline = killed + AT_ONCE;
+                // The collector's share of the text goes with the end of standard error.
+                while Arc::strong_count(&errors) > 2 {
+                    if Instant::now() >= deadline {
+                        kill(image);
+                        panic!(
+                            "{name}: the image outlived its supervisor:\n{}",
+                            errors.lock().unwrap()
+                        );
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                println!("{name}: ended {} ms later", killed.elapsed().as_millis());
+            });
+        }
+    });
+}
+
 /// Evaluations that a script pipes in before it closes the input are answered, each within its own
 /// limit, also those that wait for one before them: here one that takes longer than the stop may (5 s),
 /// one that never ends, and one behind them. Then the image stops cleanly.
@@ -3532,8 +3615,8 @@ fn a_supervised_child_leaves_its_parents_trace_file_alone() {
             }
         };
         assert!(answer.contains("\"protocolVersion\""), "{answer}");
+        // Its input stays open, as the supervisor's pipe does: its end would be the supervisor's own.
         child.send("c {\"stop\":\"input\"}");
-        child.close();
         let (status, _, errors) = child.exit_within(Duration::from_secs(60));
         assert!(status.success(), "{errors}");
         assert_eq!(
@@ -3648,8 +3731,8 @@ fn a_child_without_the_word_that_it_writes_serves_read_only() {
         info.contains("\"readOnly\":\"the supervisor did not say that this process writes"),
         "{info}"
     );
+    // Its input stays open, as the supervisor's pipe does: its end would be the supervisor's own.
     child.send("c {\"stop\":\"input\"}");
-    child.close();
     let (status, _, errors) = child.exit_within(Duration::from_secs(60));
     assert!(status.success(), "{errors}");
 }
