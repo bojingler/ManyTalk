@@ -438,6 +438,7 @@ them now: rename yours.
   increment ]`: inside the block each read and each write of a variable that a loan suspends waits for its return, in whatever method, where it
   signals `AccessSuspended` otherwise. Accesses to one variable go on in the order in which they began to wait. In a transaction the attempt begins
   again once the loan is back. An allocation into a region that is lent as a whole waits there too, with `new`, in a constructor and for a copy.
+  The description of an error doesn't wait: what is lent as it leaves its process is marked in it as unreadable (F-34.3-914).
   [An example](docs/use/library/transactions.md#what-can-be-shared).
 - **An actor can start with a unit, and its creator learns how the start went** (§15.12; ADR-017's amendment).
   `Actor createFrom: aTransferArgument` makes the root of the unit the actor itself, without a copy. `Actor createWith: aSafeCallable

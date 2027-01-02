@@ -185,6 +185,23 @@ pub fn resolve_object_of(
     )
 }
 
+/// What [`resolve_object_of`] answers where the runtime describes a failure of `process`, or looks at an object of its own
+/// for a report: access is judged at this moment (§19.11.5), inside a waiting-access selection as outside one (§4.14.5
+/// "Limits"). So what a loan suspends is refused and not waited for, and an attempt records what the refusal rests on
+/// as everywhere (§4.14.2).
+pub fn resolve_at_once(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    oop: Oop,
+    op: mt_authority::Access,
+) -> Result<mt_authority::Resolution, mt_authority::AccessFault> {
+    let awaits = process.authority.awaits.take();
+    let answer = mt_authority::judged_at_once(|| resolve_object_of(interp, heap, process, oop, op));
+    process.authority.awaits = awaits;
+    answer
+}
+
 /// Asks once more for `oop`, to which `process` was admitted for `op` before a point at which its worker
 /// may have stopped: an allocation, a wait, a stop of its own. `oop` is the object read anew, since a
 /// collection may have moved it. A loan over a shared region appears in a stop of the world, so the

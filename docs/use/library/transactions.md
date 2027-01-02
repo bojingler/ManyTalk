@@ -183,6 +183,10 @@ TaskScope run: [ :scope |
 
 The copy reads once it may, and is made once the region may grow again. What others write in between isn't in it.
 
+One thing never waits: the description that ManyTalk makes of an error when it leaves its process, or offers a restart. What is lent at that moment
+is marked in it as unreadable (`isUnreadable`), and the rest is there. So read what the error has to tell before you signal it, and put
+the values into it: that read waits. A handler that reads or prints the lent object waits as well.
+
 The class comments of `Transaction` and `SharedRegion` say the rest.
 
 **See also:** [Which one do I take?](which-one.md), [Shared collections](shared-collections.md), [Actors](actors.md), [Futures](futures.md), [Exceptions](exceptions.md)

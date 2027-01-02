@@ -2657,6 +2657,7 @@ An access that no ordinary grant suspends is unaffected by the selection. It doe
 - It reserves nothing. A wait does not prevent the acceptance of a further borrow, and a method that has waited for one slot may wait again for the next.
 - It converts no other failure. Missing authority, invalid bounds, and an inadmissible stored value signal as they do outside the extent.
 - It covers the slots of objects of shared regions and allocation into shared regions, and no other storage. `at:` and `at:put:` on shared storage keep the meaning that their selectors name (§4.14.2). An access to owned storage that an ordinary grant suspends still signals `AccessSuspended`, and so does an allocation into an owned region that is lent (§4.12.2, §4.15.6): the minimum protocol defines waiting accesses for shared storage alone (§4.11.3).
+- It does not cover the description of a failure, which judges access at the moment at which it is made (§19.11.5).
 
 A program that prefers to do other work while the storage is borrowed makes no selection and handles `AccessSuspended`.
 
@@ -15159,6 +15160,7 @@ Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.
 - **B** inside a waiting-access selection: an allocation whose excluding grant the allocating execution or a structured ancestor holds signaling `AccessSuspended` at once, an allocation into an owned region that its owner has lent signaling it as well, and an exception and a block created while the region is lent being created without a wait;
 - **B** cancellation delivered to a process that waits in a covered allocation: no object allocated, and the binding and the previous selection restored as the method unwinds;
 - **B** an allocation into a lent shared region inside a transaction and a waiting-access selection: waiting without `TransactionEffectError`, and the new object published once the borrow has returned;
+- **B** inside a waiting-access selection, an exception that refers to an object of a shared region leaving its process while another execution holds an exclusive borrow of that object: the failure established without waiting for the borrow, its description marked as incomplete where it would otherwise contain contents of the object, and a read of the same object by a handler inside the extent waiting until the borrow has returned;
 - **B** a waiting access inside a transaction accepted without `TransactionEffectError`, proceeding as a tentative access once the suspending ordinary grant returns, and published only with the transaction;
 - **B** cancellation delivered to a transaction in a waiting access: the transaction taking its cancellation path, the slot unchanged;
 - **B** a transaction holding a transaction-local grant on one storage and waiting behind an ordinary grant on another, the holder of that ordinary grant then accessing the first storage: the holder’s access proceeding, the holder settling, and the transaction completing afterwards, with no application-visible conflict in either execution;

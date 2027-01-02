@@ -93,6 +93,9 @@ SharedRegion class >> awaitAccessDuring: aBlock [
 	shallowCopy. That one waits for its receiver, reads it, and then waits for its region if that is lent meanwhile. It reads
 	nothing again.
 
+	The description of a failure doesn't wait: what is lent as it is made is unreadable in it (§19.11.5). What it has to tell is best
+	read before the failure is signalled. A handler that reads what is lent waits.
+
 	The selection belongs to the process and to the time: a structured child forked meanwhile begins with it, a future
 	doesn't, and a block made meanwhile and run later isn't covered. Inside a transaction the attempt begins again once
 	the borrow is returned."

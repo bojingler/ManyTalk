@@ -456,6 +456,8 @@ The waiting forms queue where the grants live (ADR-019 I.2, I.4; WS-A9.2):
   (`lets_another_go_first`). The ticket leaves once the access has its verdict, and passes the turn on.
   An allocation into the region that a grant over all of it excludes waits in the grant's queue alone, in no order
   ([a lent region](ownership-and-authority.md)).
+  What the runtime looks at to describe a failure waits for no loan (§4.14.5 "Limits", §19.11.5):
+  `local_grants::resolve_at_once` puts the selection aside, so that a loan refuses there as outside an extent.
 - **The at-once rule** compares the suspending grants with the waiter's structured ancestry
   (`Ledger::structured_ancestry`: scope memberships climbed to their owners), asked before the
   tables' lock is taken.

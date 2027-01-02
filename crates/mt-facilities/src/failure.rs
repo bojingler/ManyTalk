@@ -1950,9 +1950,7 @@ pub fn may_read(
     process: &mut Process,
     object: Oop,
 ) -> Result<bool, Conflict> {
-    let read =
-        || mt_interp::local_grants::resolve_object_of(interp, heap, process, object, Access::Read);
-    match mt_authority::judged_at_once(read) {
+    match mt_interp::local_grants::resolve_at_once(interp, heap, process, object, Access::Read) {
         Ok(_) => Ok(true),
         Err(AccessFault::Conflict(conflict)) => Err(conflict),
         Err(AccessFault::Turn) => {
@@ -2126,10 +2124,7 @@ pub fn prim_encode(
         return fail();
     }
     // The encoder reads by trusted access: the caller must hold read authority itself.
-    let read = || {
-        mt_interp::local_grants::resolve_object_of(interp, heap, process, exception, Access::Read)
-    };
-    match mt_authority::judged_at_once(read) {
+    match mt_interp::local_grants::resolve_at_once(interp, heap, process, exception, Access::Read) {
         Ok(_) => {}
         // Authority that came back while the attempt ran, which no view of it can take with its
         // reads (§3.4.1; ADR-019 C.2, B.6): the attempt's retry, not the primitive's failure.

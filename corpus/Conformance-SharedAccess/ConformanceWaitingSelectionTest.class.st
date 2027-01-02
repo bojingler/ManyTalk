@@ -472,3 +472,117 @@ ConformanceWaitingSelectionTest >> testOnlyWhoeverTouchesALentSlotWaits [
 		toucher value.
 		self assert: #(#made) asArray equals: (self entriesOf: log) ]
 ]
+
+{ #category : #tasks }
+ConformanceWaitingSelectionTest class >> failAbout: anObject [
+	"Signal, inside a selection, a failure about anObject, which nobody handles."
+	^ SharedRegion awaitAccessDuring: [ (ConformanceLentFailure about: anObject) signal: 'no such order' ]
+]
+
+{ #category : #'tests - descriptions' }
+ConformanceWaitingSelectionTest >> testADescriptionDoesNotWaitAndAHandlerDoes [
+	<conforms: 'F-34.3-914'>
+	| region orders log handling |
+	"§4.14.5 'Limits', §19.11.5: were the description to wait, this process would wait for it and never let the borrow return. Nor does the summary of an
+	offer (§19.12.3) wait. A handler is code of the program, and its read waits."
+	region := SharedRegion create.
+	orders := region allocateDuring: [ Dictionary new ].
+	orders at: 4711 put: 'pump'.
+	log := self newLog.
+	handling := self
+		lend: (BorrowRequest exclusive: region control wholeRegionFootprint)
+		returning: [ orders at: 4711 put: 'valve' ] asSafeCallable
+		while: [ :flag |
+			| outcome told supervised offer future |
+			outcome := [ ConformanceWaitingSelectionTest failAbout: orders ] future awaitOutcome.
+			self assert: outcome isFailed.
+			self assert: 'no such order' equals: outcome failureDescription messageText.
+			told := outcome failureDescription fieldAt: #about ifAbsent: [ nil ].
+			self assert: #Dictionary equals: told className.
+			self assert: told isUnreadable.
+			supervised := Task executeSupervised: [
+				[ ConformanceWaitingSelectionTest failAbout: orders ] withRestart: #skip offering: #() do: [ #skipped ] ].
+			offer := supervised awaitOutcomeOrOffer.
+			self assert: #ConformanceLentFailure equals: offer description summary className.
+			offer answer: #skip.
+			self assert: #skipped equals: supervised awaitOutcomeOrOffer value.
+			future := [
+				Processor activeProcess name: 'handler914'.
+				SharedRegion awaitAccessDuring: [
+					[ (ConformanceLentFailure about: orders) signal ]
+						on: ConformanceLentFailure
+						do: [ :failure |
+							ConformanceSharedAccessCase logEntry: #handling in: log.
+							failure return: (failure about at: 4711) ] ] ] future.
+			self untilWaits: 'handler914'.
+			self assert: #(#handling) asArray equals: (self entriesOf: log).
+			future ].
+	self assert: 'valve' equals: handling value.
+	"Nobody has lent it now, and the description tells what it holds."
+	self deny: ([ ConformanceWaitingSelectionTest failAbout: orders ] future awaitOutcome failureDescription fieldAt: #about ifAbsent: [ nil ]) isUnreadable
+]
+
+{ #category : #'tests - descriptions' }
+ConformanceWaitingSelectionTest >> testADescriptionInATransactionDoesNotWait [
+	<conforms: 'F-34.3-914'>
+	| region orders |
+	"The failure leaves the transaction, and is described as it does; the attempt ends with it. In the second case a callback of a collection fails, whose
+	invocations hold an object of another region by grants of the attempt: the attempt handles that and commits. Neither is begun again, so neither has
+	yielded what it holds."
+	region := SharedRegion create.
+	orders := region allocateDuring: [ Dictionary new ].
+	self
+		lend: (BorrowRequest exclusive: region control wholeRegionFootprint)
+		returning: [ nil ] asSafeCallable
+		while: [ :flag |
+			| left told |
+			left := [
+				Transaction atomic: [
+					Checkpoint reach: #leaving914.
+					ConformanceWaitingSelectionTest failAbout: orders ] ] future awaitOutcome.
+			self assert: left isFailed.
+			self assert: (left failureDescription fieldAt: #about ifAbsent: [ nil ]) isUnreadable.
+			self assert: 1 equals: (self arrivalsAt: #leaving914).
+			told := [
+				| part footprint |
+				part := SharedRegion create.
+				footprint := part control registerSubregionContaining: { part allocateDuring: [ Array with: 1 ] }.
+				Transaction atomic: [
+					Checkpoint reach: #granting914.
+					[ #(1 2)
+						parallelDo: [ :i | i = 2 ifTrue: [ ConformanceWaitingSelectionTest failAbout: orders ] ]
+						under: (BorrowRequest readOnly: footprint).
+						nil ]
+							on: CollectionFailure
+							do: [ :failure | failure return: (failure failures first fieldAt: #about ifAbsent: [ nil ]) isUnreadable ] ] ] future value.
+			self assert: told == true.
+			self assert: 1 equals: (self arrivalsAt: #granting914).
+			self assert: 0 equals: (self arrivalsAt: #atomicRetrying) ]
+]
+
+{ #category : #'tests - descriptions' }
+ConformanceWaitingSelectionTest >> testATransactionDoesNotJoinARefusedDescriptionToWhatCameAfter [
+	| region orders other answer |
+	"§3.4.1, §4.14.2: what the description couldn't read is a refusal, in an extent as outside one, and holds where the transaction is placed. Once the
+	borrow has returned, the attempt can't read what the borrower wrote beside it: it begins again, and describes what it may read."
+	region := SharedRegion create.
+	orders := region allocateDuring: [ Dictionary new ].
+	other := region allocateDuring: [ Array with: 1 ].
+	answer := self
+		lend: (BorrowRequest exclusive: region control wholeRegionFootprint)
+		returning: [ Checkpoint await: #described. other at: 1 put: 2 ] asSafeCallable
+		while: [ :flag |
+			| task |
+			flag at: 1 put: 1.
+			task := Task execute: [
+				SharedRegion awaitAccessDuring: [
+					Transaction atomic: [
+						| told |
+						told := (FailureDescription of: (ConformanceLentFailure about: orders)) fieldAt: #about ifAbsent: [ nil ].
+						Checkpoint reach: #described.
+						Checkpoint await: #returned.
+						{ told isUnreadable. other at: 1 } asReadOnlyCopy ] ] ].
+			task ].
+	Checkpoint reach: #returned.
+	self assert: #(false 2) equals: answer observation value asLiteralArray
+]

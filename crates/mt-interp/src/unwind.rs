@@ -2134,9 +2134,7 @@ impl Interpreter {
     ) -> Option<String> {
         let mut readable = |oop: Oop| {
             let read = mt_authority::Access::Read;
-            mt_authority::judged_at_once(|| {
-                crate::local_grants::resolve_object_of(self, heap, process, oop, read).is_ok()
-            })
+            crate::local_grants::resolve_at_once(self, heap, process, oop, read).is_ok()
         };
         if !exception.is_reference() || !readable(exception) || !heap.format(exception).holds_oops()
         {

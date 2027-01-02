@@ -669,9 +669,7 @@ impl Interpreter {
         let own = self.is_instance_of_well_known(heap, counts, well_known_classes::ARRAY)
             && heap.tag(counts) != Tag::VALUE
             && matches!(
-                mt_authority::judged_at_once(|| {
-                    local_grants::resolve_object_of(self, heap, process, counts, Access::Write)
-                }),
+                local_grants::resolve_at_once(self, heap, process, counts, Access::Write),
                 Ok(Resolution::Plain | Resolution::ValidateStores(_))
             );
         let counted = own

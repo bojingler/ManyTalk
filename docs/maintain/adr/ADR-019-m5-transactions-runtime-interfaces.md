@@ -6639,8 +6639,10 @@ count there, and the transaction leaves those it is registered in: whoever holds
 **The selection** is a field of the context and no frame. `awaitAccessDuring:` restores it through `ensure:`, and a retry and an abort through the entry
 checkpoint (C.4). A fork takes it from its owner as it is accepted, and the positions of a collection from their operation's record.
 
-**What doesn't wait.** A description of a failure: it judges access at the moment at which it is made (§19.11.5), and takes what it may not read for
-unreadable, here as under a transaction-local grant. The text leaves the case open, and the question is with the administrator.
+**What doesn't wait.** A description of a failure: it judges access at the moment at which it is made (§19.11.5; §4.14.5 "Limits"; F-34.3-914), and takes
+what it may not read for unreadable, here as under a transaction-local grant. So does the summary of an offer. The runtime asks for it with the selection
+put aside (`local_grants::resolve_at_once`), so that a loan refuses there as it does outside an extent: an attempt records what the refusal rests on, and
+doesn't join it to what it reads once the loan is back (§4.14.2). A handler is code of the program, and its reads wait.
 
 **What makes an access again must not have stored before.** Builds with debug assertions judge it: `mt_heap::issued_again` notes the first store of a primitive
 into an object that was there before it, and a primitive that then parks stops the program. `MANYTALK_ACCESS_ASKS=N` has about one access in `N` begin
