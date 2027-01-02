@@ -425,7 +425,8 @@ SourcesWriter >> formerFilesOf: aClass for: places only: someKeysOrNil from: som
 	places do: [ :place | | bytes present methods |
 		bytes := self bytesAt: place path of: aClass.
 		place bytes: bytes.
-		present := self keysOfChunks: bytes.
+		"What lies in a folder without a package.st is nowhere for a build."
+		present := self keysOfChunks: (bytes isNil ifTrue: [ nil ] ifFalse: [ (self lacksPackageFile: place package) ifTrue: [ nil ] ifFalse: [ bytes ] ]).
 		there addAll: present.
 		methods := (self methodsOf: aClass kind: place kind package: place package) collect: [ :each | self keyOf: each ].
 		place keys: methods.
@@ -930,7 +931,7 @@ SourcesWriter >> warnOfMethodsInNoFile: aClass only: someKeysOrNil but: stayingK
 { #category : #syncing }
 SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: goneKeysOrNil written: written warnings: warnings [
 	"Make the file of anUpdate, a ClassFileUpdate, hold the image's methods that belong to it — only the chunks someKeysOrNil name, or all —, the header too when aBoolean; add its path to written when it was written, a sentence to warnings when it could not be read or written. A file that would not change is not written, nor one whose new text would not read back (text:readsBackAs:only:, slice WS-MC5). A chunk whose method belongs to another file now stays, and is among anUpdate's staying, but for those that goneKeysOrNil names: they are taken out. What anUpdate misses and what stays in it is set anew, for all of someKeysOrNil."
-	| path methods bytes missed var text losses |
+	| path methods bytes missed unread var text losses |
 	path := anUpdate path.
 	losses := OrderedCollection new.
 	methods := self methodsOf: anUpdate subject kind: anUpdate kind package: anUpdate package.
@@ -939,6 +940,8 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 	"The second time it is read again: it has been written."
 	anUpdate bytes: nil.
 	missed := [ self keysIn: bytes differingFrom: methods only: someKeysOrNil ].
+	"In a folder without a package.st no build reads what is there, so that all of it is missed: a file that lies there may have a method word for word."
+	unread := [ someKeysOrNil isNil ifTrue: [ nil ] ifFalse: [ (missed value asArray, (someKeysOrNil asArray select: [ :key | anUpdate owns: key ])) asSet asArray ] ].
 	(bytes notNil and: [ (self isFileOf: anUpdate subject bytes: bytes) not ]) ifTrue: [
 		self say: (self textOfForeignFile: path bytes: bytes) in: warnings.
 		^ anUpdate missed: someKeysOrNil ].
@@ -959,7 +962,9 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 				self say: path, ' was not written: it does not read as a Tonel class or extension file' in: warnings.
 				^ anUpdate missed: someKeysOrNil ].
 			anUpdate staying: staying.
-			text = (bytes decodeUtf8From: 1 to: bytes size) ifTrue: [ ^ anUpdate finished ] ].
+			text = (bytes decodeUtf8From: 1 to: bytes size) ifTrue: [
+				self writePackageFileOf: anUpdate package written: written warnings: warnings.
+				^ (self lacksPackageFile: anUpdate package) ifTrue: [ anUpdate missed: unread value ] ifFalse: [ anUpdate finished ] ] ].
 	(self text: text readsBackAs: methods onlyKeys: someKeysOrNil) ifFalse: [
 		self say: path, ' was not written: its new text would not read back as the image''s methods, a file the next build could not read; the image keeps the change — report it with the method''s source' in: warnings.
 		^ anUpdate missed: missed value ].
@@ -971,7 +976,7 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 	self writePackageFileOf: anUpdate package written: written warnings: warnings.
 	(self lacksPackageFile: anUpdate package) ifTrue: [
 		self say: path, ' was not written: ', anUpdate package, ' has no package.st yet, and no build would read it' in: warnings.
-		^ anUpdate missed: missed value ].
+		^ anUpdate missed: unread value ].
 	(self write: text to: path) ifTrue: [
 		(written includes: path) ifFalse: [ written add: path ].
 		losses isEmpty ifFalse: [
