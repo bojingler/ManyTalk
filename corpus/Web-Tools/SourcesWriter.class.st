@@ -390,7 +390,7 @@ SourcesWriter >> writeOwedAtTheEnd [
 	^ self
 		answerWritten: (answer at: 1)
 		warnings: { 'The files do not have as the image had it: ', (targets inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]),
-			'. It is gone with the image. Copy the source from the page''s editor, if it is open there; under mcp and with --mcp it is in the project''s record too, build/journal/journal.jsonl' },
+			'. They stay as they are: a method that was removed or moved is where it was, and what was new or changed is gone with the image. Copy its source from the page''s editor, if it is open there; under mcp and with --mcp it is in the project''s record too, build/journal/journal.jsonl' },
 			((answer at: 2) collect: [ :each | each copyReplaceAll: '; the image keeps the change' with: '' ])
 ]
 

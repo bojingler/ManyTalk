@@ -859,7 +859,9 @@ them now: rename yours.
 - **`adopt_changes` asks you only about what it will take in.** The question said that a method's version in the file is taken, and then it was
   refused. What stays out stands apart now, with the reason, and if nothing would come in, you are not asked.
 - **After a crash your files go back to the last unit together, or not at all.** If the project's record had lost what one of them was, the others went back without it,
-  and nothing but a field of `image_info` said so. Now they all stay as they are, and standard error says which one is missing and why.
+  and nothing but a field of `image_info` said so; so it was if one could not be written. Now they all stay as they are, and standard error says which one it is and why.
+- **What the project's record can't read at a start it keeps.** If one of its files was closed to you or on a disk that failed, the contents that it alone named
+  were cleared away, and with them the way back to a unit.
 - **Starts that end at once no longer use up the kept sessions.** Five of them, killed before they had served anything, replaced the four earlier sessions in the
   project's record.
 - **The removal of a class names every file to delete:** those with its methods in other packages too. Whoever deleted the class's own file alone

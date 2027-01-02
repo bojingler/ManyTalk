@@ -10766,6 +10766,13 @@ which is as the image wrote them, and the changes are offered with `filesStayed`
 **A start that ended before its first unit pushes no session out.** Such a session has a journal without a unit, or only the writers it took over. Five of them, as from a start that is killed again and again, had replaced every kept
 session. Nothing of one is kept now.
 
+*And after its second look.* **A write that fails in the middle** left a unit half put back, by the disk or a permission and not by the store. Every new content is written beside its file first now, where a full disk shows, and only then the names change
+(`Journal::put_back`). What was there keeps a second name until the last file has its own, and takes its place again if one fails. Of a file that is written over the second name is made first, a hard link or a copy, so that it is never missing, not even
+for a process that ends there: the next start would take it for removed by a person. Only if the taking back fails too is a part in between, and the start says which.
+
+**Where it isn't known what is named, nothing is removed.** A kept session's `units/`, one of its manifests or its journal that couldn't be read at one start was passed over, and what only it named was collected. Now that start removes nothing from the
+store and names the file. A torn pack that stays is named as well.
+
 The collection walks the store once, and not once for each pack that it drops. What a large project costs in memory is noted and left: with 1.6 GB of sources the process had held 1.7 GB, of which it used 130 MB afterwards.
 
 The tests count forced writes and files read (`a_snapshot_forces_a_few_writes_however_many_files_there_are`), and cut and change a pack at every byte.

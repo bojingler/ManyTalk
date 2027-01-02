@@ -1046,7 +1046,7 @@ SourcesWriterTest >> testTheLastTurnWritesWhatIsOwedOrNamesIt [
 		again
 			ifTrue: [ self assert: { #('Web-Tools/ToolSessionEditFixture.class.st') asArray. #() asArray } equals: { answer at: 1. answer at: 2 } ]
 			ifFalse: [
-				self assert: (((answer at: 2) at: 1) beginsWith: 'The files do not have as the image had it: ToolSessionEditFixture >> toolWriterMoved. It is gone with the image.').
+				self assert: (((answer at: 2) at: 1) beginsWith: 'The files do not have as the image had it: ToolSessionEditFixture >> toolWriterMoved. They stay as they are: ').
 				self deny: (((answer at: 2) at: 2) includesSubstring: 'the image keeps the change').
 				self assert: (((answer at: 2) at: 2) beginsWith: said) ].
 		self assert: again equals: ((files textAt: self classFile) includesSubstring: '#owed').
