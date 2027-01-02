@@ -13,7 +13,7 @@ SystemStdio class >> endMark [
 
 { #category : #primitives }
 SystemStdio class >> primReadLine [
-	"The next line's bytes, nil when none waits, a SmallInteger — the length — for a line too long that the host dropped, an empty ByteArray at the end of the input."
+	"The next line's bytes, nil when none waits, a SmallInteger — the length — for a line too long that the host dropped, an empty ByteArray at the end of the input, 0 where the host is to stop at once."
 	<primitive: #stdioReadLine>
 	^ self error: 'the stdio channel is not granted to this process (manytalk mcp grants it to the process that serves its endpoint alone)'
 ]
@@ -33,6 +33,12 @@ SystemStdio class >> readLine [
 	bytes isInteger ifTrue: [ ^ bytes ].
 	bytes isEmpty ifTrue: [ ^ self endMark ].
 	^ bytes asString
+]
+
+{ #category : #reading }
+SystemStdio class >> stopsAtOnce [
+	"Whether the input has ended by a signal, or because nobody reads the output any more, and not by its end alone. To be asked after the end: a line that waits would be taken."
+	^ self primReadLine = 0
 ]
 
 { #category : #writing }

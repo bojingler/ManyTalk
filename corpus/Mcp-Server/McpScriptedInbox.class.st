@@ -2,7 +2,7 @@
 Class {
 	#name : #McpScriptedInbox,
 	#superclass : #IdentityObject,
-	#instVars : [ 'lines', 'words' ],
+	#instVars : [ 'lines', 'words', 'ending' ],
 	#category : 'Mcp-Server'
 }
 
@@ -21,6 +21,17 @@ McpScriptedInbox >> setLines [
 McpScriptedInbox >> line: aString when: aBlock [
 	"aString comes after the lines before it, once aBlock answers true."
 	lines addLast: { aString. aBlock }
+]
+
+{ #category : #scripting }
+McpScriptedInbox >> ending: aBlock [
+	"aBlock is asked after the end, whenever the endpoint asks whether it is to stop at once; without one the answer is false."
+	ending := aBlock
+]
+
+{ #category : #inbox }
+McpScriptedInbox >> stopsAtOnce [
+	^ ending notNil and: [ ending value ]
 ]
 
 { #category : #inbox }

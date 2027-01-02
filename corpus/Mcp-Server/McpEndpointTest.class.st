@@ -6661,6 +6661,59 @@ McpEndpointTest >> testWhileAWorkWritesNoEvaluationBegins [
 		ensure: [ self removeFixtureSelector: #besideAWrite ]
 ]
 
+{ #category : #'support - work beside' }
+McpEndpointTest >> serveToTheEnd: someCalls ending: aBlock [
+	"The endpoint's loop over a tool's calls, { tool. arguments. id } each, and the end of the input right behind them; aBlock is asked then whether it is to stop at once. Answers the inbox."
+	| inbox |
+	inbox := McpScriptedInbox new.
+	someCalls do: [ :each | inbox line: (self lineOfCall: (each at: 1) arguments: (each at: 2) id: (each at: 3)) when: [ true ] ].
+	inbox line: McpWorkspace endMark when: [ true ]; ending: aBlock.
+	endpoint serveInbox: inbox.
+	^ inbox
+]
+
+{ #category : #'tests - work beside' }
+McpEndpointTest >> testAnEvaluationBeforeTheEndOfTheInputIsAnswered [
+	"Who pipes evaluations in and closes the input gets their answers: the one that runs, here until I have seen the end, and the one that waits for it; then the workspaces close. The carrier hears how many are open until then."
+	| handle var inbox evaluation |
+	handle := self open: 'piped'.
+	inbox := nil.
+	evaluation := [ :source :id | { 'evaluate'. Dictionary new at: 'workspace' put: handle; at: 'source' put: source; yourself. id } ].
+	McpEndpointFixture hold.
+	[ inbox := self
+		serveToTheEnd: { evaluation value: '[ McpEndpointFixture isHeld ] whileTrue: [ SystemClock sleepMillis: 1 ]. 6 * 7' value: 'held'. evaluation value: '1 + 1' value: 'next' }
+		ending: [
+			McpEndpointFixture releaseHold.
+			false ] ] ensure: [ McpEndpointFixture releaseHold ].
+	self assert: '42' equals: ((self structured: ((transport responseTo: 'held') at: 'result')) at: 'printString').
+	self assert: '2' equals: ((self structured: ((transport responseTo: 'next') at: 'result')) at: 'printString').
+	self assert: #(2 1 0) asArray equals: (inbox words last: 3)
+]
+
+{ #category : #'tests - work beside' }
+McpEndpointTest >> testASignalWaitsForNoEvaluation [
+	"Nor does a client that reads no more: a running evaluation is answered closed."
+	| handle |
+	handle := self open: 'signalled'.
+	McpEndpointFixture hold.
+	[ self
+		serveToTheEnd: { { 'evaluate'. Dictionary new at: 'workspace' put: handle; at: 'source' put: '[ McpEndpointFixture isHeld ] whileTrue: [ SystemClock sleepMillis: 1 ]'; yourself. 'held' } }
+		ending: [ true ] ] ensure: [ McpEndpointFixture releaseHold ].
+	self assert: 'closed' equals: (self tagOf: ((transport responseTo: 'held') at: 'result'))
+]
+
+{ #category : #'tests - work beside' }
+McpEndpointTest >> testTheEndOfTheInputWaitsForNoChoice [
+	"An evaluation that waits at its error after the end of the input: its call is answered with what there is to choose, as ever, and since nobody can choose any more, I stop."
+	| handle inbox |
+	handle := self open: 'waits'.
+	inbox := self
+		serveToTheEnd: { { 'evaluate'. Dictionary new at: 'workspace' put: handle; at: 'source' put: '[ Error signal: ''halt'' ] withRestart: #skip do: [ 1 ]'; at: 'waitAtError' put: true; yourself. 'waits' } }
+		ending: nil.
+	self assert: ((self structured: ((transport responseTo: 'waits') at: 'result')) includesKey: 'waiting').
+	self assert: 0 equals: inbox words last
+]
+
 { #category : #'tests - work beside' }
 McpEndpointTest >> testTheEndOfTheInputWaitsForWhatWasPutAside [
 	"A call that takes long lets me take what waits, the end of the input too. I tell the carrier how many messages I have in hand: that call, and one put aside with it, then the one alone, and none when my stop begins. So the host counts the time for the stop from there. What came before the end is answered."

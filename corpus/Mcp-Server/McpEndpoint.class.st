@@ -482,13 +482,14 @@ McpEndpoint >> serve: anInboxReference [
 
 { #category : #serving }
 McpEndpoint >> serveInbox: anInbox [
-	"The loop over anInbox, anything that answers isEmpty and next — a SharedQueue of the host's lines (serve:), or the stdio carrier itself (McpStdio, WS-MC1b): its messages taken, a slice served between them, a wait for an event when there was nothing to do (slice WS-K89: anInbox watchPuts — a queue watched, the stdio carrier's host signalling by itself), a clean stop at the end of the input."
+	"The loop over anInbox, anything that answers isEmpty and next — a SharedQueue of the host's lines (serve:), or the stdio carrier itself (McpStdio, WS-MC1b): its messages taken, a slice served between them, a wait for an event when there was nothing to do (slice WS-K89: anInbox watchPuts — a queue watched, the stdio carrier's host signalling by itself), at the end of the input the open calls finished (finishCalls) and a clean stop."
 	inbox := anInbox.
 	anInbox watchPuts.
 	"ADR-032 E.11.10 (slice WS-LS4): every low-space level change signals me (watchLowSpace), as a put does."
 	RuntimeDiagnostics watchLowSpace.
 	self start.
-	[ [ self serveFrom: anInbox ] whileTrue ] ensure: [
+	[ [ self serveFrom: anInbox ] whileTrue.
+	  self finishCalls ] ensure: [
 		self owes: 0.
 		self stop.
 		RuntimeDiagnostics unwatchLowSpace.
@@ -524,7 +525,7 @@ McpEndpoint >> serveRoundOf: anInbox [
 				late := deferred removeFirst at: 1.
 				(late isKindOf: String) ifTrue: [ self receive: late ] ].
 			^ #ended ] ].
-	self owes: 0.
+	self owes: self openCalls.
 	any := self serveSlice or: [ any ].
 	any := self serveLowSpace or: [ any ].
 	self judgeBackstop.
@@ -2928,6 +2929,26 @@ McpEndpoint >> serveBeside [
 	self progressOfWork.
 	self lookAtWork.
 	^ busy
+]
+
+{ #category : #serving }
+McpEndpoint >> openCalls [
+	"How many calls the workspaces have in their sessions or waiting for them."
+	^ workspaces inject: 0 into: [ :sum :each | sum + each queue size + (each current isNil ifTrue: [ 0 ] ifFalse: [ 1 ]) ]
+]
+
+{ #category : #serving }
+McpEndpoint >> finishCalls [
+	"After the end of the input: an evaluation or a test run that came before it goes to its end, within its own limit, and is answered, before the workspaces close. Who pipes one in and closes the input wants its answer. An evaluation that waits at its error has answered its call, and nobody can choose any more; nor can anybody give an approval. A signal, a client that reads no more, and a restart wait for none."
+	[ | epoch open |
+	epoch := Processor eventCount.
+	open := self openCalls.
+	(open = 0 or: [ restartRequest notNil or: [ (inbox respondsTo: #stopsAtOnce) and: [ inbox stopsAtOnce ] ] ])
+		ifTrue: [ false ]
+		ifFalse: [
+			self owes: open.
+			self serveSlice ifFalse: [ Processor awaitEventAfter: epoch forMillis: self class besideMillis ].
+			true ] ] whileTrue
 ]
 
 { #category : #'work beside' }

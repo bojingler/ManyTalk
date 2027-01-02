@@ -1705,15 +1705,15 @@ Code](claude-code/shared-image.md#more-processors); slice WS-CC4).
 
 **Stopping** ([ADR-035 C.3](../maintain/adr/ADR-035-claude-code-mcp.md); the administrator's decision D127): the
 end of standard input, `SIGINT`, `SIGTERM` and, since slice WS-K38, `SIGHUP` (the terminal closed;
-one ignored at the start, under `nohup`, stays ignored: D139) are a clean stop — every workspace's
-evaluation cancelled and every workspace closed, the Transcript drained to standard error, the
+one ignored at the start, under `nohup`, stays ignored: D139) are a clean stop — every workspace
+closed, an evaluation that a signal finds running cancelled, the Transcript drained to standard error, the
 messages handed to the output written, the lock released, exit 0. After a signal the image has 350
 ms for its stop (Claude Code sends `SIGTERM` 100 ms after `SIGINT` and `SIGKILL` 400 ms after that),
 after the end of the input 5 s; a stop the image does not finish in time exits 1, the lock released
 all the same. After the end of the input the image first answers every line that came before it, however long that
-takes, and then begins its stop, from where the 5 s count. `evaluate` and `run_tests` are the exception: the end of
-the input closes the workspaces, and what still waits or runs in one is answered `closed`, so a script that wants
-their answers closes its input after them. A call that stands still for the supervisor's `still`
+takes, and then begins its stop, from where the 5 s count. So a script may pipe in its calls and close the input. An
+`evaluate` or `run_tests` has its own limit (`timeoutSeconds`, 60 s by default). One that waits at its error
+has answered its call, and nobody can choose any more: for that the image doesn't wait, nor for an approval. A call that stands still for the supervisor's `still`
 (60 s, below) is ended with it. What a stop cuts off is answered as not completed, a `tools/call` with the tag
 `stopped`, and standard error names it. The supervisor waits while the image owes an answer to one of them (or works on the
 host's side, or collects) and its health lines say it is alive, with no limit of its own. One left

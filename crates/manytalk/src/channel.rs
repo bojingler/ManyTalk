@@ -66,6 +66,9 @@ pub enum Line {
     Waiting,
     /// The input has ended: nothing more comes.
     End,
+    /// A signal came, or nobody reads the output any more: the image stops at once, whatever it has
+    /// in hand.
+    Stop,
 }
 
 /// How long the image may say nothing of the messages it took and has not done ([`Inbox::owes`])
@@ -109,16 +112,15 @@ pub struct Inbox {
 }
 
 impl Inbox {
-    /// The next line, [`Line::Waiting`] when none waits, or [`Line::End`] once the input ended
-    /// (after the queued lines when the reader reached its end; at once on a signal or a broken
-    /// output).
+    /// The next line, [`Line::Waiting`] when none waits, [`Line::End`] once the reader reached its
+    /// end and the queued lines are taken, or [`Line::Stop`] at once on a signal or a broken output.
     pub fn take(&self) -> Line {
         if self
             .termination
             .is_some_and(|flag| flag.load(Ordering::Acquire))
             || self.output_broken.load(Ordering::Acquire)
         {
-            return Line::End;
+            return Line::Stop;
         }
         let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(queued) = lines.pop_front() {
@@ -218,6 +220,8 @@ impl Inbox {
     /// Ends the input (the reader's end), and runs the waker.
     fn end(&self) {
         let _lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        // While the input goes on an image that waits says nothing, an evaluation of its running.
+        self.excuse();
         self.end_of_input.store(true, Ordering::Release);
         self.wake();
     }
@@ -741,7 +745,7 @@ mod tests {
         assert_eq!(channel.input.take(), Line::Waiting);
         assert_eq!(channel.input.ended(), None);
         FLAG.store(true, Ordering::Release);
-        assert_eq!(channel.input.take(), Line::End);
+        assert_eq!(channel.input.take(), Line::Stop);
         assert_eq!(channel.input.ended(), Some(Ended::Signal));
     }
 
@@ -790,7 +794,7 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
-        assert_eq!(channel.input.take(), Line::End);
+        assert_eq!(channel.input.take(), Line::Stop);
         assert_eq!(channel.input.ended(), Some(Ended::Output));
     }
 }

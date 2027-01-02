@@ -1021,6 +1021,49 @@ fn a_long_call_before_the_end_of_the_input_is_done_and_those_behind_it() {
     });
 }
 
+/// Evaluations that a script pipes in before it closes the input are answered, each within its own
+/// limit, also those that wait for one before them: here one that takes longer than the stop may (5 s),
+/// one that never ends, and one behind them. Then the image stops cleanly.
+#[test]
+fn evaluations_before_the_end_of_the_input_are_answered() {
+    let Some(project) = shapes("piped-evaluations") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&project_args(&project));
+    mcp.initialize();
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let workspace = json_string(&opened, "workspace").expect("a handle");
+    let evaluation = |id: u32, source: &str, limit: u32| {
+        let arguments = format!(
+            r#"{{"workspace":"{workspace}","source":"{source}","timeoutSeconds":{limit}}}"#
+        );
+        format!("{}\n", call(id, "evaluate", &arguments))
+    };
+    let batch = [
+        evaluation(10, "SystemClock sleepMillis: 7000. 6 * 7", 120),
+        evaluation(11, "[ true ] whileTrue: [ SystemClock sleepMillis: 5 ]", 2),
+        evaluation(12, "40 + 3", 120),
+    ]
+    .concat();
+    let stdin = mcp.stdin.as_mut().expect("standard input is open");
+    stdin.write_all(batch.as_bytes()).unwrap();
+    stdin.flush().unwrap();
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(PATIENCE);
+    for (id, expected) in [
+        (10, "\"printString\":\"42\""),
+        (11, "\"tag\":\"timeout\""),
+        (12, "\"printString\":\"43\""),
+    ] {
+        let answer = lines.iter().find(|line| is_response_to(line, id));
+        assert!(
+            answer.is_some_and(|answer| answer.contains(expected)),
+            "evaluation {id} was answered {answer:?}; standard error:\n{errors}"
+        );
+    }
+    assert!(status.success(), "{status:?}\n{errors}");
+}
+
 /// A call that stands still is ended though, or the image would hold the project for ever: after the
 /// end of the input nobody asks it by a ping. What the stop cuts off is no silent loss: each call is
 /// answered as not completed, under its id, and standard error names them.

@@ -3837,7 +3837,8 @@ impl Mcp {
 /// another evaluates; a client's own cancel sends nothing and its call leaves the calls in flight;
 /// `run_tests` answers with the two tests it left named and the others run; `close_workspace`
 /// answers at once; the Processes view shows what goes on; a workspace evaluates again once its
-/// cleanup has ended; and the end of the input stops the image beside one that has not.
+/// cleanup has ended; and after the end of the input the image stops beside one that has not, once the
+/// evaluation has passed its limit.
 fn a_cleanup_that_never_ends_keeps_no_caller(executor: &str, kind: &str) {
     let Some(image) = kernel(&format!("cleanup{executor}-{kind}")) else {
         return;
@@ -3942,7 +3943,7 @@ fn a_cleanup_that_never_ends_keeps_no_caller(executor: &str, kind: &str) {
 
     // The end of the input beside an evaluation in such a cleanup.
     mcp.evaluate(id, &free, &hold);
-    mcp.send(&modern_call(id + 1, "evaluate", &endless(&held, "600")));
+    mcp.send(&modern_call(id + 1, "evaluate", &endless(&held, "2")));
     begun(&mut mcp, id + 2);
     mcp.close();
     let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));

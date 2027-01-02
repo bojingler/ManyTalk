@@ -718,6 +718,8 @@ them now: rename yours.
 
 ### Changed
 
+- **An evaluation that a script pipes into `manytalk mcp` is answered, though the input closes right behind it.** So is a test run. Each goes to its end or to its own limit
+  (`timeoutSeconds`, 60 seconds by default), and then the image stops. Before, it was cancelled at the end of the input and answered `closed`. A signal still ends it at once.
 - **Nothing of a file that no build takes is taken in,** neither by `adopt_changes` nor by *Load from disk…*. Where one method of a file didn't parse, its other changes came in so far. Now they wait until the
   file is mended: the answer has the file, the line and what the build says to it. Other files don't wait.
 - **`list_packages` and `list_classes` answer in pages,** as `implementors` and `senders` do: 100 at a time, or as many as `limit` says, from
@@ -927,10 +929,9 @@ them now: rename yours.
 - **A server on a busy Linux machine no longer stands still as its connections grow in number.** When a process went past 64, 128, 256, 512 or 1,024
   open files and connections, Linux could let it wait for seconds, up to five on a machine with 128 busy processors, and it took no connection meanwhile. Now
   `manytalk serve`, `mcp` and `run`, and so a TESSERA node, make room for them as they start. That takes at most 0.2 ms. It was seen in a test, and with a program made for it, and not on a server in use.
-- **A script that pipes its saves into `manytalk mcp` and closes the input gets every answer.** If the last call took longer than five seconds, it was cut off without an answer. The five
-  seconds are for the stop, and count from the moment when every call before the end of the input is answered. What a stop still cuts off, after a signal or because a call stands still,
-  is answered as not completed, with the tag `stopped`, and standard error names it. Evaluations and runs of tests are another matter, as before: the end of the input closes the workspaces, and
-  what still waits or runs in one is answered `closed`. A script that wants their answers closes its input after them.
+- **A script that pipes its calls into `manytalk mcp` and closes the input gets every answer.** If the last call took longer than five seconds, it was cut off without an answer. The five
+  seconds are for the stop, and count from the moment when every call before the end of the input is answered, an evaluation and a run of tests too. What a stop still cuts off, after a signal or
+  because a call stands still, is answered as well, with the tag `stopped`: that it was not begun, or that nobody can say how far it came. Standard error names it.
 - **A call that hangs right after a long start is noticed in time.** The supervisor of `manytalk mcp` doesn't count the time of a call while the image builds, loads or
   collects. To a call that came during such a time it gave back all of it, also what had passed before the call. So it asked that much later whether the image was alive.
 - **Classes whose files were removed or moved to another package come in completely, and fast.** After such a branch was switched, `adopt_changes` and

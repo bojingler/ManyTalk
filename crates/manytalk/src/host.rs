@@ -51,7 +51,7 @@
 //! | `journalEntry` | seq (SmallInteger) | [`crate::journal::Journal::entry`] | `ByteArray` of JSON, or `nil` |
 //! | `sourcesDiverged` | `nil`, or an Array of paths relative to the sources root; texts (0 or 1) | [`crate::sources::Sources::diverged`] (every sources root; ADR-035 K.8; since slice WS-MV10 with `takingOver`, K.7's take-over) | `ByteArray` of JSON |
 //! | `sourcesRebase` | path relative to the sources root (String), hash (String, or `absent`), journal (0 or 1) | [`crate::sources::Sources::rebase`], and with journal 1 — a file taken in, not one the poll found the image's — the journal's expectation ([`crate::journal::Journal::rebase`]) | SmallInteger 1 when taken in, 0 when the file changed again |
-//! | `stdioReadLine` | — | the line channel's input ([`crate::channel::Inbox::take`]; `manytalk mcp` alone) | `ByteArray` of the next line, `nil` when none waits, a SmallInteger for a line too long that was dropped (its length), an empty `ByteArray` at the end of the input |
+//! | `stdioReadLine` | — | the line channel's input ([`crate::channel::Inbox::take`]; `manytalk mcp` alone) | `ByteArray` of the next line, `nil` when none waits, a SmallInteger for a line too long that was dropped (its length), an empty `ByteArray` at the end of the input, 0 where the image is to stop at once (a signal, or nobody reads the output) |
 //! | `stdioWriteLine` | message (String or ByteArray, no line end) | the line channel's output ([`crate::channel::Outbox::write_line`]; `manytalk mcp` alone); a SmallInteger is no message but how many of the lines it took the image has not done yet ([`crate::channel::Inbox::owes`]) | `nil` |
 //!
 //! The pool's completion waker is the scheduler's `service_completed`, so a parked process
@@ -1987,6 +1987,7 @@ impl Host for CliHost {
                 crate::channel::Line::TooLong(length) => small(length as u64),
                 crate::channel::Line::Waiting => Ok(nil),
                 crate::channel::Line::End => self.byte_array(heap, roots, &[]),
+                crate::channel::Line::Stop => small(0),
             },
             "stdioWriteLine" => {
                 // Not a message: how many of the lines that it took the image has not done yet.

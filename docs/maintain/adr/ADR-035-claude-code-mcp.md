@@ -11003,7 +11003,10 @@ input too, after 250 ms. Then the 5 s began with everything put aside: of 595 sa
   as stuck. A signal and an output that is gone end the input at once, as before.
 - **Nothing is cut off without a word.** When the image has ended, the supervisor answers each request that got no answer as not completed, a `tools/call` with the tag `stopped`, and standard error names the first ten. That holds for
   a signal's stop too, which drops what the image hasn't taken.
-- Evaluations are as they were: a stop closes the workspaces, and a call that runs or waits in one is answered `closed`.
+- **An evaluation or a test run from before the end of the input goes to its end too**, within its own limit, and so does one that waits for it in the workspace (`McpEndpoint >> finishCalls`). Until then a stop answered them
+  `closed`, and a script that piped one in and closed the input got no result. One that waits at its error has answered its call already, and nobody can choose any more; nor can anybody give an approval. Nobody waits for those.
+- A signal and an output that nobody reads end all of it at once, as before: `stdioReadLine` answers 0 then, and no empty ByteArray. So does Claude Code on macOS, which sends a signal first. On Windows it closes the input
+  and ends the process tree 300 ms later: an evaluation that runs at that moment is cut off with the image, as one that took longer for its cancel was before, and the next start recovers the session.
 
 Turned down: that the host counts the answers by itself, for it reads no message; and an endpoint that leaves the end of the input, or the lines that it can't serve beside, in the host's queue. To know which lines it can serve it
 has to read them, and the host would still not see the one under way.
