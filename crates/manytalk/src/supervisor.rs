@@ -1568,14 +1568,18 @@ impl Tracker {
         match (held, self.held_since) {
             (true, None) => self.held_since = Some(now),
             (false, Some(since)) => {
-                let paused = now.saturating_duration_since(since);
+                // What began during the hold was held only from then on. With the whole of it added, its
+                // deadline began in the future, as long after now as the hold had stood before.
+                let resume = |began: &mut Instant| {
+                    *began += now.saturating_duration_since(since.max(*began));
+                };
                 for request in &mut self.requests {
                     if let Some(started) = &mut request.started {
-                        *started += paused;
+                        resume(started);
                     }
                 }
                 if let Some((_, sent, _)) = &mut self.probe {
-                    *sent += paused;
+                    resume(sent);
                 }
                 self.held_since = None;
             }
@@ -3756,6 +3760,43 @@ mod tests {
             &line(r#"{"jsonrpc":"2.0","id":"manytalk-supervisor-initialize-2","result":{}}"#),
             t1
         ));
+    }
+
+    /// A call that came while the deadlines were held, by a long start or a collection, is due its limit
+    /// after the hold's end, and one from before it has the time back that the hold took. The whole hold
+    /// was added to both, so that the parent asked about the first as much later as the hold had lasted
+    /// when it came: after a start of minutes a hung call was found minutes late.
+    #[test]
+    fn a_call_that_comes_during_a_hold_is_due_its_limit_after_the_holds_end() {
+        let t0 = Instant::now();
+        let limits = limits();
+        let second = Duration::from_secs(1);
+        let mut tracker = Tracker::new(limits, Duration::from_secs(1500));
+        let list = |id: u32| {
+            line(&format!(
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/list"}}"#
+            ))
+        };
+        tracker.client_line(&list(1), 1, t0);
+        let held = t0 + second;
+        tracker.hold(false, held);
+        let came = held + second * 600;
+        tracker.client_line(&list(2), 1, came);
+        let end = came + second * 3;
+        tracker.hold(false, end);
+        assert_eq!(tracker.overdue(end), None);
+        tracker.hold(true, end);
+        // The first had waited a second before the hold.
+        let first = end + limits.call - second;
+        assert_eq!(tracker.overdue(first - second / 2), None);
+        assert!(tracker.overdue(first + second / 2).is_some());
+        assert!(tracker.child_message(&line(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#), first));
+        assert_eq!(tracker.overdue(end + limits.call - second / 2), None);
+        assert!(
+            tracker
+                .overdue(end + limits.call + second / 2)
+                .is_some_and(|why| why.contains("tools/list"))
+        );
     }
 
     /// D243: `answer_evaluation` runs an evaluation as `evaluate` does, so it has its own limit and

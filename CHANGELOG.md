@@ -878,6 +878,8 @@ them now: rename yours.
 
 ### Fixed
 
+- **A call that hangs right after a long start is noticed in time.** The supervisor of `manytalk mcp` doesn't count the time of a call while the image builds, loads or
+  collects. To a call that came during such a time it gave back all of it, also what had passed before the call. So it asked that much later whether the image was alive.
 - **Many files that are edited a second time are shown as they are now.** Where more than 16 files differed from the image and were changed again, `adopt_changes` and
   *Load from disk…* could show some of them with their version before. Nothing was taken in from it, and the question came a second time.
 - **A class header that somebody has written in another form can be taken in.** Where the file had its keys in another order, or the category as a Symbol, the header
