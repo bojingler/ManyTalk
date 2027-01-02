@@ -953,7 +953,8 @@ them now: rename yours.
     stayed, and the other one was put back: the method was in both, and the project did not start, whatever you deleted; or it was in none.
     The files of one change stay together now, and the start says which change that was.
   - A class whose superclass only an evaluation had defined. It had a file, and its superclass had none, so the project did not start.
-    The superclass is written first now, and so is a class that gets a method from another package.
+    The superclass is written first now, and so is a class that gets a method from another package. And where an evaluation had defined a
+    class with a method under another package's star, that method goes to its file with the first save of the class.
   - A method whose category came to name another file without a save: an evaluation changed it, a class was removed and made again, a file was
     written by hand. The next save there wrote it into the new file as well, and the project did not start. Now a save looks where a method is before
     it goes into another file. It goes over, into the new file first and then out of the old one, and the answer says which ones went. If the old file

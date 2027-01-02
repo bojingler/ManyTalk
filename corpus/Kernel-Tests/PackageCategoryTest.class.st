@@ -217,6 +217,14 @@ PackageCategoryTest >> testAProgramMayDefineItsClassAgain [
 	self assert: #noChange equals: (define value: '''a''' value: 'text
 
 	^ ''one  two''') kind.
+	"An apostrophe in a comment, and the character itself, begin no string."
+	PackageManager apply: (MethodSave className: name asSymbol side: #instance source: 'text
+	"Don''t ask."
+
+	^ $'' asString , ''one  two''' category: #x epoch: nil).
+	self assert: #noChange equals: (define value: '''a''' value: 'text "Don''t ask." ^ $'' asString , ''one  two''') kind.
+	self assert: (refused value: '''a''' value: 'text "Do not ask." ^ $'' asString , ''one  two''').
+	PackageManager apply: (MethodSave className: name asSymbol side: #instance source: 'text ^ ''one  two''' category: #x epoch: nil).
 	self assert: (refused value: '''a'', ''b''' value: 'text ^ ''one  two''').
 	self assert: (refused value: '''a''' value: 'text ^ ''one two''').
 	self assert: (refused value: '''a''' value: 'other ^ ''one  two''').

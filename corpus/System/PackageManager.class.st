@@ -1801,30 +1801,26 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 
 { #category : #private }
 PackageManager >> isDefined: aClass as: aDefinition by: aClassSave [
-	"Whether aClass is what aClassSave, whose header is aDefinition, would define: the same header in the same package, and its methods there with the same text and category. aClass may have more. White space doesn't count: a file has a method's body on lines of its own."
+	"Whether aClass is what aClassSave, whose header is aDefinition, would define: the same header in the same package, and its methods there with the same text and category. aClass may have more. White space between two words doesn't count: a file has a method's body on lines of its own."
 	(Behavior packageOf: aClass) == aClassSave package ifFalse: [ ^ false ].
 	(self classificationOf: aDefinition package: aClassSave package comment: aClassSave comment against: aClass) isNoChange ifFalse: [ ^ false ].
-	^ (self methodsOfSave: aClassSave) allSatisfy: [ :triple | | behavior text |
-		behavior := (triple at: 1) == #class ifTrue: [ Behavior classOf: aClass ] ifFalse: [ aClass ].
-		text := self textWithoutLines: (triple at: 2).
-		(Behavior methodDictionaryOf: behavior) values anySatisfy: [ :method |
-			method category asString = (triple at: 3) asString and: [ (self textWithoutLines: method sourceCode) = text ] ] ]
+	^ (self methodsOfSave: aClassSave) allSatisfy: [ :triple | | selector method |
+		selector := [ (Parser parseMethod: (triple at: 2)) selector ] on: Error do: [ :error | error return: nil ].
+		method := selector isNil ifTrue: [ nil ] ifFalse: [
+			Behavior methodOf: ((triple at: 1) == #class ifTrue: [ Behavior classOf: aClass ] ifFalse: [ aClass ]) at: selector ].
+		method notNil and: [ method category asString = (triple at: 3) asString and: [ (self wordsOfSource: method sourceCode) = (self wordsOfSource: (triple at: 2)) ] ] ]
 ]
 
 { #category : #private }
-PackageManager >> textWithoutLines: aString [
-	"aString with one space for each run of white space that is not in a string literal."
-	| out var quoted var space |
-	out := StringBuilder new.
-	quoted := false.
-	space := false.
-	aString asString do: [ :each |
-		each = $' ifTrue: [ quoted := quoted not ].
-		(quoted not and: [ each isSeparator ]) ifTrue: [ space := true ] ifFalse: [
-			space ifTrue: [ out nextPut: Character space ].
-			space := false.
-			out nextPut: each ] ].
-	^ out contents
+PackageManager >> wordsOfSource: aString [
+	"The texts of a method's tokens, and behind them those of its comments: a file has a comment of the pattern behind it."
+	| scanner words |
+	scanner := Scanner on: aString asString.
+	words := OrderedCollection new.
+	[ #(#eof #error) includes: scanner next ] whileFalse: [ words add: (scanner textFrom: scanner tokenStart to: scanner tokenEnd) ].
+	scanner tokenKind == #error ifTrue: [ ^ { aString asString } ].
+	scanner comments do: [ :each | words add: (scanner textFrom: each key to: each value) ].
+	^ words asArray
 ]
 
 { #category : #private }

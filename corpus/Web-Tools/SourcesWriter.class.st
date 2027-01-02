@@ -303,7 +303,7 @@ SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil hea
 	"Update every file of aClassName — its class file and the extension files of morePackages and of those its methods name now —, only the chunks that moreKeysOrNil ({ side. selector } each) name or every chunk, the header too when aHeaderToo; and with them whatever these files lack from before (owed). Answers a read-only { written. warnings }.
 
 	Before a method goes into a file that has not got it, the writer looks where it is now, in all files of the class that there are and not only in those that the categories name (formerFilesOf:for:only:from:): by hand, by an evaluation or by another package a category can come to name another file than the one that has the method. A method that changes its file is written into the new one first, and only once it is there taken out of the old one: if the new one can't be written, or the process ends between the two, the method is in a file all the same. If the old one can't be written, the new one doesn't get the method (hold:for:of:only:in:). What can't be written is owed: the next save of whatever class writes it, or says it again. All of it is owed from the start, until every file has been seen to have it."
-	| class written warnings own places unwritten debt somePackages someKeysOrNil aBoolean gone saved former held |
+	| class written warnings own places unwritten debt somePackages someKeysOrNil aBoolean gone saved former held keys |
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
 	foreign := nil.
@@ -311,8 +311,9 @@ SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil hea
 	class == nil ifTrue: [
 		owed removeKey: aClassName asSymbol ifAbsent: [ nil ].
 		^ self answerWritten: #() warnings: { 'no source file was written: no class named ', aClassName asString } ].
-	"For single methods the packages of before say no more than that a move from there was asked for: they are all that extend the class, 2,000 perhaps."
-	debt := self owe: moreKeysOrNil in: (moreKeysOrNil isNil ifTrue: [ morePackages ] ifFalse: [ #() ]) of: aClassName.
+	"For single methods the packages of before say no more than that a move from there was asked for: they are all that extend the class, 2,000 perhaps. A class that only an evaluation has defined gets its first file, which has all its own methods, and so those go along that it has in extension files: without them it is another class after the next start."
+	keys := (self lacksClassFile: class) ifTrue: [ nil ] ifFalse: [ moreKeysOrNil ].
+	debt := self owe: keys in: (keys isNil ifTrue: [ morePackages ] ifFalse: [ #() ]) of: aClassName.
 	saved := debt at: 1.
 	somePackages := debt at: 2.
 	aBoolean := aHeaderToo or: [ saved isNil ].

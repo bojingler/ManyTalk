@@ -1347,7 +1347,8 @@ SourcesWriterTest >> testASuperclassWrittenForItsSubclassStaysOwedWhatItWas [
 		self install: 'mv
 	^ 1' in: upper classified: #x.
 		writer syncMethod: #mv side: #instance className: 'OweUpper' categories: #(#'*Owe-other-y').
-		self assert: #('OweUpper >> mv') asArray equals: writer owedTargets.
+		"All of it: there is no file of the class."
+		self assert: #('the class OweUpper') asArray equals: writer owedTargets.
 		files accept: '/sources/Owe-probe/OweUpper.class.st'.
 		writer syncClass: 'OweLower' categories: #().
 		self assert: #() asArray equals: writer owedTargets.
