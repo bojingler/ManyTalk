@@ -204,6 +204,29 @@ PackageCategoryTest >> testAProgramMayDefineItsPackageAgain [
 ]
 
 { #category : #tests }
+PackageCategoryTest >> testAProgramMayDefineItsClassAgain [
+	"As its package: a class that was saved is there at the next start, and the script that defines it goes on. Who changes the header or a method of it is refused as before, and so is whoever defines it with the tools."
+	| name header define refused |
+	name := 'PackageCategoryProbe', (Array new: 1) identityHash printString.
+	header := [ :variables | 'Class { #name : #', name, ', #superclass : #IdentityObject, #instVars : [ ', variables, ' ], #category : ''Category-ProbeA'' }' ].
+	define := [ :variables :source | PackageManager apply: (ClassSave package: #'Category-ProbeA' definition: (header value: variables) comment: 'A probe.' newVersion: false methods: { { #instance. source. #x } }) ].
+	refused := [ :variables :source | [ define value: variables value: source. false ] on: CodeChangeRefused do: [ :error | error return: true ] ].
+	[ PackageManager apply: (PackageDefinition name: #'Category-ProbeA' requires: #(#'Kernel-Objects') comment: nil).
+	self assert: #classDefined equals: (define value: '''a''' value: 'text ^ ''one  two''') kind.
+	PackageManager apply: (MethodSave className: name asSymbol side: #instance source: 'more ^ 1' category: #x epoch: nil).
+	self assert: #noChange equals: (define value: '''a''' value: 'text
+
+	^ ''one  two''') kind.
+	self assert: (refused value: '''a'', ''b''' value: 'text ^ ''one  two''').
+	self assert: (refused value: '''a''' value: 'text ^ ''one two''').
+	self assert: (refused value: '''a''' value: 'other ^ ''one  two''').
+	self assert: (PackageManager apply: (ClassSave package: #'Category-ProbeA' definition: (header value: '''a''') comment: 'A probe.') origin: nil filesFollow: false ifRefused: [ :refusal | refusal ]) isRefusal ]
+		ensure: [
+			PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ].
+			PackageManager apply: (PackageRemoval name: #'Category-ProbeA') ifRefused: [ :refusal | nil ] ]
+]
+
+{ #category : #tests }
 PackageCategoryTest >> testTheKernelExtendsUnderAPackagesNameAlone [
 	"No package that somebody defines takes a method of the kernel's: none stands in a category with more than a package's name behind the star, as *Shop-accessing has. SourcesWriter methodsInFormerFilesOf: counts on it, for the kernel's files are not its to write."
 	| found |

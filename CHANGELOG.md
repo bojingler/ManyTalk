@@ -954,7 +954,8 @@ them now: rename yours.
   - A class whose superclass only an evaluation had defined. It had a file, and its superclass had none, so the project did not start.
     The superclass is written first now, and so is a class that gets a method from another package.
 - **A program may define its package again.** A script that defines a package at each start finds it there as soon as something was saved into it, for it gets a
-  `package.st` now. The same definition again is no change then, and no refusal. Another one is refused as before.
+  `package.st` now. The same definition again is no change then, and no refusal. Another one is refused as before. Nor is a class refused that is there with the same
+  header and methods.
 - **`adopt_changes` asks you only about what it will take in.** The question said that a method's version in the file is taken, and then it was
   refused. What stays out stands apart now, with the reason, and if nothing would come in, you are not asked.
 - **After a crash your files go back to the last unit together, or not at all.** If the project's record had lost what one of them was, the others went back without it,
