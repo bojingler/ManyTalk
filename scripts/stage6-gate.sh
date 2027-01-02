@@ -334,7 +334,7 @@ run_step() {
 # runs that failed, or that left no status, as an earlier failed step, as a whole run would (slice
 # WS-K22, R1).
 if [[ -n $memory_token ]]; then
-    trap 'if [[ -n $token_held ]]; then release_token; fi' EXIT
+    trap 'if [[ -n $token_held ]]; then release_token; fi; own_tmp_end 1' EXIT
     trap 'exit 143' TERM INT
 fi
 if [[ $part == judge ]]; then

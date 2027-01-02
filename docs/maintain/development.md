@@ -357,10 +357,11 @@ the build's `target/tmp/shared`, and the next test binary that shares something 
 the Rust tests left 124 directories, 3.5 GB, most of them with an image, and after two months there were 72,000 on four
 machines.
 
-`scripts/check.sh` and the gates give everything they start a temporary directory of the run's own (`scripts/own-tmp.sh`), `mtt`
-with their process id, and name it in `TMPDIR`, `TMP` and `TEMP`. So what a killed process leaves goes too. A run that
-passes says how much was left in it and removes it. One that fails or is interrupted keeps it and says in its last line where it is; the next run on that
-machine removes it once it is a day old and its process has ended. It touches no directory with another name.
+`scripts/check.sh` and the gates give everything they start a temporary directory of the run's own (`scripts/own-tmp.sh`),
+`mtt` with their process id, and name it in `TMPDIR`, `TMP` and `TEMP`. So what a killed process leaves goes too. A run that
+passes says how much was left in it and removes it. One that fails or is interrupted keeps it and says in its last line where
+it is; the next run on that machine removes it once its process has ended and nothing in it is younger than a day. It knows
+its own by the name and by a file `.own-tmp` in them, and touches nothing else.
 
 TESSERA's harness (`crates/manytalk/tests/tessera_harness`) keeps a failed case's directories itself, since several cases share a
 deployment; they too are in the run's own directory under the check.

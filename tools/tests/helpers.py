@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import re
 import shlex
 import subprocess
@@ -253,10 +254,18 @@ def check_stage_gate_parts(case: unittest.TestCase, script: Path, gate: str, jud
         keep = out / "judge" / "results.json"
         keep.parent.mkdir()
         keep.write_text("{}", encoding="utf-8")
+        # With a token too, whose release and the temporary directory's last line share the script's end.
+        system = out / "system"
+        system.mkdir()
+        environment = {name: value for name, value in os.environ.items() if name != "MT_OWN_TMP"}
+        environment.update({name: str(system) for name in ("TMPDIR", "TMP", "TEMP")})
         result = subprocess.run(proctree.args([BASH, str(script), "--seeds", "3", "--out", (out / "judge").as_posix(),
-                                               "--no-build", "--part", "judge",
+                                               "--no-build", "--part", "judge", "--memory-token", token.as_posix(),
                                                *(a.format(out=out.as_posix()) for a in judge_args)]),
-                                capture_output=True, text=True, cwd=REPO, timeout=300)
+                                capture_output=True, text=True, cwd=REPO, timeout=300, env=environment)
+        case.assertRegex(result.stderr.rstrip().splitlines()[-1],
+                         rf"^{gate}: what the tests wrote stays in \S+; a run after a day removes it$")
+        case.assertEqual(len(list(system.iterdir())), 1)
         case.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         case.assertIn("(the runs failed, or left no status in", result.stdout)
         case.assertIn("(the judging, --part judge)", result.stdout)
