@@ -1705,6 +1705,240 @@ fn notices_the_gate_the_approval_and_the_watch_task_over_real_pipes() {
     assert_only_messages(&lines);
 }
 
+/// The values of the key `tonel` in `reply`, as JSON has them.
+fn exported(reply: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = reply;
+    while let Some(at) = rest.find("\"tonel\":\"") {
+        let text = &rest[at + 9..];
+        let mut escaped = false;
+        let end = text
+            .find(|c| {
+                let ends = c == '"' && !escaped;
+                escaped = c == '\\' && !escaped;
+                ends
+            })
+            .unwrap();
+        found.push(text[..end].to_string());
+        rest = &text[end..];
+    }
+    found
+}
+
+/// The forms in which a class's header may be written, `NAME` for its name, that the builder reads.
+/// Each says `a` and `b` are its variables, and most that `Written.` is its comment.
+const HEADERS: &[&str] = &[
+    "\"Written.\"\nClass {\n\t#category : 'Shapes',\n\t#instVars : [ 'a', 'b' ],\n\t#superclass : #IdentityObject,\n\t#name : #NAME\n}",
+    "\"Written.\"Class{#name :#NAME,#superclass :#IdentityObject,#instVars :['a','b'],#category :'Shapes'}",
+    "\"Written.\"\n\nClass {\n  'name' : 'NAME' ,\n  'superclass' : 'IdentityObject' ,\n  #instVars : [ #a , #b ] ,\n  #category : #'Shapes'\n  }",
+    "\"Written.\"\nClass {\n\t#name : #NAME,\n\t#superclass : #IdentityObject,\n\t#instVars : [ 'a', 'b' ]\n}",
+    "\"Written.\"\nClass {\n\t#name : #NAME,\n\t#superclass : #IdentityObject,\n\t#instVars : [ 'a', 'b' ],\n\t#category : 'Shapes-Tools'\n}",
+    "\"Written.\"\nClass {\n\t#name : #NAME,\n\t#superclass : #IdentityObject,\n\t#kind : #identity,\n\t#type : #normal,\n\t#instVars : [ 'a', 'b' ],\n\t#classVars : [ ],\n\t#classInstVars : [],\n\t#category : nil,\n\t#escapeSchema : nil,\n\t#exportProjection : nil,\n\t#exportDescriber : nil\n}",
+    "\"Written.\"\nClass {\n\t#name : #NAME,\n\t#superclass : #IdentityObject,\n\t#instVars : [ 'a', 'b' ],\n\t#category : 'Shapes',\n\t#package : 'Shapes'\n}",
+    "\"Written.\"\nClass {\n\t#name : #NAME,\n\t#superclass : #IdentityObject,\n\t#instVars : [ 'a', 'b' ],\n\t#category : 'Shapes',\n\t#package : 'More',\n\t#tag : 'Tools'\n}",
+    "\"Written.\"\nClass {\n\t#name : #NAME,\n\t#package : #'No where',\n\t#superclass : #IdentityObject,\n\t#instVars : [ 'a', 'b' ],\n\t#category : 'Shapes'\n}",
+    "\"Written.\"\nClass {\n\t#name : #NAME,\n\t#superclass : #IdentityObject,\n\t#traits : 'TOne + TTwo',\n\t#other : { #package : 'More', #list : [ 1, #two, { #name : 'x, }' } ] },\n\t#instVars : [ 'a', 'b' ],\n\t#category : 'Shapes'\n}",
+    "Class {\n\t#name : #NAME,\n\t#superclass : #IdentityObject,\n\t#instVars : [ 'a', 'b' ],\n\t#category : 'Shapes',\n\t#comment : 'Written.'\n}",
+    "Class {\n\t#name : #NAME,\n\t#superclass : #IdentityObject,\n\t#instVars : [ 'a', 'b' ],\n\t#category : 'Shapes'\n}",
+    "\n\n  \"Written \"\"by hand\"\", ü.\"  \n\n\n  Class\n{\n\n\t#name : #NAME,\n\n\t#superclass : #IdentityObject,\n\t#instVars : [\n\t\t'a',\n\t\t'b'\n\t],\n\t#category : 'Shapes' }",
+    "\"Written.\"\r\nClass {\r\n\t#name : #NAME,\r\n\t#superclass : #IdentityObject,\r\n\t#instVars : [ 'a', 'b' ],\r\n\t#category : 'Shapes'\r\n}",
+    "\u{feff}\"Written.\"\nClass {\n\t#name : #NAME,\n\t#superclass : #IdentityObject,\n\t#instVars : [ 'a', 'b' ],\n\t#category : 'Shapes'\n}",
+    "\"Written.\"\nClass {\n\t#name : #NAME,\n\t#superclass : #IdentityObject,\n\t#instVars : [ 'a', 'b' ],\n\t#classVars : [ 'var Count' ],\n\t#category : 'Shapes'\n}",
+];
+
+/// The forms in which a method may be written after a header, for `NAME >> answer`.
+const METHODS: &[&str] = &[
+    "NAME >> answer [\n\t^ 2\n]",
+    "{#category :#x}\nNAME >> answer [\n\t^ 2\n]",
+    "{ #category : 'x' }\nNAME >> answer [\n\t^ 2\n]",
+    "{ #category : #'x' }\nNAME >> answer [\n\t^ 2\n]",
+    "{ #category : #'it''s a protocol' }\nNAME >> answer [\n\t^ 2\n]",
+    "{\n\t#note : '#category : #y }',\n\t#category : #x,\n\t#more : [ 1, { #category : #z } ]\n}\nNAME >> answer [\n\t^ 2\n]",
+    "{ 'category' : #x }\nNAME >> answer [\n\t^ 2\n]",
+    "{ }\nNAME >> answer [\n\t^ 2\n]",
+    "{ #category : nil }\nNAME >> answer [\n\t^ 2\n]",
+    "{ #category : #'as yet unclassified' }\nNAME >> answer [\n\t^ 2\n]",
+    "{ #category : #probe }\nNAME>>answer[^ 2]",
+    "{ #category : #probe }   NAME   >>\n  answer   [   ^ 2   ]",
+    "\"Before it.\"\n{ #category : #probe }\n\"Between.\"\nNAME >> answer [\n\t\"]\"\n\t^ 2 \"'\"\n]\n\n\"After it.\"",
+    "{ #category : #probe }\r\nNAME >> answer [\r\n\t^ 2\r\n]",
+    "NAME class>>make[ ^ self new ]\n{#category :#x} NAME  class  >>  other: one  [ ^ one ]\nNAME >> answer [ ^ 2 ]",
+];
+
+/// The forms of a file of extensions, in the package More, for `NAME >> fromMore`.
+const EXTENSIONS: &[&str] = &[
+    "Extension { #name : #NAME }\n\n{ #category : #'*More' }\nNAME >> fromMore [\n\t^ 4\n]\n",
+    "\"Why.\"\nExtension{'name':'NAME'}\n{'category':'*More-probes'} NAME>>fromMore[ ^ 4 ]",
+    "\u{feff}Extension {\r\n\t#name : 'NAME'\r\n}\r\n\r\n{ #note : 1, #category : '*More' }\r\nNAME class >> fromMore [\r\n\t^ 4\r\n]\r\n",
+];
+
+/// Whatever file the build reads, `adopt_changes` takes in, and nothing differs then (ADR-035 K.8): a class
+/// for each form of a header and of a method, and the ways in which a file goes to another package's
+/// folder or is new there. The image has the same then as one that is built from these files, and a save
+/// of each class goes into its one file.
+#[test]
+fn whatever_the_build_reads_an_adoption_takes_in() {
+    let Some(project) = shapes("forms") else {
+        return;
+    };
+    let src = project.join("src");
+    std::fs::create_dir(src.join("More")).unwrap();
+    std::fs::write(
+        src.join("More/package.st"),
+        "Package {\n\t#name : #More,\n\t#requires : [ #'Kernel-Objects' ]\n}\n",
+    )
+    .unwrap();
+    let header = |name: &str, package: &str| {
+        format!(
+            "\"One.\"\nClass {{\n\t#name : #{name},\n\t#superclass : #IdentityObject,\n\t#instVars : [ 'a', 'b' ],\n\t#category : '{package}'\n}}"
+        )
+    };
+    let method = "{ #category : #probe }\nNAME >> answer [\n\t^ 1\n]";
+    let write = |folder: &str, name: &str, header: &str, method: &str| {
+        let text = format!("{header}\n\n{method}\n").replace("NAME", name);
+        std::fs::write(src.join(format!("{folder}/{name}.class.st")), text).unwrap();
+    };
+    let moved = ["Moved1", "Moved2", "Moved3"];
+    let mut names: Vec<(String, &str)> = Vec::new();
+    for k in 0..HEADERS.len() {
+        names.push((format!("Head{k}"), "Shapes"));
+    }
+    for k in 0..METHODS.len() {
+        names.push((format!("Method{k}"), "Shapes"));
+    }
+    for name in moved {
+        names.push((name.to_string(), "Shapes"));
+    }
+    for (name, package) in &names {
+        write(package, name, &header("NAME", package), method);
+    }
+    let kernel = repo_root().join("corpus");
+    let start = || {
+        Mcp::start(&[
+            "--project",
+            project.to_str().unwrap(),
+            "--kernel",
+            kernel.to_str().unwrap(),
+        ])
+    };
+    let export = |mcp: &mut Mcp, id: u32| {
+        ["Shapes", "More"].map(|package| {
+            let reply = mcp.ask(
+                id,
+                &modern_call(id, "export_tonel", &format!(r#"{{"package":"{package}"}}"#)),
+            );
+            let found = exported(&reply);
+            assert!(!found.is_empty(), "{reply}");
+            found
+        })
+    };
+    let mut mcp = start();
+    let w = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"forms"}"#)));
+    // The files as somebody writes them, all at once.
+    for (k, form) in HEADERS.iter().enumerate() {
+        write("Shapes", &format!("Head{k}"), form, method);
+    }
+    for (k, form) in METHODS.iter().enumerate() {
+        write(
+            "Shapes",
+            &format!("Method{k}"),
+            &header("NAME", "Shapes"),
+            form,
+        );
+    }
+    for name in moved {
+        std::fs::remove_file(src.join(format!("Shapes/{name}.class.st"))).unwrap();
+    }
+    let with = |package: &str| {
+        header("NAME", "Shapes").replace("\n}", &format!(",\n\t#package : '{package}'\n}}"))
+    };
+    write("More", "Moved1", &header("NAME", "Shapes"), method);
+    write("More", "Moved2", &with("Shapes"), method);
+    write("More", "Moved3", &header("NAME", "More"), method);
+    write("More", "New1", &with("Shapes"), method);
+    write("More", "New2", &header("NAME", "More"), METHODS[0]);
+    std::fs::write(
+        src.join("More/package.st"),
+        "\"Why.\"Package{\n'requires':[ 'Kernel-Objects',#Shapes ],#name :'More' }",
+    )
+    .unwrap();
+    for (k, form) in EXTENSIONS.iter().enumerate() {
+        let name = format!("Head{k}");
+        std::fs::write(
+            src.join(format!("More/{name}.extension.st")),
+            form.replace("NAME", &name),
+        )
+        .unwrap();
+    }
+    for name in ["Moved1", "Moved2", "Moved3", "New1", "New2"] {
+        names.retain(|(known, _)| known != name);
+        names.push((name.to_string(), "More"));
+    }
+    let arguments = format!(r#"{{"workspace":"{w}"}}"#);
+    let asked = mcp.ask(2, &call_with(2, "adopt_changes", &arguments, ASKING, ""));
+    let state = json_string(&asked, "requestState").unwrap_or_else(|| panic!("{asked}"));
+    let yes = format!(
+        r#""requestState":"{state}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"adopt"}}}}}}"#
+    );
+    let adopted = mcp.ask(3, &call_with(3, "adopt_changes", &arguments, ASKING, &yes));
+    assert!(adopted.contains("\"refused\":[]"), "{adopted}");
+    assert!(adopted.contains("\"remaining\":[]"), "{adopted}");
+    assert!(
+        adopted.contains("Shapes/Head7.class.st says #package"),
+        "{adopted}"
+    );
+    let again = mcp.ask(4, &call_with(4, "adopt_changes", &arguments, ASKING, ""));
+    assert!(again.contains("Nothing differs on disk"), "{again}");
+    let info = mcp.ask(5, &modern_call(5, "image_info", "{}"));
+    assert!(info.contains("\"diverged\":[]"), "{info}");
+    // The next save goes into the class's one file, and no wrong #package stays there.
+    for (k, (name, package)) in names.iter().enumerate() {
+        let id = 100 + u32::try_from(k).unwrap();
+        let saved = mcp.ask(
+            id,
+            &modern_call(
+                id,
+                "save_method",
+                &format!(
+                    r#"{{"workspace":"{w}","class":"{name}","side":"instance","source":"later\n\t^ 3","category":"later","base":"absent"}}"#
+                ),
+            ),
+        );
+        let files: Vec<&str> = ["Shapes", "More"]
+            .into_iter()
+            .filter(|folder| src.join(format!("{folder}/{name}.class.st")).is_file())
+            .collect();
+        assert_eq!(files, [*package], "{name}: {saved}");
+        let text = std::fs::read_to_string(src.join(format!("{package}/{name}.class.st"))).unwrap();
+        assert!(text.contains(">> later"), "{saved}\n{text}");
+        for wrong in ["'Shapes'", "'More'", "#'No where'"] {
+            assert!(
+                wrong.contains(package) || !text.contains(&format!("#package : {wrong},\n")),
+                "{text}"
+            );
+        }
+    }
+    let live = export(&mut mcp, 6);
+    let extended = live[1].iter().filter(|text| text.starts_with("Extension"));
+    assert_eq!(extended.count(), EXTENSIONS.len(), "{live:?}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+
+    // As a build has them.
+    let mut mcp = start();
+    let built = export(&mut mcp, 1);
+    for (live, built) in live.iter().zip(&built) {
+        assert_eq!(live.len(), built.len());
+        for (live, built) in live.iter().zip(built) {
+            assert_eq!(live, built);
+        }
+    }
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+}
+
 /// ADR-035 J.7: a host that can't compare the project's files with the last snapshot, here since it may
 /// not read their directory. The files count as changed, so that a save is refused before any effect
 /// and says why; a read is answered with the same; and once the directory can be read a save goes

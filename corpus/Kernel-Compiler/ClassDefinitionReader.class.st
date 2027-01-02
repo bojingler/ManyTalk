@@ -124,9 +124,66 @@ ClassDefinitionReader >> readHeader: aString [
 ]
 
 { #category : #reading }
+ClassDefinitionReader class >> categoryIn: aString [
+	"The category that the dictionary before a method in a file names, a Symbol, or nil where it names none; a ParseError where the dictionary doesn't read."
+	^ self new readCategory: aString
+]
+
+{ #category : #reading }
+ClassDefinitionReader class >> header: aString inPackage: aPackageName [
+	"The Class header aString, which may have its comment before it, with #package naming aPackageName; the rest stays as it is written. An Error where it does not read."
+	^ self new header: aString inPackage: aPackageName
+]
+
+{ #category : #reading }
 ClassDefinitionReader class >> readPackage: aString [
 	"The package record the text of a package.st declares (slice WS-K45; the mirror of mt_syntax::tonel's parse_package and package_header), a read-only Array { name. requires. comment. temporaries. classVariables. others }: name a Symbol, requires a read-only Array of Symbols, comment a String or nil (before the header or as #comment, never both), the policies #immutable — the default — or #classic, others the key -> datum Associations of #globals and of every key the reader does not interpret, in header order; or a ParseError with the Rust reader's message."
 	^ self new readPackage: aString
+]
+
+{ #category : #reading }
+ClassDefinitionReader >> begin: aString [
+	source := aString.
+	bytes := aString asByteArray.
+	size := bytes size.
+	position := 0
+]
+
+{ #category : #reading }
+ClassDefinitionReader >> readCategory: aString [
+	self begin: aString.
+	headerStart := 0.
+	^ self pairs: self headerPairs optionalName: #category
+]
+
+{ #category : #reading }
+ClassDefinitionReader >> header: aString inPackage: aPackageName [
+	"Only the value of #package is another one then, or the pair is added after the last one."
+	| value var end |
+	self readHeader: aString.
+	position := 0.
+	self skipWhitespace.
+	(self byteAt: position) = 34 ifTrue: [ self commentString ].
+	self skipWhitespace.
+	self identifier: '''Class'' or ''Extension'''.
+	self skipWhitespace.
+	self expect: 123 what: '''{'''.
+	value := '''', (aPackageName asString copyReplaceAll: '''' with: ''''''), ''''.
+	end := position.
+	[ self skipWhitespace. (self byteAt: position) = 125 ] whileFalse: [ | key valueStart |
+		(self byteAt: position) = 44 ifTrue: [
+			position := position + 1.
+			self skipWhitespace ].
+		key := self stonValue.
+		self skipWhitespace.
+		self expect: 58 what: ''':'' after dictionary key'.
+		self skipWhitespace.
+		valueStart := position.
+		self stonValue.
+		key asSymbol == #package
+			ifTrue: [ ^ (bytes decodeUtf8From: 1 to: valueStart), value, (bytes decodeUtf8From: position + 1 to: size) ]
+			ifFalse: [ end := position ] ].
+	^ (bytes decodeUtf8From: 1 to: end), ', #package : ', value, (bytes decodeUtf8From: end + 1 to: size)
 ]
 
 { #category : #reading }

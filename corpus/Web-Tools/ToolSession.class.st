@@ -6856,16 +6856,24 @@ ToolSession >> loadFromDisk: args id: id [
 			or: [ (target at: 2) == #method and: [ ((target at: 7) isNil and: [ saved includes: (self methodKeyOf: target) ]) or: [ (headers hasTaken: target) or: [ (target at: 7) isNil and: [ gone includes: (target at: 3) ] ] ] ] ]) ifFalse: [
 			text := self writing: 'disk' during: [ self adoptTarget: target path: (pair at: 1) headers: headers ].
 			text isNil
-				ifTrue: [ ((target at: 2) == #method and: [ (target at: 7) notNil ]) ifTrue: [ saved add: (self methodKeyOf: target) ] ]
+				ifTrue: [
+					"The image has it from this version of the file, whatever form it is written in."
+					(taken at: (pair at: 1) ifAbsentPut: [ OrderedCollection new ]) add: (target at: 1).
+					((target at: 2) == #method and: [ (target at: 7) notNil ]) ifTrue: [ saved add: (self methodKeyOf: target) ] ]
 				ifFalse: [ refused add: (Dictionary new at: 'path' put: (pair at: 1); at: 'target' put: (target at: 1); at: 'text' put: text; yourself) ] ] ].
 	"The packages and the headers, those of them that were refused again once others are in, then the rest."
 	ordered := self orderedForLoad: toApply.
 	ordered do: [ :pair | (self isPackageOrHeader: (pair at: 2)) ifTrue: [ take value: pair ] ].
 	self retry: #package in: ordered refused: refused headers: headers.
 	self retry: #class in: ordered refused: refused headers: headers.
+	[ :out | ordered do: [ :pair |
+		((self isPackageOrHeader: (pair at: 2)) and: [ (out includes: { pair at: 1. (pair at: 2) at: 1 }) not ]) ifTrue: [
+			(taken at: (pair at: 1) ifAbsentPut: [ OrderedCollection new ]) add: ((pair at: 2) at: 1) ] ] ]
+		value: (refused collect: [ :each | { each at: 'path'. each at: 'target' } ]) asSet.
 	ordered do: [ :pair | (self isPackageOrHeader: (pair at: 2)) ifFalse: [ take value: pair ] ].
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
+	warnings addAll: (self wrongPackagesIn: toApply taken: taken).
 	remaining := OrderedCollection new.
 	settled := (requested reject: [ :each | states includesKey: (each at: 1) ]) asArray.
 	1 to: settled size by: self class filesSettledAtOnce do: [ :start | | portion |
@@ -7034,17 +7042,37 @@ ToolSession >> movesIn: somePairs [
 ]
 
 { #category : #'operations - disk' }
-ToolSession >> definition: aString of: aClass in: aPackageName [
-	"The header aString of aClass's file in the folder of aPackageName, naming this package if aClass is in another one whose folder has no file of it any more: the file went from there to here, and the class goes along. A header alone leaves a class in its package, and its next save would write a second file into the folder that it left."
-	| old var at before |
+ToolSession >> definition: aString of: aClassOrNil in: aPackageName [
+	"The header aString of the class's file in the folder of aPackageName, as PackageManager takes it: the builder goes by the folder, so #package names it where the header names another one, or where aClassOrNil is in another package. A class whose file went to another folder would stay in its package otherwise, and its next save would write a second file into the folder that it left."
+	| named old |
+	named := (ClassDefinitionReader read: aString) extraAt: #package.
+	old := aClassOrNil == nil ifTrue: [ nil ] ifFalse: [ Behavior packageOf: aClassOrNil ].
+	((named isNil or: [ named asString = aPackageName ]) and: [ old isNil or: [ old asString = aPackageName ] ]) ifTrue: [ ^ aString ].
+	^ ClassDefinitionReader header: aString inPackage: aPackageName
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> secondFileOf: aClass beside: aPath [
+	"The file in the folder of aClass's package where that is another one than aPath and is there still, or nil: no build takes a class from two files."
+	| old path |
 	old := Behavior packageOf: aClass.
-	(old isNil or: [ old asString = aPackageName ]) ifTrue: [ ^ aString ].
-	(self askSourcesWriter: #hasFile: with: { old asString, '/', (Behavior nameOf: aClass) asString, '.class.st' }) ifTrue: [ ^ aString ].
-	((ClassDefinitionReader read: aString) extraAt: #package) isNil ifFalse: [ ^ aString ].
-	at := aString size.
-	[ (aString at: at) = $} ] whileFalse: [ at := at - 1 ].
-	before := (aString copyFrom: 1 to: at - 1) trimmed.
-	^ before, (before last = $, ifTrue: [ ' ' ] ifFalse: [ ', ' ]), '#package : #''', aPackageName, ''' }'
+	(old isNil or: [ old asString = (self packageOfFile: aPath) ]) ifTrue: [ ^ nil ].
+	path := old asString, '/', (Behavior nameOf: aClass) asString, '.class.st'.
+	^ (self askSourcesWriter: #hasFile: with: { path }) ifTrue: [ path ] ifFalse: [ nil ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> wrongPackagesIn: somePairs taken: someTaken [
+	"A sentence for each class header among somePairs that was taken in and names another package than its folder's."
+	| found |
+	found := OrderedCollection new.
+	somePairs do: [ :pair | | target |
+		target := pair at: 2.
+		((target at: 2) == #class and: [ (target at: 7) notNil and: [ (someTaken at: (pair at: 1) ifAbsent: [ #() ]) includes: (target at: 1) ] ]) ifTrue: [ | named |
+			named := [ (ClassDefinitionReader read: (target at: 7)) extraAt: #package ] on: Error do: [ :error | error return: nil ].
+			(named isNil or: [ named asString = (self packageOfFile: (pair at: 1)) ]) ifFalse: [
+				found add: (pair at: 1), ' says #package : ', named printString, ', and the class is in ', (self packageOfFile: (pair at: 1)), ' all the same, for the folder counts, in a build too. The next save of the class puts #package right' ] ] ].
+	^ found asArray
 ]
 
 { #category : #'operations - disk' }
@@ -7219,22 +7247,27 @@ ToolSession >> packageOfFile: aPath [
 { #category : #'operations - disk' }
 ToolSession >> adoptClass: aTarget path: aPath headers: headers [
 	"A class header's disk version applied: a class removed on disk removed, a new one defined into the file's package with no method (its methods are targets of their own), an existing one's header changed in place (a ClassUpdate, refused when it needs a new version), which brings the files' versions of the methods that use an instance variable it leaves out or calls something else (headers, a DiskHeaders; those that the files no longer have are removed before); nil when there is nothing to do, a sentence when it is refused before the manager, else the manager's outcome."
-	| name header bound package parts outcome |
+	| name header bound package parts definition comment outcome |
 	name := aTarget at: 3.
 	header := aTarget at: 7.
 	bound := self boundClassNamed: name.
-	package := aPath copyFrom: 1 to: (aPath indexOf: $/) - 1.
+	package := self packageOfFile: aPath.
 	(self kernelRefusalOfClassTarget: aTarget path: aPath) ifNotNil: [ :text | ^ text ].
 	header isNil ifTrue: [
 		bound == nil ifTrue: [ ^ nil ].
 		^ [ self applyCodeChange: (ClassRemoval className: name) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
 	parts := SourcesWriter commentAndDefinitionOf: header.
+	definition := [ self definition: (parts at: 2) of: bound in: package ] on: Error do: [ :e | ^ self failureText: e ].
+	"A file without a comment has the class have none."
+	comment := (parts at: 1) ifNil: [ (ClassDefinitionReader read: definition) comment isNil ifTrue: [ '' ] ifFalse: [ nil ] ].
 	bound == nil ifTrue: [
-		^ [ self applyCodeChange: (ClassSave package: package definition: (parts at: 2) comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
+		^ [ self applyCodeChange: (ClassSave package: package definition: definition comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
+	([ self secondFileOf: bound beside: aPath ] on: Error do: [ :e | ^ self failureText: e ])
+		ifNotNil: [ :path | ^ path, ' has the class ', name, ' too, and no build takes it from two files: delete one of them' ].
 	(headers headerOf: name) ifNotNil: [ :entry |
 		(headers refusalOf: name) ifNotNil: [ :text | ^ text ].
 		(entry at: 6) do: [ :pair | (self adoptTarget: (pair at: 2) path: (pair at: 1) headers: headers) ifNotNil: [ :text | ^ text ] ] ].
-	outcome := [ self applyCodeChange: (headers changeOf: name comment: (parts at: 1) definition: (self definition: (parts at: 2) of: bound in: package)) ] on: Error do: [ :e | e return: (self failureText: e) ].
+	outcome := [ self applyCodeChange: (headers changeOf: name comment: comment definition: definition) ] on: Error do: [ :e | e return: (self failureText: e) ].
 	"More values by now than somebody was told: the question again, with the number of now."
 	(outcome isString not and: [ outcome isRefusal and: [ outcome classification notNil and: [ outcome classification changes notNil ] ] ]) ifTrue: [
 		headers classify: aTarget path: aPath.

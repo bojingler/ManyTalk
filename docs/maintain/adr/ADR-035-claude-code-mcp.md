@@ -10965,7 +10965,17 @@ The others cost no more than the line in the log: the page's lists of workspaces
 
 **Headers, questions, cancels.** Three small ones of the same review.
 
-- Two headers say the same whatever the order of the pairs in `#constraints`, `#escapeSchema` and `#exportProjection` (`ClassDefinition >> saysTheSameAs:`). `#tag` and `#package`, which other Smalltalks write and the image doesn't keep, are no difference, if `#package` names the one that the class is in. A key that nobody knows stays one, since it may be misspelled.
-- A method whose category the file has in quotes, as a Symbol or a String, is the image's (`SourcesWriter >> metadata:says:`).
+- Two headers say the same whatever the order of the pairs in `#constraints`, `#escapeSchema` and `#exportProjection` (`ClassDefinition >> saysTheSameAs:`). `#tag` and `#package`, which other Smalltalks write and the image doesn't keep, are no difference, if `#package` names the folder's. A key that nobody knows stays one, since it may be misspelled.
+- A method whose category the file has in quotes, as a Symbol or a String, is the image's (`SourcesWriter >> chunk:of:holds:`).
 - A load with many questions about variables gets as many of them as the model sees of an error's text, and `questionsMore`. The next call, with these answered, gets the next ones. 66 of them were 63,000 characters, of which Claude Code keeps the first and the last 5,000.
 - What is told of an adoption that was completed in spite of its cancel counts the files that its result has as a number.
+
+**What the build reads is taken in.** The rule behind these: whatever file the build accepts, an adoption takes in completely, and nothing differs then. `whatever_the_build_reads_an_adoption_takes_in` (`tests/mcp.rs`) goes through the forms of headers, methods, extensions and package files, compares the image with one built from them, and saves into each class.
+
+- The place of a file is a part of what it says. A class whose file is in another package's folder differs, though its text is as it was, and goes to that package (`SourcesWriter >> is:in:`). Before, `git mv` alone left it in the old one, and saves were refused with nothing to adopt.
+- A `#package` that isn't the folder's says nothing to a build. The adoption takes the class into the folder's package, warns (`ToolSession >> wrongPackagesIn:taken:`), and the next save writes the right name, and nothing else, into the same header (`SourcesWriter >> bytes:inPackage:`).
+- The dictionary before a method is read by the reader of class headers (`ClassDefinitionReader >> readCategory:`): without a category, with other keys, with strings as keys. What the build refuses there makes the file one that doesn't read. `{#category:#x}` is such a one, since a Symbol may contain a colon.
+- A target that was applied is settled with the file's hash, in whatever form it is written. So a key that nobody knows differs until somebody has taken it in, and no longer.
+- A file without a comment takes the class's comment away.
+- A class with a file in two folders is refused, and both are named.
+- Where the writer fails when it is asked what is on disk or what moved, the load fails as `unavailable` and takes nothing in.

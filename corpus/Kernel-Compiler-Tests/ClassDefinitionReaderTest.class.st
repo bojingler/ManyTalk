@@ -586,3 +586,21 @@ ClassDefinitionReaderTest >> testTheOrderOfPairsSaysNothing [
 ClassDefinitionReaderTest >> pairs: anArray do: aBlock [
 	1 to: anArray size by: 2 do: [ :at | aBlock value: (anArray at: at) value: (anArray at: at + 1) ]
 ]
+
+{ #category : #'tests - headers' }
+ClassDefinitionReaderTest >> testAHeaderGetsAnotherPackage [
+	"Only the value of #package is another one; where there is none the pair comes after the last. The comment and every other character stay. A text that doesn't read is an error."
+	#(('Class { #name : #A, #superclass : nil, #package : #Old, #x : { #package : ''In'' } }' 'Class { #name : #A, #superclass : nil, #package : ''New'', #x : { #package : ''In'' } }')
+		('"ü, {" Class{''package'':''Old'',#name :#A,#superclass :nil}' '"ü, {" Class{''package'':''New'',#name :#A,#superclass :nil}')
+		('Class { #name : #A, #superclass : nil }' 'Class { #name : #A, #superclass : nil, #package : ''New'' }')) do: [ :pair |
+		self assert: (pair at: 2) equals: (ClassDefinitionReader header: (pair at: 1) inPackage: #New) ].
+	self should: [ ClassDefinitionReader header: 'Class { #name' inPackage: #New ] raise: ParseError
+]
+
+{ #category : #'tests - headers' }
+ClassDefinitionReaderTest >> testTheCategoryOfAMethodsDictionary [
+	#(('{ #category : #x }' #x) ('{''category'':''a b''}' #'a b') ('{ #note : ''#category : #y'', #category : #x }' #x) ('{ #more : { #category : #x } }' nil) ('{ }' nil) ('{ #category : nil }' nil)) do: [ :pair |
+		self assert: (pair at: 2) equals: (ClassDefinitionReader categoryIn: (pair at: 1)) ].
+	#('{#category:#x}' '{ #category : 5 }' '{ #category : #x, #category : #y }' '{ #category : #x') do: [ :text |
+		self should: [ ClassDefinitionReader categoryIn: text ] raise: ParseError ]
+]

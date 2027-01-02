@@ -1425,13 +1425,22 @@ Class {
 ]
 
 { #category : #'tests - disk changes' }
-SourcesWriterTest >> testACategoryInQuotesIsNoChange [
-	"A method whose category the file has in quotes, as a Symbol or a String: it doesn't differ from the image's. It counted as changed for ever once it was taken in, and saves of its class were refused. Another category does differ."
-	| method |
-	method := ToolSessionEditFixture >> #original.
-	#('#%' '#''%''' '''%''') do: [ :form | | line |
-		line := [ :category | '{ #category : ', (form copyReplaceAll: '%' with: category), ' }' ].
-		self assert: (writer metadata: (line value: method category asString) says: method) description: form.
-		self deny: (writer metadata: (line value: 'another') says: method) description: form ].
-	self deny: (writer metadata: nil says: method)
+SourcesWriterTest >> testADictionaryThatNoBuildReadsIsNoChangeToTakeIn [
+	"{#category:#x} before a method, where the colon is a part of the key: the builder doesn't read the file, so nothing of it is offered but the file, which somebody has to mend. Its method would come in without a category otherwise. With a space it reads."
+	| var target |
+	#('{#category:#x}' '{ #category : 5 }' '{ #category : #x, #category : #y }') do: [ :line |
+		target := self targetsOfFixtureWith: line, (String with: Character lf), 'ToolSessionEditFixture >> another [ ^ 1 ]'.
+		self assert: (target collect: [ :each | each at: 2 ]) asArray equals: #(#file) asArray ].
+	target := self targetsOfFixtureWith: '{#category :#x}', (String with: Character lf), 'ToolSessionEditFixture >> another [ ^ 1 ]'.
+	self assert: (target collect: [ :each | { each at: 2. each at: 8 } ]) asArray equals: { { #method. #x } }.
+	target := self targetsOfFixtureWith: 'ToolSessionEditFixture >> another [ ^ 1 ]'.
+	self assert: (target collect: [ :each | { each at: 2. each at: 8 } ]) asArray equals: { { #method. nil } }
+]
+
+{ #category : #support }
+SourcesWriterTest >> targetsOfFixtureWith: aString [
+	"What differs in the fixture's file with aString after its last method."
+	| text |
+	text := (ToolSession on: nil) tonelOfClass: ToolSessionEditFixture.
+	^ writer classTargetsOf: 'ToolSessionEditFixture' kind: #class package: 'Web-Tools' base: text disk: text, (String with: Character lf), aString path: 'Web-Tools/ToolSessionEditFixture.class.st'
 ]

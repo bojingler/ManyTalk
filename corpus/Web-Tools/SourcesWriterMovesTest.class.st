@@ -37,7 +37,23 @@ SourcesWriterMovesTest class >> waysOfMovedClasses [
 		('moved to the folder of a package that the image doesn''t know' ()
 			(('WayOrder>>a' 'x' 'WayShop.class'))
 			((newFolder: 'WayNew') (moveClass:from:to: 'WayOrder' 'WayShop' 'WayNew') (load:of: ('WayNew.class' 'WayShop.class') 'WayOrder'))
-			(('WayOrder>>a' 'WayNew.class')) 'WayNew'))
+			(('WayOrder>>a' 'WayNew.class')) 'WayNew')
+		('its file moved as it is, without a change of the category' ('WayMore')
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((moveFileOf:from:to: 'WayOrder' 'WayShop' 'WayMore') (load:of: ('WayMore.class' 'WayShop.class') 'WayOrder') (save:in: 'WayOrder>>b' 'x'))
+			(('WayOrder>>a' 'WayMore.class') ('WayOrder>>b' 'WayMore.class')) nil)
+		('the same, with a #package of the old folder' ('WayMore')
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((header:of:in: '#package : ''WayShop''' 'WayOrder' 'WayShop') (load:of: ('WayShop.class') 'WayOrder') (moveFileOf:from:to: 'WayOrder' 'WayShop' 'WayMore') (load:of: ('WayMore.class' 'WayShop.class') 'WayOrder') (save:in: 'WayOrder>>b' 'x') (says:of:in: '#package : ''WayMore''' 'WayOrder' 'WayMore'))
+			(('WayOrder>>a' 'WayMore.class') ('WayOrder>>b' 'WayMore.class')) 'the folder counts')
+		('another package written into a file that stays' ('WayMore')
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((header:of:in: '#package : ''WayMore''' 'WayOrder' 'WayShop') (load:of: ('WayShop.class') 'WayOrder') (save:in: 'WayOrder>>b' 'x') (says:of:in: '#package : ''WayShop''' 'WayOrder' 'WayShop'))
+			(('WayOrder>>a' 'WayShop.class') ('WayOrder>>b' 'WayShop.class')) 'the folder counts')
+		('copied, and the old file deleted only later' ('WayMore')
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((copyFileOf:from:to: 'WayOrder' 'WayShop' 'WayMore') (load:of: ('WayMore.class') 'WayOrder') (is:inPackage: 'WayOrder' 'WayShop') (deleteFileOf:in: 'WayOrder' 'WayShop') (load:of: ('WayMore.class' 'WayShop.class') 'WayOrder') (save:in: 'WayOrder>>b' 'x'))
+			(('WayOrder>>a' 'WayMore.class') ('WayOrder>>b' 'WayMore.class')) 'delete one of them'))
 ]
 
 { #category : #running }
@@ -124,6 +140,41 @@ SourcesWriterMovesTest >> moveClass: aName from: aPackageName to: anotherName [
 	old := '/sources/', aPackageName, '/', aName, '.class.st'.
 	files at: '/sources/', anotherName, '/', aName, '.class.st' put: ((files textAt: old) copyReplaceAll: '#category : ''', aPackageName with: '#category : ''', anotherName).
 	files remove: old
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> moveFileOf: aName from: aPackageName to: anotherName [
+	"As git mv does it: nothing in the file is another."
+	self copyFileOf: aName from: aPackageName to: anotherName.
+	self deleteFileOf: aName in: aPackageName
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> copyFileOf: aName from: aPackageName to: anotherName [
+	files at: '/sources/', anotherName, '/', aName, '.class.st' put: (files textAt: '/sources/', aPackageName, '/', aName, '.class.st')
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> deleteFileOf: aName in: aPackageName [
+	files remove: '/sources/', aPackageName, '/', aName, '.class.st'
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> header: aPair of: aName in: aPackageName [
+	"By hand: one pair more in the header."
+	| path |
+	path := '/sources/', aPackageName, '/', aName, '.class.st'.
+	files at: path put: ((files textAt: path) copyReplaceAll: '#superclass' with: aPair, ', #superclass')
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> says: aPair of: aName in: aPackageName [
+	self assert: ((files textAt: '/sources/', aPackageName, '/', aName, '.class.st') includesSubstring: aPair) description: aPair
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> is: aName inPackage: aPackageName [
+	self assert: aPackageName equals: (Behavior packageOf: (Smalltalk at: aName asSymbol)) asString
 ]
 
 { #category : #steps }

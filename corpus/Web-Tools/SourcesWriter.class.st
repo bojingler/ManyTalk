@@ -485,7 +485,7 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 			| staying gone |
 			gone := self setOf: goneKeysOrNil.
 			staying := (self keysIn: bytes movedFrom: methods of: anUpdate subject only: someKeysOrNil) reject: [ :key | gone notNil and: [ gone includes: key ] ].
-			text := self edit: bytes class: anUpdate subject methods: methods only: someKeysOrNil staying: staying header: aBoolean.
+			text := self edit: (anUpdate isClassFile ifTrue: [ self bytes: bytes inPackage: anUpdate package ] ifFalse: [ bytes ]) class: anUpdate subject methods: methods only: someKeysOrNil staying: staying header: aBoolean.
 			text isNil ifTrue: [
 				self say: path, ' was not written: it does not read as a Tonel class or extension file' in: warnings.
 				^ anUpdate missed: someKeysOrNil ].
@@ -616,6 +616,20 @@ SourcesWriter >> bomSizeOf: bytes [
 ]
 
 { #category : #syncing }
+SourcesWriter >> bytes: bytes inPackage: aPackageName [
+	"The class file bytes, in which a #package that names another package than the folder's, aPackageName, names that one: the class is in the folder's, and the file should not say otherwise. Anything else stays as it is."
+	| headerEnd bom header named |
+	headerEnd := self headerEndOf: bytes.
+	headerEnd isNil ifTrue: [ ^ bytes ].
+	bom := self bomSizeOf: bytes.
+	header := bytes decodeUtf8From: bom + 1 to: headerEnd.
+	(header includesSubstring: 'package') ifFalse: [ ^ bytes ].
+	named := [ (ClassDefinitionReader read: header) extraAt: #package ] on: Error do: [ :error | error return: nil ].
+	(named isNil or: [ named asString = aPackageName asString ]) ifTrue: [ ^ bytes ].
+	^ ((bytes decodeUtf8From: 1 to: bom), (ClassDefinitionReader header: header inPackage: aPackageName), (bytes decodeUtf8From: headerEnd + 1 to: bytes size)) utf8Encoded
+]
+
+{ #category : #syncing }
 SourcesWriter >> edit: bytes class: aClass methods: someMethods only: someKeysOrNil staying: stayingKeys header: aBoolean [
 	"The text of the Tonel file bytes with the chunks someKeysOrNil name (all, when nil) made the image's: a chunk whose method someMethods holds is kept when its source and category are the method's or its text is the method's rendering, and replaced by the rendering otherwise; a chunk whose method someMethods does not hold is removed with the blank lines before it, unless it is one of stayingKeys; a method of someMethods no chunk holds is added after the last method. The header is kept, or rendered from the image when aBoolean. nil when bytes do not read as a Tonel class or extension file."
 	| split headerEnd out var next seen tail methods wanted staying |
@@ -661,15 +675,14 @@ SourcesWriter >> edit: bytes class: aClass methods: someMethods only: someKeysOr
 	^ out contents
 ]
 
-{ #category : #syncing }
+{ #category : #chunks }
 SourcesWriter >> chunk: aChunk of: bytes holds: aMethod [
-	"Whether the chunk is aMethod as it stands: its source — the pattern, a space and the body, as the Tonel reader keeps it — and its category the method's (metadata:says:), or its text the method's rendering."
-	| source metadata |
-	source := self sourceOfChunk: aChunk of: bytes.
-	metadata := (aChunk at: 8) isNil
-		ifTrue: [ nil ]
-		ifFalse: [ bytes decodeUtf8From: (aChunk at: 1) to: (aChunk at: 8) ].
-	(source = aMethod sourceCode and: [ self metadata: metadata says: aMethod ]) ifTrue: [ ^ true ].
+	"Whether the chunk is aMethod as it stands: its source — the pattern, a space and the body, as the Tonel reader keeps it — and its category the method's (categoryOfChunk:of:), or its text the method's rendering. A method without a category, and one with the word for that, are the same."
+	(self sourceOfChunk: aChunk of: bytes) = aMethod sourceCode ifTrue: [ | mine theirs |
+		((aChunk at: 8) notNil and: [ (bytes decodeUtf8From: (aChunk at: 1) to: (aChunk at: 8)) = (self metadataOf: aMethod) ]) ifTrue: [ ^ true ].
+		mine := aMethod category.
+		theirs := self categoryOfChunk: aChunk of: bytes.
+		(mine = theirs or: [ { mine. theirs } allSatisfy: [ :each | each isNil or: [ each = #'as yet unclassified' ] ] ]) ifTrue: [ ^ true ] ].
 	^ (bytes decodeUtf8From: (aChunk at: 1) to: (aChunk at: 3)) = (self renderingOf: aMethod)
 ]
 
@@ -682,18 +695,6 @@ SourcesWriter >> renderingOf: aMethod [
 	^ (bytes notEmpty and: [ bytes last = 10 ])
 		ifTrue: [ bytes decodeUtf8From: 1 to: bytes size - 1 ]
 		ifFalse: [ text ]
-]
-
-{ #category : #rendering }
-SourcesWriter >> metadata: aStringOrNil says: aMethod [
-	"Whether the line above a method in a file names aMethod's category: as the image writes it, or with the category in quotes, a Symbol or a String, as other Tonel writers have it. Such a method counted as changed on disk for ever once it was taken in."
-	| category quoted |
-	aStringOrNil isNil ifTrue: [ ^ false ].
-	aStringOrNil = (self metadataOf: aMethod) ifTrue: [ ^ true ].
-	category := aMethod category.
-	category isNil ifTrue: [ ^ false ].
-	quoted := '''', (category asString copyReplaceAll: '''' with: ''''''), ''''.
-	^ aStringOrNil = ('{ #category : ', quoted, ' }') or: [ aStringOrNil = ('{ #category : #', quoted, ' }') ]
 ]
 
 { #category : #rendering }
@@ -1607,7 +1608,7 @@ SourcesWriter >> targetsOfFile: aPath base: aBaseTextOrNil disk: aDiskTextOrNil 
 { #category : #'disk changes' }
 SourcesWriter >> classTargetsOf: aClassName kind: aKind package: aPackageName base: aBaseTextOrNil disk: aDiskTextOrNil path: aPath [
 	"The targets of a class file (aKind #class: its header and its methods) or of an extension file (#extension: its methods) that differ on disk (targetsOfFile:base:disk:), in time linear in the files' chunks (the review of slice WS-MV5, M2): the base's and the disk's chunks and the image's methods filed by their keys, side and selector, once, and each key compared once."
-	| baseBytes diskBytes baseSplit diskSplit class baseChunks diskChunks methods targets keys |
+	| baseBytes diskBytes baseSplit diskSplit var class baseChunks diskChunks methods targets keys |
 	baseBytes := aBaseTextOrNil ifNotNil: [ :text | text utf8Encoded ].
 	diskBytes := aDiskTextOrNil ifNotNil: [ :text | text utf8Encoded ].
 	baseSplit := baseBytes ifNotNil: [ :bytes | self chunksOf: bytes ].
@@ -1615,10 +1616,12 @@ SourcesWriter >> classTargetsOf: aClassName kind: aKind package: aPackageName ba
 	((baseBytes notNil and: [ baseSplit isNil ]) or: [ diskBytes notNil and: [ diskSplit isNil ] ])
 		ifTrue: [ ^ { self unreadTargetOf: aPath hash: nil } ].
 	class := self boundClassNamed: aClassName.
+	"The class went to another package, and its file is gone from here: nothing of it is missing."
+	(aKind == #class and: [ class ~~ nil and: [ diskBytes isNil and: [ (self is: class in: (self packageOfFolder: aPackageName)) not ] ] ]) ifTrue: [ class := nil ].
 	methods := self methodsByKeyOf: (class == nil ifTrue: [ #() ] ifFalse: [ self methodsOf: class kind: aKind package: aPackageName ]).
 	targets := OrderedCollection new.
 	aKind == #class ifTrue: [
-		(self headerTargetOf: class named: aClassName base: baseBytes split: baseSplit disk: diskBytes split: diskSplit)
+		(self headerTargetOf: class named: aClassName folder: aPackageName base: baseBytes split: baseSplit disk: diskBytes split: diskSplit)
 			ifNotNil: [ :target | targets add: target ] ].
 	baseChunks := self chunksByKeyOf: baseSplit.
 	diskChunks := self chunksByKeyOf: diskSplit.
@@ -1638,6 +1641,7 @@ SourcesWriter >> classTargetsOf: aClassName kind: aKind package: aPackageName ba
 		baseText := baseChunk ifNotNil: [ :chunk | baseBytes decodeUtf8From: (chunk at: 1) to: (chunk at: 3) ].
 		diskText := diskChunk ifNotNil: [ :chunk | diskBytes decodeUtf8From: (chunk at: 1) to: (chunk at: 3) ].
 		baseText = diskText ifFalse: [
+			(diskChunk isNil or: [ self isRead: diskChunk of: diskBytes ]) ifFalse: [ ^ { self unreadTargetOf: aPath hash: nil } ].
 			image := methods at: word ifAbsent: [ nil ].
 			(diskChunk isNil
 				ifTrue: [ image isNil ]
@@ -1680,34 +1684,47 @@ SourcesWriter >> wordOfKey: aKey [
 ]
 
 { #category : #'disk changes' }
-SourcesWriter >> header: aString says: anotherString in: aPackageNameOrNil [
-	"Whether the image's header aString, of a class in the package aPackageNameOrNil, and a file's anotherString, each with its comment, define the same class: by their text, or else as the reader has them (ClassDefinition >> saysTheSameAs:). Compared by the text alone, a header that somebody had written in another form than the image's never counted as
-	taken in. So it was with #tag and #package, which other Smalltalks write and the image doesn't keep; #package has to name the one the class is in. A key that nobody knows stays a difference, since it may be one misspelled."
+SourcesWriter >> header: aString says: anotherString in: aPackageName [
+	"Whether the image's header aString and a file's anotherString, each with its comment, define the same class: by their text, or else as the reader has them (ClassDefinition >> saysTheSameAs:). Compared by the text alone, a header that somebody had written in another form than the image's never counted as
+	taken in. #tag and #package, which other Smalltalks write, say nothing to the builder, which goes by the folder. One that names another package than aPackageName, the folder's, is a difference all the same, so that somebody is told (ToolSession >> wrongPackagesIn:taken:). So is a key that nobody knows, since it may be one misspelled."
 	| mine theirs package |
-	aString trimmed = anotherString trimmed ifTrue: [ ^ true ].
 	mine := [ ClassDefinitionReader read: aString ] on: Error do: [ :error | ^ false ].
 	theirs := [ ClassDefinitionReader read: anotherString ] on: Error do: [ :error | ^ false ].
 	package := theirs extraAt: #package.
-	(package isNil or: [ aPackageNameOrNil isNil or: [ package asString = aPackageNameOrNil asString ] ]) ifFalse: [ ^ false ].
+	(package isNil or: [ package asString = aPackageName asString ]) ifFalse: [ ^ false ].
 	^ mine saysTheSameAs: theirs leavingOut: #(#package #tag)
 ]
 
 { #category : #'disk changes' }
-SourcesWriter >> headerTargetOf: aClassOrNil named: aClassName base: baseBytes split: baseSplit disk: diskBytes split: diskSplit [
-	"The class file's header — its comment and definition — as a target when it differs on disk (targetsOfFile:base:disk:), or nil. The image's version is its rendering (headerOf:replacing:); and two headers are the same where they say the same (header:says:in:): another order, or a category written as a Symbol, is no change."
-	| baseHeader diskHeader image changed package |
-	package := aClassOrNil == nil ifTrue: [ nil ] ifFalse: [ Behavior packageOf: aClassOrNil ].
+SourcesWriter >> headerTargetOf: aClassOrNil named: aClassName folder: aFolderName base: baseBytes split: baseSplit disk: diskBytes split: diskSplit [
+	"The class file's header — its comment and definition — as a target when it differs on disk (targetsOfFile:base:disk:), or nil. The image's version is its rendering (headerOf:replacing:); and two headers are the same where they say the same (header:says:in:): another order, or a category written as a Symbol, is no change.
+	The folder is a part of what the file says: a class whose file is in another package's folder now is in that package, whatever its header has."
+	| baseHeader diskHeader image changed place |
 	baseHeader := baseSplit ifNotNil: [ :split | baseBytes decodeUtf8From: 1 to: (split at: 1) ].
 	diskHeader := diskSplit ifNotNil: [ :split | diskBytes decodeUtf8From: 1 to: (split at: 1) ].
 	baseHeader = diskHeader ifTrue: [ ^ nil ].
+	place := self packageOfFolder: aFolderName.
 	image := aClassOrNil == nil ifTrue: [ nil ] ifFalse: [ self headerOf: aClassOrNil replacing: (diskHeader ifNil: [ baseHeader ifNil: [ '' ] ]) ].
 	(diskHeader isNil
 		ifTrue: [ image isNil ]
-		ifFalse: [ image notNil and: [ self header: image says: diskHeader in: package ] ]) ifTrue: [ ^ nil ].
+		ifFalse: [ image notNil and: [ (self is: aClassOrNil in: place) and: [ self header: image says: diskHeader in: place ] ] ]) ifTrue: [ ^ nil ].
 	changed := baseHeader isNil
 		ifTrue: [ image notNil ]
-		ifFalse: [ aClassOrNil == nil or: [ (self header: (self headerOf: aClassOrNil replacing: baseHeader) says: baseHeader in: package) not ] ].
+		ifFalse: [ aClassOrNil == nil or: [ (self header: (self headerOf: aClassOrNil replacing: baseHeader) says: baseHeader in: place) not ] ].
 	^ { 'class ', aClassName. #class. aClassName. nil. nil. (changed ifTrue: [ #both ] ifFalse: [ #disk ]). diskHeader. nil. image. baseHeader } asReadOnlyCopy
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> is: aClass in: aPackageName [
+	"Whether aClass is in the package aPackageName; one that an evaluation made in no package is wherever its file is."
+	^ [ :package | package isNil or: [ package asString = aPackageName ] ] value: (Behavior packageOf: aClass)
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> packageOfFolder: aFolderName [
+	"The name of the package whose folder this is, as the builder has it: the folder's name, and where the image has no such package the one that the folder's package.st gives."
+	(PackageManager includesPackage: aFolderName asSymbol) ifTrue: [ ^ aFolderName ].
+	^ (self packageInFolder: aFolderName) ifNil: [ aFolderName ]
 ]
 
 { #category : #'disk changes' }
@@ -1763,35 +1780,18 @@ SourcesWriter >> sourceOfChunk: aChunk of: bytes [
 	^ (bytes decodeUtf8From: (aChunk at: 6) to: (aChunk at: 7) - 1), ' ', (bytes decodeUtf8From: (aChunk at: 7) + 1 to: (aChunk at: 3) - 1)
 ]
 
-{ #category : #reading }
+{ #category : #chunks }
 SourcesWriter >> categoryOfChunk: aChunk of: bytes [
-	"The category a chunk's metadata names — { #category : #accessing }, { #category : #'a protocol' } or { #category : 'a protocol' } —, a Symbol, or nil without one."
-	| last var pos start |
+	"The category that the dictionary before a chunk names, a Symbol, or nil without one, as the builder reads it: in any place among other keys, with or without quotes. Nil too for a dictionary that doesn't read (isRead:of:)."
 	(aChunk at: 8) isNil ifTrue: [ ^ nil ].
-	last := aChunk at: 8.
-	pos := aChunk at: 1.
-	[ pos <= last and: [ (self bytes: bytes at: pos are: '#category') not ] ] whileTrue: [ pos := pos + 1 ].
-	pos > last ifTrue: [ ^ nil ].
-	pos := self skipSpace: bytes from: pos + 9.
-	(pos <= last and: [ (bytes at: pos) = 58 ]) ifFalse: [ ^ nil ].
-	pos := self skipSpace: bytes from: pos + 1.
-	pos > last ifTrue: [ ^ nil ].
-	(bytes at: pos) = 35 ifTrue: [ pos := pos + 1 ].
-	(pos <= last and: [ (bytes at: pos) = 39 ]) ifTrue: [ | stop text out var i |
-		stop := self stringEnd: bytes from: pos.
-		stop isNil ifTrue: [ ^ nil ].
-		text := bytes decodeUtf8From: pos + 1 to: stop - 2.
-		out := StringBuilder new.
-		i := 1.
-		[ i <= text size ] whileTrue: [
-			out nextPut: (text at: i).
-			((text at: i) = $' and: [ i < text size and: [ (text at: i + 1) = $' ] ]) ifTrue: [ i := i + 1 ].
-			i := i + 1 ].
-		^ out contents asSymbol ].
-	start := pos.
-	[ pos <= last and: [ (self isNameByte: (bytes at: pos)) or: [ (bytes at: pos) = 58 ] ] ] whileTrue: [ pos := pos + 1 ].
-	pos = start ifTrue: [ ^ nil ].
-	^ (bytes decodeUtf8From: start to: pos - 1) asSymbol
+	^ [ ClassDefinitionReader categoryIn: (bytes decodeUtf8From: (aChunk at: 1) to: (aChunk at: 8)) ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #chunks }
+SourcesWriter >> isRead: aChunk of: bytes [
+	"Whether the builder reads the dictionary before a chunk, if there is one. It doesn't read {#category:#x}, for instance, where the colon is a part of the key."
+	(aChunk at: 8) isNil ifTrue: [ ^ true ].
+	^ [ ClassDefinitionReader categoryIn: (bytes decodeUtf8From: (aChunk at: 1) to: (aChunk at: 8)). true ] on: Error do: [ :error | error return: false ]
 ]
 
 { #category : #reading }

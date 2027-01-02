@@ -422,6 +422,9 @@ it is. So the time grows with the number of files.
 Where a class's file is gone, the writer says for all of them at once which went to another folder (`classFilesOf:`). Such a class goes to the package of that
 folder. Of the others each goes with its methods in one change, subclasses first; one that has a subclass left stays whole.
 
+The folder is a part of what is compared, for it decides the package, as in a build: a class whose file was only moved differs, and a `#package` in its header that names another
+package is said and put right by the next save. What a build reads is taken in, and nothing differs afterwards, in whatever form it is written.
+
 What a header does to the instance variables of a class that exists is a `DiskHeaders`' matter. It classifies each before anything is taken in, has a
 question where values would go or a name is open, and knows the files' versions of the methods that use such a variable, which go
 along with the header in one change (`adoptClass:path:application:headers:`). The methods that got the new name by themselves are
