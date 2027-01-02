@@ -931,6 +931,7 @@ impl Interpreter {
                 chain.undo.truncate(marks.undo as usize);
                 chain.redo.truncate_to(marks.redo);
                 chain.reads.truncate(marks.reads as usize);
+                process.authority.forget_suspended();
                 for discarded in &chain.layers[layer..] {
                     let gone = heap.discard_attempt(discarded.label);
                     debug_assert!(
@@ -1091,6 +1092,7 @@ impl Interpreter {
             return;
         };
         let released = usize::from(chain.chain.released);
+        process.authority.forget_suspended();
         for layer in chain.layers.iter().skip(released) {
             let _ = heap.discard_attempt(layer.label);
         }

@@ -5565,6 +5565,7 @@ impl Interpreter {
         // ADR-019 C.4 at the layer's entry: the frames above the boundary are gone.
         layer.checkpoint.restore_into(process);
         process.epoch = epoch;
+        process.authority.forget_suspended();
         let worker = heap.worker();
         if heap.current_attempt(worker) == Some(layer.label) {
             let _ = heap.end_attempt(worker, layer.label);

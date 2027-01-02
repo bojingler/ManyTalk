@@ -357,6 +357,14 @@ impl AuthorityContext {
     #[inline]
     pub fn leave_transaction(&mut self) {
         self.family = None;
+        self.forget_suspended();
+    }
+
+    /// An attempt, or a layer of one, has ended: no wait follows the access that was told to wait last, whose
+    /// object may be one that the attempt has allocated and that goes with its chunks.
+    #[inline]
+    pub fn forget_suspended(&mut self) {
+        self.suspended = None;
     }
 
     /// Admits `tag` for `op` after a successful slow-path check (a write verdict also admits

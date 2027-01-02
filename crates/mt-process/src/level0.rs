@@ -970,6 +970,7 @@ impl Level0Table {
         if let Some(shell) = lock(&self.slot(slot).shell).as_mut() {
             shell.frames.clear();
             shell.stack.clear();
+            shell.authority.forget_suspended();
         }
     }
 
