@@ -43,12 +43,12 @@ Class {
 
 { #category : #'instance creation' }
 AllocationRequest class >> destination: aDescriptorOrNil name: aSymbolOrNil mode: aModeOrNil quota: aQuotaOrNil source: aLeaseOrNil [
-	"The request with every field given, made in the current process's default allocation domain
+	"The request with every field given, made in the current process's working domain
 	whatever allocation domain is selected (ADR-018 C.2; WS-F3.6): a request from a lease names a
 	holder-bound handle, which an explicit lease's fresh storage may not hold, and a builder
 	redelegates its lease while it allocates under it (spec §4.22.11)."
-	AllocationDomain current isNil ifFalse: [
-		^ AllocationDomain select: nil during: [
+	AllocationDomain isWorkingDomain ifFalse: [
+		^ AllocationDomain workingDuring: [
 			self destination: aDescriptorOrNil name: aSymbolOrNil mode: aModeOrNil quota: aQuotaOrNil source: aLeaseOrNil ] ].
 	^ self basicNew
 		setDestination: aDescriptorOrNil name: aSymbolOrNil mode: aModeOrNil quota: aQuotaOrNil source: aLeaseOrNil;
@@ -158,9 +158,9 @@ AllocationRequest >> asCapturePlan [
 	"The plan that allocates as I describe and requests nothing else (ADR-013 §2), so an operation
 	takes me as its under: argument and a composition as an element:
 	(BorrowRequest exclusive: slots) , (AllocationRequest into: region named: #growth). Made in
-	the process's default allocation domain whatever allocation domain is selected, as every plan
+	the process's working domain whatever allocation domain is selected, as every plan
 	is: a builder redelegates its lease while it allocates under it (spec §4.22.11)."
-	AllocationDomain current isNil ifFalse: [ ^ AllocationDomain select: nil during: [ self asCapturePlan ] ].
+	AllocationDomain isWorkingDomain ifFalse: [ ^ AllocationDomain workingDuring: [ self asCapturePlan ] ].
 	^ CapturePlan snapshotting: nil borrowing: nil allocating: { self }
 ]
 

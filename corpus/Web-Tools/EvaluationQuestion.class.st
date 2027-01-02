@@ -60,12 +60,12 @@ EvaluationQuestion >> transferFor: anException failure: anError [
 	| transfer |
 	hasGivenUp ifTrue: [ ^ nil ].
 	hasGivenUp := true.
-	transfer := [ AllocationDomain select: nil during: [ self ask: anException failure: anError ] ]
+	transfer := [ AllocationDomain workingDuring: [ self ask: anException failure: anError ] ]
 		on: Error
 		do: [ :error | error return: nil ].
 	transfer isNil ifTrue: [ ^ nil ].
 	^ [ hasGivenUp := false.
-	  [ AllocationDomain select: nil during: transfer ]
+	  [ AllocationDomain workingDuring: transfer ]
 		on: Error
 		do: [ :refusal |
 			hasGivenUp := true.

@@ -52,7 +52,7 @@ interfering deposit recovers the suffix, and the same answer without Level 0), a
 tests skip until WS-L2.1's chain has merged and WS-D9.2 fills it. 0.10.0 adds, of the examples 31 to 59
 that the specification's revision of 2026-12-24 requires, those whose facilities exist: 33
 (Example33SupervisedChild), 39 (Example39WrappedPrivateResult), 40 (Example40CleanupWaits), 41 (Example41ScopeFailureHandler), 42
-(Example42TerminatedWhileItStarts), 45
+(Example42TerminatedWhileItStarts), 43 (Example43CollectionsInASharedRegion), 45
 (Example45CopyThatFails, with the fixture ExampleDraft), 47 (Example47ObservingInACleanup), 50
 (Example50OuterAndPass), 51 (Example51HandlerLeavesItsTransaction), 53
 (Example53OwnerCancelsItsScope) and 55 (Example55RuleWithAnEffect).

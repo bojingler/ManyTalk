@@ -545,8 +545,9 @@ See: §4.5, §4.14.5; ADR-019 J; WS-A9.4.
   inspection.
 - **Allocation.** Any holder allocates into it through `allocateDuring:`
   (`AllocationDomain select:during:`). The selecting execution's allocations take the region's tag
-  from allocation on, while an exception, a value's construction storage and a structured child's
-  allocations stay in the process's own domain. Existing objects are never converted.
+  from allocation on, and so do those of the structured children that it starts meanwhile
+  ([default allocation](processes-and-scheduler.md#default-allocation-leases)). Blocks, exceptions and a
+  value's construction storage stay in the process's own domain. Existing objects are never converted.
 
 **Access through the barrier:**
 

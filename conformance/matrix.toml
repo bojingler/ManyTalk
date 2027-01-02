@@ -5107,10 +5107,9 @@ group = "Delegated allocation"
 text = "a block that a child under direct shared allocation creates being rejected as a store into the region and as an ordinary result"
 source = "spec/foundation_specification.md:15270"
 class = "B"
-stage = 10
-awaits = "direct shared allocation by children"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Allocation.ConformanceDirectAllocationTest>>testABlockOfTheChildIsNoObjectOfTheRegion"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-525"
@@ -5248,10 +5247,9 @@ group = "Delegated allocation"
 text = "the same rejection for an invoking execution that is a structured child with direct shared allocation and for one that has selected an explicit allocation lease, and the operation being admitted for a structured child under its default allocation lease, whose result collection holds the claimed units"
 source = "spec/foundation_specification.md:15284"
 class = "B"
-stage = 10
-awaits = "direct shared allocation by children"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testAChildThatAllocatesInASharedRegionGetsNoUnits", "Conformance-Structured.ConformanceTransferCollectionTest>>testAnExplicitLeaseHoldsNoUnits"]
+status = "passing"
 notes = "The leg on direct shared allocation needs what the row awaits: a test of the other two legs alone does not claim it."
 
 [[requirement]]
@@ -5310,10 +5308,9 @@ group = "Delegated allocation"
 text = "a constructor run under `allocateDuring:` on a shared region whose `initialize` uses `parallelCollect:` producing objects and a result collection that belong to that region, as with `collect:`"
 source = "spec/foundation_specification.md:15290"
 class = "B"
-stage = 10
-awaits = "direct shared allocation by children"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Allocation.ConformanceDirectAllocationTest>>testAConstructorThatCollectsInParallel"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-545"
@@ -5321,10 +5318,9 @@ group = "Delegated allocation"
 text = "another process reading and writing an object that a child allocated directly in a shared region before that child settles, each slot access linearizable"
 source = "spec/foundation_specification.md:15291"
 class = "B"
-stage = 10
-awaits = "direct shared allocation by children"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Allocation.ConformanceDirectAllocationTest>>testOthersUseWhatAChildHasMadeBeforeItSettles"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-546"
@@ -5352,10 +5348,9 @@ group = "Delegated allocation"
 text = "a callback’s allocations in a selected shared region inside a transaction being discarded with the callback’s failure, and published with the outermost transaction after its success"
 source = "spec/foundation_specification.md:15294"
 class = "B"
-stage = 10
-awaits = "direct shared allocation by children"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Allocation.ConformanceDirectAllocationTest>>testCallbacksInATransaction"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-549"
@@ -5363,10 +5358,9 @@ group = "Delegated allocation"
 text = "a child with direct shared allocation that selects a region it owns giving its own structured children default allocation leases in that region, and direct shared allocation again outside that binding"
 source = "spec/foundation_specification.md:15295"
 class = "B"
-stage = 10
-awaits = "direct shared allocation by children"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Allocation.ConformanceDirectAllocationTest>>testTheChildsOwnChildrenFollowItsSelection"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-550"
@@ -5374,10 +5368,9 @@ group = "Delegated allocation"
 text = "`AllocationDomain defaultLease` failing with `OwnershipError` for a child with private allocation and for a child with direct shared allocation"
 source = "spec/foundation_specification.md:15296"
 class = "B"
-stage = 10
-awaits = "direct shared allocation by children"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Allocation.ConformanceDirectAllocationTest>>testNeitherKindOfChildHasADefaultLease"]
+status = "passing"
 notes = "The leg on direct shared allocation needs what the row awaits: a test of the leg on private allocation alone does not claim it."
 
 [[requirement]]
@@ -10155,10 +10148,9 @@ id = "E-33.6-43"
 group = "programming-model"
 text = "`parallelCollectTransfer:` invoked while a shared region is selected: the rejection before any callback runs, beside `parallelCollect:` under the same selection and beside the same operation with a region of the invoking execution selected around it (§11.9.9)"
 source = "spec/foundation_specification.md:14482"
-stage = 10
-awaits = "direct shared allocation by children"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Examples-ProgrammingModel.Example43CollectionsInASharedRegion>>testUnitsNeedARegionOfTheInvokers"]
+status = "passing"
 notes = "The leg of parallelCollect: with a shared region selected needs what the row awaits. ConformanceTransferCollectionTest shows the other two: the refusal before any callback (F-34.3-537) and the operation with a region of the invoker's own selected (F-34.3-539)."
 
 [[requirement]]

@@ -3720,15 +3720,13 @@ not by a test of each: a row that turns out to be met gets its test and stage 1.
 Met since the revision, of those that were listed here: **a changed class layout that reaches the instances that exist** (§28.3;
 F-34.3-248, F-34.3-591 to F-34.3-596 and E-33.6-59). On 2027-01-01 the tests of these eight rows passed 1,000 seeds each under the reference
 executor, in parallel and with `--low-latency`. And **the waiting-access selection** (§4.14.5, §28.2; F-34.3-436 to F-34.3-445 and
-F-34.3-610 to F-34.3-614), on 2027-01-01 the accesses and on 2027-01-02 the allocations and copies.
+F-34.3-610 to F-34.3-614), on 2027-01-01 the accesses and on 2027-01-02 the allocations and copies. And **direct shared allocation by
+children** (§4.21.2; F-34.3-524, F-34.3-538, F-34.3-544, F-34.3-545, F-34.3-548 to F-34.3-550 and E-33.6-43), on 2027-01-02.
 
 - **contexts of live activations only** (§28.1): 6 rows — a context is an instrument for an activation
   that still runs; it dies with it, changes nothing in it and shows another process nothing of it
 - **protected runtime objects** (§28.2): 4 rows — no reflective copy, instantiation or store makes a
   second future, lease, receiver or other protected object
-- **direct shared allocation by children** (§4.21.2): 8 rows — a structured child whose invoker
-  allocates in a shared region allocates there itself; until then a callback that answers a mutable
-  object for a result collection of the region selects the region itself
 
 ### Stricter than §28.3's table
 

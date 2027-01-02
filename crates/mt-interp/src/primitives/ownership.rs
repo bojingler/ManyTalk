@@ -383,13 +383,24 @@ pub fn region_is_sealed(
     }
 }
 
-/// `AllocationDomain class >> current`: the selected authority object, or `nil`.
+/// `AllocationDomain class >> current`: the selected authority object, or `nil` for the default domain, which for a
+/// child under direct shared allocation is the shared region (§4.21.2): the region as a capability isn't handed to
+/// it. `isWorkingDomain`, the same primitive, tells whether that is the process's working domain (§4.14.5), so that
+/// what the process makes now is its own.
 pub fn allocation_domain_current(
     interp: &mut Interpreter,
-    _: &mut Heap,
+    heap: &mut Heap,
     process: &mut Process,
-    _: &PrimCall,
+    call: &PrimCall,
 ) -> Out {
+    if crate::runtime::symbol_is(heap, call.selector(interp), b"isWorkingDomain") {
+        let authority = &process.authority;
+        let working = match authority.shared_default {
+            None => !authority.has_selection(),
+            Some(_) => authority.has_home() && authority.current_selection() == authority.home,
+        };
+        return Ok(PrimResult::Return(interp.boolean(working)));
+    }
     Ok(PrimResult::Return(
         process
             .alloc_authorities
@@ -454,7 +465,14 @@ pub fn allocation_domain_default_lease(
             process,
             call,
             well_known_classes::OWNERSHIP_ERROR,
-            "the process holds no default allocation lease: it allocates in its own region",
+            match process.authority.shared_default {
+                None => {
+                    "the process holds no default allocation lease: it allocates in its own region"
+                }
+                Some(_) => {
+                    "the process holds no default allocation lease: it allocates in the shared region that its invoker has selected"
+                }
+            },
         );
     };
     let Some(descriptor_class) = interp.global_class(heap, global_names::REGION_DESCRIPTOR) else {
@@ -517,8 +535,9 @@ fn is_default_handle(heap: &Heap, handle: Oop) -> bool {
         .is_ok_and(|kind| crate::runtime::symbol_is(heap, kind, b"default"))
 }
 
-/// `AllocationDomain class >> privateSelect:` (§4.12.2): `nil` restores the process's own
-/// region; a `RegionControl` of a region the process owns becomes the default allocation domain,
+/// `AllocationDomain class >> privateSelect:` (§4.12.2): `nil` restores the process's default
+/// domain, and `#working` its working domain (§4.14.5), which is another one only for a child under direct
+/// shared allocation: its own region. A `RegionControl` of a region the process owns becomes the default allocation domain,
 /// sealed or lent as well: the binding needs the allocation authority alone, and each allocation
 /// under it asks for itself (`Interpreter::selected_target`). So does a live `AllocationLease` for
 /// its designated holder (ADR-018 C.2, §4.21.4; WS-A8): every allocation the program makes then
@@ -537,7 +556,18 @@ pub fn allocation_domain_select(
     call: &PrimCall,
 ) -> Out {
     let authority = call.arg(process, 0);
-    if authority.is_null() || authority == interp.nil {
+    let working = crate::runtime::symbol_is(heap, authority, b"working");
+    if working && process.authority.shared_default.is_some() {
+        interp.home_tag(process)?;
+        let home = process.authority.home;
+        process.authority.set_selection(Some(home));
+        match process.alloc_authorities.last_mut() {
+            Some(top) => *top = authority,
+            None => process.alloc_authorities.push(authority),
+        }
+        return Ok(PrimResult::Return(call.receiver(process)));
+    }
+    if working || authority.is_null() || authority == interp.nil {
         process.authority.set_selection(None);
         process.alloc_authorities.clear();
         return Ok(PrimResult::Return(call.receiver(process)));

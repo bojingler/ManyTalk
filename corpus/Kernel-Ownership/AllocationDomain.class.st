@@ -1,7 +1,8 @@
 "I am the dynamic default allocation domain of the current logical process (spec §4.3, §4.12.2):
 where mutable objects are allocated unless an operation selects another — the process's own region
-for a root, an independent child, a turn or a structured child with private allocation, and for
-every other structured child the fresh storage of its default allocation lease in the domain its
+for a root, an independent child, a turn or a structured child with private allocation; the shared
+region that its invoker had selected for a child of such an operation (§4.21.2); and for every other
+structured child the fresh storage of its default allocation lease in the domain its
 invoker selected (ADR-018 A9.1), which defaultLease answers a handle of (OwnershipError for a
 process without one). current answers the selected authority (a RegionControl, or an AllocationLease
 its holder selected, §4.21.4) or nil for the default domain. select:during: makes the binding active
@@ -12,7 +13,8 @@ region or a live lease) and is transactional.
 
 The selection receives what the process builds, never what it runs on (§4.12.2, §4.14.5): blocks
 with their variables, contexts and exceptions, whoever creates them, go to the process's working
-domain, the default domain it has with nothing selected. So do an exception's copy, a future's
+domain, the default domain it has with nothing selected, and its own region where that is a shared
+one (workingDuring:). So do an exception's copy, a future's
 outcome and the descriptions of failures. What an exception's initialize allocates besides the
 exception follows the selection.
 
@@ -36,7 +38,7 @@ on: RegionSealed, OwnershipError do: is allocated as well: a handler for it writ
 is refused before the protected block starts, so make the set before (refusals := RegionSealed,
 OwnershipError) and write on: refusals do: inside. A handler runs before the selection is left, one
 outside the block too (Exception return: leaves it); one that reports a failure makes the report
-with AllocationDomain reporting: [ ... ], which goes to the default domain where the selected one
+with AllocationDomain reporting: [ ... ], which goes to the working domain where the selected one
 refuses.
 
 I have no instances; OwnedRegion allocateDuring: is the usual entry point."
@@ -54,6 +56,15 @@ AllocationDomain class >> new [
 { #category : #accessing }
 AllocationDomain class >> current [
 	"The selected allocation authority of the current process, or nil for its default domain."
+	<primitive: #allocationDomainCurrent>
+	self primitiveFailed
+]
+
+{ #category : #testing }
+AllocationDomain class >> isWorkingDomain [
+	"Whether what the process makes now goes where its blocks and exceptions go whatever is selected: to its working domain
+	(§4.14.5). That is so as long as nothing is selected, but for a child under direct shared allocation (§4.21.2), which makes
+	its objects in the shared region then."
 	<primitive: #allocationDomainCurrent>
 	self primitiveFailed
 ]
@@ -86,11 +97,18 @@ AllocationDomain class >> reporting: aBlock [
 	"The value of aBlock, which reports on code that failed, from a handler or a cleanup. Those run on
 	the signaller's stack, under the domain that code selected: while it admits allocations aBlock
 	runs in it, like everything the program does there; while it refuses them (admitsAllocation),
-	aBlock runs in the process's default domain, since the report would end in the refusal and hide
+	aBlock runs in the process's working domain, since the report would end in the refusal and hide
 	the failure. Decided once, before aBlock begins."
 	^ self admitsAllocation
 		ifTrue: [ aBlock value ]
-		ifFalse: [ self select: nil during: aBlock ]
+		ifFalse: [ self workingDuring: aBlock ]
+]
+
+{ #category : #selecting }
+AllocationDomain class >> workingDuring: aBlock [
+	"The value of aBlock, whose objects go to the process's working domain (§4.14.5), which nobody can lend or seal, whatever is
+	selected: for what belongs to the process and may refer to its blocks."
+	^ self select: #working during: aBlock
 ]
 
 { #category : #selecting }

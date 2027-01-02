@@ -828,6 +828,9 @@ pub struct ScopeRecord {
     /// for private allocation and for a task scope, whose forks carry their own; taken when the
     /// operation's plan ends (`Interpreter::end_operation_plan`).
     pub default_allocation: Option<DefaultAllocation>,
+    /// The shared region in which the positions of a collection or a reduction allocate directly (§4.21.2), by
+    /// its `RegionId` and the `SubdivisionId` of its root; no lease then.
+    pub shared_allocation: Option<(u64, u32)>,
     /// Whether the operation was accepted inside a waiting-access selection, with which its positions
     /// begin (§4.14.5 "Children"). A task scope's forks take it from their owner as they are accepted.
     pub awaits_access: bool,
@@ -1189,6 +1192,7 @@ impl ScopeRecord {
             callable: self.callable,
             bindings: self.bindings,
             default_allocation: self.default_allocation,
+            shared_allocation: self.shared_allocation,
             awaits_access: self.awaits_access,
             transactional: self.transactional,
             processes: self.processes,
@@ -1273,6 +1277,8 @@ pub struct OperationView {
     pub bindings: Oop,
     /// The positions' default allocation lease (ADR-018 A9.1), `None` for private allocation.
     pub default_allocation: Option<DefaultAllocation>,
+    /// The shared region in which its positions allocate directly (§4.21.2).
+    pub shared_allocation: Option<(u64, u32)>,
     /// Whether its positions begin with a waiting-access selection (§4.14.5 "Children").
     pub awaits_access: bool,
     /// Whether the operation is transaction-compatible (ADR-020 A.4, H.2; slice WS-F4.1): its
@@ -1466,6 +1472,7 @@ impl Ledger {
             awaited: false,
             delivered_failure: Oop::NULL,
             default_allocation: None,
+            shared_allocation: None,
             awaits_access: false,
             transactional: false,
             derived: None,

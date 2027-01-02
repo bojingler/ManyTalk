@@ -6683,3 +6683,35 @@ executor and one in four on three workers.
 
 **Rejected:** a buffer for what has been read, from which the object is made at the acceptance. Every copy would be made twice, or the one into a shared region
 in a way of its own; and the buffer would need what the filled storage has already, a root.
+
+## Amendment (J.2: children allocate in a selected shared region, 2027-01-02)
+
+§4.21.2 "Direct shared allocation", §4.14.5 "Structured children". F-34.3-524, F-34.3-538, F-34.3-544, F-34.3-545, F-34.3-548 to F-34.3-550 and E-33.6-43.
+J.2 had left the children in their invoker's own domain.
+
+**The region is the ground of the child's selections.** `children_default` answers `ChildDefault::Shared` where the invoker has such a region selected and the plan
+doesn't ask for private allocation. The child starts with the region in `AuthorityContext::shared_default` and beneath its `alloc_stack`. Every allocation asks
+for the innermost selection already, and so do a copy, the wait inside `awaitAccessDuring:`, the refusal while the region is lent, the operations that the
+child starts itself, and compiled code, which leaves its short path under a selection. So none of them knows of the new case. A selection that ends
+uncovers the region again (`set_selection`). The positions of a collection take it from their operation's record (`ScopeRecord::shared_allocation`), as they
+take the waiting-access selection.
+
+There is no lease: nothing is counted with the region, nothing is validated at the acceptance, and nothing returns. A lent region refuses the child's allocations
+one by one, and not the operation.
+
+**The working domain** is the child's home region, made when it is first needed, since it has no default lease (`runtime_tag`). So far the default domain and the
+working domain were the same for every process, and `select: nil` named both. Now they differ for such a child:
+
+- `AllocationDomain current` answers nil where nothing is selected, and `select: nil during:` leads to the default domain, which is the region. The child gets no
+  capability for it that way.
+- `workingDuring:` leads to the working domain, and `isWorkingDomain` tells whether the process is there. Every place of the kernel and the tools that said
+  `select: nil` meant that one: what is made for a plan and its requests, which may refer to what a shared object can't hold, the counts of an answer plan,
+  the parts of a footprint, what a `Warning` prints, and `reporting:`, whose report would otherwise end in the refusal that it reports. None of them
+  says `select: nil` any more, and no new one may. `testWhatTheKernelMakesForTheChildLiesInItsWorkingDomain` lends the region and has them all made in a child.
+
+**What a program notices.** An Array that such a child writes as `{ part }` is an object of the region as well, and refuses what is the child's own. That follows from
+the text and isn't softened: with `collect:` under the same selection it has always been so.
+
+**Rejected:** a wrapper around the child's block that selects the region. It would show in `AllocationDomain current`, an exception of the child would pass
+through it, and a collection would pay for it at every position. And a fourth kind of default domain beside the selections: each of the places above
+would have had to ask for it.

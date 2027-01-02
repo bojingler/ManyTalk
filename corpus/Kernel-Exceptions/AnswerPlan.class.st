@@ -141,7 +141,7 @@ AnswerPlan >> entries [
 AnswerPlan >> privateCounts [
 	"How often each entry has been applied in an evaluation that begins, in the process's own region
 	whatever allocation domain is selected."
-	AllocationDomain current isNil ifFalse: [ ^ AllocationDomain select: nil during: [ self privateCounts ] ].
+	AllocationDomain isWorkingDomain ifFalse: [ ^ AllocationDomain workingDuring: [ self privateCounts ] ].
 	^ Array new: rows size withAll: 0
 ]
 

@@ -22,9 +22,9 @@ transfer-collection rows of §34.3.
   allocation domain can hold the units and accepts an allocation: not in a shared region or an
   explicit allocation lease (BoundaryViolation), not in a sealed region (RegionSealed) nor in one
   that a child has borrowed whole (AccessSuspended); a region of the invoker's own, and a child's
-  default lease, hold the result collection. The test of the explicit lease carries no ID: its row,
-  F-34.3-538, asks for a child with direct shared allocation too (§4.21.2). F-34.3-542, whose callbacks
-  have offer channels (§11.9.8), is ConformanceTransferOfferTest's.
+  default lease, hold the result collection. F-34.3-538 has two tests, for a child with direct shared
+  allocation (§4.21.2) and for an explicit lease. F-34.3-542, whose callbacks have offer channels
+  (§11.9.8), is ConformanceTransferOfferTest's.
 
 A callback's unit is in escrow once its endpoint is ready, which the ledger counts
 (waitForReadyEndpoints:); the handoff's effects are read from the ledger's endpoint and discard
@@ -338,13 +338,43 @@ ConformanceTransferCollectionTest >> testASharedRegionHoldsNoUnits [
 ]
 
 { #category : #tests }
+ConformanceTransferCollectionTest >> testAChildThatAllocatesInASharedRegionGetsNoUnits [
+	<conforms: 'F-34.3-538'>
+	| shared log before answers |
+	"§34.3 'the same rejection for an invoking execution that is a structured child with direct shared allocation'
+	(§11.9.9, §4.21.2): the child has selected nothing, and the region is its default domain. With a region of its own
+	selected the operation is admitted."
+	shared := SharedRegion create.
+	log := self newLog.
+	before := self ledgerFootprint.
+	answers := shared allocateDuring: [
+		TaskScope run: [ :scope |
+			| child |
+			child := scope fork: [
+				| default private own |
+				default := ConformanceTransferCollectionTest refusalsOver: #(1 2) under: nil log: log.
+				private := ConformanceTransferCollectionTest refusalsOver: #(1 2) under: AllocationRequest private log: log.
+				own := OwnedRegion create allocateDuring: [
+					(ConformanceTransferCollectionTest transferOver: #(3 4) under: nil log: (SharedStorage size: 8 initial: 0))
+						inject: 0 into: [ :sum :root | sum + root first ] ].
+				{ default at: 1. default at: 2. private at: 1. private at: 2. own } asReadOnlyCopy ].
+			scope join.
+			child value ] ].
+	self
+		assert: #(#BoundaryViolation #BoundaryViolation #BoundaryViolation #BoundaryViolation 7)
+		equals: answers asLiteralArray.
+	self assert: (self entriesOf: log) isEmpty.
+	self assert: (self discardedUnitsOf: before) equals: (self discardedUnitsOf: self ledgerFootprint)
+]
+
+{ #category : #tests }
 ConformanceTransferCollectionTest >> testAnExplicitLeaseHoldsNoUnits [
+	<conforms: 'F-34.3-538'>
 	| destination log ran before |
-	"A part of F-34.3-538: §34.3 'the same rejection ... for one that has selected an explicit
+	"§34.3 'the same rejection ... for one that has selected an explicit
 	allocation lease, and the operation being admitted for a structured child under its default
 	allocation lease, whose result collection holds the claimed units' (§11.9.9, §4.21.5, §4.21.7).
-	The row's child with direct shared allocation (§4.21.2) does not exist yet, so the test does not
-	carry its ID. A child that has selected its lease is refused with BoundaryViolation over empty
+	A child that has selected its lease is refused with BoundaryViolation over empty
 	and nonempty input, before any callback. Without the selection, and with a region of its own
 	selected inside the lease's, the operation is admitted, and the roots are the child's to write.
 	The result collection is fresh storage of the default lease, which the explicit lease's may

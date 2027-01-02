@@ -99,7 +99,7 @@ FootprintDescriptor >> parts [
 	has ended). A fresh Array each time, made in the process's own region whatever allocation domain is
 	selected: storing into it changes nothing in me. nil otherwise."
 	parts isNil ifTrue: [ ^ self members ].
-	AllocationDomain current isNil ifFalse: [ ^ AllocationDomain select: nil during: [ Array withAll: parts ] ].
+	AllocationDomain isWorkingDomain ifFalse: [ ^ AllocationDomain workingDuring: [ Array withAll: parts ] ].
 	^ Array withAll: parts
 ]
 

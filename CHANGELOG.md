@@ -160,12 +160,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     binding after the `on:do:`. Futures, Tasks and actors evaluate the rule themselves, as before, and so does a child in a
     task scope that was opened before the read.
 
-17. **A parallel collection into a shared region holds nothing that belongs to one process.** *With an error.*
-    `shared allocateDuring: [ items parallelCollect: [ :each | Part from: each ] ]` answered a collection in the shared region
-    with parts that belonged to the process, and every other process that read one got an `OwnershipError`. Now the
-    collection fails with `CollectionFailure`, a `BoundaryViolation` at each such position. Let the callback allocate the
-    part in the region, `[ :each | shared allocateDuring: [ Part from: each ] ]`, or collect outside `allocateDuring:`.
-    Values, and objects of a shared region, pass as before.
+17. **Children that you start while a shared region is selected make their objects in that region** (§4.21.2). *With an error,* where such a
+    child puts something of its own, or an ordinary block, into an object that it has made.
+
+    ```smalltalk
+    shared allocateDuring: [ items parallelCollect: [ :each | Part from: each ] ]
+    ```
+
+    The parts belonged to your process, and every other process that read one got an `OwnershipError`. Now they lie in the region like the
+    collection around them, as with `collect:`, and every process can use them. So what such a child makes is everybody's from the start,
+    and it can hold only what may be everybody's:
+
+    ```smalltalk
+    shared allocateDuring: [ TaskScope run: [ :scope |
+        scope fork: [ | jobs | jobs := OrderedCollection new. jobs add: [ 3 + 4 ]. jobs first value ] ] ]
+    "BoundaryViolation: the collection lies in the region, and an ordinary block can't be stored there"
+    ```
+
+    The same happens with an object that the child owns, and in an Array written as `{ part }`. For such work the child needs a place of its
+    own. Start it outside `allocateDuring:`; or give it one, with `fork: [ … ] under: AllocationRequest private` or an
+    `OwnedRegion create allocateDuring: [ … ]` inside, and let it select the region for what is to be shared. Of a child with private
+    allocation the collection takes no Array: that is a `CollectionFailure` with a `BoundaryViolation` for each such element.
 
 18. **A unit of which a part is lent can't be sent to an actor** (since 0.11.1). *With an error.* This concerns a program only where a child
     of a task scope borrows a part of a region whose `TransferUnit` is defined already, and the owner sends the unit while the

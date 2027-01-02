@@ -329,8 +329,9 @@ region already sealed may be selected.
   `AllocationDomain reporting:`, around the report alone: the test runners and the tool session do,
   and a class definition that its `initialize` abandoned. The block runs once, under the selection
   while that admits allocations (`allocationDomainAdmits`, which asks `selected_target`), since the
-  program's own `printOn:` and `messageText` run in it, and in the default domain only where the
-  selection refuses them.
+  program's own `printOn:` and `messageText` run in it, and in the working domain only where the
+  selection refuses them. That is the default domain, but for a child that allocates in a shared region by default, whose
+  own region it is (`AllocationDomain workingDuring:`). A structured operation's plan is made there too.
 
 ## Returning a lease
 

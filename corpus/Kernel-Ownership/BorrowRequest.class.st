@@ -44,8 +44,8 @@ BorrowRequest class >> mode: aMode footprint: aFootprint delegation: aDelegation
 	allocation domain is selected (ADR-018 C.2; WS-F3.6): a request names descriptors of the
 	issuer's storage, which fresh storage of a lease's destination may not hold, and a builder
 	describes its plans while it allocates under a lease (spec §4.22.11)."
-	AllocationDomain current isNil ifFalse: [
-		^ AllocationDomain select: nil during: [
+	AllocationDomain isWorkingDomain ifFalse: [
+		^ AllocationDomain workingDuring: [
 			self mode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment ] ].
 	self checkMode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment.
 	^ self basicNew
@@ -112,8 +112,8 @@ BorrowRequest class >> exclusiveEach: footprints [
 	The request and its copy of the footprints are made in the current process's own region (see
 	mode:footprint:delegation:assignment:): what the sequence holds later changes nothing in the
 	request."
-	AllocationDomain current isNil ifFalse: [
-		^ AllocationDomain select: nil during: [ self exclusiveEach: footprints ] ].
+	AllocationDomain isWorkingDomain ifFalse: [
+		^ AllocationDomain workingDuring: [ self exclusiveEach: footprints ] ].
 	^ self mode: #exclusive footprint: footprints asArray copy delegation: #none assignment: #each
 ]
 
@@ -145,7 +145,7 @@ BorrowRequest >> footprint [
 	process's own region: storing into it changes nothing in me. A process that may not read them can
 	ask the answer for its size alone."
 	footprint isArray ifFalse: [ ^ footprint ].
-	AllocationDomain current isNil ifFalse: [ ^ AllocationDomain select: nil during: [ self footprintsForCaller ] ].
+	AllocationDomain isWorkingDomain ifFalse: [ ^ AllocationDomain workingDuring: [ self footprintsForCaller ] ].
 	^ self footprintsForCaller
 ]
 
@@ -172,7 +172,7 @@ BorrowRequest >> asCapturePlan [
 	"The plan that borrows as I describe and requests nothing else (ADR-013 §2), made in the
 	process's own region whatever allocation domain is selected, as every plan is (CapturePlan
 	class >> snapshotting:borrowing:allocating:)."
-	AllocationDomain current isNil ifFalse: [ ^ AllocationDomain select: nil during: [ self asCapturePlan ] ].
+	AllocationDomain isWorkingDomain ifFalse: [ ^ AllocationDomain workingDuring: [ self asCapturePlan ] ].
 	^ CapturePlan snapshotting: nil borrowing: { self } allocating: nil
 ]
 

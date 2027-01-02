@@ -5437,10 +5437,9 @@ a heap that does, with every unit discarded.
 **Rejected:** examining the domain at the handoff alone, when every callback has run; and a check
 of the roots instead of the domain, which would let the callbacks' results decide.
 
-**Still open.** Children that allocate directly in a selected shared region (§4.21.2) are a change
-of their own; until then a child's default lease under such a selection stands where it did, and
-F-34.3-538, which names such a child, is a known deviation: its explicit lease and its default
-lease are tested. F-34.3-542 waits for the offer channels of transfer callbacks (§11.9.8). F-34.3-409
+**Done since.** Children allocate directly in a selected shared region (§4.21.2) since 2027-01-02 (ADR-019's
+amendment "children allocate in a selected shared region"), and F-34.3-538, which names such a child, is tested with
+them. F-34.3-542 waits for the offer channels of transfer callbacks (§11.9.8). F-34.3-409
 waited for answer plans (§19.12.6) and is tested since they are taken (ADR-041 G).
 
 **Tests.** `ConformanceCollectionTest` (F-34.3-405, -406, -408 to -410),

@@ -135,7 +135,8 @@ A change that reads and then writes needs a transaction in every case:
 
 Objects are made in a `SharedRegion` with `allocateDuring:`; an existing one never moves in. An object that belongs to one process
 can't be stored there (`BoundaryViolation`). Blocks and exceptions made under `allocateDuring:` stay the process's own: share what an
-error says, its `messageText`, not the exception.
+error says, its `messageText`, not the exception. The children that you start under it make their objects in the region too
+([an example](parallel-collections.md#results-that-everybody-shall-have)); a future doesn't.
 
 ```smalltalk
 | region point workers |

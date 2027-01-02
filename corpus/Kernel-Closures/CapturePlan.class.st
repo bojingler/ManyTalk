@@ -126,8 +126,8 @@ CapturePlan class >> snapshotting: cellNames borrowing: borrowRequests allocatin
 	"The plan with all its facets: the Array facets as snapshotting:borrowing:allocating: takes them,
 	an AnswerPlan or nil, and a Boolean."
 	| names borrows allocations |
-	AllocationDomain current isNil ifFalse: [
-		^ AllocationDomain select: nil during: [
+	AllocationDomain isWorkingDomain ifFalse: [
+		^ AllocationDomain workingDuring: [
 			self snapshotting: cellNames borrowing: borrowRequests allocating: allocationRequests answering: anAnswerPlan supervised: aBoolean ] ].
 	anAnswerPlan isNil ifFalse: [ AnswerPlan checked: anAnswerPlan ].
 	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [
@@ -155,9 +155,9 @@ CapturePlan class >> build: aBlock [
 	the process's own region whatever allocation domain is selected, as the plan is; aBlock
 	itself runs in the caller's domain."
 	| builder |
-	builder := AllocationDomain current isNil
+	builder := AllocationDomain isWorkingDomain
 		ifTrue: [ CapturePlanBuilder new ]
-		ifFalse: [ AllocationDomain select: nil during: [ CapturePlanBuilder new ] ].
+		ifFalse: [ AllocationDomain workingDuring: [ CapturePlanBuilder new ] ].
 	aBlock value: builder.
 	^ builder plan
 ]
@@ -381,7 +381,7 @@ CapturePlan >> , aPlanOrElement [
 	made in the process's own region whatever allocation domain is selected, as every plan is
 	(snapshotting:borrowing:allocating:)."
 	| other |
-	AllocationDomain current isNil ifFalse: [ ^ AllocationDomain select: nil during: [ self , aPlanOrElement ] ].
+	AllocationDomain isWorkingDomain ifFalse: [ ^ AllocationDomain workingDuring: [ self , aPlanOrElement ] ].
 	other := aPlanOrElement asCapturePlan.
 	^ self class
 		snapshotting: snapshotting , other snapshotting

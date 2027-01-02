@@ -104,6 +104,7 @@ answers, and what to write (§1.11; ADR-042; `ArrayLiteralTest` in `corpus/Confo
 | 40 | [A cleanup block that waits while cancellation is requested for its process](40-cleanup-that-waits.md) | 1 | 0.10.0 | executable (`Example40CleanupWaits`) |
 | 41 | [A handler for a scope failure, which runs for a failed child and not for a cancelled owner](41-scope-failure-handler.md) | 1 | 0.10.0 | executable (`Example41ScopeFailureHandler`) |
 | 42 | [An actor that is terminated while it starts](42-terminated-while-it-starts.md) | 1 | 0.12.0 | executable (`Example42TerminatedWhileItStarts`) |
+| 43 | [`parallelCollectTransfer:` while a shared region is selected, beside `parallelCollect:`](43-collections-in-a-shared-region.md) | 1 | 0.12.0 | executable (`Example43CollectionsInASharedRegion`) |
 | 45 | [A field-for-field copy that fails, beside a `copy` whose hook fails after it](45-copy-that-fails.md) | 1 | 0.10.0 | executable (`Example45CopyThatFails`) |
 | 47 | [A cleanup block that observes a cancelled producer with `value`, beside one with `awaitOutcome`](47-observing-in-a-cleanup.md) | 1 | 0.10.0 | executable (`Example47ObservingInACleanup`) |
 | 50 | [An exception forwarded with `outer`, beside one forwarded with `pass`, under a handler that resumes](50-outer-and-pass.md) | 1 | 0.10.0 | executable (`Example50OuterAndPass`) |

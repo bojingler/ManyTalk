@@ -134,8 +134,7 @@ StagedConformance class >> initialize [
 			#'provisional execution: nested operations in a candidate')
 		deviations: #(
 			#'contexts of live activations only'
-			#'protected runtime objects'
-			#'direct shared allocation by children');
+			#'protected runtime objects');
 		complete
 ]
 

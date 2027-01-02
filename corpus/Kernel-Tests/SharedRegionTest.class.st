@@ -142,11 +142,9 @@ SharedRegionTest >> testExceptionsAndValuesLeaveTheSelection [
 ]
 
 { #category : #'tests - allocation' }
-SharedRegionTest >> testChildrenAllocateInTheirInvokersDomain [
-	"J.2 (§4.3: a child's default lease is established in a region of the invoker's ownership
-	domain or a lease it holds): the children of a structured operation forked while the region is
-	selected allocate in their invoker's own domain, not in the region — what they answer is the
-	invoker's after their settlement, so storing it into the region's object is refused."
+SharedRegionTest >> testChildrenAllocateInTheRegion [
+	"J.2 (§4.21.2): the children of a structured operation forked while the region is selected allocate in it as their
+	invoker does, so what they answer goes into an object of the region. ConformanceDirectAllocationTest has the rest."
 	| shared made answered |
 	shared := SharedRegion create.
 	made := shared allocateDuring: [ Array new: 1 ].
@@ -157,7 +155,8 @@ SharedRegionTest >> testChildrenAllocateInTheirInvokersDomain [
 			scope join.
 			child value ] ].
 	self assert: #fromChild equals: (answered at: 1).
-	self assert: #BoundaryViolation equals: (self faultOf: [ made at: 1 put: answered ])
+	self assert: #ok equals: (self faultOf: [ made at: 1 put: answered ]).
+	self assert: #fromChild equals: ([ (made at: 1) at: 1 ] future value)
 ]
 
 { #category : #'tests - access' }
@@ -376,14 +375,15 @@ SharedRegionTest >> testLendingInsideATransactionGrantsTransactionLocally [
 { #category : #'tests - result collections' }
 SharedRegionTest >> testAResultCollectionInTheRegionHoldsNothingOwned [
 	"§4.21.2, §11.6: under a selected shared region the result collection of parallelCollect: is an object of the region, so
-	each element has to be admissible for repeated sharing, as for a store: outside a transaction and inside one. Up to
-	0.11.0 the runtime put owned elements into it, which every process could then reach. The text says what to do instead."
+	each element has to be admissible for repeated sharing, as for a store: outside a transaction and inside one. Callbacks
+	with private allocation make elements that aren't. The text says what to do instead."
 	| shared owned |
 	shared := SharedRegion create.
 	owned := 'the result collection lies in a shared region, and this element belongs to a process or an actor: let the callback allocate it in the shared region, with allocateDuring:, or collect outside the region'.
 	#(#array #inAValue #fromItsOwnRegion) do: [ :kind |
 		| run |
-		run := [ shared allocateDuring: [ #(1 2) parallelCollect: [ :i | SharedRegionTest ownedElement: kind ] ] ].
+		run := [ shared allocateDuring: [
+			#(1 2) parallelCollect: [ :i | SharedRegionTest ownedElement: kind ] under: AllocationRequest private ] ].
 		self assert: #BoundaryViolation -> owned equals: (SharedRegionTest endOf: run).
 		self assert: #BoundaryViolation equals: (Transaction atomic: [ (SharedRegionTest endOf: run) key ]) ].
 	self assert: #BoundaryViolation
@@ -392,8 +392,8 @@ SharedRegionTest >> testAResultCollectionInTheRegionHoldsNothingOwned [
 
 { #category : #probing }
 SharedRegionTest class >> ownedElement: aSymbol [
-	"What a callback may not put into a result collection of a shared region: an Array of its default storage, as it is or
-	in a value, and one in a region of its own."
+	"What a callback with private allocation may not put into a result collection of a shared region: an Array of its own, as
+	it is or in a value, and one in a region that it has made."
 	aSymbol == #array ifTrue: [ ^ Array with: 1 ].
 	aSymbol == #inAValue ifTrue: [ ^ 1 -> (Array with: 1) ].
 	^ Transaction restrictsEffects

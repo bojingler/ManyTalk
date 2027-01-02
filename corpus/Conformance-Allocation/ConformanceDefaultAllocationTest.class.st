@@ -16,8 +16,8 @@ had selected when the child was accepted, excluded from everyone else until the 
   activations stay its own (Context >> tempAt:).
 - Nor can the owner register a range of an object that such a child still works on and lend it to
   another child: BorrowConflict until the child has settled (§4.21.5; ADR-018 C.8).
-- A child with private allocation that asks for its default lease gets OwnershipError (§4.21.4; half
-  of F-34.3-550).
+- A child with private allocation that asks for its default lease gets OwnershipError (§4.21.4; F-34.3-550
+  is ConformanceDirectAllocationTest's).
 - F-34.3-532 to F-34.3-535 (§4.21.5, §11.4, §10.3, §4.23.5): what a child's surviving allocations
   may hold and what the invoker can do with it: a reference to storage the child owned privately,
   or a capability bound to the child, stays without authority for ever; storage another child still
@@ -28,8 +28,7 @@ had selected when the child was accepted, excluded from everyone else until the 
 - F-34.3-546 (§4.21.2): under a selected shared region, AllocationRequest private keeps what each
   callback allocates in its own region, and an object of the shared region refuses it.
 - F-34.3-543 (§4.21.2): a collection and a fork are accepted without a plan while a shared region is
-  selected. That their children then allocate in the region itself comes with direct shared
-  allocation.
+  selected. That their children then allocate in the region itself is ConformanceDirectAllocationTest's.
 
 The children run class-side methods, so a child captures only the logs and the storage its plan
 lends it. Written with slice A9 (ADR-018 amendment)."
@@ -248,9 +247,7 @@ ConformanceDefaultAllocationTest >> testAPrivateChildHasNoDefaultLease [
 	| answers |
 	"§4.21.4 ('A child with private allocation or direct shared allocation holds no default allocation
 	lease. For such a child the request fails with OwnershipError'), for private allocation: a child
-	under AllocationRequest private is refused, one under no plan gets its lease, a default one. The
-	other half of F-34.3-550 waits for direct shared allocation, which is not built: a child forked
-	while a shared region is selected holds a default lease."
+	under AllocationRequest private is refused, one under no plan gets its lease, a default one."
 	answers := TaskScope run: [ :scope |
 		| private leased |
 		private := scope

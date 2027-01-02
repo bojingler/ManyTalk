@@ -2,6 +2,8 @@
 //! structured child allocates, unless its operation's plan asks for private allocation, as fresh
 //! storage of the allocation domain its invoker had selected when the operation was accepted.
 //!
+//! - **No lease** has a child whose invoker had a shared region selected: it allocates in the region directly
+//!   (§4.21.2, [`ChildDefault::Shared`]).
 //! - **The destination** (`Interpreter::children_default`) is the invoker's innermost
 //!   selection — an explicit region, or an explicit allocation lease, beneath which the children's
 //!   leases are descendants; a nondelegable one gives them private allocation — or its own default
@@ -46,14 +48,33 @@ pub enum ChildDefault {
     Private,
     /// A default allocation lease, not yet materialised.
     Lease(DefaultLease),
+    /// Direct shared allocation (§4.21.2): each child allocates in this shared region as its invoker does. There
+    /// is no lease, nothing is counted, and nothing returns; each allocation is judged when it is made.
+    Shared(Selection),
 }
 
 impl ChildDefault {
     /// The default lease, if any.
     pub fn lease(self) -> Option<DefaultLease> {
         match self {
-            ChildDefault::Private => None,
+            ChildDefault::Private | ChildDefault::Shared(_) => None,
             ChildDefault::Lease(lease) => Some(lease),
+        }
+    }
+
+    /// The shared region in which the children allocate directly, if they do.
+    pub fn shared(self) -> Option<Selection> {
+        match self {
+            ChildDefault::Private | ChildDefault::Lease(_) => None,
+            ChildDefault::Shared(region) => Some(region),
+        }
+    }
+
+    /// Gives `child`, a process that has run nothing yet, this default.
+    pub(crate) fn give(self, child: &mut Process) {
+        child.authority.default = self.lease();
+        if let Some(region) = self.shared() {
+            child.authority.allocate_directly_in(region);
         }
     }
 }
@@ -240,23 +261,20 @@ impl Interpreter {
             return Ok(ChildDefault::Private);
         }
         // A selected shared region of ordinary objects is no allocation domain a child's default
-        // lease can be established in (§4.3: "a region of the invoking execution's ownership
-        // domain, or an allocation lease the invoking execution holds"; ADR-019 J.2): its
-        // objects are open to every execution, never fresh storage one child alone accesses. The
-        // children get what they would get with nothing selected — the invoker's own default
-        // lease or home region —; a child allocates into the shared region by selecting it
-        // itself, with the `SharedRegion` its block captures.
+        // lease can be established in: its objects are open to every execution, never fresh storage
+        // one child alone accesses. It needs none either, and the children allocate in it directly
+        // (§4.21.2; ADR-019 J.2's amendment).
         //
         // A selected region that is sealed or no longer the invoker's is refused here as every
         // allocation into it is (§4.12.2; slice WS-RG): a default lease would let the children
         // allocate into another owner's region. One that a live grant covers is refused where the
         // default lease meets the live grants (`validate_children_default`, §4.21.6).
-        let selection = match process.authority.alloc_stack.last().copied() {
-            Some(selection) if !self.selected_domain(process, selection)?.0.is_shared() => {
-                Some(selection)
-            }
-            _ => None,
-        };
+        let selection = process.authority.alloc_stack.last().copied();
+        if let Some(selection) = selection
+            && self.selected_domain(process, selection)?.0.is_shared()
+        {
+            return Ok(ChildDefault::Shared(selection));
+        }
         Ok(match selection {
             Some(Selection {
                 region,

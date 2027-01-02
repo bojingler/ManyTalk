@@ -829,6 +829,10 @@ operation is refused before a child is accepted, as an allocation of the invoker
 - **Delegation.** Beneath a delegable explicit lease the child's default lease is a descendant,
   charged to its quota. A nondelegable lease, and a plan's `AllocationRequest private`, give the
   children private allocation, a lazy home region.
+- **A shared region** gives no lease: the children allocate in it directly (§4.21.2; `ChildDefault::Shared`). Such a child starts
+  with the region beneath every selection that it will make (`AuthorityContext::shared_default`), so whatever asks for the selected domain
+  finds it: an allocation, a wait, the child's own children. Nothing is counted and nothing returns. What it runs on goes to a
+  lazy home region.
 - **No records.** A default lease has neither a ledger record nor a grant. The destination is
   recorded with the child (`AuthorityContext.default`; once per operation for a collection's
   positions).

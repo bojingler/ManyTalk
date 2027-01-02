@@ -57,6 +57,24 @@ reduction). `failures` describes the errors, `positions` says at which elements.
 
 What the other children wrote stays, except inside a transaction.
 
+## Results that everybody shall have
+
+While a [`SharedRegion`](transactions.md#what-can-be-shared) is selected, the children make their objects in it, like you, and the
+collection lies there too. So every process can use the result:
+
+```smalltalk
+| shared parts |
+shared := SharedRegion create.
+parts := shared allocateDuring: [ #(1 2 3) parallelCollect: [ :i | Array with: i ] ].
+[ (parts at: 1) at: 1 put: #changed ] future value.
+parts collect: [ :each | each at: 1 ]
+"=> #(#changed 2 3)"
+```
+
+Such a child has no place of its own. What it makes can't hold an object that belongs to it alone, nor an ordinary block: that is a
+`BoundaryViolation`, also for an Array written as `{ part }`. Where a child needs such things, start it with `under: AllocationRequest
+private` and let it select the region for what is to be shared.
+
 ## Objects that change hands
 
 With `parallelCollectTransfer:` each child builds an object in a region of its own and hands it over. It is yours from then

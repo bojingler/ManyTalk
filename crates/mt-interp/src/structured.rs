@@ -112,7 +112,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use mt_authority::boundary::{
     LentStorage, Violation, validate_result, validate_shared_result, validate_structured,
 };
-use mt_authority::{Domain, Principal, RegionId, UnitId};
+use mt_authority::{Domain, Principal, RegionId, Selection, SubdivisionId, UnitId};
 use mt_core::layout::{
     cancellation_description, child_authority, failure_description, scoped_result,
     structured_failure, task_scope, well_known_classes as w,
@@ -1217,7 +1217,7 @@ fn fork_blocks(
                 callables + i,
                 takes_authority[i],
                 (i as u32, &leases, plan_slot),
-                child_default.lease(),
+                child_default,
             ) {
                 Ok(()) => continue,
                 Err(error) => interp.reason_not_to_start("a fork of a TaskScope", &error),
@@ -1306,7 +1306,7 @@ impl Interpreter {
         callable_slot: usize,
         with_authority: bool,
         plan: (u32, &[(LeaseIdx, PlanLease)], usize),
-        default: Option<mt_authority::DefaultLease>,
+        default: ChildDefault,
     ) -> Result<(), VmError> {
         let (position, leases, plan_slot) = plan;
         let ledger = Arc::clone(&self.ledger);
@@ -1325,7 +1325,7 @@ impl Interpreter {
         child.cancel = Cancellation::sticky(word);
         child.child = Some(idx);
         child.priority = band;
-        child.authority.default = default;
+        default.give(&mut child);
         if owner.authority.awaits.is_some() {
             self.select_awaiting(&mut child, true);
         }
@@ -3829,6 +3829,10 @@ fn admit_positions(
     if process.authority.awaits.is_some() {
         ledger.with_scope_mut(scope, |r| r.awaits_access = true);
     }
+    if let Some(shared) = child_default.shared() {
+        let region = (shared.region.0, shared.subdivision.0);
+        ledger.with_scope_mut(scope, |r| r.shared_allocation = Some(region));
+    }
     if let Some(lease) = child_default.lease() {
         interp.begin_default_group(lease, 1, transactional);
         ledger.with_scope_mut(scope, |r| {
@@ -4146,6 +4150,10 @@ impl Interpreter {
             Some(op) => {
                 child.cancel.rearm_sticky(&op.view.cancel);
                 child.authority.default = op.view.default_allocation.map(crate::defaults::from_raw);
+                if let Some((region, root)) = op.view.shared_allocation {
+                    let region = Selection::region(RegionId(region), SubdivisionId(root));
+                    child.authority.allocate_directly_in(region);
+                }
                 if op.view.awaits_access {
                     self.select_awaiting(&mut child, true);
                 }

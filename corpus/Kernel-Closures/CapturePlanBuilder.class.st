@@ -118,8 +118,8 @@ CapturePlanBuilder >> inOwnRegion: aBlock [
 	"Evaluate aBlock — a change of what I collect, or the making of the plan — with the
 	process's own region as the allocation domain (ADR-018 C.2), so a request is never stored
 	into storage of a selected lease's destination."
-	AllocationDomain current isNil ifTrue: [ ^ aBlock value ].
-	^ AllocationDomain select: nil during: aBlock
+	AllocationDomain isWorkingDomain ifTrue: [ ^ aBlock value ].
+	^ AllocationDomain workingDuring: aBlock
 ]
 
 { #category : #private }

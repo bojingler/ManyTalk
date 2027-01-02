@@ -12,11 +12,13 @@ elsewhere stays where it was.
 	shared control registerSubregionContaining: { counter }.
 
 Who may do what:
-- allocate: any holder of me, through allocateDuring: (AllocationDomain select:during:). An
-  exception and a value's construction storage are still allocated in the process's own region —
-  a signalled exception records its Context, which no shared object may hold, and a completed
-  value leaves the region anyway (§4.14.5 'Sharing') —, and the children of a structured
-  operation started while I am selected allocate in their invoker's own domain, not in me. While
+- allocate: any holder of me, through allocateDuring: (AllocationDomain select:during:), and the
+  children of a structured operation started while I am selected, without being given me (§4.21.2):
+  a fork of a TaskScope, the callbacks of parallelCollect: and its kin. What they make is mine from
+  then on, and holds nothing that is theirs alone; AllocationRequest private gives them a place of
+  their own. Blocks, exceptions and a value's construction storage are allocated in the process's own
+  region all the same — a signalled exception records its Context, which no shared object may hold,
+  and a completed value leaves the region anyway (§4.14.5 'Sharing'). While
   I am lent as a whole an allocation is refused with AccessSuspended before it is made, or waits
   (below), whoever makes it, but for the holder of an exclusive borrow (§4.12.2).
 - read and write: every execution holding a reference to one of my objects, each read and each

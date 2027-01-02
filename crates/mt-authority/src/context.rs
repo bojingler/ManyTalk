@@ -122,7 +122,13 @@ pub struct AuthorityContext {
     /// other process: when present it, not `home`, is the process's default allocation domain,
     /// and the process has no home region of its own.
     pub default: Option<DefaultLease>,
-    /// Selected allocation domains, innermost last (`allocateDuring:`, §4.12.2).
+    /// The shared region in which a structured child allocates by default, since its invoker had selected it as
+    /// the child was accepted (§4.21.2 "Direct shared allocation"); `None` for every other process. It lies
+    /// beneath every selection of [`alloc_stack`](Self::alloc_stack), so that whoever asks for the selected
+    /// domain finds it. What the process runs on goes to its own region all the same ([`home`](Self::home)).
+    pub shared_default: Option<Selection>,
+    /// Selected allocation domains, innermost last (`allocateDuring:`, §4.12.2), above
+    /// [`shared_default`](Self::shared_default) if the process has one.
     pub alloc_stack: Vec<Selection>,
     /// The leases the process holds (ADR-018 B.2): borrows and allocation leases its accepted
     /// plans granted it, filled when the process materialises; a borrow the process returns
@@ -214,6 +220,7 @@ impl AuthorityContext {
             actor: None,
             home: Selection::region(region, subdivision),
             default: None,
+            shared_default: None,
             alloc_stack: Vec::new(),
             leases: Vec::new(),
             cache_rd: [EMPTY; CACHE_WAYS],
@@ -294,13 +301,23 @@ impl AuthorityContext {
         self.alloc_stack.truncate(depth);
     }
 
+    /// The process, which has selected nothing yet, allocates in the shared region `region` by default (§4.21.2).
+    pub fn allocate_directly_in(&mut self, region: Selection) {
+        debug_assert!(self.default.is_none() && self.alloc_stack.is_empty());
+        self.shared_default = Some(region);
+        self.alloc_stack.push(region);
+    }
+
     /// Replaces the current selection (`AllocationDomain privateSelect:`): `None` restores the
-    /// process's own region, `Some` replaces the innermost selection or pushes the first one.
+    /// process's default domain, `Some` replaces the innermost selection or pushes the first one.
     /// The Smalltalk side nests these through `ensure:`, so a replace-and-restore pair leaves
     /// the stack as it was.
     pub fn set_selection(&mut self, selection: Option<Selection>) {
         match selection {
-            None => self.alloc_stack.clear(),
+            None => {
+                self.alloc_stack.clear();
+                self.alloc_stack.extend(self.shared_default);
+            }
             Some(s) => match self.alloc_stack.last_mut() {
                 Some(top) => *top = s,
                 None => self.alloc_stack.push(s),
@@ -319,7 +336,8 @@ impl AuthorityContext {
             })
     }
 
-    /// Whether an explicit selection is active (`AllocationDomain current` answers non-nil).
+    /// Whether a domain is selected, or the process allocates in a shared region by default: its allocations
+    /// go by the innermost selection then.
     pub fn has_selection(&self) -> bool {
         !self.alloc_stack.is_empty()
     }
