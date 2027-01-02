@@ -1479,3 +1479,31 @@ SourcesWriterTest >> testWhatGoesWithASaveStaysOwedWhereAFileIsNotWritten [
 		answer := writer writeOwed.
 		self assert: edited equals: (files textAt: path) ]
 ]
+
+{ #category : #tests }
+SourcesWriterTest >> testARemovedClassLeavesItsNameFreeOnceItsFilesAreDeleted [
+	"The removal names the files to delete by hand. Once they are deleted nothing differs any more: the image has no class of the name, and one made anew is written. The removed class is there for as long as something refers to it, and was taken for the name's: its deleted files then kept the name refused until the next start."
+	| name make var kept target |
+	name := 'WriterRemade', (Array new: 1) identityHash printString.
+	target := { { #class. name } }.
+	make := [ PackageManager apply: (ClassSave package: #'Web-Tools' definition: 'Class { #name : #', name, ', #superclass : #IdentityObject, #category : ''Web-Tools'' }' comment: 'A probe.') ifRefused: [ :refusal | self fail: refusal text ].
+		writer syncClass: name categories: #() ].
+	[ make value.
+	files at: '/sources/Web-Server/', name, '.extension.st' put: 'Extension { #name : #', name, ' }
+
+{ #category : #''*Web-Server'' }
+', name, ' >> more [
+	^ 1
+]
+'.
+	files takeBases.
+	kept := Smalltalk at: name asSymbol.
+	PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | self fail: refusal text ].
+	writer classRemoved: name package: 'Web-Tools'.
+	#('Web-Tools' 'Web-Server') do: [ :each | files remove: '/sources/', each, '/', name, (each = 'Web-Tools' ifTrue: [ '.class.st' ] ifFalse: [ '.extension.st' ]) ].
+	self assert: kept == (Smalltalk classNamed: name asSymbol).
+	self assert: nil equals: (writer refusalForTargets: target).
+	self assert: #() asArray equals: writer poll asArray.
+	self assert: { { 'Web-Tools/', name, '.class.st' }. #() asArray } equals: ([ :answer | { (answer at: 1) asArray. (answer at: 2) asArray } ] value: make value) ]
+		ensure: [ PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ] ]
+]

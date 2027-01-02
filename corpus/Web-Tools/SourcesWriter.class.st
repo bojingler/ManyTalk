@@ -1734,7 +1734,8 @@ SourcesWriter >> classTargetsOf: aClassName kind: aKind package: aPackageName ba
 	diskSplit := diskBytes ifNotNil: [ :bytes | self chunksOf: bytes ].
 	((baseBytes notNil and: [ baseSplit isNil ]) or: [ diskBytes notNil and: [ diskSplit isNil ] ])
 		ifTrue: [ ^ { self unreadTargetOf: aPath hash: nil } ].
-	class := Smalltalk classNamed: aClassName asSymbol.
+	"Not one that was removed: its files are deleted by hand, and then they are as the image has it."
+	class := self boundClassNamed: aClassName.
 	methods := self methodsByKeyOf: (class == nil ifTrue: [ #() ] ifFalse: [ self methodsOf: class kind: aKind package: aPackageName ]).
 	targets := OrderedCollection new.
 	aKind == #class ifTrue: [

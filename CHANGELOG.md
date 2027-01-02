@@ -47,6 +47,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   - Whatever could not be written, in a read-only folder for instance. The next save of the class succeeded without it. Every save writes now what is still missing, or says it again.
   - A class whose superclass only an evaluation had defined. It had a file, and its superclass had none, so the project did not start. The superclass is written first now.
 - **The removal of a class names every file to delete:** those with its methods in other packages too. Whoever deleted the class's own file alone had a project that did not start.
+- **After a class is removed and its files are deleted as told, its name is free again.** A new class of the name was refused until the next start, with a conflict about the deleted files, and Load from
+  disk and `adopt_changes` did not help. If the class had methods in files of other packages, Claude may have to ask you once whether the files may stay as they are (`checkpoint` with `accept`).
 - **A clean stop writes what earlier saves could not, or says what is missing.** The last word is on standard error, or on the page whose button stops the server. `image_info` lists it as `writesOwed`, and
   `checkpoint` names it.
 - **A large project starts in seconds with `mcp` and `serve --mcp`** (ADR-035's note of 2027-01-02). The first start of one with 20,000 classes answered after
