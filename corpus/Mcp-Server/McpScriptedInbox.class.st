@@ -2,7 +2,7 @@
 Class {
 	#name : #McpScriptedInbox,
 	#superclass : #IdentityObject,
-	#instVars : [ 'lines' ],
+	#instVars : [ 'lines', 'words' ],
 	#category : 'Mcp-Server'
 }
 
@@ -13,7 +13,8 @@ McpScriptedInbox class >> new [
 
 { #category : #initialization }
 McpScriptedInbox >> setLines [
-	lines := OrderedCollection new
+	lines := OrderedCollection new.
+	words := OrderedCollection new
 ]
 
 { #category : #scripting }
@@ -35,4 +36,23 @@ McpScriptedInbox >> looksEmpty [
 { #category : #inbox }
 McpScriptedInbox >> next [
 	^ lines removeFirst at: 1
+]
+
+{ #category : #inbox }
+McpScriptedInbox >> owes: anInteger [
+	"The endpoint's word on the messages that it has taken and not done, kept where it says something new."
+	(words isEmpty or: [ words last ~= anInteger ]) ifTrue: [ words addLast: anInteger ]
+]
+
+{ #category : #inbox }
+McpScriptedInbox >> words [
+	^ words asArray
+]
+
+{ #category : #inbox }
+McpScriptedInbox >> watchPuts [
+]
+
+{ #category : #inbox }
+McpScriptedInbox >> unwatchPuts [
 ]

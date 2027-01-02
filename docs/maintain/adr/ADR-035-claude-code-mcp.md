@@ -10990,3 +10990,20 @@ The others cost no more than the line in the log: the page's lists of workspaces
 - What a save takes out of the file, since the image doesn't keep it, stands in its warnings: keys beside `#category`, the comment between them and the method, and the header's keys that the reader doesn't interpret.
 - Another form is only said of a file that a build takes. The host reads each file whose texts it hands over in a poll with the build's own reader, its name and its header included (`mt_syntax::tonel::check_file`), and gives the reader's words along as `problem`. Such a file differs as a whole (`SourcesWriter >> take:epoch:`), whatever of it the image has: a method twice, a comment left open at the end, an extension file that names another class. The image's own cut of a file passes these, and with them a unit closed over a file from which no start came.
 - Nothing of it comes in, where up to 0.11 the other methods of a file came in beside one that doesn't parse. So the words have the path, the line, the reader's reason, and that the rest of the file waits (`McpEndpoint >> textOfUnread:`, `ToolSession >> adoptTarget:path:headers:`, and the refusal of a save).
+
+## Note (2027-01-02): the stop begins when what was taken is done
+
+*(C.3, J.6.)* The host began to count the 5 s for the stop, and told the supervisor the phase `stopping`, when the input had ended and its queue was empty. While a line was worked through before
+the next was taken, that left the last call alone in the 5 s, and one that took longer was cut off without a word. Since a call that takes long is served beside (the note above), the endpoint takes all that waits, the end of the
+input too, after 250 ms. Then the 5 s began with everything put aside: of 595 saves that a script had piped in, 400 were lost on a slow machine, because one of them had taken longer than a quarter of a second.
+
+- **The image says what it has in hand.** `stdioWriteLine` with an Integer is no message but the number of lines taken and not done: one from the moment a line is taken, those put aside with it, none before the stop. `Inbox::ended`
+  asks for it, and so the phase and the 5 s follow. No primitive more.
+- **The guards stay.** A work that stands still (`still`) counts as none after the end of the input, for the supervisor asks by no ping then. An endpoint that says nothing for 60 s, which it does every 200 ms while it waits, counts
+  as stuck. A signal and an output that is gone end the input at once, as before.
+- **Nothing is cut off without a word.** When the image has ended, the supervisor answers each request that got no answer as not completed, a `tools/call` with the tag `stopped`, and standard error names the first ten. That holds for
+  a signal's stop too, which drops what the image hasn't taken.
+- Evaluations are as they were: a stop closes the workspaces, and a call that runs or waits in one is answered `closed`.
+
+Turned down: that the host counts the answers by itself, for it reads no message; and an endpoint that leaves the end of the input, or the lines that it can't serve beside, in the host's queue. To know which lines it can serve it
+has to read them, and the host would still not see the one under way.

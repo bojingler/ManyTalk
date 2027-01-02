@@ -1901,6 +1901,8 @@ fn serve_body(
         .executor()
         .readmit(process)
         .map_err(|error| error.to_string())?;
+    // An image before this one, which a rewind replaced, may have left its word.
+    channel.input.owes(0);
     progress.enter(Phase::Serving);
     // ADR-021 D.5: from now on an unhandled error's report goes to the Transcript, which the
     // endpoint keeps and standard error shows.
@@ -1934,6 +1936,10 @@ fn serve_body(
             .sched
             .set_requests_in_progress(config.requests.load(std::sync::atomic::Ordering::Acquire));
         let outcome = session.run(pid, None, Some(until));
+        // The host's own work, or a collection, and no word of the image's meanwhile.
+        if now.elapsed() > SLICE * 10 {
+            channel.input.excuse();
+        }
         progress.slice_ended(session.heap.collections());
         // ADR-035 K.7 (slice WS-MV10): the supervisor's word on the floor, between two slices.
         if stop.is_none()

@@ -6662,6 +6662,25 @@ McpEndpointTest >> testWhileAWorkWritesNoEvaluationBegins [
 ]
 
 { #category : #'tests - work beside' }
+McpEndpointTest >> testTheEndOfTheInputWaitsForWhatWasPutAside [
+	"A call that takes long lets me take what waits, the end of the input too. I tell the carrier how many messages I have in hand: that call, and one put aside with it, then the one alone, and none when my stop begins. So the host counts the time for the stop from there. What came before the end is answered."
+	| inbox |
+	inbox := McpScriptedInbox new.
+	inbox
+		line: (self lineOfCall: 'senders' arguments: (Dictionary new at: 'selector' put: 'goOn'; yourself) id: 'senders') when: [ true ];
+		line: (self lineOfPing: 'ping') when: [ McpWork isWaiting ];
+		line: (self lineOfCall: 'find_class' arguments: (Dictionary new at: 'pattern' put: 'McpWork'; yourself) id: 'find') when: [ true ];
+		line: McpWorkspace endMark when: [
+			McpWork goOn.
+			true ];
+		line: 'never taken' when: [ true ].
+	McpWork delay: #waits millis: 0.
+	[ endpoint serveInbox: inbox ] ensure: [ McpWork delay: nil millis: 0 ].
+	self assert: #('ping' 'senders' 'find') asArray equals: (self orderOf: #('ping' 'senders' 'find')).
+	self assert: #(1 2 1 0) asArray equals: inbox words
+]
+
+{ #category : #'tests - work beside' }
 McpEndpointTest >> testACancelEndsAReadThatWouldNeverEnd [
 	"The client's cancel of a read that waits for what never comes: no reply, and the next call is served."
 	self

@@ -159,6 +159,12 @@ McpStdio >> next [
 	^ SystemStdio endMark
 ]
 
+{ #category : #inbox }
+McpStdio >> owes: anInteger [
+	"The endpoint has taken so many lines that are not done yet: the host's time for the stop begins at none (SystemStdio class >> owes:)."
+	SystemStdio owes: anInteger
+]
+
 { #category : #carrying }
 McpStdio >> send: aText exchange: anExchangeOrNil [
 	"One message of the endpoint, a line of JSON without a line end, to standard output."

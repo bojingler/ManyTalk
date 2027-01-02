@@ -1705,6 +1705,13 @@ impl Tracker {
         !self.requests.is_empty() || self.unkeyed > 0
     }
 
+    /// The requests of the client that got no answer, taken: what a stop cut off.
+    fn take_unanswered(&mut self) -> Vec<Request> {
+        let mut unanswered = self.take_held();
+        unanswered.append(&mut self.requests);
+        unanswered
+    }
+
     /// The held requests, taken.
     fn take_held(&mut self) -> Vec<Request> {
         std::mem::take(&mut self.held)
@@ -1802,6 +1809,11 @@ const WITHDRAWN_CODE: i64 = -32099;
 /// The answer to `request`, which a dead child left in flight: a tool error for a `tools/call`
 /// (tag `restarted`), JSON-RPC's internal error for any other request (J.6).
 pub(crate) fn answer_line(request: &Request, text: &str) -> Vec<u8> {
+    tagged_answer_line(request, "restarted", text)
+}
+
+/// [`answer_line`] under another tag: `stopped` for a call that a stop cut off.
+fn tagged_answer_line(request: &Request, tag: &str, text: &str) -> Vec<u8> {
     let message = if request.method == "tools/call" {
         let mut result = vec![
             (
@@ -1815,7 +1827,7 @@ pub(crate) fn answer_line(request: &Request, text: &str) -> Vec<u8> {
                 "structuredContent".to_string(),
                 Value::object([(
                     "error",
-                    Value::object([("tag", Value::str("restarted")), ("text", Value::str(text))]),
+                    Value::object([("tag", Value::str(tag)), ("text", Value::str(text))]),
                 )]),
             ),
             ("isError".to_string(), Value::Bool(true)),
@@ -1991,9 +2003,46 @@ pub(crate) fn mcp(parent: McpParent) -> ExitCode {
         }
     };
     let Ending::Code(code) = state.serve(&mut running, &inbox, &client, parent.termination);
+    tell_unanswered(&mut state.tracker, &client);
     let _ = client.output.close(Duration::from_millis(500));
     code
 }
+
+/// What a stop cut off is no silent loss: each call that the client sent and the image did not answer
+/// is answered as not completed, and standard error names them.
+fn tell_unanswered(tracker: &mut Tracker, client: &Channel) {
+    let unanswered = tracker.take_unanswered();
+    if unanswered.is_empty() {
+        return;
+    }
+    for request in &unanswered {
+        let _ = client
+            .output
+            .write_line(&tagged_answer_line(request, "stopped", CUT_OFF));
+    }
+    const NAMED: usize = 10;
+    let mut names: Vec<String> = unanswered
+        .iter()
+        .take(NAMED)
+        .map(|request| format!("{} (id {})", request.describe(), json::render(&request.id)))
+        .collect();
+    if unanswered.len() > NAMED {
+        names.push(format!("and {} more", unanswered.len() - NAMED));
+    }
+    errln!(
+        "manytalk mcp: {} without an answer when the image stopped, answered as not completed: {}",
+        match unanswered.len() {
+            1 => "1 request was".to_string(),
+            n => format!("{n} requests were"),
+        },
+        names.join(", ")
+    );
+}
+
+/// What a request is answered that a stop cut off.
+const CUT_OFF: &str = "The server stopped before this was done: it was not completed, or only a \
+                       part of it. Start the server again and look what is there before you make \
+                       the call again.";
 
 /// The parent's reader of the client's standard input: each line, at most [`MAX_LINE`] kept, as an
 /// event, traced; the end as one.

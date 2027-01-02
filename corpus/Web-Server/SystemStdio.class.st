@@ -41,3 +41,10 @@ SystemStdio class >> writeLine: aString [
 	self primWriteLine: aString.
 	^ nil
 ]
+
+{ #category : #writing }
+SystemStdio class >> owes: anInteger [
+	"Tell the host how many of the lines that I have taken are not done yet: no message, and nothing for the client. Once the input has ended and there is none, the time for the stop begins."
+	self primWriteLine: anInteger.
+	^ nil
+]

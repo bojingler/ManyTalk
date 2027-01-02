@@ -489,6 +489,7 @@ McpEndpoint >> serveInbox: anInbox [
 	RuntimeDiagnostics watchLowSpace.
 	self start.
 	[ [ self serveFrom: anInbox ] whileTrue ] ensure: [
+		self owes: 0.
 		self stop.
 		RuntimeDiagnostics unwatchLowSpace.
 		anInbox unwatchPuts ]
@@ -514,6 +515,7 @@ McpEndpoint >> serveRoundOf: anInbox [
 		item := deferred isEmpty ifTrue: [ anInbox next ] ifFalse: [ deferred removeFirst at: 1 ].
 		(item isKindOf: String) ifFalse: [ ^ #ended ].
 		any := true.
+		self owes: self messagesInHand.
 		self serveBrowserAnswers.
 		self receive: item.
 		"A rewind_image ends this image's serving (slice WS-RJ1): the lines not taken stay with the host for the next image. Those taken while a work went on are answered here (callTool: refuses them)."
@@ -522,6 +524,7 @@ McpEndpoint >> serveRoundOf: anInbox [
 				late := deferred removeFirst at: 1.
 				(late isKindOf: String) ifTrue: [ self receive: late ] ].
 			^ #ended ] ].
+	self owes: 0.
 	any := self serveSlice or: [ any ].
 	any := self serveLowSpace or: [ any ].
 	self judgeBackstop.
@@ -2915,6 +2918,7 @@ McpEndpoint >> serveBeside [
 	"My work between messages while a work goes on: the messages that need none of it, the replies, cancels, limits and progress of the workspaces' calls, the transcript, the work's own progress, and a look at whether it still moves. Everything else waits: the notices, the change records, the tasks, the approvals, whatever reads or changes code. Answers whether there was anything to do."
 	| var busy |
 	busy := self takeBeside.
+	self owes: ((inputEnded and: [ work stands ]) ifTrue: [ 0 ] ifFalse: [ self messagesInHand ]).
 	self keepChanges.
 	self drainTranscript.
 	self serveBrowserCancels.
@@ -2924,6 +2928,18 @@ McpEndpoint >> serveBeside [
 	self progressOfWork.
 	self lookAtWork.
 	^ busy
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> messagesInHand [
+	"The one that I serve, and those put aside until its work is done; the end of the input among them is none."
+	^ 1 + deferred size - (inputEnded ifTrue: [ 1 ] ifFalse: [ 0 ])
+]
+
+{ #category : #serving }
+McpEndpoint >> owes: anInteger [
+	"Tell a carrier that wants to know how many messages I have taken and not done: the host begins to count the time for the stop when the input has ended and there is none. What came before the end is done to its end, as long as that takes, where I have put it aside too, beside a call that takes long. I say it again and again while one does; after the end nobody asks by a ping any more, so for a work that stands still I say none, and the stop ends it."
+	(inbox respondsTo: #owes:) ifTrue: [ inbox owes: anInteger ]
 ]
 
 { #category : #'work beside' }

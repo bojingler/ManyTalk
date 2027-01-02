@@ -963,6 +963,95 @@ fn calls_queued_behind_the_end_of_the_input_all_land() {
     }
 }
 
+/// The saves `100..100 + count` queued behind an evaluation that lets the first of them begin with
+/// `how` (`delay_evaluation`), the input closed at once; what the command answered, and its standard
+/// error. `None` without the example.
+fn saves_at_the_end(
+    name: &str,
+    limits: &str,
+    how: &str,
+    millis: u64,
+    count: u32,
+) -> Option<(std::process::ExitStatus, Vec<String>, String)> {
+    let project = shapes(name)?;
+    let mut command = manytalk();
+    command.env("MANYTALK_SUPERVISOR_LIMITS", limits);
+    let mut mcp = Mcp::spawn_with(command, &project_args(&project));
+    mcp.initialize();
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let workspace = json_string(&opened, "workspace").expect("a handle");
+    let delayed = mcp.ask(
+        2,
+        &call(2, "evaluate", &delay_evaluation(&workspace, how, millis)),
+    );
+    assert!(delayed.contains("\"isError\":false"), "{delayed}");
+    let stdin = mcp.stdin.as_mut().expect("standard input is open");
+    stdin
+        .write_all(queued_saves(&workspace, count).as_bytes())
+        .unwrap();
+    stdin.flush().unwrap();
+    mcp.close();
+    Some(mcp.exit_within(PATIENCE))
+}
+
+/// What comes before the end of the input is done, however long it takes, and the time for the stop
+/// counts from there. A call that takes long lets the endpoint take what waits behind it, the end of the
+/// input too: nothing of that is lost. Nor is a long call that is the last line. Each takes longer than
+/// the stop may ([`manytalk::mcp::STOP_AFTER_INPUT`], 5 s), on any machine.
+#[test]
+fn a_long_call_before_the_end_of_the_input_is_done_and_those_behind_it() {
+    std::thread::scope(|scope| {
+        for (name, count) in [("long-save-and-others", 12), ("long-save-at-the-end", 1)] {
+            scope.spawn(move || {
+                let Some((status, lines, errors)) =
+                    saves_at_the_end(name, "stop=5", "computes", 7000, count)
+                else {
+                    return;
+                };
+                for id in 100..100 + count {
+                    let answer = lines.iter().find(|line| is_response_to(line, id));
+                    assert!(
+                        answer.is_some_and(|answer| answer.contains("\"isError\":false")),
+                        "{name}: save {id} was answered {answer:?}; standard error:\n{errors}"
+                    );
+                }
+                assert!(status.success(), "{name}: {status:?}\n{errors}");
+            });
+        }
+    });
+}
+
+/// A call that stands still is ended though, or the image would hold the project for ever: after the
+/// end of the input nobody asks it by a ping. What the stop cuts off is no silent loss: each call is
+/// answered as not completed, under its id, and standard error names them.
+#[test]
+fn a_call_that_stands_still_at_the_end_of_the_input_is_ended_and_named() {
+    let count = 12;
+    let Some((status, lines, errors)) =
+        saves_at_the_end("stands-at-the-end", "still=2,stop=5", "stands", 0, count)
+    else {
+        return;
+    };
+    for id in 100..100 + count {
+        let answers: Vec<&String> = lines
+            .iter()
+            .filter(|line| is_response_to(line, id))
+            .collect();
+        assert!(
+            matches!(answers[..], [answer] if answer.contains("\"isError\":true")
+                && answer.contains("\"tag\":\"stopped\"")),
+            "save {id}: {answers:?}\n{errors}"
+        );
+    }
+    assert!(!status.success(), "{status:?}\n{errors}");
+    assert!(
+        errors.contains("12 requests were without an answer when the image stopped")
+            && errors.contains("tools/call save_method (id 100)")
+            && errors.contains("and 2 more"),
+        "{errors}"
+    );
+}
+
 /// Slice WS-K63's third review: a signal after the end of the input bounds only the time without
 /// progress, so that a child working through its queue finishes — MCP's shutdown over stdio closes
 /// the server's input and sends `SIGTERM` only later. The saves are queued (the second half with

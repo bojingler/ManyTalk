@@ -446,7 +446,11 @@ and both tokens. The child runs the body over a framed pipe pair:
   one that does not answer is hung. The image serves the adopted handle
   (`McpHttp serveOn:listenerHandle:…`).
 - **Ending.** A child whose parent vanished ends at once. After the end of the client's input the
-  child answers what was queued and then begins its stop. One left idle without beginning it —
+  child answers what was queued and then begins its stop. The host can't see from its queue when that is: beside a call that takes
+  long the endpoint takes what waits, and puts it aside. So the endpoint says how many lines it has taken and not done
+  (`McpEndpoint >> owes:`, over `SystemStdio class >> owes:`), with each message and while it waits for a work, and the stop, its
+  phase and its 5 s, begins at none (`Inbox::ended`). It says none for a work that stands still, which nobody asks by a ping any
+  more, and an endpoint that says nothing for a minute is stuck. The parent answers what the stop cut off (`tell_unanswered`). One left idle without beginning it —
   every line answered, no host work or collection — is killed as a hung one after the watchdog's
   `stop` (5 s), so that no idle image outlives its client holding the project's lock; a signal
   meanwhile stops one that makes no progress for 5 s (WS-K63).

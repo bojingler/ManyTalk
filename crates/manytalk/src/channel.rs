@@ -68,6 +68,11 @@ pub enum Line {
     End,
 }
 
+/// How long the image may say nothing of the messages it took and has not done ([`Inbox::owes`])
+/// before the host takes it for stuck. It says it with every message, and every 200 ms while one
+/// takes long.
+const SILENT_AT_WORK: Duration = Duration::from_secs(if cfg!(debug_assertions) { 180 } else { 60 });
+
 /// Why the input ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ended {
@@ -95,6 +100,9 @@ pub struct Inbox {
     output_broken: Arc<AtomicBool>,
     termination: Option<&'static AtomicBool>,
     taken: AtomicU64,
+    /// How many messages the image has taken and not done, and since when that is its last word
+    /// ([`Inbox::owes`]).
+    owed: Mutex<(usize, Instant)>,
     /// Slice WS-K89 (ADR-035's amendment): signals the serving process, which waits for its input
     /// without polling, whenever a line is queued or the reader's input ends.
     waker: Mutex<Option<Waker>>,
@@ -112,13 +120,11 @@ impl Inbox {
         {
             return Line::End;
         }
-        if let Some(queued) = self
-            .lines
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front()
-        {
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(queued) = lines.pop_front() {
             self.taken.fetch_add(1, Ordering::Relaxed);
+            // At work from here on, before anybody sees the queue empty.
+            self.owes(self.in_hand().max(1));
             return match queued {
                 Queued::Line(line) => Line::Text(line),
                 Queued::TooLong(length) => Line::TooLong(length),
@@ -132,7 +138,9 @@ impl Inbox {
     }
 
     /// Why the input ended, or `None` while it goes on. A signal is named first, then a broken
-    /// output, then the end of the reader once its queued lines were taken.
+    /// output, then the end of the reader once its queued lines were taken and what they ask is done
+    /// ([`owes`](Self::owes)): what came before the end is answered, however long it takes, and the
+    /// time for the stop counts from there.
     pub fn ended(&self) -> Option<Ended> {
         if self
             .termination
@@ -143,12 +151,33 @@ impl Inbox {
         if self.output_broken.load(Ordering::Acquire) {
             return Some(Ended::Output);
         }
-        let drained = self
-            .lines
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_empty();
-        (drained && self.end_of_input.load(Ordering::Acquire)).then_some(Ended::Input)
+        // The image's word is read with the queue locked, in the order of `take`.
+        let lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        let done = lines.is_empty() && !self.is_at_work();
+        (done && self.end_of_input.load(Ordering::Acquire)).then_some(Ended::Input)
+    }
+
+    /// The image's word on how many of the messages it took it has not done yet: what it put aside
+    /// while a call takes long counts, which the queue no longer shows. None at the end of its work,
+    /// before its stop, and where a call stands still that nothing will end.
+    pub fn owes(&self, count: usize) {
+        *self.owed.lock().unwrap_or_else(PoisonError::into_inner) = (count, Instant::now());
+    }
+
+    /// The image could say nothing until now, for the host worked itself or a collection ran: its
+    /// silence counts from here.
+    pub fn excuse(&self) {
+        self.owed.lock().unwrap_or_else(PoisonError::into_inner).1 = Instant::now();
+    }
+
+    /// How many messages the image has in hand.
+    pub fn in_hand(&self) -> usize {
+        self.owed.lock().unwrap_or_else(PoisonError::into_inner).0
+    }
+
+    fn is_at_work(&self) -> bool {
+        let (count, said) = *self.owed.lock().unwrap_or_else(PoisonError::into_inner);
+        count > 0 && said.elapsed() < SILENT_AT_WORK
     }
 
     /// How many lines the image took.
@@ -391,6 +420,7 @@ impl Channel {
                 output_broken: Arc::clone(&broken),
                 termination,
                 taken: AtomicU64::new(0),
+                owed: Mutex::new((0, Instant::now())),
                 waker: Mutex::new(None),
             },
             output: Outbox {
@@ -638,8 +668,35 @@ mod tests {
                 Line::Text(b"{\"c\":3}".to_vec()),
             ]
         );
+        channel.input.owes(0);
         assert_eq!(channel.input.ended(), Some(Ended::Input));
         assert_eq!(channel.input.taken(), 3);
+    }
+
+    #[test]
+    fn the_input_ends_once_what_the_image_took_is_done() {
+        // The stop's time counts from the end: not while the last line's call goes on, nor while
+        // lines wait in the image that it took from the queue beside a call.
+        let (channel, feeder) = Channel::fed(Sink::default(), None, None);
+        let input = &channel.input;
+        feeder.line(b"{\"a\":1}".to_vec());
+        feeder.line(b"{\"b\":2}".to_vec());
+        feeder.end();
+        assert_eq!(input.ended(), None, "two lines wait");
+        assert!(matches!(input.take(), Line::Text(_)));
+        assert!(matches!(input.take(), Line::Text(_)));
+        assert_eq!(input.take(), Line::End);
+        assert_eq!((input.in_hand(), input.ended()), (1, None), "at work");
+        input.owes(2);
+        assert!(input.ended().is_none(), "one is put aside");
+        input.owes(0);
+        assert_eq!(input.ended(), Some(Ended::Input));
+        // An image that says nothing for so long is stuck.
+        *input.owed.lock().unwrap() = (1, Instant::now() - SILENT_AT_WORK);
+        assert_eq!(input.ended(), Some(Ended::Input));
+        // Unless it could say nothing.
+        input.excuse();
+        assert_eq!((input.in_hand(), input.ended()), (1, None));
     }
 
     #[test]
