@@ -669,6 +669,9 @@ them now: rename yours.
 - **`list_packages` and `list_classes` answer in pages,** as `implementors` and `senders` do: 100 at a time, or as many as `limit` says, from
   the one that `from` names. `total` says how many there are, and `next` where to go on. A package of 5,000 classes was a reply of 805,000
   characters, which Claude Code puts into a file. All five lists end a page where the reply would be longer than Claude sees.
+- **A branch switched in git is one message for Claude.** Where more than 30 files changed on disk at once, each workspace of Claude's that had read some of them is told
+  once, with the number of files in each package. For 300 files it was told of some fourteen changes in each of 22 calls that were refused meanwhile. `adopt_changes` isn't held back by changes on disk any more,
+  since it shows them to you itself. More than 30 changes that came in from the disk are one message too.
 - **`image_info` names at most 50 of the files that changed on disk.** If there are more, as after a branch was switched in git, it has the number of
   files and changes of each package, in `divergedByPackage`. An `export_tonel` of more than 190,000 characters is refused as `tooLong`, and says
   where Claude can read the text: in your files, or class by class.

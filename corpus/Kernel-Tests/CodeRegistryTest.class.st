@@ -341,3 +341,25 @@ CodeRegistryTest >> testTheDependentIsTheView [
 	  self assert: #() asArray equals: (SystemChangeNotifier registrationsOf: left owner) ]
 		ensure: [ SystemChangeNotifier releaseDependent: left owner ]
 ]
+
+{ #category : #tests }
+CodeRegistryTest >> testManyFilesOnDiskAreNoGapForAWorkspace [
+	"One of many files that changed on disk at once is told to a workspace without a gap mark, however full its queue is: the last of them waits for room. A tab is told of each, and by a mark of those that had none."
+	| registry queues change told |
+	registry := CodeRegistry new.
+	queues := { 'workspace w1'. 'browser session 1' } collect: [ :owner |
+		| queue |
+		queue := SharedQueue new: 5.
+		registry register: (CodeAspect wholePackage: #Many) for: (CodeDependent owner: owner notifying: queue reference limit: 10) base: nil implicit: false ring: #() latest: 0.
+		queue ].
+	change := [ :number | registry deliver: (SystemChange onDisk: #classOnDisk className: ('Many', number printString) asSymbol side: nil selector: nil package: #Many source: 'x' category: nil imageSource: nil mark: #many) ].
+	1 to: 20 do: change.
+	told := queues collect: [ :queue | | items |
+		items := OrderedCollection new.
+		[ queue isEmpty ] whileFalse: [ items add: queue next ].
+		registry flushGaps.
+		[ queue isEmpty ] whileFalse: [ items add: queue next ].
+		items collect: [ :each | each isInteger ifTrue: [ each ] ifFalse: [ (each at: 2) className ] ] ].
+	self assert: #(#Many1 #Many2 #Many3 #Many4 #Many20) asArray equals: (told at: 1) asArray.
+	self assert: 16 equals: ((told at: 2) select: [ :each | each isInteger ]) sum
+]

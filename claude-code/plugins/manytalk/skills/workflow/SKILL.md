@@ -368,12 +368,15 @@ sandbox, and never something to get around: if one stops you, tell the user why.
 - **Notices head the replies.** When another writer changes something the workspace registered,
   the next reply naming the workspace begins with `Notices:` (structured `notices`): what changed,
   who changed it and when, and for a method its source now and its `base` now. Read them before
-  the call's own result, and read again (`method_source`) before you build on what changed.
+  the call's own result, and read again (`method_source`) before you build on what changed. Where more than 30
+  files changed on disk at once, a branch switched in git, one notice (`kind: "disk"`) stands for all, with the
+  number of files of each package; one (`takenIn`) for more than 30 changes that came in from the disk.
 - **The gate.** While a workspace has notices you have not seen, every call of it that changes or
   runs code — the code tools, `evaluate`, `run_tests` — is refused before any effect with
   `dependenciesChanged`, the notices heading that refusal. Read them, re-read what you depend on,
   and call again: the next call goes on. Many notices come in batches: while a reply says more
-  wait (`noticesWaiting`), the next call is refused again with the next batch.
+  wait (`noticesWaiting`), the next call is refused again with the next batch. `adopt_changes` isn't held by
+  changes on disk, which it shows to the user itself.
 - **An evaluation does not replace another writer's code.** An evaluation or a test run — and an
   actor or a future it starts — that would change a method, a class or a global another writer
   changed last fails with `CodeChangeConflict` and changes nothing: save the method with

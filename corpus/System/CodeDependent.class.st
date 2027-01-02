@@ -129,6 +129,12 @@ CodeDependent >> limit [
 ]
 
 { #category : #testing }
+CodeDependent >> isWorkspace [
+	"Whether I am a workspace of Claude's (workspace:notifying:), and no browser tab and nobody else."
+	^ view isNil and: [ owner beginsWith: 'workspace ' ]
+]
+
+{ #category : #testing }
 CodeDependent >> isActor [
 	"Whether the target is an actor (update:with:from:) rather than a queue (the triple)."
 	^ target isKindOf: ActorReference

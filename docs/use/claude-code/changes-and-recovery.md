@@ -17,7 +17,8 @@ Notices: other writers changed code this workspace took into account — read it
 ```
 
 Until it has got the news, Claude can't change or run anything in that workspace. So it may happen that a step is refused
-once and works the next time. That is meant.
+once and works the next time. That is meant. If more than 30 files changed at once, as after a switch of the branch, Claude
+gets one message for all, with the packages.
 
 **You** see it in the browser. [*Changes*](../web-tools.md#the-changes-view) lists each change as it happens, and if you are
 editing what Claude has just changed, [the browser shows both versions](../web-tools/browser.md) and keeps your text.

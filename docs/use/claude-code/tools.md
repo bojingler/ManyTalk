@@ -61,7 +61,7 @@ What runs here: the version, the project, who writes it, and what is open. Claud
 
 **It answers** many fields. The ones to know:
 
-- `project` and `applicationPackages`; `project` is `null` if the folder has no `project.st`
+- `project` and `applicationPackages`, 200 of them at most; `project` is `null` if the folder has no `project.st`
 - `executor` and `workers`: `reference` and 1 for the plugin's image, `parallel` and a number for others
 - `writeGrant`, the folder of the sources; `readOnly`, who else writes the project, or `null`; `tookOverFrom`, who did before
 - `changesNotWritten`, what evaluations changed and no file has; `writesOwed`, what was saved and could not be written yet; `diverged` and `filesChanged`, which files differ from the image. Of more than 50 it names the first 50, and `divergedByPackage` counts all by package

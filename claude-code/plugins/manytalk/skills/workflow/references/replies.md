@@ -140,6 +140,11 @@ Notices: other writers changed code this workspace took into account — read it
       	^ side * side * 1
 ```
 
+More than 30 files that changed on disk at once are one notice, `kind: "disk"`: `files` and `returned`, how many changed and
+how many came back, and `packages` with the `files` of each. The image is unchanged then, and `adopt_changes` takes them in.
+More than 30 changes that came in from the disk are one as well, `kind: "takenIn"`, with their `count` and `packages`: read
+again what you build on.
+
 The heap's low-space level heads a reply too, at most one notice of the present state however
 many changes came between two calls (`kind: "lowSpace"`, with `state`, `since`, `episodes`,
 `criticals`, `liveWords`, `boundWords`, `lowestRoomWords`; ADR-032 E.11.10). It holds no call:

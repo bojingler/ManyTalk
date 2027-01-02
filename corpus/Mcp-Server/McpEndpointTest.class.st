@@ -4650,7 +4650,7 @@ McpEndpointTest >> testAFileThatDoesNotReadAsTonelIsNoticedSoAndNeverOffered [
 
 { #category : #'tests - disk' }
 McpEndpointTest >> testAFileBackAtItsBaseIsANoticeMarkedReturned [
-	"Slice WS-K45b (the re-check of WS-K45): a method a workspace read, edited on disk and noticed as changed on disk, then put back as the image had it, heads the next reply as a notice marked returned — returned on disk, back to what the image last read or wrote there, no source repeated —; adopt_changes then holds for that notice (its reply heads it) and, called again, says nothing differs and what the mark means."
+	"Slice WS-K45b (the re-check of WS-K45): a method a workspace read, edited on disk and noticed as changed on disk, then put back as the image had it, heads the next reply as a notice marked returned — returned on disk, back to what the image last read or wrote there, no source repeated —; adopt_changes isn't held by that notice: its reply heads it, and says that nothing differs and what the mark means."
 	| files path |
 	files := RecordingFiles new.
 	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
@@ -4680,15 +4680,13 @@ McpEndpointTest >> testAFileBackAtItsBaseIsANoticeMarkedReturned [
 	self deny: (notice includesKey: 'source').
 	self assert: ((self text: reply) includesSubstring: 'McpEndpointFixture >> mcpBack returned on disk by a file on disk').
 	self assert: ((self text: reply) includesSubstring: 'back to what the image last read or wrote there').
-	"Once more on disk, then back: adopt_changes holds for the returned notice, and then finds nothing."
+	"Once more on disk, then back: adopt_changes finds nothing, and its reply heads the returned notice."
 	files at: path put: (self replace: '^ #image' with: '^ #again' in: original).
 	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
 	files at: path put: original.
 	reply := self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself).
-	self assert: 'dependenciesChanged' equals: (self tagOf: reply).
-	self assert: ((self text: reply) includesSubstring: 'returned on disk').
-	reply := self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself).
 	self assert: false equals: (reply at: 'isError').
+	self assert: ((self text: reply) includesSubstring: 'returned on disk').
 	self assert: ((self text: reply) includesSubstring: 'a notice marked returned says a file came back to that') ]
 		ensure: [ self removeFixtureSelector: #mcpBack ]
 ]
@@ -6911,14 +6909,29 @@ McpEndpointTest >> testAnExportThatIsInTheFilesNamesThem [
 
 { #category : #'tests - long replies' }
 McpEndpointTest >> filesChanged: aNumber [
-	"An endpoint over files of which aNumber differ from what was read, a third of them in the package Many-A and the rest in Many-B; each has a class that the image doesn't have, with one method changed. Answers the files."
-	| files write |
+	"An endpoint over files of which aNumber differ from what was read (files:)."
+	^ self answer: 2 in: (self files: aNumber) from: 1 to: aNumber
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> files: aNumber [
+	"An endpoint over aNumber files, each as it was read, a third of them in the package Many-A and the rest in Many-B; each has a class that the image doesn't have, with one method. Answers the files."
+	| files |
 	files := RecordingFiles new.
-	write := [ :answer |
-		1 to: aNumber do: [ :index | | package name |
-			package := index \\ 3 = 0 ifTrue: [ 'Many-A' ] ifFalse: [ 'Many-B' ].
-			name := 'ManyProbe', index printString.
-			files at: '/sources/', package, '/', name, '.class.st' put: 'Class {
+	self answer: 1 in: files from: 1 to: aNumber.
+	files takeBases.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	^ files
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> answer: anInteger in: files from: aFirst to: aLast [
+	"The method in the files with these numbers (files:) answers anInteger from now on. Answers files."
+	aFirst to: aLast do: [ :index | | package name |
+		package := index \\ 3 = 0 ifTrue: [ 'Many-A' ] ifFalse: [ 'Many-B' ].
+		name := 'ManyProbe', index printString.
+		files at: '/sources/', package, '/', name, '.class.st' put: 'Class {
 	#name : #', name, ',
 	#superclass : #IdentityObject,
 	#category : ''', package, '''
@@ -6926,14 +6939,9 @@ McpEndpointTest >> filesChanged: aNumber [
 
 { #category : #probe }
 ', name, ' >> answer [
-	^ ', answer, '
+	^ ', anInteger printString, '
 ]
-' ] ].
-	write value: '1'.
-	files takeBases.
-	write value: '2'.
-	endpoint stop.
-	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+' ].
 	^ files
 ]
 
@@ -6956,4 +6964,152 @@ McpEndpointTest >> testImageInfoCountsManyChangedFilesByPackage [
 		self assert: { count * 2 // 3. count // 3 } equals: ((info at: 'divergedByPackage') collect: [ :each | each at: 'files' ]) asArray.
 		(self text: reply) size ].
 	self assert: sizes last - sizes first < 200 description: sizes printString
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> noticesOf: aResult [
+	^ (self structured: aResult) at: 'notices' ifAbsent: [ #() ]
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testManyFilesChangedAtOnceAreOneNotice [
+	"A workspace that watches a package of which many files changed, as after a branch was switched, is told once, with the number of files and packages, and the gate holds its next evaluation once. For 300 files it was told of 14 changes in each of 22 calls."
+	#(60 120) do: [ :count | | files w var reply notice |
+		files := self files: count.
+		files textFiles: 16.
+		w := self watching: 'Many-A'.
+		self answer: 2 in: files from: 1 to: count.
+		reply := self evaluate: '3 + 4' in: w.
+		self assert: 'dependenciesChanged' equals: (self tagOf: reply).
+		self assert: 1 equals: (self noticesOf: reply) size.
+		notice := (self noticesOf: reply) first.
+		self assert: 'disk' equals: (notice at: 'kind').
+		self assert: count equals: (notice at: 'files').
+		self assert: { count * 2 // 3. count // 3 } equals: ((notice at: 'packages') collect: [ :each | each at: 'files' ]) asArray.
+		"Each call compares the next few files with the image, and has nothing new to tell."
+		count // 16 + 2 timesRepeat: [
+			reply := self evaluate: '3 + 4' in: w.
+			self deny: (reply at: 'isError').
+			self assert: #() asArray equals: (self noticesOf: reply) asArray ] ]
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testWhatChangesAfterManyFilesIsNewsAgain [
+	"One file more, and the same files with something else in them; then all of them as they were. A workspace that took nothing of them into account hears of none."
+	| files w other told |
+	files := self files: 60.
+	w := self watching: 'Many-A'.
+	other := self open: 'elsewhere'.
+	told := [ :handle | | reply notices |
+		reply := self evaluate: '3 + 4' in: handle.
+		notices := self noticesOf: reply.
+		self assert: notices isEmpty equals: (reply at: 'isError') not.
+		self assert: notices size <= 1.
+		notices isEmpty ifTrue: [ nil ] ifFalse: [ { notices first at: 'files'. notices first at: 'returned' } ] ].
+	self answer: 2 in: files from: 1 to: 45.
+	self assert: { 45. 0 } equals: (told value: w).
+	self assert: nil equals: (told value: w).
+	self answer: 2 in: files from: 46 to: 48.
+	self assert: { 3. 0 } equals: (told value: w).
+	self answer: 3 in: files from: 1 to: 40.
+	self assert: { 40. 0 } equals: (told value: w).
+	self answer: 1 in: files from: 1 to: 48.
+	self assert: { 0. 48 } equals: (told value: w).
+	self assert: nil equals: (told value: w).
+	self answer: 3 in: files from: 1 to: 40.
+	self assert: { 40. 0 } equals: (told value: w).
+	self assert: nil equals: (told value: other)
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testFewChangedFilesAreToldOneByOne [
+	| files w reply |
+	files := self files: 60.
+	w := self watching: 'Many-A'.
+	self answer: 2 in: files from: 1 to: 30.
+	reply := self evaluate: '3 + 4' in: w.
+	self assert: 'dependenciesChanged' equals: (self tagOf: reply).
+	self assert: ((self noticesOf: reply) allSatisfy: [ :each | (each at: 'kind') = 'changed' and: [ (each at: 'package') = 'Many-A' ] ]).
+	self assert: 10 equals: (self noticesOf: reply) size + ((self structured: reply) at: 'noticesWaiting' ifAbsent: [ 0 ])
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testTheGateHoldsAnotherWritersChangeAmongManyFiles [
+	"The one notice of the disk takes no other's place: a method that the workspace read and the user saves meanwhile is told beside it. adopt_changes passes with changes on disk alone, and is held by that one."
+	| files w var reply var kinds |
+	files := self files: 60.
+	w := self watching: 'Many-A'.
+	self call: 'watch' arguments: (Dictionary new at: 'workspace' put: w; at: 'items' put: { Dictionary new at: 'class' put: 'McpEndpointFixture'; yourself }; yourself).
+	self answer: 2 in: files from: 1 to: 60.
+	[ McpEndpointFixture addSelector: #mcpAmongMany withMethod: (Compiler compile: 'mcpAmongMany ^ 1' in: McpEndpointFixture classified: #checks).
+	reply := self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	self assert: 'dependenciesChanged' equals: (self tagOf: reply).
+	kinds := ((self noticesOf: reply) collect: [ :each | each at: 'kind' ]) asArray sorted.
+	self assert: #('changed' 'disk') asArray equals: kinds.
+	self answer: 3 in: files from: 1 to: 60.
+	reply := self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	"None of it can come in, since the image has none of the classes; but the call was carried out."
+	self deny: (reply at: 'isError').
+	self assert: 60 equals: ((self structured: reply) at: 'files') size ]
+		ensure: [ self removeFixtureSelector: #mcpAmongMany ]
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> watching: aPackageName [
+	"A workspace that watches aPackageName."
+	| w |
+	w := self open: 'many'.
+	self call: 'watch' arguments: (Dictionary new at: 'workspace' put: w; at: 'items' put: { Dictionary new at: 'package' put: aPackageName; yourself }; yourself).
+	^ w
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> adopting: someArguments [
+	"adopt_changes with the user's yes; its result."
+	| id |
+	capabilities := self asking.
+	id := self nextId.
+	self callAsync: 'adopt_changes' arguments: someArguments id: id.
+	^ self retryTool: 'adopt_changes' arguments: someArguments state: (((self awaitResponse: id) at: 'result') at: 'requestState') decision: 'adopt'
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testWhatManyFilesBroughtInIsOneNotice [
+	"Forty methods that come in from the disk are one notice, for the workspace that took them in and for one that had read them, and what it had not been told yet of the change on disk is over. Three are told one by one."
+	| selectors |
+	selectors := (1 to: 40) collect: [ :each | ('mcpBroughtIn', each printString) asSymbol ].
+	[ #(40 3) do: [ :count | | files path asks reads install changed var reply |
+		path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
+		install := [ :answer | (selectors first: count) do: [ :each | McpEndpointFixture addSelector: each withMethod: (Compiler compile: each, ' ^ ', answer in: McpEndpointFixture classified: #checks) ] ].
+		install value: '2'.
+		files := RecordingFiles new.
+		changed := (ToolSession on: nil) tonelOfClass: McpEndpointFixture.
+		install value: '1'.
+		files at: path put: ((ToolSession on: nil) tonelOfClass: McpEndpointFixture).
+		files takeBases.
+		endpoint stop.
+		endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+		asks := self watching: 'Mcp-Server'.
+		reads := self watching: 'Mcp-Server'.
+		files at: path put: changed.
+		reply := self adopting: (Dictionary new at: 'workspace' put: asks; yourself).
+		self deny: (reply at: 'isError').
+		self assert: 2 equals: McpEndpointFixture new mcpBroughtIn1.
+		self assertBroughtIn: count by: (self noticesOf: reply).
+		reply := self evaluate: '3 + 4' in: reads.
+		self assert: 'dependenciesChanged' equals: (self tagOf: reply).
+		self assertBroughtIn: count by: (self noticesOf: reply) ] ]
+			ensure: [ selectors do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> assertBroughtIn: aNumber by: someNotices [
+	(aNumber > 30)
+		ifTrue: [
+			self assert: #('takenIn') asArray equals: (someNotices collect: [ :each | each at: 'kind' ]) asArray.
+			self assert: aNumber equals: (someNotices first at: 'count').
+			self assert: #('Mcp-Server') asArray equals: (someNotices first at: 'packages') asArray ]
+		ifFalse: [
+			self assert: aNumber equals: someNotices size.
+			self assert: (someNotices allSatisfy: [ :each | (each at: 'change') = 'methodChanged' ]) ]
 ]

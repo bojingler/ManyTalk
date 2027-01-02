@@ -4481,8 +4481,99 @@ McpEndpoint class >> approvalsPerEndpoint [
 { #category : #notices }
 McpEndpoint >> drainNoticesOf: aWorkspace [
 	"Take what the dependency registry put on aWorkspace's notice queue into its pending notices (noticeOf:). Answers whether anything was taken."
+	| var many any |
 	aWorkspace isClosed ifTrue: [ ^ false ].
-	^ aWorkspace takeNotices: [ :item | self noticeOf: item ]
+	many := false.
+	any := aWorkspace takeNotices: [ :item |
+		(self isOneOfMany: item)
+			ifTrue: [
+				many := true.
+				nil ]
+			ifFalse: [ self noticeOf: item ] ].
+	many ifTrue: [ self tellDiskTo: aWorkspace ].
+	any ifTrue: [ self gatherTakenIn: aWorkspace ].
+	^ any
+]
+
+{ #category : #notices }
+McpEndpoint >> freshenNoticesOf: aWorkspace [
+	"drainNoticesOf:, and a notice of many files at once as the files are now: for a reply that heads it, and the gate. My loop drains each workspace in every round and leaves it as it is."
+	self drainNoticesOf: aWorkspace.
+	aWorkspace hasDiskNotice ifTrue: [ self tellDiskTo: aWorkspace ]
+]
+
+{ #category : #notices }
+McpEndpoint >> isOneOfMany: anItem [
+	"Whether anItem of a notice queue is the record of one of many files that changed on disk at once."
+	^ anItem isArray and: [ anItem size >= 3 and: [ ((anItem at: 2) isKindOf: SystemChange) and: [ (anItem at: 2) isOneOfMany ] ] ]
+]
+
+{ #category : #notices }
+McpEndpoint >> tellDiskTo: aWorkspace [
+	"One notice in place of hundreds, where many files changed on disk at once and code that aWorkspace took into account is among them (the registry has told it of one): all files that changed or came back since the last such notice was delivered, as they are now. An
+	undelivered one gives way to it, and nothing is told where nothing is new. So a poll that compares the next few files holds no call again."
+	| events last changed back |
+	events := [ self askSourcesWriter: #filesOnDisk with: #() ] on: Error do: [ :error | ^ self ].
+	last := events at: 1.
+	changed := ((events at: 2) select: [ :each | (each at: 2) > aWorkspace diskTold ]) collect: [ :each | each at: 1 ].
+	back := ((events at: 3) select: [ :each | (each at: 3) > aWorkspace diskTold and: [ (each at: 2) <= aWorkspace diskTold ] ]) collect: [ :each | each at: 1 ].
+	aWorkspace
+		showDisk: ((changed isEmpty and: [ back isEmpty ]) ifTrue: [ nil ] ifFalse: [ self noticeOfChanged: changed back: back ])
+		through: last
+]
+
+{ #category : #notices }
+McpEndpoint >> noticeOfChanged: somePaths back: otherPaths [
+	"The notice of many files at once: { kind: disk, files, packages: [{ package, files }], returned, text }, the packages with the most files first and filesListed of them at most."
+	| notice text packages shown |
+	text := StringBuilder new.
+	notice := Dictionary new at: 'kind' put: 'disk'; at: 'files' put: somePaths size; at: 'returned' put: otherPaths size; yourself.
+	packages := (self byPackage: (somePaths collect: [ :each | { each. nil. #() } ])) collect: [ :each | each removeKey: 'changes'; yourself ].
+	shown := packages first: (packages size min: 20).
+	notice at: 'packages' put: shown asArray.
+	packages size > shown size ifTrue: [ notice at: 'packagesMore' put: packages size - shown size ].
+	somePaths isEmpty ifFalse: [
+		text nextPutAll: somePaths size printString; nextPutAll: (somePaths size = 1 ifTrue: [ ' file' ] ifFalse: [ ' files' ]); nextPutAll: ' changed on disk, a checkout perhaps, with code this workspace took into account among them: '.
+		shown do: [ :each | text nextPutAll: (each at: 'package'); nextPutAll: ' ('; nextPutAll: (each at: 'files') printString; nextPut: $) ] separatedBy: [ text nextPutAll: ', ' ].
+		packages size > shown size ifTrue: [ text nextPutAll: ' and '; nextPutAll: (packages size - shown size) printString; nextPutAll: ' more packages' ].
+		text nextPutAll: '. The image is unchanged: adopt_changes takes them in (the user approves), and until then a write of such a class is refused conflict. What you read of them before is not what the files have' ].
+	otherPaths isEmpty ifFalse: [
+		somePaths isEmpty ifFalse: [ text nextPutAll: '. ' ].
+		text nextPutAll: otherPaths size printString; nextPutAll: (otherPaths size = 1 ifTrue: [ ' file that had changed on disk is' ] ifFalse: [ ' files that had changed on disk are' ]);
+			nextPutAll: ' back to what the image last read or wrote there: nothing to take in, and writes of them go through again' ].
+	^ notice at: 'text' put: text contents; yourself
+]
+
+{ #category : #notices }
+McpEndpoint >> gatherTakenIn: aWorkspace [
+	"Where the image took in files (adopt_changes, or Load from disk in the browser), aWorkspace has a notice for each change of what it read. It is in the place of an undelivered one that the same differs on disk. More of them than files that count as many
+	(SourcesWriter class >> manyFiles) become one: { kind: takenIn, count, packages, text }, where the first of them stood; what other writers changed stays as it is."
+	| taken targets target pending notice packages kept |
+	taken := aWorkspace pendingNotices select: [ :each | self isTakenIn: each ].
+	taken isEmpty ifTrue: [ ^ self ].
+	target := [ :each | { each at: 'class'. each at: 'side'. each at: 'selector' } ].
+	targets := ((taken reject: [ :each | (each at: 'kind') = 'takenIn' ]) collect: target) asSet.
+	aWorkspace dropNotices: [ :each | (each at: 'onDisk' ifAbsent: [ false ]) == true and: [ targets includes: (target value: each) ] ].
+	taken size > SourcesWriter manyFiles ifFalse: [ ^ self ].
+	pending := aWorkspace pendingNotices.
+	packages := Set new.
+	taken do: [ :each | (each at: 'kind') = 'takenIn' ifTrue: [ packages addAll: (each at: 'packages') ] ifFalse: [ (each at: 'package') ifNotNil: [ :name | packages add: name ] ] ].
+	notice := Dictionary new
+		at: 'kind' put: 'takenIn';
+		at: 'count' put: (taken inject: 0 into: [ :sum :each | sum + (each at: 'count' ifAbsent: [ 1 ]) ]);
+		at: 'packages' put: packages sorted asArray;
+		yourself.
+	notice at: 'text' put: 'the image took in what had changed on disk: ', (notice at: 'count') printString, ' changes of code this workspace took into account, in ', (self named: (notice at: 'packages')), '. Read again what you build on (method_source, describe_class)'.
+	kept := OrderedCollection new.
+	pending do: [ :each | (self isTakenIn: each) ifFalse: [ kept add: each ] ifTrue: [ each == taken first ifTrue: [ kept add: notice ] ] ].
+	aWorkspace keepNotices: kept
+]
+
+{ #category : #notices }
+McpEndpoint >> isTakenIn: aNotice [
+	"Whether aNotice tells of a change that the image took in from a file, or of many such."
+	(aNotice at: 'kind') = 'takenIn' ifTrue: [ ^ true ].
+	^ (aNotice at: 'kind') = 'changed' and: [ (aNotice at: 'writer') = 'disk' and: [ (aNotice at: 'onDisk' ifAbsent: [ false ]) ~~ true ] ]
 ]
 
 { #category : #notices }
@@ -4497,7 +4588,7 @@ McpEndpoint >> settleNotices [
 McpEndpoint >> settleNoticesOf: aWorkspace [
 	"settleNotices, then aWorkspace's notice queue drained into its pending notices."
 	self settleNotices.
-	self drainNoticesOf: aWorkspace
+	self freshenNoticesOf: aWorkspace
 ]
 
 { #category : #notices }
@@ -4682,7 +4773,7 @@ McpEndpoint >> gapNotice: anInteger why: aString [
 McpEndpoint >> headNoticesOf: aWorkspace into: aDictionary text: aBuilder budget: anInteger [
 	"Put aWorkspace's pending notices at the head of a reply — structuredContent's notices and the text's first lines —, in their order, as many as anInteger characters hold (each counted with its JSON); the others wait for the next reply, counted under noticesWaiting. Answers how many were put — nil when there was nothing to put —, which the reply delivers once it is sent (answer:structured:text:isError:)."
 	| pending var used var count shown more |
-	self drainNoticesOf: aWorkspace.
+	self freshenNoticesOf: aWorkspace.
 	pending := aWorkspace pendingNotices.
 	(pending isEmpty and: [ aWorkspace noticesMore = 0 ]) ifTrue: [ ^ nil ].
 	used := 0.
@@ -4808,7 +4899,7 @@ McpEndpoint >> wordsOfWriter: aWriterOrNil [
 
 { #category : #gate }
 McpEndpoint >> gate: aCall [
-	"The notice gate (ADR-035 K.4 item 2; the administrator's decision D140, K2 (a); slice WS-MV3): before a call that changes or runs code (gatedTools; a replay naming a workspace) its workspace's notices are settled, and while any is not yet delivered the call is refused before any effect with dependenciesChanged — the refusal's reply heads them, which delivers them, and the next call goes on: one round trip per batch of notices, never one per call. While the workspace's approval task waits for the user, such a call is refused awaitingApproval (K.4 item 6's fallback: Claude does not build on a write that has not settled). An evaluation that waits at its error (D243) goes on only through the gate, but may always give up, and a refused answer_evaluation leaves it waiting, which the refusal says. Answers whether aCall was refused."
+	"The notice gate (ADR-035 K.4 item 2; the administrator's decision D140, K2 (a); slice WS-MV3): before a call that changes or runs code (gatedTools; a replay naming a workspace) its workspace's notices are settled, and while any is not yet delivered the call is refused before any effect with dependenciesChanged — the refusal's reply heads them, which delivers them, and the next call goes on: one round trip per batch of notices, never one per call. While the workspace's approval task waits for the user, such a call is refused awaitingApproval (K.4 item 6's fallback: Claude does not build on a write that has not settled). An evaluation that waits at its error (D243) goes on only through the gate, but may always give up, and a refused answer_evaluation leaves it waiting, which the refusal says. What changed on disk alone doesn't hold adopt_changes, which shows it to the user itself (2027-01-02). Answers whether aCall was refused."
 	| workspace |
 	(aCall toolName = 'answer_evaluation' and: [ (aCall argument: 'choice') = 'giveUp' ]) ifTrue: [ ^ false ].
 	((self class gatedTools includes: aCall toolName)
@@ -4821,7 +4912,9 @@ McpEndpoint >> gate: aCall [
 		^ true ].
 	self settleNoticesOf: workspace.
 	"ADR-032 E.11.10 (slice WS-LS4): a low-space notice never holds a call."
-	workspace hasGatingNotices ifFalse: [ ^ false ].
+	(aCall toolName = 'adopt_changes'
+		ifTrue: [ workspace hasGatingNoticesBesideTheDisk ]
+		ifFalse: [ workspace hasGatingNotices ]) ifFalse: [ ^ false ].
 	self failHeld: aCall tag: 'dependenciesChanged' text: 'other writers changed code this workspace took into account (', (aCall task isNil ifTrue: [ 'the notices above' ] ifFalse: [ 'your next call''s reply heads the notices' ]), '): ', aCall toolName, ' was not carried out. Read the notices, read again what you build on, and call again'.
 	^ true
 ]

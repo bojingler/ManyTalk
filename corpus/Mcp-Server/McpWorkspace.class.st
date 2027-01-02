@@ -14,7 +14,7 @@ My queues are quick ones, for one producer and one consumer: inbox and requests 
 Class {
 	#name : #McpWorkspace,
 	#superclass : #IdentityObject,
-	#instVars : [ 'handle', 'name', 'number', 'inbox', 'outbox', 'requests', 'control', 'observation', 'cancellation', 'lastUsed', 'queue', 'current', 'closed', 'opened', 'client', 'dependent', 'noticeQueue', 'notices', 'noticesMore', 'watchTask', 'approvalTask', 'lowSpaceTold', 'lastRequestId', 'stillRunning', 'waiting', 'waitingUntil', 'waitNumber', 'ended' ],
+	#instVars : [ 'handle', 'name', 'number', 'inbox', 'outbox', 'requests', 'control', 'observation', 'cancellation', 'lastUsed', 'queue', 'current', 'closed', 'opened', 'client', 'dependent', 'noticeQueue', 'notices', 'noticesMore', 'watchTask', 'approvalTask', 'lowSpaceTold', 'lastRequestId', 'stillRunning', 'waiting', 'waitingUntil', 'waitNumber', 'ended', 'othersMore', 'diskTold', 'diskShown' ],
 	#category : 'Mcp-Server'
 }
 
@@ -83,6 +83,9 @@ McpWorkspace >> setNumber: aNumber name: aName [
 	dependent := CodeDependent workspace: handle notifying: noticeQueue reference.
 	notices := OrderedCollection new.
 	noticesMore := 0.
+	othersMore := 0.
+	diskTold := 0.
+	diskShown := 0.
 	lastRequestId := 0
 ]
 
@@ -387,9 +390,49 @@ McpWorkspace >> takeNotices: aBlock [
 { #category : #notices }
 McpWorkspace >> addNotice: aNotice [
 	"Keep aNotice for my next reply; beyond CodeDependent noticeLimit counted instead — but a low-space notice, of which I hold one at most (McpEndpoint >> tellLowSpace:to: replaces it), which is kept whatever I hold, so that its state is told and it is never counted as a change of code (slice WS-LS4; RV-LS's note 1)."
-	((aNotice at: 'kind' ifAbsent: [ nil ]) ~= 'lowSpace' and: [ notices size >= CodeDependent noticeLimit ])
-		ifTrue: [ noticesMore := noticesMore + 1 ]
+	((#('lowSpace' 'disk') includes: (aNotice at: 'kind' ifAbsent: [ nil ])) not and: [ notices size >= CodeDependent noticeLimit ])
+		ifTrue: [
+			noticesMore := noticesMore + 1.
+			(self isOfTheDisk: aNotice) ifFalse: [ othersMore := othersMore + 1 ] ]
 		ifFalse: [ notices addLast: aNotice ]
+]
+
+{ #category : #notices }
+McpWorkspace >> isOfTheDisk: aNotice [
+	"Whether aNotice tells of files that differ from the image, which is as it was."
+	^ (aNotice at: 'kind' ifAbsent: [ nil ]) = 'disk' or: [ (aNotice at: 'onDisk' ifAbsent: [ false ]) == true ]
+]
+
+{ #category : #notices }
+McpWorkspace >> diskTold [
+	"The number of the latest event on disk (SourcesWriter >> filesOnDisk) that a delivered notice of many files at once told me of."
+	^ diskTold
+]
+
+{ #category : #notices }
+McpWorkspace >> showDisk: aNoticeOrNil through: anInteger [
+	"Keep aNoticeOrNil, a notice of many files that changed at once as they are now, in place of the one that wasn't delivered yet: it tells of the events on disk up to anInteger. With nil there is nothing to tell."
+	self dropNotices: [ :each | (each at: 'kind' ifAbsent: [ nil ]) = 'disk' ].
+	aNoticeOrNil isNil ifTrue: [ ^ self ].
+	diskShown := anInteger.
+	self addNotice: aNoticeOrNil
+]
+
+{ #category : #notices }
+McpWorkspace >> hasDiskNotice [
+	^ notices anySatisfy: [ :each | (each at: 'kind' ifAbsent: [ nil ]) = 'disk' ]
+]
+
+{ #category : #notices }
+McpWorkspace >> dropNotices: aBlock [
+	"Forget the undelivered notices for which aBlock answers true: something newer tells it, or it is no longer so."
+	notices := notices reject: aBlock
+]
+
+{ #category : #notices }
+McpWorkspace >> keepNotices: someNotices [
+	"someNotices are my undelivered ones now (McpEndpoint >> gatherTakenIn:)."
+	notices := someNotices asOrderedCollection
 ]
 
 { #category : #notices }
@@ -414,8 +457,11 @@ McpWorkspace >> deliver: anInteger [
 	"The first anInteger pending notices were delivered: forgotten; once every kept one is, the count of the others too (their notice was among them). A low-space notice delivered is the state I was told last (slice WS-LS4)."
 	anInteger timesRepeat: [ | notice |
 		notice := notices removeFirst.
-		(notice at: 'kind' ifAbsent: [ nil ]) = 'lowSpace' ifTrue: [ lowSpaceTold := notice at: 'state' ] ].
-	notices isEmpty ifTrue: [ noticesMore := 0 ]
+		(notice at: 'kind' ifAbsent: [ nil ]) = 'lowSpace' ifTrue: [ lowSpaceTold := notice at: 'state' ].
+		(notice at: 'kind' ifAbsent: [ nil ]) = 'disk' ifTrue: [ diskTold := diskShown ] ].
+	notices isEmpty ifTrue: [
+		noticesMore := 0.
+		othersMore := 0 ]
 ]
 
 { #category : #notices }
@@ -423,6 +469,13 @@ McpWorkspace >> hasGatingNotices [
 	"Whether a notice the gate holds a call for is pending: any but a low-space one (ADR-032 E.11.10; slice WS-LS4), which never holds a call."
 	noticesMore > 0 ifTrue: [ ^ true ].
 	^ notices anySatisfy: [ :each | (each at: 'kind' ifAbsent: [ nil ]) ~= 'lowSpace' ]
+]
+
+{ #category : #notices }
+McpWorkspace >> hasGatingNoticesBesideTheDisk [
+	"hasGatingNotices without those of files that differ from the image: adopt_changes takes these in and shows them itself, so they don't hold it."
+	othersMore > 0 ifTrue: [ ^ true ].
+	^ notices anySatisfy: [ :each | (each at: 'kind' ifAbsent: [ nil ]) ~= 'lowSpace' and: [ (self isOfTheDisk: each) not ] ]
 ]
 
 { #category : #notices }
@@ -440,7 +493,7 @@ McpWorkspace >> lowSpaceTold [
 { #category : #notices }
 McpWorkspace >> dropLowSpaceNotice [
 	"Forget my undelivered low-space notice, if any: a newer state replaces it (McpEndpoint >> tellLowSpace:to:)."
-	notices := notices reject: [ :each | (each at: 'kind' ifAbsent: [ nil ]) = 'lowSpace' ]
+	self dropNotices: [ :each | (each at: 'kind' ifAbsent: [ nil ]) = 'lowSpace' ]
 ]
 
 { #category : #tasks }

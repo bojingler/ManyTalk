@@ -14,7 +14,7 @@ What I never do: write outside the directory or any file but those three kinds (
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer', 'application', 'applicationNames', 'projectNames', 'diverged', 'announced', 'lastPoll', 'walk', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages', 'packageFolders' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application', 'applicationNames', 'projectNames', 'diverged', 'announced', 'lastPoll', 'walk', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages', 'packageFolders', 'serials', 'returns', 'lastSerial', 'many' ],
 	#category : 'Web-Tools'
 }
 
@@ -27,7 +27,7 @@ SourcesWriter class >> actorName [
 { #category : #constants }
 SourcesWriter class >> writerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
-	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollForCall #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #writeNewNames: #owedTargets #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollForCall #pollIfDue #divergedFiles #filesOnDisk #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #writeNewNames: #owedTargets #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
 ]
 
 { #category : #'instance creation' }
@@ -79,6 +79,10 @@ SourcesWriter >> setDirectory: aDirectoryString files: aFileAccess [
 	compareSteps := 0.
 	directories := Set new.
 	returned := Set new.
+	serials := Dictionary new.
+	returns := Dictionary new.
+	lastSerial := 0.
+	many := false.
 	owed := Dictionary new.
 	owedPackages := Set new
 ]
@@ -1162,7 +1166,7 @@ SourcesWriter >> pollIfDue [
 { #category : #requests }
 SourcesWriter >> pollPaths: somePathsOrNil [
 	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged; a package.st since slice WS-K45 at the same state of its package's record instead (comparisonKeyOf:epoch:), since a record's changes advance no epoch —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was. A list longer than the host takes is asked for in portions (portionsOf:): one without an answer leaves everything as it was in the first step, and its files to the next poll in the second."
-	| lights seen wanted epoch |
+	| lights seen wanted epoch gone manyGone |
 	lights := (self portionsOf: somePathsOrNil) collect: [ :portion | self answerTo: portion texts: false ].
 	(lights includes: nil) ifTrue: [ ^ self divergedFiles ].
 	somePathsOrNil isNil ifTrue: [
@@ -1176,6 +1180,7 @@ SourcesWriter >> pollPaths: somePathsOrNil [
 	lights do: [ :light | (light at: 'files' ifAbsent: [ #() ]) do: [ :file |
 		((file isKindOf: Dictionary) and: [ (file at: 'path' ifAbsent: [ nil ]) isKindOf: String ]) ifTrue: [ | entry |
 			seen add: (file at: 'path').
+			self number: (file at: 'path') hash: (file at: 'hash' ifAbsent: [ nil ]).
 			directories add: (self packageOfPath: (file at: 'path')).
 			entry := diverged at: (file at: 'path') ifAbsent: [ nil ].
 			(entry notNil
@@ -1183,6 +1188,7 @@ SourcesWriter >> pollPaths: somePathsOrNil [
 				and: [ (entry at: 3) = (file at: 'baseHash' ifAbsent: [ nil ])
 				and: [ (entry at: 4) = (self comparisonKeyOf: (file at: 'path') epoch: epoch) ] ] ])
 					ifFalse: [ wanted add: (file at: 'path') ] ] ] ].
+	many := serials size > self class manyFiles.
 	wanted isEmpty ifFalse: [ (self portionsOf: wanted asArray) do: [ :portion | | full |
 		full := self answerTo: portion texts: true.
 		full isNil ifFalse: [
@@ -1190,11 +1196,39 @@ SourcesWriter >> pollPaths: somePathsOrNil [
 				((file isKindOf: Dictionary) and: [ (file at: 'path' ifAbsent: [ nil ]) isKindOf: String ]) ifTrue: [
 					self take: file epoch: (self comparisonKeyOf: (file at: 'path') epoch: epoch) ] ] ] ] ].
 	"Nearly always nothing differs, and a class's paths are two for each package."
-	(somePathsOrNil isNil
+	gone := (somePathsOrNil isNil
 		ifTrue: [ diverged keys asArray ]
-		ifFalse: [ (diverged isEmpty and: [ announced isEmpty ]) ifTrue: [ #() ] ifFalse: [ somePathsOrNil ] ]) do: [ :path |
-		(seen includes: path) ifFalse: [ self forgetReturned: path ] ].
+		ifFalse: [ (diverged isEmpty and: [ announced isEmpty ]) ifTrue: [ #() ] ifFalse: [ somePathsOrNil ] ]) reject: [ :path | seen includes: path ].
+	manyGone := (gone count: [ :path | diverged includesKey: path ]) > self class manyFiles.
+	gone do: [ :path | self forgetReturned: path many: manyGone ].
 	^ self divergedFiles
+]
+
+{ #category : #constants }
+SourcesWriter class >> manyFiles [
+	"How many files may differ on disk before they count as many changed at once, a branch switched in git: a workspace of Claude's is told of each change in fewer, and of more in one notice."
+	^ 30
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> number: aPath hash: aHashOrNil [
+	"Number each difference of a file from its base as the poll finds it, in the order of time (filesOnDisk): another hash is another difference, and so is the same one after the file was at its base in between (forget:)."
+	| known |
+	known := serials at: aPath ifAbsent: [ nil ].
+	(known notNil and: [ (known at: 1) = aHashOrNil ]) ifTrue: [ ^ self ].
+	lastSerial := lastSerial + 1.
+	serials at: aPath put: { aHashOrNil. lastSerial }.
+	returns removeKey: aPath ifAbsent: [ nil ]
+]
+
+{ #category : #requests }
+SourcesWriter >> filesOnDisk [
+	"{ last. differing. returned }, as the last polls found the files: last the number of the latest event; differing { path. number } for each file that differs from its base, compared with the image already or not; returned { path. number of the difference. number of the
+	return } for each that came back to its base on its own. With them the endpoint tells a workspace of many at once what it hasn't been told yet."
+	^ {
+		lastSerial.
+		(serials keys asArray sorted collect: [ :path | { path. (serials at: path) at: 2 } ]).
+		(returns keys asArray sorted collect: [ :path | { path }, (returns at: path) ]) } asReadOnlyCopy
 ]
 
 { #category : #'disk changes' }
@@ -1329,20 +1363,25 @@ SourcesWriter >> textOfConflict: somePaths [
 SourcesWriter >> forget: aPath [
 	"aPath no longer differs from its base: it is listed no more, and a later change of it is announced afresh."
 	diverged removeKey: aPath ifAbsent: [ nil ].
-	announced removeKey: aPath ifAbsent: [ nil ]
+	announced removeKey: aPath ifAbsent: [ nil ].
+	serials removeKey: aPath ifAbsent: [ nil ]
 ]
 
 { #category : #'disk changes' }
-SourcesWriter >> forgetReturned: aPath [
-	"aPath is its base's bytes again on its own — a hand edit undone, a checkout back (the review of slice WS-K45, 6; since WS-MV5 such a return published nothing, so that a page's bar of files changed on disk kept naming the file): forgotten, and each target I had announced published once more as a change on disk, its disk version now the base's, so that the views and workspaces told of the change hear that it went — since slice WS-K45b marked returned (SystemChange >> isReturned), so that a notice reads back to what the image last read or wrote rather than another change on disk, and a file the poll could not read (a #file target) announced too, its version unknown. A file taken in is forgotten by forget: alone (adopted:hash:keep:taken:), its versions the image's."
+SourcesWriter >> forgetReturned: aPath many: aBoolean [
+	"aPath, one of many at once with aBoolean, is its base's bytes again on its own — a hand edit undone, a checkout back (the review of slice WS-K45, 6; since WS-MV5 such a return published nothing, so that a page's bar of files changed on disk kept naming the file): forgotten, and each target I had announced published once more as a change on disk, its disk version now the base's, so that the views and workspaces told of the change hear that it went — since slice WS-K45b marked returned (SystemChange >> isReturned), so that a notice reads back to what the image last read or wrote rather than another change on disk, and a file the poll could not read (a #file target) announced too, its version unknown. A file taken in is forgotten by forget: alone (adopted:hash:keep:taken:), its versions the image's."
 	| entry |
 	entry := diverged at: aPath ifAbsent: [ nil ].
 	(entry notNil and: [ announced includesKey: aPath ]) ifTrue: [
 		(entry at: 2) do: [ :target |
 			published := published + 1.
-			SystemChangeNotifier notify: (self changeOfTarget: (self returnOf: target) in: aPath returned: true) ] ].
+			SystemChangeNotifier notify: (self changeOfTarget: (self returnOf: target) in: aPath mark: (aBoolean ifTrue: [ #returnedOfMany ] ifFalse: [ #returned ])) ] ].
 	"Kept until the file differs again, so that a load naming it says it came back (returnedOf:; the review of slice WS-K45b, 2)."
-	entry isNil ifFalse: [ returned add: aPath ].
+	entry isNil ifFalse: [
+		returned add: aPath.
+		(serials at: aPath ifAbsent: [ nil ]) ifNotNil: [ :difference |
+			lastSerial := lastSerial + 1.
+			returns at: aPath put: { difference at: 2. lastSerial } ] ].
 	self forget: aPath.
 	entry isNil ifFalse: [ self writeOwedIn: aPath ]
 ]
@@ -1418,13 +1457,15 @@ SourcesWriter >> announce: someTargets in: aPath [
 
 { #category : #'disk changes' }
 SourcesWriter >> changeOfTarget: aTarget in: aPath [
-	"The record of a change on disk of aTarget (SystemChange onDisk:…, the writer disk): its kind, class, side, selector, package, the disk's text and category, and the image's text."
-	^ self changeOfTarget: aTarget in: aPath returned: false
+	"The record of a change on disk of aTarget (SystemChange onDisk:…, the writer disk): its kind, class, side, selector, package, the disk's text and category, and the image's text; marked where the file couldn't be read, and where many files changed at once."
+	^ self changeOfTarget: aTarget in: aPath mark: ((aTarget at: 2) == #file
+		ifTrue: [ many ifTrue: [ #unreadOfMany ] ifFalse: [ #unread ] ]
+		ifFalse: [ many ifTrue: [ #many ] ifFalse: [ nil ] ])
 ]
 
 { #category : #'disk changes' }
-SourcesWriter >> changeOfTarget: aTarget in: aPath returned: aBoolean [
-	"As changeOfTarget:in:, the record marked #returned when aBoolean (slice WS-K45b; forgetReturned:), else #unread for a file the poll could not read (the review of slice WS-K45b, 1)."
+SourcesWriter >> changeOfTarget: aTarget in: aPath mark: aMarkOrNil [
+	"As changeOfTarget:in:, with one of SystemChange's diskMarks, or nil (slice WS-K45b; its review, 1)."
 	| kind diskKind |
 	kind := aTarget at: 2.
 	diskKind := kind == #method
@@ -1442,7 +1483,7 @@ SourcesWriter >> changeOfTarget: aTarget in: aPath returned: aBoolean [
 		source: (aTarget at: 7)
 		category: (aTarget at: 8)
 		imageSource: (aTarget at: 9)
-		mark: (aBoolean ifTrue: [ #returned ] ifFalse: [ kind == #file ifTrue: [ #unread ] ifFalse: [ nil ] ])
+		mark: aMarkOrNil
 ]
 
 { #category : #'disk changes' }

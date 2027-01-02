@@ -601,8 +601,14 @@ See: ADR-035 K.4; D140; WS-MV3.
 - **Delivery.** A reply to a call naming the workspace heads its notices, which delivers them, in
   batches within what Claude Code keeps whole (an error reply's 9 500 characters, a success's
   45 000).
+- **Many files at once.** Of more than 30 files that differ on disk the `SourcesWriter` marks each change
+  (`SystemChange >> isOneOfMany`) and numbers each file's difference and return (`filesOnDisk`). The registry tells a
+  workspace of them without a gap mark, and the endpoint makes one notice of all that is new to it, as the files are then
+  (`tellDiskTo:`). So the polls that compare the next sixteen files have nothing new to tell. More than 30 changes that
+  the image took in from files become one notice too (`gatherTakenIn:`).
 - **The gate.** Before a call that changes or runs code the endpoint flushes the notifier and
-  refuses the call with `dependenciesChanged` while any notice is undelivered.
+  refuses the call with `dependenciesChanged` while any notice is undelivered. What only differs on disk doesn't hold
+  `adopt_changes`, which shows it to the user.
 - **Watching.** The watch task, an `McpTask` too, completes when the workspace has a notice, its
   result delivering nothing; `notices` counts a client's workspaces' notices for the plugin's
   prompt hook.

@@ -152,7 +152,7 @@ SystemChange class >> onDisk: aKind className: aName side: aSideOrNil selector: 
 
 { #category : #'instance creation' }
 SystemChange class >> onDisk: aKind className: aName side: aSideOrNil selector: aSelectorOrNil package: aPackageOrNil source: aDiskTextOrNil category: aCategoryOrNil imageSource: anImageTextOrNil mark: aMarkOrNil [
-	"As onDisk:className:side:selector:package:source:category:imageSource:, marked (slice WS-K45b; diskMarks): #returned the record of a file back at its base (SourcesWriter >> forgetReturned:) — the change on disk it was announced for is gone, the file holding what the image last read or wrote there again (isReturned) —; #unread one of a file the poll could not read — no Tonel, too large, no UTF-8 — whose change nothing takes in (isUnread); nil an ordinary change on disk. Another mark is none."
+	"As onDisk:className:side:selector:package:source:category:imageSource:, marked (slice WS-K45b; diskMarks): #returned the record of a file back at its base (SourcesWriter >> forgetReturned:) — the change on disk it was announced for is gone, the file holding what the image last read or wrote there again (isReturned) —; #unread one of a file the poll could not read — no Tonel, too large, no UTF-8 — whose change nothing takes in (isUnread); nil an ordinary change on disk; #many, #returnedOfMany and #unreadOfMany the three where many files changed at once (isOneOfMany). Another mark is none."
 	| epoch |
 	(self diskKinds includes: aKind) ifFalse: [ ^ InvalidArgument signal: 'a change on disk is one of ', self diskKinds printString ].
 	epoch := RuntimeDiagnostics codeModificationEpoch.
@@ -173,9 +173,9 @@ SystemChange class >> onDisk: aKind className: aName side: aSideOrNil selector: 
 
 { #category : #accessing }
 SystemChange class >> diskMarks [
-	"The marks a record of a file on disk may carry (slice WS-K45b): #returned, #unread. A method's has one of
-	its own, #rewritten (markOf:)."
-	^ #(#returned #unread)
+	"The marks a record of a file on disk may carry (slice WS-K45b): #returned, #unread, and where many files changed at once #many,
+	#returnedOfMany and #unreadOfMany. A method's has one of its own, #rewritten (markOf:)."
+	^ #(#returned #unread #many #returnedOfMany #unreadOfMany)
 ]
 
 { #category : #accessing }
@@ -862,13 +862,19 @@ SystemChange >> setMark: aMarkOrNil [
 { #category : #testing }
 SystemChange >> isReturned [
 	"Whether I tell of a file back at its base (slice WS-K45b; mark #returned): a change on disk announced before is gone, the file holding what the image last read or wrote there again; a record of a file on disk otherwise, and of a change the image made, is not."
-	^ mark == #returned
+	^ mark == #returned or: [ mark == #returnedOfMany ]
 ]
 
 { #category : #testing }
 SystemChange >> isUnread [
 	"Whether I tell of a file on disk the poll could not read — no Tonel, too large, no UTF-8 (slice WS-K45b; mark #unread) —, whose change nothing takes in: the file is fixed, or the image restarted from the files."
-	^ mark == #unread
+	^ mark == #unread or: [ mark == #unreadOfMany ]
+]
+
+{ #category : #testing }
+SystemChange >> isOneOfMany [
+	"Whether I tell of one of many files that changed on disk at once, as after a branch was switched in git (SourcesWriter class >> manyFiles). Claude's workspaces are told of them in one notice."
+	^ mark == #many or: [ mark == #returnedOfMany or: [ mark == #unreadOfMany ] ]
 ]
 
 { #category : #testing }

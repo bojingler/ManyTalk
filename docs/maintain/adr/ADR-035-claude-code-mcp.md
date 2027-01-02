@@ -10895,3 +10895,17 @@ hundred changes, and has the number of files and changes of each package (`diver
 
 **An export that no reply holds is refused** (`tooLong`, above 190,000 characters) before it is sent, and says what to do: read the project's files, which have the same text, or ask for the classes one
 by one. Turned down: pages of an export. The files are there, and Claude Code reads them by parts itself.
+
+**Many files at once are one notice.** A poll compares sixteen files with the image, and each call delivered some fourteen notices. So a workspace that had read five packages got 22 refusals and 750,000 characters
+before the question of `adopt_changes` was asked for 300 changed files. Now, where more than 30 files differ (`SourcesWriter class >> manyFiles`), a workspace gets one notice (`kind: disk`) with the number of files and the
+packages, once the first change that concerns it is found. It covers all that differ at that moment, compared already or not. The writer numbers each difference and each return of a file, and a workspace has the number that it
+was told last. So what changes later is news, the next sixteen files are none, and a file that comes back and differs again in the same way is news too. An undelivered notice gives way to one of the present state, as the
+one of low space does.
+
+- The gate is as it was: what the workspace read is stale, and it has to be told before it goes on. A write onto a file that differs is refused anyway (K.7), told or not. `adopt_changes` alone passes with notices of the
+  disk, for it shows the same files to the user, who decides. Another writer's change holds it as ever.
+- The registry puts no gap mark for a change that is one of many: a mark would say that another writer's change was missed, and would hold a call for each poll. Where the queue is full, the last of them waits for room.
+- More than 30 changes that come in from the disk, by this workspace's own call or another's, are one notice as well (`takenIn`). It replaces what was still to be told of the same methods on disk.
+- The browser's tabs hear of each change as before.
+
+Turned down: a larger share of each reply for notices. The text would still be read by nobody.
