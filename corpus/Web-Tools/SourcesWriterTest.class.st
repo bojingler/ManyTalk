@@ -690,6 +690,53 @@ SourcesWriterTest >> testTheComparisonIsLinearInAFilesMethodsAndNotRedone [
 ]
 
 { #category : #support }
+SourcesWriterTest >> stepsOfWriting: aNumber [
+	"The steps of four writes for a class of aNumber methods: its file made, one method saved, all methods saved by name after
+	their sources had changed on disk, and the header with every method."
+	| steps |
+	steps := OrderedCollection new.
+	self owing: [ :packages :classes |
+		| class name path count text |
+		name := classes first.
+		class := Smalltalk at: name.
+		files := RecordingFiles new.
+		writer := SourcesWriter on: '/sources' files: files.
+		packages do: [ :each | writer syncPackage: each ].
+		path := '/sources/', packages first asString, '/', name asString, '.class.st'.
+		1 to: aNumber do: [ :index | self install: 'm', index printString, ' ^ ', index printString in: class classified: #probe ].
+		count := [ :block | | before answer |
+			before := writer compareSteps.
+			answer := block value.
+			self assert: #() asArray equals: (answer at: 2) asArray.
+			steps add: writer compareSteps - before ].
+		count value: [ writer syncClass: name categories: #() ].
+		text := files textAt: path.
+		self assert: (text includesSubstring: 'm', aNumber printString, ' [').
+		self install: 'm1 ^ 100' in: class classified: #probe.
+		count value: [ writer syncMethod: #m1 side: #instance className: name categories: #() ].
+		self assert: ((files textAt: path) includesSubstring: '100').
+		files at: path put: text.
+		count value: [ writer sync: name packages: #() only: ((1 to: aNumber) collect: [ :index | { #instance. ('m', index printString) asSymbol } ]) asArray header: false ].
+		self assert: ((files textAt: path) includesSubstring: '100').
+		files at: path put: text.
+		count value: [ writer syncClass: name categories: #() ].
+		self assert: ((files textAt: path) includesSubstring: '100') ].
+	^ steps asArray
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAWriteIsLinearInTheMethodsOfTheClass [
+	"A save into a class of 5,000 methods took 37 s, as all methods were gone through for each of its chunks. Twice the methods, a little more than twice
+	the steps at most, by counts and not by time."
+	| few many |
+	few := self stepsOfWriting: 20.
+	many := self stepsOfWriting: 40.
+	few with: many do: [ :one :two |
+		self assert: one >= 20.
+		self assert: two <= (one * 2 + 10) description: one printString, ' and ', two printString ]
+]
+
+{ #category : #support }
 SourcesWriterTest >> filesChanged: aNumber atOnce: anInteger [
 	"The paths of aNumber files, in order, each of which differs from its base in one method; a poll may name anInteger of them."
 	| paths |

@@ -352,7 +352,8 @@ turn renders what the image holds at that moment:
 **In place.** The writer cuts a file into its header and its methods' chunks as the build's reader does, and replaces, adds
 or removes one chunk. Every other byte stays: the comment, the header's forms, the formatting, the order. So a save shows in
 a diff as that method alone, a new one after the last. A file that does not exist yet is rendered whole. Before it writes, it
-reads the new text back, so that it never writes what the next build could not read.
+reads the new text back, so that it never writes what the next build could not read. The methods and the chunks are filed by their keys
+once for each of these steps (`methodsByKeyOf:`, `chunksByKeyOf:`), so a write takes time by the number of the class's methods.
 
 **A method that moves** is written into its new file first, and taken out of the old one only once it is there. If the new
 file can't be written, it stays in the old one as it was. A process that ends between the two leaves it in both: with a

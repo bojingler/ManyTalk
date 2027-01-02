@@ -831,6 +831,9 @@ them now: rename yours.
 - **An actor whose receiver is a stand-in for a remote object sends its home one message a turn, and no longer two.** Before each turn the
   runtime asks the receiver whether it takes the message (`acceptsActorMessage:`), and that question went to the home as well. The stand-in
   answers it now, unless the object's class has a method of its own for it.
+- **A save into a class with many methods no longer takes the longer by the square of their number.** In a class of 1,000 methods it took 1.4 s
+  and takes 0.4 now, in one of 5,000 it took 37 s and takes 2. A change of the variables of such a class, which ended as hung after a minute
+  over MCP, takes 2 s too.
 - **A reference into a region that you have handed over may be sent to its new owner,** if that is an actor (§15.11.4): in a message of its
   own, in a value, or in another unit. To you it is no use any more, and the actor can use it like everything that it owns. Until now
   the message was refused with `BoundaryViolation`. Any other actor still gets none.

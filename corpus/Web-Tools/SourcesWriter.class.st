@@ -437,12 +437,14 @@ SourcesWriter >> answerOf: aBlock for: aText [
 { #category : #syncing }
 SourcesWriter >> warnOfMethodsInNoFile: aClass only: someKeysOrNil but: stayingKeys in: warnings [
 	"The last net: whatever brought a method into the image, one that the files just written do not hold since its category names no package, or one whose files I do not write, is said, never lost in silence. Of the methods that someKeysOrNil name, or of every method of aClass, but for stayingKeys, which are in a file in their older form. A class of the kernel has methods of other packages of the kernel, which are in the kernel's files."
-	| ofKernel packages |
+	| ofKernel packages staying wanted |
 	packages := Dictionary new.
 	ofKernel := (Behavior packageOf: aClass) notNil and: [ (self mayWrite: (Behavior packageOf: aClass)) not ].
+	staying := stayingKeys asSet.
+	wanted := self setOf: someKeysOrNil.
 	{ aClass. Behavior classOf: aClass } do: [ :behavior |
 		(renderer methodsOf: behavior) do: [ :method |
-			((renderer isExtensionCategory: method category) and: [ (stayingKeys includes: (self keyOf: method)) not and: [ someKeysOrNil isNil or: [ someKeysOrNil includes: (self keyOf: method) ] ] ]) ifTrue: [
+			((renderer isExtensionCategory: method category) and: [ (staying includes: (self keyOf: method)) not and: [ wanted isNil or: [ wanted includes: (self keyOf: method) ] ] ]) ifTrue: [
 				| package |
 				package := packages at: method category ifAbsentPut: [ (PackageManager packageOfCategory: method category) ifNotNil: [ :name | name asString ] ].
 				(package notNil and: [ (self mayWrite: package) or: [ ofKernel and: [ someKeysOrNil isNil ] ] ]) ifFalse: [
@@ -464,13 +466,14 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 		ifTrue: [
 			"No file: one is rendered whole when the image has something for it."
 			(anUpdate isClassFile not and: [ methods isEmpty ]) ifTrue: [ ^ anUpdate finished ].
-			(someKeysOrNil notNil and: [ someKeysOrNil noneSatisfy: [ :key | (self method: key in: methods) notNil ] ]) ifTrue: [ ^ anUpdate finished ].
+			(someKeysOrNil notNil and: [ someKeysOrNil noneSatisfy: [ :key | anUpdate owns: key ] ]) ifTrue: [ ^ anUpdate finished ].
 			text := anUpdate isClassFile
 				ifTrue: [ renderer tonelOfClass: anUpdate subject ]
 				ifFalse: [ renderer tonelOfExtensionsOf: anUpdate subject inPackage: anUpdate package ] ]
 		ifFalse: [
-			| staying |
-			staying := (self keysIn: bytes movedFrom: methods of: anUpdate subject only: someKeysOrNil) reject: [ :key | goneKeysOrNil notNil and: [ goneKeysOrNil includes: key ] ].
+			| staying gone |
+			gone := self setOf: goneKeysOrNil.
+			staying := (self keysIn: bytes movedFrom: methods of: anUpdate subject only: someKeysOrNil) reject: [ :key | gone notNil and: [ gone includes: key ] ].
 			text := self edit: bytes class: anUpdate subject methods: methods only: someKeysOrNil staying: staying header: aBoolean.
 			text isNil ifTrue: [
 				self say: path, ' was not written: it does not read as a Tonel class or extension file' in: warnings.
@@ -499,12 +502,13 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 { #category : #syncing }
 SourcesWriter >> keysIn: bytesOrNil differingFrom: someMethods only: someKeysOrNil [
 	"The keys among someKeysOrNil whose chunk in the file bytesOrNil is not what it should be by someMethods, the methods that belong to the file; nil for every chunk and the header."
-	| split |
+	| chunks methods |
 	someKeysOrNil isNil ifTrue: [ ^ nil ].
-	split := bytesOrNil isNil ifTrue: [ nil ] ifFalse: [ self chunksOf: bytesOrNil ].
+	chunks := self chunksByKeyOf: (bytesOrNil isNil ifTrue: [ nil ] ifFalse: [ self chunksOf: bytesOrNil ]).
+	methods := self methodsByKeyOf: someMethods.
 	^ someKeysOrNil select: [ :key | | chunk method |
-		chunk := split isNil ifTrue: [ nil ] ifFalse: [ (split at: 2) detect: [ :each | (each at: 4) = (key at: 1) and: [ (each at: 5) = (key at: 2) ] ] ifNone: [ nil ] ].
-		method := self method: key in: someMethods.
+		chunk := chunks at: (self wordOfKey: key) ifAbsent: [ nil ].
+		method := methods at: (self wordOfKey: key) ifAbsent: [ nil ].
 		chunk isNil
 			ifTrue: [ method notNil ]
 			ifFalse: [ method isNil or: [ (self chunk: chunk of: bytesOrNil holds: method) not ] ] ]
@@ -513,12 +517,14 @@ SourcesWriter >> keysIn: bytesOrNil differingFrom: someMethods only: someKeysOrN
 { #category : #syncing }
 SourcesWriter >> keysIn: bytes movedFrom: someMethods of: aClass only: someKeysOrNil [
 	"The keys of the chunks in the file bytes, among someKeysOrNil or all, whose methods aClass has and which belong to another file than this one, whose methods are someMethods: they stand in another category now."
-	| split |
+	| split methods wanted |
 	split := self chunksOf: bytes.
 	split isNil ifTrue: [ ^ #() ].
+	methods := self methodsByKeyOf: someMethods.
+	wanted := self setOf: someKeysOrNil.
 	^ (((split at: 2) collect: [ :chunk | { chunk at: 4. chunk at: 5 } ]) asArray select: [ :key |
-		(someKeysOrNil isNil or: [ someKeysOrNil includes: key ]) and: [
-			(self method: key in: someMethods) isNil and: [
+		(wanted isNil or: [ wanted includes: key ]) and: [
+			(methods includesKey: (self wordOfKey: key)) not and: [
 				(Behavior methodOf: ((key at: 1) == #class ifTrue: [ Behavior classOf: aClass ] ifFalse: [ aClass ]) at: (key at: 2)) notNil ] ] ])
 ]
 
@@ -572,7 +578,7 @@ SourcesWriter >> lacksPackageFile: aPackageName [
 { #category : #syncing }
 SourcesWriter >> text: aString readsBackAs: someMethods onlyKeys: someKeysOrNil [
 	"Whether the file text aString, about to be written, reads back as the image's methods (slice WS-MC5): cut as mt_syntax's reader cuts it (chunksOf:), it holds every chunk's side and selector once — the reader refuses a method defined twice in a file (since the slice's review) —, a chunk under the side and selector of each method of someMethods — of those someKeysOrNil name, when it names some —, and the chunk of each method someKeysOrNil name parses (Parser, the mirror of mt_syntax::parse_method) as that method's selector. So a rendering the next build could not read — until 0.7.0 one of a source that began with a comment — is never written: the image keeps the change and the warning says so. One parse at most; a whole file's chunks are checked by their keys."
-	| bytes split keys |
+	| bytes split keys methods |
 	bytes := aString utf8Encoded.
 	split := self chunksOf: bytes.
 	split isNil ifTrue: [ ^ false ].
@@ -582,8 +588,9 @@ SourcesWriter >> text: aString readsBackAs: someMethods onlyKeys: someKeysOrNil 
 		(keys includesKey: word) ifTrue: [ ^ false ].
 		keys at: word put: each ].
 	someKeysOrNil isNil ifTrue: [ ^ someMethods allSatisfy: [ :each | keys includesKey: (self wordOfKey: (self keyOf: each)) ] ].
+	methods := self methodsByKeyOf: someMethods.
 	^ someKeysOrNil allSatisfy: [ :key | | method chunk |
-		method := self method: key in: someMethods.
+		method := methods at: (self wordOfKey: key) ifAbsent: [ nil ].
 		chunk := keys at: (self wordOfKey: key) ifAbsent: [ nil ].
 		method isNil or: [ chunk notNil and: [
 			([ (Parser parseMethod: (self sourceOfChunk: chunk of: bytes)) selector ] on: Error do: [ :error | error return: nil ]) = method selector ] ] ]
@@ -600,9 +607,12 @@ SourcesWriter >> bomSizeOf: bytes [
 { #category : #syncing }
 SourcesWriter >> edit: bytes class: aClass methods: someMethods only: someKeysOrNil staying: stayingKeys header: aBoolean [
 	"The text of the Tonel file bytes with the chunks someKeysOrNil name (all, when nil) made the image's: a chunk whose method someMethods holds is kept when its source and category are the method's or its text is the method's rendering, and replaced by the rendering otherwise; a chunk whose method someMethods does not hold is removed with the blank lines before it, unless it is one of stayingKeys; a method of someMethods no chunk holds is added after the last method. The header is kept, or rendered from the image when aBoolean. nil when bytes do not read as a Tonel class or extension file."
-	| split headerEnd out var next seen tail |
+	| split headerEnd out var next seen tail methods wanted staying |
 	split := self chunksOf: bytes.
 	split isNil ifTrue: [ ^ nil ].
+	methods := self methodsByKeyOf: someMethods.
+	wanted := self setOf: someKeysOrNil.
+	staying := stayingKeys asSet.
 	headerEnd := split at: 1.
 	out := StringBuilder new.
 	aBoolean
@@ -616,8 +626,8 @@ SourcesWriter >> edit: bytes class: aClass methods: someMethods only: someKeysOr
 	(split at: 2) do: [ :chunk |
 		| key method |
 		key := { chunk at: 4. chunk at: 5 }.
-		method := self method: key in: someMethods.
-		((someKeysOrNil isNil or: [ someKeysOrNil includes: key ]) and: [ method isNil and: [ (stayingKeys includes: key) not ] ])
+		method := methods at: (self wordOfKey: key) ifAbsent: [ nil ].
+		((wanted isNil or: [ wanted includes: key ]) and: [ method isNil and: [ (staying includes: key) not ] ])
 			ifTrue: [ "Removed: drop the blank lines before it and the chunk." next := (chunk at: 3) + 1 ]
 			ifFalse: [
 				out nextPutAll: (bytes decodeUtf8From: next to: (chunk at: 1) - 1).
@@ -625,7 +635,7 @@ SourcesWriter >> edit: bytes class: aClass methods: someMethods only: someKeysOr
 					ifTrue: [ out nextPutAll: (bytes decodeUtf8From: (chunk at: 1) to: (chunk at: 3)) ]
 					ifFalse: [
 						seen add: key.
-						out nextPutAll: (((someKeysOrNil isNil or: [ someKeysOrNil includes: key ]) and: [ (self chunk: chunk of: bytes holds: method) not ])
+						out nextPutAll: (((wanted isNil or: [ wanted includes: key ]) and: [ (self chunk: chunk of: bytes holds: method) not ])
 							ifTrue: [ self renderingOf: method ]
 							ifFalse: [ bytes decodeUtf8From: (chunk at: 1) to: (chunk at: 3) ]) ].
 				next := (chunk at: 3) + 1 ] ].
@@ -633,7 +643,7 @@ SourcesWriter >> edit: bytes class: aClass methods: someMethods only: someKeysOr
 	someMethods do: [ :method |
 		| key |
 		key := self keyOf: method.
-		((someKeysOrNil isNil or: [ someKeysOrNil includes: key ]) and: [ (seen includes: key) not ]) ifTrue: [
+		((wanted isNil or: [ wanted includes: key ]) and: [ (seen includes: key) not ]) ifTrue: [
 			out lf; lf; nextPutAll: (self renderingOf: method) ] ].
 	out nextPutAll: tail.
 	(tail isEmpty or: [ tail last ~= Character lf ]) ifTrue: [ out lf ].
@@ -718,14 +728,24 @@ SourcesWriter >> methodsOf: aClass kind: aKind package: aPackageName [
 
 { #category : #methods }
 SourcesWriter >> keyOf: aMethod [
-	"{ side. selector } of a method: #class for a metaclass's, #instance otherwise."
+	"{ side. selector } of a method: #class for a metaclass's, #instance otherwise. One step of compareSteps."
+	compareSteps := compareSteps + 1.
 	^ { (Behavior isMeta: aMethod methodClass) ifTrue: [ #class ] ifFalse: [ #instance ]. aMethod selector }
 ]
 
 { #category : #methods }
-SourcesWriter >> method: aKey in: someMethods [
-	"The method of someMethods whose { side. selector } is aKey, or nil."
-	^ someMethods detect: [ :each | (self keyOf: each) = aKey ] ifNone: [ nil ]
+SourcesWriter >> methodsByKeyOf: someMethods [
+	"someMethods by their keys' words (wordOfKey:). Every loop over the chunks of a file or over keys asks here, since a look through all methods for each
+	makes a save grow with the square of the class."
+	| methods |
+	methods := Dictionary new.
+	someMethods do: [ :each | methods at: (self wordOfKey: (self keyOf: each)) put: each ].
+	^ methods
+]
+
+{ #category : #methods }
+SourcesWriter >> setOf: someKeysOrNil [
+	^ someKeysOrNil isNil ifTrue: [ nil ] ifFalse: [ someKeysOrNil asSet ]
 ]
 
 { #category : #methods }
@@ -1438,11 +1458,7 @@ SourcesWriter >> classTargetsOf: aClassName kind: aKind package: aPackageName ba
 	((baseBytes notNil and: [ baseSplit isNil ]) or: [ diskBytes notNil and: [ diskSplit isNil ] ])
 		ifTrue: [ ^ { self unreadTargetOf: aPath hash: nil } ].
 	class := Smalltalk classNamed: aClassName asSymbol.
-	methods := Dictionary new.
-	class == nil ifFalse: [
-		(self methodsOf: class kind: aKind package: aPackageName) do: [ :method |
-			compareSteps := compareSteps + 1.
-			methods at: (self wordOfKey: (self keyOf: method)) put: method ] ].
+	methods := self methodsByKeyOf: (class == nil ifTrue: [ #() ] ifFalse: [ self methodsOf: class kind: aKind package: aPackageName ]).
 	targets := OrderedCollection new.
 	aKind == #class ifTrue: [
 		(self headerTargetOf: class named: aClassName base: baseBytes split: baseSplit disk: diskBytes split: diskSplit)
