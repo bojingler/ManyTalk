@@ -141,7 +141,7 @@ fn non_local_return_flags() {
 #[test]
 fn temporary_slot_kinds() {
     let method = compile(
-        "foo: a | var t | 1 to: 2 do: [ :i | t := i ]. [ :b | t := b ] value: a. ^ [ :c | | u | u := c ]",
+        "foo: a | var t | 1 to: 2 do: [ :i | t := i ]. a ifNotNil: [ :b | t := b ]. ^ [ :c | | u | u := c ]",
     );
     let kinds: Vec<(&str, TempKind)> = method
         .temps
@@ -239,21 +239,6 @@ fn inlining_decisions() {
             "foo ^ x to: 1 by: -1 do: [ :i | | t var u | t := i. t = 3 ifTrue: [ ^ t ]. u := t ]",
             "to:by:do:",
         ),
-        ("foo ^ [ 1 ] value", "value"),
-        ("foo ^ [ :a | a ] value: 1", "value:"),
-        ("foo ^ [ :a :b | a ] value: 1 value: 2", "value:value:"),
-        (
-            "foo ^ [ :a :b :c | a ] value: 1 value: 2 value: 3",
-            "value:value:value:",
-        ),
-        (
-            "foo ^ [ :a :b :c :d | a ] value: 1 value: 2 value: 3 value: 4",
-            "value:value:value:value:",
-        ),
-        (
-            "foo ^ [ :a | a ] valueWithArguments: #(1)",
-            "valueWithArguments:",
-        ),
         // ADR-004's amendment of slice WS-K90: the ifNil: family with literal blocks.
         ("foo ^ x ifNil: [ 1 ]", "ifNil:"),
         ("foo ^ x ifNotNil: [ 1 ]", "ifNotNil:"),
@@ -287,6 +272,22 @@ fn inlining_decisions() {
     }
     let not_inlined = [
         ("foo: b ^ x ifTrue: b", "ifTrue:"),
+        // An activation of its own, which the chain of senders shows (§28.1).
+        ("foo ^ [ 1 ] value", "value"),
+        ("foo ^ [ :a | a ] value: 1", "value:"),
+        ("foo ^ [ :a :b | a ] value: 1 value: 2", "value:value:"),
+        (
+            "foo ^ [ :a :b :c | a ] value: 1 value: 2 value: 3",
+            "value:value:value:",
+        ),
+        (
+            "foo ^ [ :a :b :c :d | a ] value: 1 value: 2 value: 3 value: 4",
+            "value:value:value:value:",
+        ),
+        (
+            "foo ^ [ :a | a ] valueWithArguments: #(1)",
+            "valueWithArguments:",
+        ),
         ("foo ^ x ifTrue: [ :a | a ]", "ifTrue:"),
         ("foo ^ x ifTrue: [ 1 ] ifFalse: 2", "ifTrue:ifFalse:"),
         ("foo: b ^ b whileTrue: [ 1 ]", "whileTrue:"),
@@ -352,15 +353,6 @@ fn inlining_decisions() {
             "{source} should send {selector}"
         );
     }
-    // Inside a real block within a loop, the frame is fresh per activation: inlined.
-    let method = compile("foo [ x do: [ :e | [ :a | [ a ] ] value: e ] ] repeat");
-    let inner = block(&method, 0);
-    assert!(
-        !inner
-            .literals
-            .iter()
-            .any(|l| matches!(l, Literal::Symbol(s) if s == "value:"))
-    );
 }
 
 #[test]
@@ -825,7 +817,7 @@ fn a_block_that_a_loop_evaluates_stays_a_closure_when_a_closure_keeps_its_variab
         ("foo 1 to: 3 do: [ :i | | var t | t := i. x add: t ]", 0),
         ("foo ^ y ifTrue: [ | var t | t := y. [ t ] ]", 1),
         ("foo ^ y ifNotNil: [ :a | | t | t := a. [ t ] ]", 1),
-        ("foo ^ [ :a | [ a ] ] value: y", 1),
+        ("foo ^ [ :a | [ a ] ] value: y", 2),
         (
             "foo [ x ] whileTrue: [ y ifTrue: [ | t | t := y. x add: t ] ]",
             0,

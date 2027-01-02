@@ -10,12 +10,12 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use mt_syntax::ast::{BlockNode, Expression, MethodNode, Statement, Temporary};
+use mt_syntax::ast::{BlockNode, Expression, Literal, MethodNode, Statement, Temporary};
 use mt_syntax::nesting::{NoStack, for_levels};
 use mt_syntax::{Span, TemporariesPolicy};
 
 use crate::bindings::{BindingAnalysis, method_analysis};
-use crate::codegen::{InlineForm, inline_shape};
+use crate::codegen::{InlineForm, inline_form};
 
 /// A `var` cell that all rounds of a loop shared up to 0.11, by its name and the span of the name in
 /// its declaration.
@@ -44,26 +44,69 @@ pub fn cells_once_shared(
     })
 }
 
-/// The blocks that the form inlines, and whether it is a loop.
-fn blocks_of<'b>(form: &InlineForm<'b>) -> (Vec<&'b BlockNode>, bool) {
-    match form {
-        InlineForm::IfTrue { then, .. } | InlineForm::And { then, .. } => (vec![*then], false),
+/// What 0.11 merged into the scope around a send.
+struct Merged<'b> {
+    blocks: Vec<&'b BlockNode>,
+    /// Whether the scope runs the blocks again and again.
+    is_loop: bool,
+    /// Whether the send is a `to:by:do:`, which was no inline form then.
+    has_step: bool,
+}
+
+/// The blocks that the send has for 0.11 to merge, by its shape: those of an inline form, and a literal block
+/// that is sent `value` with the arguments that it takes, which is a closure now.
+fn merged_in_0_11<'b>(
+    receiver: &'b Expression,
+    selector: &str,
+    arguments: &'b [Expression],
+) -> Option<Merged<'b>> {
+    let merged = |blocks, is_loop| Merged {
+        blocks,
+        is_loop,
+        has_step: false,
+    };
+    if let Expression::Block(block) = receiver {
+        let count = match (selector, arguments) {
+            ("value", []) => Some(0),
+            (
+                "valueWithArguments:",
+                [
+                    Expression::Literal {
+                        value: Literal::Array(items),
+                        ..
+                    },
+                ],
+            ) => Some(items.len()),
+            (_, [_, ..]) if selector == "value:".repeat(arguments.len()) => {
+                Some(arguments.len()).filter(|count| *count <= 4)
+            }
+            _ => None,
+        };
+        if count == Some(block.arguments.len()) {
+            return Some(merged(vec![block], false));
+        }
+    }
+    Some(match inline_form(receiver, selector, arguments)? {
+        InlineForm::IfTrue { then, .. } | InlineForm::And { then, .. } => merged(vec![then], false),
         InlineForm::IfFalse { otherwise, .. } | InlineForm::Or { otherwise, .. } => {
-            (vec![*otherwise], false)
+            merged(vec![otherwise], false)
         }
         InlineForm::IfTrueIfFalse {
             then, otherwise, ..
-        } => (vec![*then, *otherwise], false),
+        } => merged(vec![then, otherwise], false),
         InlineForm::While { cond, body, .. } => {
-            (std::iter::once(*cond).chain(*body).collect(), true)
+            merged(std::iter::once(cond).chain(body).collect(), true)
         }
-        InlineForm::Repeat { body } | InlineForm::ToDo { body, .. } => (vec![*body], true),
-        InlineForm::BindingBlock { block, .. } => (vec![*block], false),
+        InlineForm::Repeat { body } => merged(vec![body], true),
+        InlineForm::ToDo { body, step, .. } => Merged {
+            has_step: step.is_some(),
+            ..merged(vec![body], true)
+        },
         InlineForm::IfNil { first, second, .. } => {
             let second = second.map(|arm| arm.block);
-            (std::iter::once(first.block).chain(second).collect(), false)
+            merged(std::iter::once(first.block).chain(second).collect(), false)
         }
-    }
+    })
 }
 
 struct Walk {
@@ -81,18 +124,17 @@ impl Walk {
 
     /// Whether 0.11 compiled the inline form as a send: `to:by:do:` always, any other when a closure
     /// captured a parameter or a binding of a block that ran more than once.
-    fn was_sent(&self, receiver: &Expression, form: &InlineForm<'_>, in_loop: bool) -> bool {
-        if matches!(form, InlineForm::ToDo { step: Some(_), .. }) {
+    fn was_sent(&self, receiver: &Expression, form: &Merged<'_>, in_loop: bool) -> bool {
+        if form.has_step {
             return true;
         }
-        let (blocks, is_loop) = blocks_of(form);
-        if !is_loop && !in_loop {
+        if !form.is_loop && !in_loop {
             return false;
         }
         let key = (std::ptr::from_ref(receiver), in_loop);
         let decided = self.sent.borrow().get(&key).copied();
         decided.unwrap_or_else(|| {
-            let sent = blocks.into_iter().any(|block| {
+            let sent = form.blocks.iter().any(|block| {
                 let parameters = block.arguments.iter().map(|a| a.name.as_str());
                 let bindings = block.temporaries.iter().filter(|t| self.is_binding(t));
                 let names: Vec<&str> = parameters.chain(bindings.map(Temporary::name)).collect();
@@ -143,9 +185,9 @@ impl Walk {
                 arguments,
                 ..
             } => {
-                let form = inline_shape(receiver, selector, arguments)
+                let form = merged_in_0_11(receiver, selector, arguments)
                     .filter(|form| !self.was_sent(receiver, form, in_loop));
-                let merged = form.map_or(Vec::new(), |form| blocks_of(&form).0);
+                let merged = form.map_or(Vec::new(), |form| form.blocks);
                 std::iter::once(&**receiver)
                     .chain(arguments)
                     .any(|e| match e {
@@ -198,9 +240,10 @@ impl Walk {
                 arguments,
                 ..
             } => {
-                let form = inline_shape(receiver, selector, arguments)
+                let form = merged_in_0_11(receiver, selector, arguments)
                     .filter(|form| !self.was_sent(receiver, form, in_loop));
-                let (merged, is_loop) = form.map_or((Vec::new(), false), |form| blocks_of(&form));
+                let (merged, is_loop) =
+                    form.map_or((Vec::new(), false), |form| (form.blocks, form.is_loop));
                 for part in std::iter::once(&**receiver).chain(arguments) {
                     match part {
                         Expression::Block(b) if merged.iter().any(|m| std::ptr::eq(*m, b)) => {

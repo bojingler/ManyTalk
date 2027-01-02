@@ -108,7 +108,7 @@ ManifestBuilderTest >> testTemporarySlotKinds [
 	method's frame, a var temporary a cell; a block's own assign-once temporary a binding; bindings
 	are written by popBindTemporary, never stored."
 	| model closure code |
-	model := self compile: 'foo: a | var t | 1 to: 2 do: [ :i | t := i ]. [ :b | t := b ] value: a. ^ [ :c | | u | u := c ]'.
+	model := self compile: 'foo: a | var t | 1 to: 2 do: [ :i | t := i ]. a ifNotNil: [ :b | t := b ]. ^ [ :c | | u | u := c ]'.
 	self assert: (model temps collect: [ :each | Array with: each name with: each kind ])
 		equals: { #(#a #argument) asArray. #(#t #temporary) asArray. #(#i #binding) asArray. #(#b #binding) asArray }.
 	self assert: model numArgs equals: 1.

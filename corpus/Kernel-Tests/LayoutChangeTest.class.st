@@ -470,8 +470,8 @@ LayoutChangeTest >> testEveryVariableKeepsItsContentsWhereverItGoes [
 		#classes -> { { class. #(#new #third #alpha) }. { below. #(#other #own) } }.
 		#renamed -> { { class. #gamma. #third } } }.
 	self assert: 2 equals: counts size.
-	"One instance and one method of each."
-	self assert: #(#(1 1) #(1 1)) asArray printString equals: (counts collect: [ :each | { each at: 2. each at: 3 } ]) asArray printString.
+	"One instance and one method of each, the second one's with a block."
+	self assert: #(#(1 1) #(1 2)) asArray printString equals: (counts collect: [ :each | { each at: 2. each at: 3 } ]) asArray printString.
 	self assert: #(1 3) asArray equals: (above perform: #both).
 	self assert: #(10 30 40 50 40) asArray equals: (instance perform: #all).
 	self assert: #(nil 3 1) asArray equals: ((1 to: 3) collect: [ :index | above instVarAt: index ]) asArray.

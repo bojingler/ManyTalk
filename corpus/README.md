@@ -114,9 +114,8 @@ into an image and `manytalk verify` proves the image matches them.
   WS-B7.1 on and a second class without a superclass from WS-K10 on.
 - Every method is preceded by `{ #category : #accessing }`; the pattern follows Tonel:
   `Point >> + aPoint [ ... ]`, `Point class >> x: ax y: ay [ ... ]`.
-- Standard Smalltalk-80 syntax only (ADR-004): immutable locals are binding blocks
-  `[:x | ...] value: expr` (the kernel uses the form in `Object>>printString`,
-  `HashedCollection>>growTo:` and `TestCase class>>run`); `#( )` literals are values of the class
+- Standard Smalltalk-80 syntax only (ADR-004): the standard form of an immutable local is a binding block,
+  `[:x | ...] value: expr`, a closure as any other; where code runs often, use a temporary; `#( )` literals are values of the class
   `LiteralArray` (spec §1.11; ADR-042), as string, symbol and byte-array literals are values; brace arrays are `Array with:...`
   sugar.
 - Temporaries (ADR-012): a plain `| x |` is an assign-once binding (one assignment statement in

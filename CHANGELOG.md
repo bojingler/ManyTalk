@@ -337,7 +337,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     | the same of another process's | an answer, but for `tempAt:` | `OwnershipError` |
     | `tempAt:put:` | stored into a `var` | `InvalidContextOperation` |
     | `home` in the body of a future, a task, a fork or a safe callable | `nil` | a `HomeDescriptor`, which tells the method |
-    | `[ thisContext ] value` | the context of the method around it | that of the block |
+    | `thisContext` in `[ … ] value`, and `thisContext sender` in what such a block calls | the method around the block | the block |
     | `copy` of a context | `OwnershipError` | `InvalidContextOperation` |
     | `thisContext sender` in the method that an actor's message calls | the runtime's `ActorMessage` | `nil` |
 
@@ -347,6 +347,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
     Read what you need while it runs, in the handler for example, and keep that. `isLive` tells whether it still does. `selector`, `method`,
     `printString` and the new `process` are answered as before, also afterwards and for everybody.
+
+    `[ … ] value` and `[ :x | … ] value: 3`, written just so, are a call now, and no longer a part of the method. Where one stands in a loop that runs very often,
+    use a temporary in its place: `| x | x := 3.`
 
     *With an error in the build:* a program whose own package adds a method to `Context` or `BlockClosure` that these classes have now, such as
     `BlockClosure >> home` or `Context >> isLive`, `process`, `variableNames`, `variableNamed:`, `sourceText` and `sourceRange`. Remove yours, or rename it.

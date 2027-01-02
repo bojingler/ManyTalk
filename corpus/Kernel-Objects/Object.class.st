@@ -580,9 +580,10 @@ Object >> printOn: aStream [
 
 { #category : #printing }
 Object >> printString [
-	"The builder is an immutable local (a binding block, ADR-004): created once, never
-	rebound, released when the binding block completes."
-	^ [ :builder | self printOn: builder. builder contents ] value: StringBuilder new
+	| builder |
+	builder := StringBuilder new.
+	self printOn: builder.
+	^ builder contents
 ]
 
 { #category : #printing }

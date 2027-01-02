@@ -31,10 +31,11 @@ SelectStream >> fillBuffer [
 	"Read source elements until one satisfies the block (it is then buffered) or the source
 	ends. Mutates my buffer and the source's position."
 	[ buffered or: [ source atEnd ] ] whileFalse: [
-		[ :candidate |
-			(block value: candidate) ifTrue: [
-				buffer := candidate.
-				buffered := true ] ] value: source next ]
+		| candidate |
+		candidate := source next.
+		(block value: candidate) ifTrue: [
+			buffer := candidate.
+			buffered := true ] ]
 ]
 
 { #category : #testing }

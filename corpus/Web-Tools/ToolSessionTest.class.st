@@ -4380,12 +4380,6 @@ ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms [
 		at: #repeat put: 'p: x | var n | n := 0. [ n := n + 1. n >= x ifTrue: [ ^ n ] ] repeat';
 		at: #to:do: put: 'p: x | var n | n := 0. 1 to: x do: [ :i | n := n + i ]. ^ n';
 		at: #to:by:do: put: 'p: x | var n | n := 0. x to: 1 by: -1 do: [ :i | n := n + i ]. ^ n';
-		at: #value put: 'p: x ^ [ x ] value';
-		at: #value: put: 'p: x ^ [ :a | a ] value: x';
-		at: #value:value: put: 'p: x ^ [ :a :b | a ] value: x value: x';
-		at: #value:value:value: put: 'p: x ^ [ :a :b :c | a ] value: x value: x value: x';
-		at: #value:value:value:value: put: 'p: x ^ [ :a :b :c :d | a ] value: x value: x value: x value: x';
-		at: #valueWithArguments: put: 'p: x ^ [ :a :b | a ] valueWithArguments: #(1 2)';
 		at: #ifNil: put: 'p: x ^ x ifNil: [ 1 ]';
 		at: #ifNotNil: put: 'p: x ^ x ifNotNil: [ :a | a ]';
 		at: #ifNil:ifNotNil: put: 'p: x ^ x ifNil: [ 1 ] ifNotNil: [ :a | a ]';
@@ -4405,12 +4399,6 @@ ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms [
 		at: #repeat put: 'p: x q: y ^ x repeat';
 		at: #to:do: put: 'p: x q: y ^ 1 to: x do: y';
 		at: #to:by:do: put: 'p: x q: y ^ x to: 1 by: -1 do: y';
-		at: #value put: 'p: x q: y ^ x value';
-		at: #value: put: 'p: x q: y ^ x value: y';
-		at: #value:value: put: 'p: x q: y ^ x value: y value: y';
-		at: #value:value:value: put: 'p: x q: y ^ x value: y value: y value: y';
-		at: #value:value:value:value: put: 'p: x q: y ^ x value: y value: y value: y value: y';
-		at: #valueWithArguments: put: 'p: x q: y ^ x valueWithArguments: y';
 		at: #ifNil: put: 'p: x q: y ^ x ifNil: y';
 		at: #ifNotNil: put: 'p: x q: y ^ x ifNotNil: y';
 		at: #ifNil:ifNotNil: put: 'p: x q: y ^ x ifNil: y ifNotNil: y';

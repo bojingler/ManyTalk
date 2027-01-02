@@ -17,8 +17,8 @@ one is a fresh copy; none exposes an address (§31).
 
 My blocks (ADR-T01 F row H10; decision T18) are the CompiledBlocks of my literal
 frame and of theirs, counted from 1 depth first in literal order, a block before the blocks
-nested in it — the order disassembly lists them; a literal block of an inlined form (ifTrue:, a
-binding block, a loop body) compiled to control flow and is none. blocks answers them, blockCount
+nested in it — the order disassembly lists them; a literal block of an inlined form (ifTrue:,
+a loop body) compiled to control flow and is none. blocks answers them, blockCount
 counts them, isCleanBlockAt: tells the clean ones, and cleanBlockAt:copying: makes a closure of a
 clean one over the captured values BlockClosure >> cleanParts answered, so that a TESSERA home can
 register every clean block of its classes' methods by class, side, selector and index and run a

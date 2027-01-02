@@ -977,3 +977,25 @@ golden code; the whole corpus at the fixpoint; `LoopVariablesTest` in the image 
 methods fail with the compiler before. Beside them 120,000 generated programs, which nest all inline forms and
 closures and capture at every level: each answers what the same program answers with every form written as a send.
 Of those programs 8,280 answered something else before.
+
+## Amendment (a literal block that is sent `value` is a closure, 2027-01-02)
+
+The compiler no longer merges `[ … ] value`, `[ :x | … ] value: e` and their kin, up to four arguments and `valueWithArguments:` with a literal array,
+into the method. Each is a closure and a send as any other. What the decision above says of the inlining of a binding block is withdrawn; its
+meaning stays, as does the list of the control messages that are merged.
+
+**Why.** §28.1: the chain of senders presents "the activations of its methods and blocks". A merged block has none. So a method that such a block calls saw
+the method as its sender, unless `thisContext` stood in the block, for which one version of the compiler made an exception. That is a rule
+nobody can guess: whether `ask` or `[] in ask` has called depended on a word elsewhere in the block.
+
+**What it costs.** The form was merged because it was the only immutable local. Since ADR-012 `| x | x := e` is one, without a block, and the compiler still
+merges nothing else for it. The corpus had some 45 such places outside its tests, TESSERA one, the well-known benchmarks none. Three of them ran often,
+`printString`, the growth of a hashed collection and the search of a lazy stream, and have a temporary now. A program that evaluates such a block
+in a hot loop pays a closure and an activation for each round. Compiled, a round of `1 to: n do: [ :i | s := s + ([ :x | x + 1 ] value: i) ]` takes
+17 times the instructions of the one with a temporary.
+
+**What is left.** The blocks of `ifTrue:`, `and:`, `whileTrue:`, `to:do:`, `ifNil:` and the others are parts of the method, as in every Smalltalk, and `thisContext`
+in one of them is the method's. With closures in their place, a round of a loop with an `ifTrue:` that adds a number would take 40 times the instructions.
+
+Both compilers lost the form (`InlineForm::BindingBlock`, `#bindingBlock`), and the exception with it. Its parameter is an argument now, and the refusal of a store
+into it says so. `code.senders` of `value` finds these places like all others.

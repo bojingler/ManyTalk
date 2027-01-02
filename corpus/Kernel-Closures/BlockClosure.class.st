@@ -8,8 +8,8 @@ of IdentityObject's or of Object's, nor one a super send reaches —, since none
 one and a method is installed only in the class it was compiled for or a subclass of it (§28.3;
 D141). value and its arity variants evaluate me synchronously in the invoking process (one
 primitive, blockValue, dispatching on the sending method's arity). whileTrue: and friends are
-real methods for non-literal receivers; the compiler inlines the literal-block forms, as it
-inlines a literal block receiver of value:-family messages (binding blocks, ADR-004).
+real methods for non-literal receivers; the compiler inlines the literal-block forms. A literal
+block that is sent value is no such form: I am made, and evaluated as an activation of my own (§28.1).
 
 Crossing an execution boundary as code uses my compiled block's capture manifest (§6.8.3); as
 data I am rejected (§6.8.11) unless converted first with asSafeCallable or asSafeCallableUnder:

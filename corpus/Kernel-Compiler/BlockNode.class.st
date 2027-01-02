@@ -1,7 +1,7 @@
 "I am a block literal [ :x | | t | ... ] (mt_syntax::ast::BlockNode): the parameters (VariableNodes)
 and the body (a SequenceNode of temporaries and statements). My span runs from [ to ] inclusive,
 widened to the parentheses when I am parenthesised. Whether I am inlined (the ifTrue:-family, the
-while-forms, to:do:, and:/or:, a binding block of the value:-family, ADR-004, and since slice
+while-forms, to:do:, and:/or:, and since slice
 WS-K90 an arm of the ifNil:-family) is the back end's decision; the tree records the literal."
 Class {
 	#name : #BlockNode,

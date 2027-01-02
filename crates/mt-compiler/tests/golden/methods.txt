@@ -652,81 +652,134 @@ method Point>>collectBlocks
             0 pushOuterTemporary 1 0              ; i
             3 returnBlock
 
-=== binding blocks of every arity
+=== literal blocks sent value, of every arity
 bindings | r | r := [ :a | a + 1 ] value: 2. r := [ :a :b | a + b ] value: r value: 3. r := [ :a :b :c | a + b + c ] value: 1 value: 2 value: 3. r := [ :a :b :c :d | a + b + c + d ] value: 1 value: 2 value: 3 value: 4. r := [ 42 ] value. r := [ :a :b | a - b ] valueWithArguments: #(10 3). ^ r
 ---
 method Point>>bindings
-  arguments 0 temporaries 13 max-stack 4
-  temps r(temporary) a(binding) a(binding) b(binding) a(binding) b(binding) c(binding) a(binding) b(binding) c(binding) d(binding) a(binding) b(binding)
+  arguments 0 temporaries 1 max-stack 5
+  temps r(temporary)
   literals
-    0 2
-    1 1
-    2 3
-    3 4
-    4 42
-    5 10
+    0 <block>
+    1 2
+    2 #value:
+    3 <block>
+    4 3
+    5 #value:value:
+    6 <block>
+    7 1
+    8 #value:value:value:
+    9 <block>
+    10 4
+    11 #value:value:value:value:
+    12 <block>
+    13 #value
+    14 <block>
+    15 #(10 3)
+    16 #valueWithArguments:
   code
-        0 pushLiteral 0                       ; 2
-        2 popBindTemporary 1                  ; a
-        4 pushTemporary 1                     ; a
-        6 pushLiteral 1                       ; 1
-        8 sendSpecial 0                       ; #+
-       10 popStoreTemporary 0                 ; r
-       12 pushTemporary 0                     ; r
-       14 pushLiteral 2                       ; 3
-       16 popBindTemporary 3                  ; b
-       18 popBindTemporary 2                  ; a
-       20 pushTemporary 2                     ; a
-       22 pushTemporary 3                     ; b
-       24 sendSpecial 0                       ; #+
-       26 popStoreTemporary 0                 ; r
-       28 pushLiteral 1                       ; 1
-       30 pushLiteral 0                       ; 2
-       32 pushLiteral 2                       ; 3
-       34 popBindTemporary 6                  ; c
-       36 popBindTemporary 5                  ; b
-       38 popBindTemporary 4                  ; a
-       40 pushTemporary 4                     ; a
-       42 pushTemporary 5                     ; b
-       44 sendSpecial 0                       ; #+
-       46 pushTemporary 6                     ; c
-       48 sendSpecial 0                       ; #+
+        0 createBlock 0 0                     ; block 0
+        3 pushLiteral 1                       ; 2
+        5 send 2 1                            ; #value:
+        8 popStoreTemporary 0                 ; r
+       10 createBlock 3 0                     ; block 3
+       13 pushTemporary 0                     ; r
+       15 pushLiteral 4                       ; 3
+       17 send 5 2                            ; #value:value:
+       20 popStoreTemporary 0                 ; r
+       22 createBlock 6 0                     ; block 6
+       25 pushLiteral 7                       ; 1
+       27 pushLiteral 1                       ; 2
+       29 pushLiteral 4                       ; 3
+       31 send 8 3                            ; #value:value:value:
+       34 popStoreTemporary 0                 ; r
+       36 createBlock 9 0                     ; block 9
+       39 pushLiteral 7                       ; 1
+       41 pushLiteral 1                       ; 2
+       43 pushLiteral 4                       ; 3
+       45 pushLiteral 10                      ; 4
+       47 send 11 4                           ; #value:value:value:value:
        50 popStoreTemporary 0                 ; r
-       52 pushLiteral 1                       ; 1
-       54 pushLiteral 0                       ; 2
-       56 pushLiteral 2                       ; 3
-       58 pushLiteral 3                       ; 4
-       60 popBindTemporary 10                 ; d
-       62 popBindTemporary 9                  ; c
-       64 popBindTemporary 8                  ; b
-       66 popBindTemporary 7                  ; a
-       68 pushTemporary 7                     ; a
-       70 pushTemporary 8                     ; b
-       72 sendSpecial 0                       ; #+
-       74 pushTemporary 9                     ; c
-       76 sendSpecial 0                       ; #+
-       78 pushTemporary 10                    ; d
-       80 sendSpecial 0                       ; #+
-       82 popStoreTemporary 0                 ; r
-       84 pushLiteral 4                       ; 42
-       86 popStoreTemporary 0                 ; r
-       88 pushLiteral 5                       ; 10
-       90 pushLiteral 2                       ; 3
-       92 popBindTemporary 12                 ; b
-       94 popBindTemporary 11                 ; a
-       96 pushTemporary 11                    ; a
-       98 pushTemporary 12                    ; b
-      100 sendSpecial 1                       ; #-
-      102 popStoreTemporary 0                 ; r
-      104 pushTemporary 0                     ; r
-      106 returnMethod
+       52 createBlock 12 0                    ; block 12
+       55 send 13 0                           ; #value
+       58 popStoreTemporary 0                 ; r
+       60 createBlock 14 0                    ; block 14
+       63 pushLiteral 15                      ; #(10 3)
+       65 send 16 1                           ; #valueWithArguments:
+       68 popStoreTemporary 0                 ; r
+       70 pushTemporary 0                     ; r
+       72 returnMethod
+  block 0 depth 1
+    arguments 1 temporaries 1 max-stack 2 nlr false
+    temps a(argument)
+    manifest (none)
+    literals
+      0 1
+    code
+          0 pushTemporary 0                     ; a
+          2 pushLiteral 0                       ; 1
+          4 sendSpecial 0                       ; #+
+          6 returnBlock
+  block 3 depth 1
+    arguments 2 temporaries 2 max-stack 2 nlr false
+    temps a(argument) b(argument)
+    manifest (none)
+    literals
+    code
+          0 pushTemporary 0                     ; a
+          2 pushTemporary 1                     ; b
+          4 sendSpecial 0                       ; #+
+          6 returnBlock
+  block 6 depth 1
+    arguments 3 temporaries 3 max-stack 2 nlr false
+    temps a(argument) b(argument) c(argument)
+    manifest (none)
+    literals
+    code
+          0 pushTemporary 0                     ; a
+          2 pushTemporary 1                     ; b
+          4 sendSpecial 0                       ; #+
+          6 pushTemporary 2                     ; c
+          8 sendSpecial 0                       ; #+
+         10 returnBlock
+  block 9 depth 1
+    arguments 4 temporaries 4 max-stack 2 nlr false
+    temps a(argument) b(argument) c(argument) d(argument)
+    manifest (none)
+    literals
+    code
+          0 pushTemporary 0                     ; a
+          2 pushTemporary 1                     ; b
+          4 sendSpecial 0                       ; #+
+          6 pushTemporary 2                     ; c
+          8 sendSpecial 0                       ; #+
+         10 pushTemporary 3                     ; d
+         12 sendSpecial 0                       ; #+
+         14 returnBlock
+  block 12 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 42
+    code
+          0 pushLiteral 0                       ; 42
+          2 returnBlock
+  block 14 depth 1
+    arguments 2 temporaries 2 max-stack 2 nlr false
+    temps a(argument) b(argument)
+    manifest (none)
+    literals
+    code
+          0 pushTemporary 0                     ; a
+          2 pushTemporary 1                     ; b
+          4 sendSpecial 1                       ; #-
+          6 returnBlock
 
-=== binding blocks inside a loop: captured parameter is a real send
+=== literal blocks sent value inside a loop
 bindingInLoop | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | [ :j | blocks add: [ j ] ] value: i. [ :k | blocks add: k ] value: i ]. ^ blocks
 ---
 method Point>>bindingInLoop
-  arguments 0 temporaries 3 max-stack 3
-  temps blocks(temporary) i(binding) k(binding)
+  arguments 0 temporaries 2 max-stack 3
+  temps blocks(temporary) i(binding)
   literals
     0 OrderedCollection (global)
     1 #new
@@ -734,7 +787,7 @@ method Point>>bindingInLoop
     3 3
     4 <block>
     5 #value:
-    6 #add:
+    6 <block>
   code
         0 pushGlobal 0                        ; OrderedCollection (global)
         2 send 1 0                            ; #new
@@ -745,25 +798,23 @@ method Point>>bindingInLoop
        12 pushTemporary 1                     ; i
        14 pushLiteral 3                       ; 3
        16 sendSpecial 8                       ; #<=
-       18 jumpIfFalse 32                      ; -> 53
+       18 jumpIfFalse 29                      ; -> 50
        21 createBlock 4 0                     ; block 4
        24 pushTemporary 1                     ; i
        26 send 5 1                            ; #value:
        29 pop
-       30 pushTemporary 1                     ; i
-       32 popBindTemporary 2                  ; k
-       34 pushTemporary 0                     ; blocks
-       36 pushTemporary 2                     ; k
-       38 send 6 1                            ; #add:
-       41 pop
-       42 pushTemporary 1                     ; i
-       44 pushLiteral 2                       ; 1
-       46 sendSpecial 0                       ; #+
-       48 popBindTemporary 1                  ; i
-       50 jumpBackward 41                     ; -> 12
-       53 pop
-       54 pushTemporary 0                     ; blocks
-       56 returnMethod
+       30 createBlock 6 0                     ; block 6
+       33 pushTemporary 1                     ; i
+       35 send 5 1                            ; #value:
+       38 pop
+       39 pushTemporary 1                     ; i
+       41 pushLiteral 2                       ; 1
+       43 sendSpecial 0                       ; #+
+       45 popBindTemporary 1                  ; i
+       47 jumpBackward 38                     ; -> 12
+       50 pop
+       51 pushTemporary 0                     ; blocks
+       53 returnMethod
   block 4 depth 1
     arguments 1 temporaries 1 max-stack 2 nlr false
     temps j(argument)
@@ -783,33 +834,53 @@ method Point>>bindingInLoop
       code
             0 pushOuterTemporary 1 0              ; j
             3 returnBlock
+  block 6 depth 1
+    arguments 1 temporaries 1 max-stack 2 nlr false
+    temps k(argument)
+    manifest blocks (mutable cell, level 1, index 0)
+    literals
+      0 #add:
+    code
+          0 pushOuterTemporary 1 0              ; blocks
+          3 pushTemporary 0                     ; k
+          5 send 0 1                            ; #add:
+          8 returnBlock
 
-=== binding block parameter captured by a closure outside a loop
+=== the parameter of a literal block sent value, captured by a closure in it
 bindingCaptured ^ [ :input | [ Point evaluate: input ] ] value: self computeInput
 ---
 method Point>>bindingCaptured
-  arguments 0 temporaries 1 max-stack 1
-  temps input(binding)
+  arguments 0 temporaries 0 max-stack 2
   literals
-    0 #computeInput
-    1 <block>
+    0 <block>
+    1 #computeInput
+    2 #value:
   code
-        0 pushSelf
-        1 send 0 0                            ; #computeInput
-        4 popBindTemporary 0                  ; input
-        6 createBlock 1 0                     ; block 1
-        9 returnMethod
-  block 1 depth 1
-    arguments 0 temporaries 0 max-stack 2 nlr false
-    manifest input (immutable binding, level 1, index 0)
+        0 createBlock 0 0                     ; block 0
+        3 pushSelf
+        4 send 1 0                            ; #computeInput
+        7 send 2 1                            ; #value:
+       10 returnMethod
+  block 0 depth 1
+    arguments 1 temporaries 1 max-stack 1 nlr false
+    temps input(argument)
+    manifest (none)
     literals
-      0 Point (global)
-      1 #evaluate:
+      0 <block>
     code
-          0 pushGlobal 0                        ; Point (global)
-          2 pushOuterTemporary 1 0              ; input
-          5 send 1 1                            ; #evaluate:
-          8 returnBlock
+          0 createBlock 0 0                     ; block 0
+          3 returnBlock
+    block 0 depth 2
+      arguments 0 temporaries 0 max-stack 2 nlr false
+      manifest input (immutable binding, level 1, index 0)
+      literals
+        0 Point (global)
+        1 #evaluate:
+      code
+            0 pushGlobal 0                        ; Point (global)
+            2 pushOuterTemporary 1 0              ; input
+            5 send 1 1                            ; #evaluate:
+            8 returnBlock
 
 === control messages that are not inlined
 notInlined: aBlock | r | r := aBlock value. r := x ifTrue: aBlock. r := aBlock whileTrue: [ 1 ]. r := [ :a | a ] value. r := [ 1 ] value: 2. r := x ifTrue: [ :a | a ]. r := [ :a | a ] valueWithArguments: { 1 }. ^ r

@@ -325,9 +325,8 @@ impl Session {
     }
 }
 
-/// A doit's clean closure over an Integer, a String, a Symbol and a stand-in, its first block: the
-/// block around it, sent `value`, is a binding block and inlined (ADR-004), as the wrappers of
-/// `Session::run` and `Session::eval` are, so its temporaries are the doit's.
+/// A doit's clean closure over an Integer, a String, a Symbol and a stand-in, in a block that is sent
+/// `value`, as the wrappers of `Session::run` and `Session::eval` are.
 fn four() -> String {
     format!(
         "([ | n s y r | n := 40. s := 'clean'. y := #shipped. r := {STAND_IN}. \
@@ -350,9 +349,10 @@ fn a_clean_closure_is_described_and_rebuilt_in_every_mode() {
     let four = four();
     let rebuilt = rebuilt_four();
     let cases: Vec<(String, &str)> = vec![
-        // The description: read-only, the doit's first block, the four values in slot order.
+        // The description: read-only, the doit's fourth block, in three that are sent value, and the four
+        // values in slot order.
         (format!("{four} cleanParts isReadOnly"), "true"),
-        (format!("({four} cleanParts at: 2)"), "1"),
+        (format!("({four} cleanParts at: 2)"), "4"),
         (format!("({four} cleanParts at: 3) isReadOnly"), "true"),
         (format!("({four} cleanParts at: 3) size"), "4"),
         (format!("({four} cleanParts at: 3) first"), "40"),
@@ -391,15 +391,15 @@ fn a_clean_closure_is_described_and_rebuilt_in_every_mode() {
         ),
         (
             format!(
-                "[ ({four} cleanParts at: 1) cleanBlockAt: 2 copying: #() ] \
+                "[ ({four} cleanParts at: 1) cleanBlockAt: 5 copying: #() ] \
                  on: CleanBlockError do: [ :e | e return: e reason ]"
             ),
-            // Block 1 is the receiver of on:do:, block 2 the four-value block in it.
+            // Block 3 is the receiver of on:do:, block 5 the four-value block in it.
             "#valueCount",
         ),
         (
             format!(
-                "[ ({four} cleanParts at: 1) cleanBlockAt: 4 copying: #() ] \
+                "[ ({four} cleanParts at: 1) cleanBlockAt: 7 copying: #() ] \
                  on: CleanBlockError do: [ :e | e return: e reason ]"
             ),
             "#noSuchBlock",
@@ -425,7 +425,7 @@ fn a_clean_closure_is_described_and_rebuilt_in_every_mode() {
         (
             format!(
                 "| p | p := {four} cleanParts. (1 to: 200) inject: 0 into: [ :sum :i | \
-                 sum + (((p at: 1) cleanBlockAt: 1 copying: (p at: 3)) value: i) first ]"
+                 sum + (((p at: 1) cleanBlockAt: (p at: 2) copying: (p at: 3)) value: i) first ]"
             ),
             "28100",
         ),
@@ -453,8 +453,8 @@ fn a_clean_closure_is_described_and_rebuilt_in_every_mode() {
 
 #[test]
 fn a_rebuilt_closures_environment_is_the_runtimes_own() {
-    // Block 2 sits in block 1 of the doit and captures block 1's argument (scope level 1) and
-    // the doit's temporary (level 2): its rebuilt closure's outer context is the first of two
+    // The inner block captures the argument of the block around it (scope level 1) and the temporary
+    // of the one around that (level 2): its rebuilt closure's outer context is the first of two
     // fresh runtime-protected contexts chained through OUTER, each holding its level's value at
     // its last slot (the binding's index), HOME `nil`, FRAME_ID -1; the receiver is `nil`.
     let mut s = Session::open(None);
@@ -464,17 +464,17 @@ fn a_rebuilt_closures_environment_is_the_runtimes_own() {
         s.eval(&format!("({inner} cleanParts at: 3) asArray")),
         "#(5 7)"
     );
-    assert_eq!(s.eval(&format!("({inner} cleanParts at: 2)")), "2");
+    assert_eq!(s.eval(&format!("({inner} cleanParts at: 2)")), "5");
     assert_eq!(
         s.eval(
             "| a outer | a := 7. outer := [ :x | [ :y | x + y + a ] ]. \
-             (outer compiledBlock method cleanBlockAt: 2 copying: #(1 2)) value: 3"
+             (outer compiledBlock method cleanBlockAt: 4 copying: #(1 2)) value: 3"
         ),
         "6",
-        "a doit's method is the doit's own: its block 2 is the nested one"
+        "a doit's method is the doit's own: its block 4 is the nested one"
     );
     let closure = s.run(&format!(
-        "| p | p := {inner} cleanParts. (p at: 1) cleanBlockAt: 2 copying: #(1 2)"
+        "| p | p := {inner} cleanParts. (p at: 1) cleanBlockAt: (p at: 2) copying: #(1 2)"
     ));
     let nil = s.interp.nil();
     let class_of = |s: &Session, oop: Oop| s.heap.class_index_of(oop);

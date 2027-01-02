@@ -94,7 +94,7 @@ PolicyRulesTest >> testStoresIntoArgumentsAndBindings [
 	error := self violationIn: 'foo: a a := 1'.
 	self assert: error problem equals: 'cannot store into argument a: it keeps its value; use a temporary of your own'.
 	error := self violationIn: 'foo ^ [ :b | b := 2 ] value: 1'.
-	self assert: (error problem includesSubstring: 'binding') description: error problem.
+	self assert: (error problem includesSubstring: 'argument b') description: error problem.
 	error := self violationIn: 'foo 1 to: 3 do: [ :i | i := 0 ]'.
 	self assert: (error problem includesSubstring: 'loop variable') description: error problem.
 	error := self violationIn: 'foo 3 to: 1 by: -1 do: [ :i | i := 0 ]'.
@@ -177,11 +177,11 @@ PolicyRulesTest >> testSuperMustBeAReceiver [
 { #category : #tests }
 PolicyRulesTest >> testTheFirstViolationInCompilationOrderWins [
 	"The pragmas before the body, a sequence's returns before its statements, a selector before
-	its receiver (Compiler::check_selector), the binding block's argument before its body."
+	its receiver (Compiler::check_selector), a literal block that is sent value: before the argument."
 	self assertPolicy: 'foo <primitive: 60> ^ 1. 2' rule: #numberedPrimitive excerpt: '<primitive: 60>'.
 	self assertPolicy: 'foo ^ 1. self true' rule: #statementAfterReturn excerpt: 'self true'.
 	self assertPolicy: 'foo ^ (self bar: super) true' rule: #reservedWordSelector excerpt: '(self bar: super) true'.
-	self assertPolicy: 'foo ^ [ :b | b := 1 ] value: super' rule: #superAsValue excerpt: 'super'.
+	self assertPolicy: 'foo ^ [ :b | b := 1 ] value: super' rule: #cannotStoreIntoArgument excerpt: 'b'.
 	self assertPolicy: 'foo: a ^ { a := 1. ^ 2 }' rule: #returnInBraceArray excerpt: '^ 2'
 ]
 

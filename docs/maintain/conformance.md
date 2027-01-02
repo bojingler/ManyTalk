@@ -3720,8 +3720,7 @@ is listed here again, and `StagedConformance current deviations` names what it w
 
 One point has no row and is open. §28.1 wants the chain of senders to show the activations of a process's methods and blocks, and a block that the compiler
 merges into its method has none: the method that it calls sees the method as its sender. These are the blocks of `ifTrue:`, `and:`, `whileTrue:`, `to:do:`,
-`ifNil:` and the other control messages, as in every Smalltalk, and a literal block that is evaluated where it stands (`[ … ] value`) and doesn't name
-`thisContext`.
+`ifNil:` and the other control messages, as in every Smalltalk (ADR-004's amendment on a literal block that is sent `value`).
 
 Met since the revision, of those that were listed here: **a changed class layout that reaches the instances that exist** (§28.3;
 F-34.3-248, F-34.3-591 to F-34.3-596 and E-33.6-59). On 2027-01-01 the tests of these eight rows passed 1,000 seeds each under the reference

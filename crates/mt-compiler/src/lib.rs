@@ -100,10 +100,8 @@
 //!   (ADR-004's amendment of slice WS-K90): an identity test with nil, no message sent, so an
 //!   override of these selectors is not reached from such a site; a missing arm answers the
 //!   receiver. Non-literal arguments and other arities are ordinary sends.
-//! - Binding blocks (`[:x | ...] value: e`, the `value:`-family up to four arguments and
-//!   `valueWithArguments:` of a literal array) are inlined with their parameters as
-//!   immutable bindings of the enclosing scope, initialised by `popBindTemporary`.
-//!   Non-literal receivers and arity mismatches are ordinary sends.
+//! - A literal block that is sent `value`, `[:x | ...] value: e`, is a closure and a send as any other: its activation is one of the
+//!   chain of senders (§28.1).
 //! - A block of such a form that a loop evaluates stays a closure when a closure in it captures a
 //!   parameter or a temporary that it declares: each evaluation of a block has variables of its own,
 //!   and the closure may keep them (§4.12.4, §6.8.4; ADR-004's amendment of slice WS-FL). It is

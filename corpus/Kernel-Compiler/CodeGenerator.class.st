@@ -4,8 +4,7 @@ class context (ScopeAnalyser) under a temporaries policy, and answers a MethodMo
 BlockModels — the model the Rust compiler produces for the same source, which the bootstrap
 fixpoint proves (B.4). I keep a stack of real scopes (CodeScope: the method and every block that
 becomes a closure), each owning its slot table, literal frame, code, stack-depth and capture
-bookkeeping; inlined blocks (the ifTrue:-family, and:/or:, the while-forms, repeat, to:do:, the
-binding blocks of the value:-family and valueWithArguments: of a literal array, ADR-004, and since
+bookkeeping; inlined blocks (the ifTrue:-family, and:/or:, the while-forms, repeat, to:do: and since
 slice WS-K90 the ifNil:-family, an identity test with nil whose not-nil arm binds the receiver to
 its parameter, ADR-004's amendment) open no scope: their parameters and temporaries become slots of the enclosing real scope, visible through a
 frame pushed for the inlined body. Variable resolution walks frames innermost-first and scopes
@@ -67,7 +66,7 @@ it). Built by slice WS-B6.2; the forms' desugaring by WS-B6.3."
 Class {
 	#name : #CodeGenerator,
 	#superclass : #IdentityObject,
-	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source', 'bindsFacilities', 'inlineForms', 'closures', 'contextNamers', 'captureCount', 'nameBytes' ],
+	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source', 'bindsFacilities', 'inlineForms', 'closures', 'captureCount', 'nameBytes' ],
 	#category : 'Kernel-Compiler'
 }
 
@@ -124,7 +123,6 @@ CodeGenerator >> setContext: aScopeAnalyser policy: aSymbol [
 	bindsFacilities := false.
 	inlineForms := IdentityDictionary new.
 	closures := IdentityDictionary new.
-	contextNamers := IdentityDictionary new.
 	captureCount := 0.
 	nameBytes := 0
 ]
@@ -1219,28 +1217,14 @@ CodeGenerator >> literalBlock: aNode arity: anInteger [
 { #category : #inlining }
 CodeGenerator >> inlineFormOf: aSendNode [
 	"The inline form of a send, or nil for an ordinary send (Compiler::inline_form). Its shape alone
-	decides, so a program can say from the text which messages are sent. A block that stays a closure is
-	evaluated in its place there; for a binding block that is the send itself. A form is an Array:
+	decides, so a program can say from the text which messages are sent. A block that stays a closure
+	(staysAClosure:) is evaluated in its place there. A form is an Array:
 	{ #ifTrue. cond. then }, { #ifFalse. cond. otherwise }, { #ifTrueIfFalse. cond. then.
 	otherwise }, { #and. cond. then }, { #or. cond. otherwise }, { #while. cond. bodyOrNil.
-	whileTrue }, { #repeat. body }, { #toDo. start. limit. body. stepOrNil }, { #bindingBlock. block.
-	#expressions | #literals. arguments } or { #ifNil. receiver. firstArm. secondArmOrNil }, an
+	whileTrue }, { #repeat. body }, { #toDo. start. limit. body. stepOrNil } or { #ifNil. receiver. firstArm. secondArmOrNil }, an
 	arm being { block. whenNil } and the arms in source order (slice WS-K90)."
-	| form |
 	(self class inlinedSelectors includes: aSendNode selector) ifFalse: [ ^ nil ].
-	form := inlineForms at: aSendNode ifAbsentPut: [ self inlineShapeOf: aSendNode ].
-	(form notNil and: [ (form at: 1) == #bindingBlock and: [
-		(self staysAClosure: (form at: 2)) or: [ self namesThisContext: (form at: 2) ] ] ]) ifTrue: [ ^ nil ].
-	^ form
-]
-
-{ #category : #inlining }
-CodeGenerator >> namesThisContext: aBlockNode [
-	"Whether thisContext stands in aBlockNode, a block in it included (Compiler::names_this_context). A
-	literal block that is sent value is a closure then: thisContext answers the activation that evaluates
-	it (§28.1), which is the block's, and merged into the method there would be none. The blocks of the
-	control messages, as ifTrue:'s, have no activation of their own, and it answers the method's there."
-	^ contextNamers at: aBlockNode ifAbsentPut: [ self bodyCaptures: aBlockNode names: #(#thisContext) inClosure: true ]
+	^ inlineForms at: aSendNode ifAbsentPut: [ self inlineShapeOf: aSendNode ]
 ]
 
 { #category : #inlining }
@@ -1316,16 +1300,6 @@ CodeGenerator >> inlineShapeOf: aSendNode [
 		body := self literalBlock: (arguments at: 3) arity: 1.
 		(body notNil and: [ self class isLiteralStep: step ]) ifFalse: [ ^ nil ].
 		^ Array with: #toDo with: receiver with: arguments first with: body with: step ].
-	(PolicyRules bindingBlockSelectors includes: sel) ifTrue: [
-		| block |
-		block := self literalBlock: receiver arity: arguments size.
-		^ block isNil ifTrue: [ nil ] ifFalse: [ Array with: #bindingBlock with: block with: #expressions with: arguments ] ].
-	sel == #valueWithArguments: ifTrue: [
-		| array block |
-		array := arguments first.
-		array isLiteralArrayNode ifFalse: [ ^ nil ].
-		block := self literalBlock: receiver arity: array elements size.
-		^ block isNil ifTrue: [ nil ] ifFalse: [ Array with: #bindingBlock with: block with: #literals with: array ] ].
 	"The ifNil:-family (slice WS-K90); super ifNil: [ ... ] stays a super send: inlined, super
 	would be a value."
 	((self class nilTestSelectors includes: sel) and: [ aSendNode isSuperSend not ]) ifTrue: [
@@ -1348,9 +1322,8 @@ CodeGenerator class >> inlinedSelectors [
 	"Every selector inlineFormOf: may compile inline, and no other: it answers nil at once for a
 	selector not listed, so the list cannot fall behind the forms (ToolSession class >>
 	inlinedSelectors is checked against it; slice WS-K90's review). The conditionals, and:/or:,
-	the while-forms, repeat, to:do: and to:by:do:, the binding blocks' value-family and
-	valueWithArguments:, and the ifNil:-family (nilTestSelectors)."
-	^ #(#ifTrue: #ifFalse: #ifTrue:ifFalse: #ifFalse:ifTrue: #and: #or: #whileTrue: #whileFalse: #whileTrue #whileFalse #repeat #to:do: #to:by:do: #value #value: #value:value: #value:value:value: #value:value:value:value: #valueWithArguments: #ifNil: #ifNotNil: #ifNil:ifNotNil: #ifNotNil:ifNil:)
+	the while-forms, repeat, to:do: and to:by:do:, and the ifNil:-family (nilTestSelectors)."
+	^ #(#ifTrue: #ifFalse: #ifTrue:ifFalse: #ifFalse:ifTrue: #and: #or: #whileTrue: #whileFalse: #whileTrue #whileFalse #repeat #to:do: #to:by:do: #ifNil: #ifNotNil: #ifNil:ifNotNil: #ifNotNil:ifNil:)
 ]
 
 { #category : #inlining }
@@ -1449,12 +1422,10 @@ CodeGenerator >> formCaptures: aForm names: nameArray inClosure: aBoolean [
 		^ (expression value: (aForm at: 2))
 			or: [ (block value: ((aForm at: 3) at: 1))
 			or: [ (aForm at: 4) notNil and: [ block value: ((aForm at: 4) at: 1) ] ] ] ].
-	kind == #toDo ifTrue: [
-		^ (expression value: (aForm at: 2))
-			or: [ (expression value: (aForm at: 3))
-			or: [ self withinLoop: [ block value: (aForm at: 4) ] ] ] ].
-	"#bindingBlock: the argument expressions (literals capture nothing), then the block."
-	^ ((aForm at: 3) == #expressions and: [ (aForm at: 4) anySatisfy: expression ]) or: [ block value: (aForm at: 2) ]
+	"#toDo."
+	^ (expression value: (aForm at: 2))
+		or: [ (expression value: (aForm at: 3))
+		or: [ self withinLoop: [ block value: (aForm at: 4) ] ] ]
 ]
 
 { #category : #'inlined blocks' }
@@ -1557,8 +1528,8 @@ CodeGenerator >> inline: aForm at: aNode [
 	kind == #while ifTrue: [ ^ self whileLoop: (aForm at: 2) body: (aForm at: 3) whileTrue: (aForm at: 4) at: aNode ].
 	kind == #repeat ifTrue: [ ^ self repeat: (aForm at: 2) at: aNode ].
 	kind == #toDo ifTrue: [ ^ self toDo: (aForm at: 2) limit: (aForm at: 3) step: (aForm at: 5) body: (aForm at: 4) at: aNode ].
-	kind == #ifNil ifTrue: [ ^ self nilTest: (aForm at: 2) first: (aForm at: 3) second: (aForm at: 4) at: aNode ].
-	^ self bind: (aForm at: 2) argsKind: (aForm at: 3) args: (aForm at: 4) at: aNode
+	"#ifNil."
+	^ self nilTest: (aForm at: 2) first: (aForm at: 3) second: (aForm at: 4) at: aNode
 ]
 
 { #category : #'inline forms' }
@@ -1710,26 +1681,6 @@ CodeGenerator >> mergedRound: aBodyBlock frame: aFrame [
 ]
 
 { #category : #'inline forms' }
-CodeGenerator >> bind: aBlockNode argsKind: aKind args: anArgs at: aNode [
-	"A binding block: the arguments are evaluated (or pushed as the literals of
-	valueWithArguments:), bound to immutable slots and the body runs inline."
-	| depth frame flow |
-	depth := self depth.
-	aKind == #expressions
-		ifTrue: [
-			anArgs do: [ :each |
-				(self expression: each) == #diverges ifTrue: [
-					self setDepth: depth.
-					^ #diverges ] ] ]
-		ifFalse: [ anArgs elements do: [ :each | self pushLiteralElement: each of: anArgs ] ].
-	frame := self beginInlined: aBlockNode paramKind: #binding.
-	(frame at: 1) reverseDo: [ :slot | self emit: #popBindTemporary a: slot ].
-	flow := self inlinedBody: aBlockNode frame: frame forEffect: false.
-	self endInlined.
-	^ flow
-]
-
-{ #category : #'inline forms' }
 CodeGenerator >> nilTest: aReceiverNode first: firstArm second: secondArmOrNil at: aNode [
 	"x ifNil: [a], x ifNotNil: [:y | b] and the two-armed forms, the arms in source order
 	(Compiler::nil_test; ADR-004's amendment of slice WS-K90): the receiver, dup pushNil
@@ -1772,16 +1723,6 @@ CodeGenerator >> nilTestArm: anArm [
 	flow := self inlinedBody: (anArm at: 1) frame: frame forEffect: false.
 	self endInlined.
 	^ flow
-]
-
-{ #category : #'inline forms' }
-CodeGenerator >> pushLiteralElement: aLiteralNode of: anArrayNode [
-	"One element of valueWithArguments:'s literal array pushed as an argument; a limit the
-	array's span reports."
-	(aLiteralNode isLiteralNode and: [ aLiteralNode kind == #nil ]) ifTrue: [ ^ self emit: #pushNil ].
-	(aLiteralNode isLiteralNode and: [ aLiteralNode kind == #true ]) ifTrue: [ ^ self emit: #pushTrue ].
-	(aLiteralNode isLiteralNode and: [ aLiteralNode kind == #false ]) ifTrue: [ ^ self emit: #pushFalse ].
-	^ self emit: #pushLiteral a: (self literalIndexOf: (self literalValueOf: aLiteralNode) key: (self keyOfLiteralNode: aLiteralNode) at: anArrayNode)
 ]
 
 { #category : #'inline forms' }

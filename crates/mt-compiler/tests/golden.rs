@@ -173,15 +173,15 @@ const CASES: &[Case] = &[
         "collectBlocks | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | blocks add: [ i ] ]. ^ blocks",
     ),
     case(
-        "binding blocks of every arity",
+        "literal blocks sent value, of every arity",
         "bindings | r | r := [ :a | a + 1 ] value: 2. r := [ :a :b | a + b ] value: r value: 3. r := [ :a :b :c | a + b + c ] value: 1 value: 2 value: 3. r := [ :a :b :c :d | a + b + c + d ] value: 1 value: 2 value: 3 value: 4. r := [ 42 ] value. r := [ :a :b | a - b ] valueWithArguments: #(10 3). ^ r",
     ),
     case(
-        "binding blocks inside a loop: captured parameter is a real send",
+        "literal blocks sent value inside a loop",
         "bindingInLoop | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | [ :j | blocks add: [ j ] ] value: i. [ :k | blocks add: k ] value: i ]. ^ blocks",
     ),
     case(
-        "binding block parameter captured by a closure outside a loop",
+        "the parameter of a literal block sent value, captured by a closure in it",
         "bindingCaptured ^ [ :input | [ Point evaluate: input ] ] value: self computeInput",
     ),
     case(

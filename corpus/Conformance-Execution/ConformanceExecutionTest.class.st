@@ -98,7 +98,6 @@ ConformanceExecutionTest >> testStoreIntoBindingBlockParameterIsRejectedAtCompil
 	self assert: (Compiler evaluate: '[ :x | x + 1 ] value: 4') = 5.
 	self assert: (Compiler evaluate: '[ :x | | var t | t := x. t := t * 2. t ] value: 4') = 8.
 	self assert: ([ :x | x * x ] value: 6) = 36.
-	"Object>>printString computes its builder through a binding block."
 	self assert: (Array with: 3 with: 1 with: 2) printString = '#(3 1 2)'
 ]
 

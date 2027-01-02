@@ -5,7 +5,7 @@ with its messages word for word, signalled as a PolicyError naming the rule —
 	^ x. y                          #statementAfterReturn    statement after ^ is unreachable: ^ ends the method
 	{ 1. ^ 2 }                      #returnInBraceArray      ^ cannot be an element of a brace array
 	x true, x nil, x false          #reservedWordSelector    true is a literal, not a selector
-	arg := 1, a binding-block parameter or loop variable assigned
+	arg := 1, a loop variable assigned
 	                                #cannotStoreIntoArgument cannot store into argument a: it keeps its value (§6.8.4)
 	self := 1 (hand-built trees)    #cannotStoreIntoReservedWord
 	<primitive: 60>                 #numberedPrimitive       primitive 60 is numbered; ManyTalk primitives are named
@@ -13,11 +13,9 @@ with its messages word for word, signalled as a PolicyError naming the rule —
 
 — walking the tree in the order the code generator compiles it (pragmas, then arguments and
 temporaries declared, the initialisers, the statements with a sequence's returns checked before its
-statements, a send's selector before its receiver and arguments, a binding block's arguments before
-its body), so that the first violation reported is the Rust compiler's. A store into a parameter is
+statements, a send's selector before its receiver and arguments), so that the first violation reported is the Rust compiler's. A store into a parameter is
 named by its slot kind: a parameter of a real block or of the method is an argument, a parameter of
-an inlined binding block ([:b | b := 2] value: 1, valueWithArguments: of a literal array), of an
-inlined to:do: body or, since slice WS-K90, of an inlined ifNotNil: arm (x ifNotNil: [:v | v := 2])
+an inlined to:do: body or, since slice WS-K90, of an inlined ifNotNil: arm (x ifNotNil: [:v | v := 2])
 is a binding; the exclusion by which a parameter a closure captures inside a
 loop makes the form an ordinary send only changes that word, and is left to the back end. The
 assign-once rule of plain temporaries (ADR-012 §2) is not mine: a store into a temporary is
@@ -50,12 +48,6 @@ PolicyRules class >> violationIn: aNode [
 PolicyRules class >> inlinedConditionals [
 	"The selectors whose literal-block arguments the code generator inlines without parameters."
 	^ #(#ifTrue: #ifFalse: #ifTrue:ifFalse: #ifFalse:ifTrue: #and: #or:)
-]
-
-{ #category : #constants }
-PolicyRules class >> bindingBlockSelectors [
-	"The value:-family: a literal block receiver of matching arity is a binding block (ADR-004)."
-	^ #(#value #value: #value:value: #value:value:value: #value:value:value:value:)
 ]
 
 { #category : #checking }
@@ -227,8 +219,7 @@ PolicyRules >> checkInlinedSend: aSendNode [
 	"Whether the send is one of the forms the code generator inlines (Compiler::inline_form),
 	checked as the generator compiles it: the conditionals and and:/or: with literal blocks
 	without parameters, the while-forms and repeat, to:do: with its loop variable a binding,
-	to:by:do: with a literal step likewise to any receiver but super,
-	the binding blocks of the value:-family and valueWithArguments: of a literal array, and the
+	to:by:do: with a literal step likewise to any receiver but super, and the
 	ifNil:-family to any receiver but super, its nil arms without parameters and its not-nil arms
 	without or with one, a binding, the arms in source order (slice WS-K90)."
 	| selector receiver arguments |
@@ -262,17 +253,6 @@ PolicyRules >> checkInlinedSend: aSendNode [
 		self checkExpression: receiver.
 		self checkExpression: arguments first.
 		self checkInlinedBlock: (arguments at: 3) parametersAs: #binding.
-		^ true ].
-	(self class bindingBlockSelectors includes: selector) ifTrue: [
-		(self isLiteralBlock: receiver arity: arguments size) ifFalse: [ ^ false ].
-		arguments do: [ :each | self checkExpression: each ].
-		self checkInlinedBlock: receiver parametersAs: #binding.
-		^ true ].
-	selector == #valueWithArguments: ifTrue: [
-		| array |
-		array := arguments first.
-		(array isLiteralArrayNode and: [ self isLiteralBlock: receiver arity: array elements size ]) ifFalse: [ ^ false ].
-		self checkInlinedBlock: receiver parametersAs: #binding.
 		^ true ].
 	((CodeGenerator nilTestSelectors includes: selector) and: [ aSendNode isSuperSend not ]) ifTrue: [
 		(self areNilTestArms: arguments of: selector) ifFalse: [ ^ false ].

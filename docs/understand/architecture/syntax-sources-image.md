@@ -19,22 +19,21 @@ ADR-021 B, C and F govern this part.
 
 ## Standard Smalltalk first
 
-Method and block arguments are immutable bindings. An immutable local is a binding block
-`[:x | ...] value: expr`, which the compiler inlines like `ifTrue:`.
+Method and block arguments are immutable bindings. The standard form of an immutable local is a binding block
+`[:x | ...] value: expr`, a closure and a send as any other; `| x |` gives one without a closure.
 
 The compiler inlines the control messages a classic Smalltalk compiler inlines, with literal
 blocks: the `ifTrue:` family, `and:` and `or:`, the `while` forms and `repeat`, `to:do:`, `to:by:do:`
-with a literal step, the
-binding blocks and, since slice WS-K90, the `ifNil:` family — `ifNil:`, `ifNotNil:`,
+with a literal step and, since slice WS-K90, the `ifNil:` family — `ifNil:`, `ifNotNil:`,
 `ifNil:ifNotNil:`, `ifNotNil:ifNil:` — as in Pharo and VisualWorks (ADR-004's amendment). An
 inlined `ifNil:` form is an identity test with nil, `dup pushNil sendSpecial ==` and a jump, and
 sends no message, so an override of these selectors is reached only by a send with a block held
 in a variable or by `perform:`. So it is for every inlined message: the text alone decides whether it is
 sent, never what is in the blocks. Each evaluation of a block has variables of its own, and inlining
 does not change that: a block that a loop evaluates, and of which a closure keeps a parameter or a
-temporary, stays a closure and is evaluated in its place by `value` or `value:`; so does a binding block in which
-`thisContext` stands, which is the block's own activation there (`names_this_context`; §28.1); every other block is
-merged into the scope around it (`stays_a_closure`; ADR-004's amendments of slice WS-FL). The not-nil arm's parameter binds the receiver as a binding block's
+temporary, stays a closure and is evaluated in its place by `value` or `value:`; every other block is
+merged into the scope around it (`stays_a_closure`; ADR-004's amendments of slice WS-FL) and has no activation of its own. A literal block
+that is sent `value` has one: it stands in the chain of senders, and `thisContext` in it is its own (§28.1). The not-nil arm's parameter binds the receiver as a binding block's
 parameter does: `x ifNotNil: [:y | body]` is `(x == nil) ifTrue: [nil] ifFalse: [[:y | body] value:
 x]`, `x` evaluated once. The form allocates nothing: before the slice each such site made a
 closure and materialised its frame's context, a third of the suite's allocated words under the
@@ -548,7 +547,7 @@ The back end mirrors `mt_compiler` and `mt_bytecode::verifier`:
 - **`BindingRules`** decides ADR-012 §2's verdicts under `#immutable` and `#classic`.
 - **`CodeGenerator`** (with `CodeScope` and `ManifestBuilder`) emits bytecode version 2 exactly as
   `mt_compiler::codegen` does: the special selectors, the inlined control forms (the `ifNil:`
-  family since slice WS-K90) and binding blocks with their loop-capture exclusions, cascades,
+  family since slice WS-K90) with their loop-capture exclusion, cascades,
   brace arrays, pragmas and primitives, `maxStack`, the capture manifests of §6.8.3. It enforces
   ADR-004's policy at the generator's points.
 - **The class-side forms** are desugared in the image as `mt_compiler` desugars them:

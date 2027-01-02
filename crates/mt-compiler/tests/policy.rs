@@ -168,8 +168,9 @@ fn stores_into_arguments_and_bindings() {
     policy("foo true ifTrue: [ [ :a | a := 1 ] value: 2 ]", rule, "a");
     let err = error("foo: a a := 1");
     assert!(err.message.contains("argument a"), "{}", err.message);
+    // A literal block that is sent value is a closure, and its parameter an argument.
     let err = error("foo ^ [ :b | b := 2 ] value: 1");
-    assert!(err.message.contains("binding"), "{}", err.message);
+    assert!(err.message.contains("argument b"), "{}", err.message);
     // An inlined ifNotNil: arm's parameter is a binding of the enclosing scope (ADR-004's
     // amendment of slice WS-K90); the arm as a real closure's argument is an argument.
     policy("foo ^ x ifNotNil: [ :v | v := 2 ]", rule, "v");

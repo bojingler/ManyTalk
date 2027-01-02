@@ -137,7 +137,6 @@ Smalltalks do:
 - `ifTrue:`, `ifFalse:` and both together, `and:`, `or:`, `ifNil:`, `ifNotNil:` and both together
 - `whileTrue:`, `whileFalse:`, `whileTrue`, `whileFalse`, `repeat`
 - `to:do:`, and `to:by:do:` if the step is a number in the code, such as `2` or `-1`
-- `value` and its kin, sent to a block in the code: `[ :x | … ] value: 3`
 
 For your own classes this means: **a method of yours with such a name isn't asked there.** A loop asks its start for `<=` instead (for `>=`,
 if the step is negative) and for `+`:

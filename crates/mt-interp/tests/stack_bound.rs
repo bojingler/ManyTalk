@@ -444,10 +444,12 @@ fn every_cleanup_block_of_the_recursion_runs() {
     in_every_way(|s, way| {
         let source = rec!(
             "rec := [ :n | n = 0 ifFalse: [ \
-                 a := a + 1. [ rec value: n - 1 ] ensure: [ b := b + 1 ] ] ]. \
+                 [ a := a + 1. rec value: n - 1 ] ensure: [ b := b + 1 ] ] ]. \
              [ rec value: DEEP ] on: ResourceExhausted do: [ :e | c := 1 ]. \
-             { a > 1000. a = b. c }"
+             { a > 1000. b - a between: 0 and: 1. c }"
         );
+        // Each protected block that began is followed by its cleanup block. The bound may fall just where the
+        // last one is to begin, and then its cleanup block runs alone.
         assert_eq!(s.eval(&source), "#(true true 1)", "{way:?}");
         // A cleanup block that recurses in turn is found once the first recursion has gone, and the handler
         // is asked for that one too.

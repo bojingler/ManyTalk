@@ -3,8 +3,7 @@
 //! One `Compiler` compiles one method or doit. It keeps a stack of *real scopes* (the
 //! method and every block that becomes a closure); each real scope owns a temporary-slot
 //! table, a literal frame, a code buffer, the stack-depth bookkeeping and the capture
-//! bookkeeping for its manifest. Inlined blocks (`ifTrue:` and friends, binding blocks,
-//! loop bodies) do not open a real scope: their parameters and temporaries become slots of
+//! bookkeeping for its manifest. Inlined blocks (`ifTrue:` and friends, loop bodies) do not open a real scope: their parameters and temporaries become slots of
 //! the enclosing real scope and their names are visible through a *frame* pushed for the
 //! duration of the inlined body.
 //!
@@ -29,10 +28,9 @@
 //!   form being `(x == nil) ifTrue: [ nil ] ifFalse: [ [ :y | body ] value: x ]` with `x`
 //!   evaluated once; a missing arm answers the receiver, as `Object >> ifNil:` and
 //!   `UndefinedObject >> ifNotNil:` do.
-//! - A literal block receiver sent `value`, `value:` … `value:value:value:value:` or
-//!   `valueWithArguments:` of a literal array, with matching arity, is a *binding block*:
-//!   its parameters become immutable [`TempKind::Binding`] slots of the enclosing scope
-//!   initialised by `popBindTemporary`.
+//!
+//! Each of these blocks is a part of the method, without an activation of its own. A literal block that is sent `value` is
+//! none of them: it is a closure as any other, and its activation stands in the chain of senders (§28.1).
 //!
 //! Inlining must not be seen. Each evaluation of a block is an activation with variables of its own
 //! (§4.12.4), and a block of an inline form is merged into the real scope around it, its variables
@@ -43,7 +41,7 @@
 //! inline form stays a closure when a closure in it captures a parameter or a temporary that it
 //! declares, and a loop evaluates it** — it is the body or the condition of a loop, or lies inside
 //! one. It is evaluated in its place, by `value` or `value:`, and the form around it is control flow
-//! as before. For a binding block that is the send as written. A loop makes the closure once, before
+//! as before. A loop makes the closure once, before
 //! its first round.
 //!
 //! # Temporaries as bindings (ADR-012)
@@ -233,12 +231,6 @@ enum Binding {
     Constant(Instruction),
 }
 
-/// Arguments of an inlined binding block.
-pub(crate) enum BindingArgs<'a> {
-    Expressions(&'a [Expression]),
-    Literals(&'a [ast::Literal], Span),
-}
-
 /// A send that compiles to control flow instead of a message.
 pub(crate) enum InlineForm<'a> {
     IfTrue {
@@ -276,10 +268,6 @@ pub(crate) enum InlineForm<'a> {
         limit: &'a Expression,
         step: Option<Step<'a>>,
         body: &'a BlockNode,
-    },
-    BindingBlock {
-        block: &'a BlockNode,
-        args: BindingArgs<'a>,
     },
     /// `ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:`: an identity test of the
     /// receiver with nil (`== nil`), never a send of the message; the arms in source order.
@@ -365,8 +353,6 @@ pub(crate) struct Compiler<'a> {
     analysis: BindingAnalysis,
     /// What [`Self::stays_a_closure`] decided for the unit's blocks.
     closures: RefCell<Decisions>,
-    /// What [`Self::names_this_context`] found in the unit's blocks.
-    context_namers: RefCell<Decisions>,
     /// Whether a class-side name declared `local`, `dynamic` or `once` compiles as the plain
     /// binding instead of the facility's `value`/`value:` (ADR-021 F.1): true only for the
     /// class-side [`DECLARED_BINDINGS_SELECTOR`], which binds the facilities themselves.
@@ -384,8 +370,10 @@ fn is_super(expression: &Expression) -> bool {
     matches!(expression, Expression::Variable(v) if v.name == "super")
 }
 
-/// The inline form that a send has by its shape.
-pub(crate) fn inline_shape<'b>(
+/// Whether a send compiles to control flow; see the module documentation. Its shape alone decides,
+/// so a program can say from the text which messages are sent. A block that stays a closure
+/// ([`Compiler::stays_a_closure`]) is evaluated in its place there.
+pub(crate) fn inline_form<'b>(
     receiver: &'b Expression,
     selector: &str,
     arguments: &'b [Expression],
@@ -448,30 +436,6 @@ pub(crate) fn inline_shape<'b>(
                 limit: &arguments[0],
                 step: Some(literal_step(&arguments[1])?),
                 body,
-            }
-        }
-        (
-            "value" | "value:" | "value:value:" | "value:value:value:" | "value:value:value:value:",
-            n,
-        ) => {
-            let block = literal_block(receiver, n)?;
-            InlineForm::BindingBlock {
-                block,
-                args: BindingArgs::Expressions(arguments),
-            }
-        }
-        ("valueWithArguments:", 1) => {
-            let Expression::Literal {
-                value: ast::Literal::Array(items),
-                span,
-            } = &arguments[0]
-            else {
-                return None;
-            };
-            let block = literal_block(receiver, items.len())?;
-            InlineForm::BindingBlock {
-                block,
-                args: BindingArgs::Literals(items, *span),
             }
         }
         // `super ifNil: [ … ]` stays a super send: inlined, `super` would be a value.
@@ -607,7 +571,6 @@ impl<'a> Compiler<'a> {
             names: 0,
             analysis: BindingAnalysis::default(),
             closures: RefCell::default(),
-            context_namers: RefCell::default(),
             binds_facilities: class.is_meta && selector == DECLARED_BINDINGS_SELECTOR,
         }
     }
@@ -1643,7 +1606,7 @@ impl<'a> Compiler<'a> {
         span: Span,
     ) -> Result<Flow> {
         self.check_selector(selector, kind, span)?;
-        if let Some(form) = self.inline_form(receiver, selector, arguments) {
+        if let Some(form) = inline_form(receiver, selector, arguments) {
             return self.inline(form, span);
         }
         let depth = self.depth();
@@ -1860,40 +1823,6 @@ impl<'a> Compiler<'a> {
 
     // ----- inlining ---------------------------------------------------------------------
 
-    /// Whether a send compiles to control flow; see the module documentation. Its shape alone decides,
-    /// so a program can say from the text which messages are sent. A block that stays a closure is
-    /// evaluated in its place there; for a binding block that is the send itself.
-    fn inline_form<'b>(
-        &self,
-        receiver: &'b Expression,
-        selector: &str,
-        arguments: &'b [Expression],
-    ) -> Option<InlineForm<'b>> {
-        let form = inline_shape(receiver, selector, arguments)?;
-        match form {
-            InlineForm::BindingBlock { block, .. }
-                if self.stays_a_closure(block) || self.names_this_context(block) =>
-            {
-                None
-            }
-            form => Some(form),
-        }
-    }
-
-    /// Whether `thisContext` stands in `block`, a block in it included. A literal block that is sent
-    /// `value` is a closure then: `thisContext` answers the activation that evaluates it (§28.1), which is the
-    /// block's, and merged into the method there would be none. The blocks of the control messages, as
-    /// `ifTrue:`'s, have no activation of their own, and it answers the method's there.
-    fn names_this_context(&self, block: &BlockNode) -> bool {
-        let key = std::ptr::from_ref(block);
-        let decided = self.context_namers.borrow().get(&key).copied();
-        decided.unwrap_or_else(|| {
-            let found = self.body_captures(block, &["thisContext"], true);
-            self.context_namers.borrow_mut().insert(block, found);
-            found
-        })
-    }
-
     /// Whether the `block` of an inline form is a closure nevertheless: a loop evaluates it, and a
     /// closure in it captures something that it declares, a parameter or a temporary of any kind.
     /// Asked where the block will be evaluated ([`Self::within_loop`]).
@@ -1991,7 +1920,7 @@ impl<'a> Compiler<'a> {
                 selector,
                 arguments,
                 ..
-            } => match self.inline_form(receiver, selector, arguments) {
+            } => match inline_form(receiver, selector, arguments) {
                 Some(form) => self.form_captures(&form, names, in_closure),
                 None => {
                     self.expression_captures(receiver, names, in_closure)
@@ -2040,13 +1969,6 @@ impl<'a> Compiler<'a> {
             InlineForm::ToDo {
                 start, limit, body, ..
             } => expr(start) || expr(limit) || self.within_loop(|| block(body)),
-            InlineForm::BindingBlock { block: b, args } => {
-                let args_capture = match args {
-                    BindingArgs::Expressions(expressions) => expressions.iter().any(expr),
-                    BindingArgs::Literals(..) => false,
-                };
-                args_capture || block(b)
-            }
             InlineForm::IfNil {
                 receiver,
                 first,
@@ -2187,7 +2109,6 @@ impl<'a> Compiler<'a> {
                 step,
                 body,
             } => self.compile_to_do(start, limit, step, body, span),
-            InlineForm::BindingBlock { block, args } => self.bind(block, args, span),
             InlineForm::IfNil {
                 receiver,
                 first,
@@ -2524,42 +2445,6 @@ impl<'a> Compiler<'a> {
         self.patch_jump(exit, span)?;
         Ok(Flow::Value)
     }
-
-    /// A binding block: `[:a :b | body] value: x value: y` evaluates the arguments, binds
-    /// them to immutable slots and runs the body inline.
-    fn bind(&mut self, block: &BlockNode, args: BindingArgs<'_>, _span: Span) -> Result<Flow> {
-        let depth = self.depth();
-        match args {
-            BindingArgs::Expressions(expressions) => {
-                for expression in expressions {
-                    if self.expression(expression)? == Flow::Diverges {
-                        self.set_depth(depth);
-                        return Ok(Flow::Diverges);
-                    }
-                }
-            }
-            BindingArgs::Literals(literals, span) => {
-                for literal in literals {
-                    match literal {
-                        ast::Literal::Nil => self.emit(Instruction::PushNil),
-                        ast::Literal::True => self.emit(Instruction::PushTrue),
-                        ast::Literal::False => self.emit(Instruction::PushFalse),
-                        other => {
-                            let index = self.literal_index(convert_literal(other), span)?;
-                            self.emit(Instruction::PushLiteral(index));
-                        }
-                    }
-                }
-            }
-        }
-        let frame = self.begin_inlined(block, TempKind::Binding)?;
-        for slot in frame.params.iter().rev() {
-            self.emit(Instruction::PopBindTemporary(*slot));
-        }
-        let flow = self.inlined_body(block, &frame, false);
-        self.end_inlined();
-        flow
-    }
 }
 
 #[cfg(test)]
@@ -2600,7 +2485,7 @@ mod tests {
             ("while loops with a temporary", |k| {
                 format!("[ self foo ] whileTrue: [ | t{k} | t{k} := self. ")
             }),
-            ("binding blocks in a loop", |k| {
+            ("not-nil arms in a loop", |k| {
                 let outer = if k == 0 {
                     "[ self foo ] whileTrue: [ "
                 } else {
@@ -2674,8 +2559,7 @@ mod tests {
         assert!(captures("foo: x ^ [ :y | x ]", &["x"]));
         assert!(!captures("foo: x ^ 1 to: 3 do: [ :i | x ]", &["x"]));
         assert!(captures("foo: x ^ 1 to: 3 do: [ :i | [ x ] ]", &["x"]));
-        assert!(!captures("foo: x ^ [ :a | a + x ] value: 2", &["x"]));
-        assert!(captures("foo: x ^ [ :a | [ a + x ] ] value: 2", &["x"]));
+        assert!(captures("foo: x ^ [ :a | a + x ] value: 2", &["x"]));
         assert!(!captures("foo: x ^ [ x ] whileTrue: [ x ]", &["x"]));
         assert!(captures(
             "foo: x ^ [ x ] whileTrue: [ y do: [ :e | x ] ]",
@@ -2683,14 +2567,6 @@ mod tests {
         ));
         assert!(captures("foo: x ^ { 1. [ x ] }", &["x"]));
         assert!(captures("foo: x ^ y foo: 1; bar: [ x ]", &["x"]));
-        assert!(!captures(
-            "foo: x ^ [ :a | a ] valueWithArguments: #(1)",
-            &["x"]
-        ));
-        assert!(captures(
-            "foo: x ^ [ :a | [ x ] ] valueWithArguments: #(1)",
-            &["x"]
-        ));
         assert!(!captures("foo: x ^ 'x' , #x", &["x"]));
     }
 }

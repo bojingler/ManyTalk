@@ -12,9 +12,8 @@ me keeps none of its objects: the variables that its blocks share lie in a Varia
 answer the same object. Of a home that had ended before anybody asked, pc is 0.
 
 In the body of a child and of a safe callable home answers a HomeDescriptor, which tells the method that the block is written in, for that activation is
-another's. tempNames there are the names of what the capture plan brought in, and no others (F-34.3-041). A block that stands in the code as the receiver
-of value is an activation of its own where it names thisContext. The blocks of ifTrue:, whileTrue:, to:do: and the other control messages have none:
-thisContext is the method's there."
+another's. tempNames there are the names of what the capture plan brought in, and no others (F-34.3-041). The blocks of ifTrue:, whileTrue:, to:do:
+and the other control messages have no activation: thisContext is the method's there."
 Class {
 	#name : #Context,
 	#superclass : #IdentityObject,
