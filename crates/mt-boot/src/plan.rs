@@ -1390,14 +1390,16 @@ impl<'a> Planner<'a> {
         methods
     }
 
-    /// For a method `def` that the file `first` defines too: `:` and the line of that one, and where both are
-    /// the same text, what may have happened and what to do. The tools write a method that changes its file
-    /// into the new one before they take it out of the old one, and a process that ends between the two
-    /// leaves it in both.
+    /// For a method `def` in the file `path` of `package` that the file `first` defines too: `:` and the line
+    /// of that one, and which of the two stays. It is the one in the package that its own category names: a
+    /// save may have written it there and left the other. Where both are right, a save in another category
+    /// was ended between its two files, for the new one is written before the old one gives the method up.
     fn first_definition(
         &self,
         class_name: &str,
         def: &MethodDef,
+        package: &str,
+        path: &Path,
         first: &Path,
     ) -> (String, String) {
         let other = self
@@ -1406,30 +1408,50 @@ impl<'a> Planner<'a> {
             .flat_map(|package| {
                 let classes = package.classes.iter().map(|c| (&c.path, &c.methods));
                 let extensions = package.extensions.iter();
-                classes.chain(extensions.map(|e| (&e.path, &e.methods)))
+                classes
+                    .chain(extensions.map(|e| (&e.path, &e.methods)))
+                    .map(|(path, methods)| (package.name.as_str(), path, methods))
             })
-            .filter(|(path, _)| *path == first)
-            .flat_map(|(_, methods)| methods)
-            .find(|m| m.class_side == def.class_side && m.selector == def.selector);
-        let Some(other) = other else {
+            .filter(|(_, path, _)| *path == first)
+            .flat_map(|(package, _, methods)| methods.iter().map(move |m| (package, m)))
+            .find(|(_, m)| m.class_side == def.class_side && m.selector == def.selector);
+        let Some((other_package, other)) = other else {
             return (String::new(), String::new());
         };
-        let line = format!(":{}", other.line);
-        if other.source.trim_end() != def.source.trim_end() {
-            return (line, String::new());
-        }
         let category = |def: &MethodDef| match &def.category {
             Some(category) => format!("in `{category}`"),
             None => "in no category".to_string(),
         };
-        let side = if def.class_side { " class" } else { "" };
-        let interrupted = format!(
-            ", with the same text: there {}, here {}. If saving {class_name}{side} >> {} in another category was interrupted between the two files, delete it in the one whose category you don't want",
-            category(other),
-            category(def),
-            def.selector
-        );
-        (line, interrupted)
+        let texts = if other.source.trim_end() == def.source.trim_end() {
+            "with the same text"
+        } else {
+            "with another text"
+        };
+        let right = |def, package| self.category_problem(class_name, def, package).is_none();
+        let what_to_do = match (right(other, other_package), right(def, package)) {
+            (true, true) => "Each is where its category puts it, so a save in another category was interrupted between the two files. Delete it in the one whose category you don't want".to_string(),
+            (false, false) => "Delete it in one of the two, and give the other one a category that names its package".to_string(),
+            (first_is_right, _) => {
+                let (keep, named, delete) = if first_is_right {
+                    (first, other_package, path)
+                } else {
+                    (path, package, first)
+                };
+                format!(
+                    "Keep it in {}, for its category there is one of {named}, and delete it in {}",
+                    keep.display(),
+                    delete.display()
+                )
+            }
+        };
+        (
+            format!(":{}", other.line),
+            format!(
+                ", {texts}: there {}, here {}. {what_to_do}",
+                category(other),
+                category(def)
+            ),
+        )
     }
 
     /// Why the category of `def`, a method in the directory of `package` on `class_name`, does not say
@@ -1513,9 +1535,10 @@ impl<'a> Planner<'a> {
         let key = (class_name.to_string(), def.class_side, def.selector.clone());
         if let Some(first) = seen.get(&key) {
             let side = if def.class_side { " class" } else { "" };
-            let (line, interrupted) = self.first_definition(class_name, def, first);
+            let (line, advice) =
+                self.first_definition(class_name, def, &package.name, &path, first);
             let message = format!(
-                "{class_name}{side} >> {} is already defined in {}{line}{interrupted}",
+                "{class_name}{side} >> {} is already defined in {}{line}{advice}",
                 def.selector,
                 first.display()
             );
@@ -2276,6 +2299,49 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             name: "Default".into(),
         }));
         assert!(plan.methods_of("SubRegistry", true).next().is_some());
+    }
+
+    /// A method that two files define: the message says which one stays, by the packages that the categories name.
+    #[test]
+    fn of_two_definitions_of_a_method_the_one_in_its_categorys_package_stays() {
+        let object = [
+            "Class { #name : #Object, #superclass : nil }",
+            "Class { #name : #IdentityObject, #superclass : #Object }",
+        ];
+        let message = |shop: &str, more: &str| {
+            let extension = |text: &str| format!("Extension {{ #name : #Object }}\n{text}");
+            let (shop, more) = (extension(shop), extension(more));
+            let plan = BootPlan::build(
+                &[
+                    package("Kernel-Objects", &[], &[], &object, &[]),
+                    package("Shop", &["Kernel-Objects"], &[], &[], &[&shop]),
+                    package("More", &["Shop"], &[], &[], &[&more]),
+                ],
+                &BootOptions::default(),
+            );
+            let errors: Vec<_> = plan.errors.iter().map(|e| e.message.clone()).collect();
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            let (_, advice) = errors[0].split_once(", with ").unwrap();
+            advice.to_string()
+        };
+        let in_more = "{ #category : #'*More-x' }\nObject >> early [ ^ 1 ]";
+        let in_shop = "{ #category : #'*Shop-x' }\nObject >> early [ ^ 1 ]";
+        assert_eq!(
+            message(in_more, in_more),
+            "the same text: there in `*More-x`, here in `*More-x`. Keep it in corpus/More/Object.extension.st, for its category there is one of More, and delete it in corpus/Shop/Object.extension.st"
+        );
+        assert_eq!(
+            message(in_shop, "{ #category : #x }\nObject >> early [ ^ 2 ]"),
+            "another text: there in `*Shop-x`, here in `x`. Keep it in corpus/Shop/Object.extension.st, for its category there is one of Shop, and delete it in corpus/More/Object.extension.st"
+        );
+        assert_eq!(
+            message(in_shop, in_more),
+            "the same text: there in `*Shop-x`, here in `*More-x`. Each is where its category puts it, so a save in another category was interrupted between the two files. Delete it in the one whose category you don't want"
+        );
+        assert_eq!(
+            message(in_more, in_shop),
+            "the same text: there in `*More-x`, here in `*Shop-x`. Delete it in one of the two, and give the other one a category that names its package"
+        );
     }
 
     /// The category of a method names the package in whose directory it stands: the message says what

@@ -3049,7 +3049,7 @@ fn a_server_that_ends_at_any_write_leaves_a_moved_method_in_a_file() {
                     } else {
                         "Square.class.st:27, with"
                     },
-                    ", with the same text: there in `measuring`, here in `*Shapes-Tests`. If saving Square >> area in another category was interrupted between the two files, delete it in the one whose category you don't want",
+                    ", with the same text: there in `measuring`, here in `*Shapes-Tests`. Each is where its category puts it, so a save in another category was interrupted between the two files. Delete it in the one whose category you don't want",
                 ] {
                     assert!(err.contains(expected), "{expected}: {err}");
                 }

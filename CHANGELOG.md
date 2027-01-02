@@ -20,7 +20,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `*Package` or `*Package-protocol`, and with Shop and Shop-Core `*Shop-Core-accessing` names Shop-Core, the longest name of a package that is there. Where the
   category names another package, or none, the next save of the browser or of Claude left the method in no file or wrote it into a second one. `build`, `run`,
   `test`, `serve` and `mcp` warn of the first ten such methods with the category to write, and say how many more there are; `lint` names all. All go on as before.
-- **A method that two files define with the same text says so.** The message names both lines, both categories, and what to delete.
+- **Where two files define a method, the build says which one stays:** the one whose folder is that of the package that its category names. The message names both files, and the one to delete it in.
 - **`manytalk test --project` chooses the tests of the right package** where one's name begins as another's.
 - **The start says when a package's folder has another name than the package.** What you save in the browser or what Claude saves goes into the folder of the
   package's name. Where the `package.st` lies in another one, no build read it, and it was missing after the next start without a word. `mcp --project`, `serve
