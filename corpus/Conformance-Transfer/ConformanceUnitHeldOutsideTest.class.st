@@ -772,6 +772,22 @@ ConformanceUnitHeldOutsideTest >> testWhatIsFoundAboutAReceivedRegion [
 ]
 
 { #category : #'tests - received regions' }
+ConformanceUnitHeldOutsideTest >> testWhatAnIdleActorHasOfAReceivedRegion [
+	"The actor that had the region before still holds a member, and has no turn while everybody is asked. So the next one can't pass the region
+	on once it has spoiled the member, until the first has let go."
+	| before after |
+	before := self actor.
+	after := self actor.
+	(before request: #receive:besides: with: (self class regionKeeping: [ :it | nil ] in: (Array new: 1)) with: nil) value.
+	self assert: #accepted equals: (before request: #passOnTo: with: after) value.
+	self assert: (after request: #sendUntilEverybodyIsAskedTo: with: self actor) value.
+	(after request: #spoil) value.
+	self assert: #BoundaryViolation equals: (after request: #passOnTo: with: self actor) value.
+	(before request: #letGo) value.
+	self assert: #accepted equals: (after request: #passOnTo: with: self actor) value
+]
+
+{ #category : #'tests - received regions' }
 ConformanceUnitHeldOutsideTest >> testWhatATransactionHasOverwrittenOfAReceivedRegion [
 	"While everybody is asked, a transaction of this process has overwritten its only reference to the member. It fails, and
 	the reference is there again."

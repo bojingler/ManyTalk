@@ -148,9 +148,13 @@ ConformanceKeptReferenceTest >> testWhatTheActorsObjectLeadsBackTo [
 { #category : #support }
 ConformanceKeptReferenceTest class >> sendUnitsTo: anActorReference times: anInteger [
 	"Each has a member that refers to something of mine, and that nobody holds. So at some time the runtime asks whether anybody else can get at
-	the units that I have received before."
+	the units that I have received before, after about 1,250 of these. The build that compares every decision asks at one in four, and each of them
+	takes long there. So I stop once it has asked, but not before the 50th."
+	| before |
+	before := RuntimeDiagnostics transferStops at: 1.
 	1 to: anInteger do: [ :i |
 		| region mine |
+		(i > 50 and: [ (RuntimeDiagnostics transferStops at: 1) > before ]) ifTrue: [ ^ self ].
 		region := OwnedRegion create.
 		mine := OrderedCollection new.
 		region allocateDuring: [ Array with: mine ].
