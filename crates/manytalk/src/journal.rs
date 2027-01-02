@@ -269,6 +269,63 @@ fn temporary_beside(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.writing-{}-{n}", std::process::id()))
 }
 
+/// What a second name of a source file begins with, behind the file's own: what the file held while a unit is put
+/// back ([`Step`]). It is none of the names that a start clears away unseen.
+const BEFORE: &str = ".before-";
+
+/// A second name of the source file `path`: `.<name>.before-<pid>-<n>` beside it.
+fn second_name(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    path.with_file_name(format!(".{name}{BEFORE}{}-{n}", std::process::id()))
+}
+
+/// Clears the second names away that a process left which ended while it put a unit back. What one holds is in
+/// the store, or in the file itself. Where it is in neither, somebody has edited the file in that moment: it is
+/// kept under a name that a person finds, and the answer has a sentence for each.
+fn clear_second_names(sources: &Path, store: &Store) -> Vec<String> {
+    let mut kept = Vec::new();
+    for dir in fs::read_dir(sources).into_iter().flatten().flatten() {
+        if !dir.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        for file in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            let Some((own, _)) = (name.strip_prefix('.')).and_then(|rest| rest.split_once(BEFORE))
+            else {
+                continue;
+            };
+            let Ok(bytes) = fs::read(file.path()) else {
+                continue;
+            };
+            let hash = hex(&sha256(&bytes));
+            let target = file.path().with_file_name(own);
+            if store.holds(&hash) || holds(&target, Some(&hash)) {
+                let _ = fs::remove_file(file.path());
+            } else {
+                let path = keep_beside(&target, &file.path());
+                kept.push(format!(
+                    "{}/{own} was being put back when the process ended, and somebody had changed it: what was written then is in {}",
+                    dir.file_name().to_string_lossy(),
+                    path.display()
+                ));
+            }
+        }
+    }
+    kept
+}
+
+/// Gives `old`, which holds what somebody wrote into the source file `target`, a name that a person finds and no
+/// build reads. Answers it, or `old` where that fails.
+fn keep_beside(target: &Path, old: &Path) -> PathBuf {
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    (1..1_000)
+        .map(|k| target.with_file_name(format!("{name}.edited-{k}")))
+        .find(|path| fs::symlink_metadata(path).is_err())
+        .filter(|path| fs::rename(old, path).is_ok())
+        .unwrap_or_else(|| old.to_path_buf())
+}
+
 /// Forces what was written to `file` to the device. Every forced write of the journal is made here, which the
 /// tests count: each takes some milliseconds, and the image waits for it.
 fn force(file: &File) -> std::io::Result<()> {
@@ -590,7 +647,7 @@ impl Journal {
             Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
         };
         let mut set_aside = false;
-        let mut is_empty = false;
+        let mut unfinished = None;
         let continued = match &existing {
             None => None,
             Some(bytes) => {
@@ -609,9 +666,7 @@ impl Journal {
                     ));
                 }
                 set_aside = ended_by_take_over;
-                is_empty = reading.stopped.is_none()
-                    && (reading.lines.iter())
-                        .all(|line| matches!(line.kind, Kind::Writers | Kind::Stop));
+                unfinished = manifests_without_a_line(&reading, &layout.units());
                 if ended_by_take_over
                     || reading.ended_cleanly()
                     || reading.closed_units().is_empty()
@@ -628,15 +683,31 @@ impl Journal {
             }
         };
         if continued.is_none() {
-            if is_empty {
+            if unfinished == Some(0) {
                 // A start that was ended before its first unit has nothing that anybody could go back to, and
                 // five of them would have pushed out every session that has.
-                drop_session(&layout, &store)?;
+                let unknown = drop_session(&layout, &store)?;
+                notes.extend(unknown);
                 notes.push(
                     "the start before this one ended before its first unit: there is nothing of it to keep, and the sessions before it stay".to_string(),
                 );
             } else if existing.is_some() {
-                rotate(&layout, &store)?;
+                if let Some(count) = unfinished {
+                    notes.push(format!(
+                        "the change journal names no unit, and {} has {count}: the session is kept as the previous one",
+                        layout.units().display()
+                    ));
+                }
+                // One manifest may be that of a start that was ended before the unit's line. Of such starts one is
+                // kept, the last.
+                let before = layout.previous().join("1");
+                let replaces = unfinished == Some(1)
+                    && fs::read(before.join(JOURNAL_FILE)).is_ok_and(|bytes| {
+                        let reading = read::read(&bytes);
+                        manifests_without_a_line(&reading, &before.join("units")) == Some(1)
+                    });
+                let unknown = rotate(&layout, &store, replaces)?;
+                notes.extend(unknown);
                 notes.push(format!(
                     "a new session of the change journal begins; the {} sessions before it are kept under {}",
                     SESSIONS_KEPT - 1,
@@ -646,8 +717,9 @@ impl Journal {
             create_private(&path)
                 .map_err(|error| format!("cannot create {}: {error}", path.display()))?;
         }
+        store.refresh();
+        notes.extend(clear_second_names(&sources, &store));
         if continued.is_none() {
-            store.refresh();
             notes.extend(store.unread());
         }
         if let Some(reading) = &continued
@@ -736,7 +808,9 @@ impl Journal {
             return Ok(false);
         }
         let store = Store::new(layout.store());
-        rotate(&layout, &store)?;
+        for unknown in rotate(&layout, &store, false)? {
+            errln!("manytalk: {unknown}");
+        }
         Ok(true)
     }
 
@@ -899,7 +973,7 @@ impl Journal {
             }
         };
         let mut told = hands.tell(reading, &walk);
-        self.tell_what_failed(&files, hands.lacks, &mut told);
+        self.tell_what_failed(&files, &hands, &mut told);
         let mut reinstall = Vec::new();
         for ((class, side, selector), state) in &walk.state.methods {
             let item = match state {
@@ -1066,7 +1140,7 @@ impl Journal {
     }
 
     /// Adds to `told` which files could not be put back, and what of the store could not be read.
-    fn tell_what_failed(&self, files: &Value, lacks: bool, told: &mut Told) {
+    fn tell_what_failed(&self, files: &Value, hands: &Hands, told: &mut Told) {
         let mut words: Vec<String> = told.words.take().into_iter().collect();
         let text = |value: &Value, key: &str| -> String {
             (value.get(key).and_then(Value::as_str))
@@ -1077,14 +1151,19 @@ impl Journal {
             .iter()
             .map(|file| format!("{} ({})", text(file, "path"), text(file, "reason")))
             .collect();
-        if lacks {
-            words.push(format!(
-                "Nothing was put back, and all files stay as they are, for the store does not have all that the unit had: {}",
+        match hands.outcome {
+            Outcome::Nothing => words.push(format!(
+                "Nothing was put back, and all files stay as they are: {}",
                 some_of(&failed)
-            ));
-        } else if !failed.is_empty() {
-            words.push(format!("Could not be put back: {}", some_of(&failed)));
+            )),
+            Outcome::Part => words.push(format!(
+                "Only a part was put back, and it could not be taken back either, so a method may be in two files or in none: {}",
+                some_of(&failed)
+            )),
+            Outcome::All if failed.is_empty() => {}
+            Outcome::All => words.push(format!("Could not be read: {}", some_of(&failed))),
         }
+        words.extend(hands.edited.iter().cloned());
         words.extend(self.store.unread());
         told.words = (!words.is_empty()).then(|| words.join(". "));
     }
@@ -1166,7 +1245,8 @@ impl Journal {
             with,
             groups,
             begun,
-            lacks: false,
+            outcome: Outcome::All,
+            edited: Vec::new(),
         }
     }
 
@@ -1197,13 +1277,17 @@ impl Journal {
             }
         };
         let mut present: BTreeMap<String, (String, Vec<u8>)> = BTreeMap::new();
+        let mut unread = BTreeSet::new();
         for file in &listed {
             crate::supervisor::host_step();
             match read_limited(&file.path) {
                 Ok(bytes) => {
                     present.insert(file.rel.clone(), (hex(&sha256(&bytes)), bytes));
                 }
-                Err(reason) => fail(&mut failed, &file.rel, reason),
+                Err(reason) => {
+                    unread.insert(file.rel.clone());
+                    fail(&mut failed, &file.rel, reason);
+                }
             }
         }
         let noted = self.noted_writes();
@@ -1223,20 +1307,6 @@ impl Journal {
         };
         let is_ours =
             |path: &str, hash: &str| written_after(path, hash) && !hands.stays.contains(path);
-        // All of it or nothing: with one of two files put back a method that had moved between them would be
-        // in both, or in none.
-        let mut lacking = Vec::new();
-        for (path, hash) in &manifest.files {
-            let is_put_back = match present.get(path) {
-                Some((current, _)) => current != hash && (force || is_ours(path, current)),
-                None => force || walk.removed_after.contains(path) && !hands.stays.contains(path),
-            };
-            if is_put_back && let Err(reason) = self.store.get(hash) {
-                fail(&mut lacking, path, reason);
-            }
-        }
-        let has_all = lacking.is_empty();
-        failed.append(&mut lacking);
         // One that somebody changed, or one that stays with it.
         let left = |path: &str, hash: &str| {
             let mut members = vec![
@@ -1248,67 +1318,87 @@ impl Journal {
             }
             Value::Object(members)
         };
+        // All of it or nothing: with one of two files put back a method that had moved between them would be
+        // in both, or in none.
+        let mut puts = Vec::new();
         for (path, hash) in &manifest.files {
-            let entry = |path: &str, hash: &str| {
-                Value::object([("path", Value::str(path)), ("sha256", Value::str(hash))])
+            let is_put_back = match present.get(path) {
+                Some((current, _)) => current != hash && (force || is_ours(path, current)),
+                None => force || walk.removed_after.contains(path) && !hands.stays.contains(path),
             };
-            match present.get(path) {
-                Some((current, _)) if current == hash => {}
-                Some((current, bytes)) => {
-                    if has_all && (force || is_ours(path, current)) {
-                        // The contents restored over — the image's own (the review's m3) or a
-                        // hand edit forced over — are kept in the store first and named in the
-                        // report (`replaced`), which keeps them from the store's collection while
-                        // the session is kept (m2).
-                        if let Err(reason) = self.store_bytes(current, bytes) {
-                            fail(&mut failed, path, reason);
-                            continue;
-                        }
-                        match self.restore_file(path, hash) {
-                            Ok(()) => restored.push(Value::object([
-                                ("path", Value::str(path)),
-                                ("sha256", Value::str(hash)),
-                                ("replaced", Value::str(current)),
-                            ])),
-                            Err(reason) => fail(&mut failed, path, reason),
-                        }
-                    } else {
-                        match self.store_bytes(current, bytes) {
-                            Ok(()) => kept.push(left(path, current)),
-                            Err(reason) => fail(&mut failed, path, reason),
-                        }
-                    }
-                }
-                None => {
-                    if has_all
-                        && (force
-                            || walk.removed_after.contains(path) && !hands.stays.contains(path))
-                    {
-                        match self.restore_file(path, hash) {
-                            Ok(()) => restored.push(entry(path, hash)),
-                            Err(reason) => fail(&mut failed, path, reason),
-                        }
-                    } else {
-                        missing.push(Value::object([("path", Value::str(path))]));
-                    }
-                }
+            if is_put_back {
+                puts.push((path, hash));
             }
         }
-        for (path, (current, bytes)) in &present {
-            if manifest.files.contains_key(path) {
-                continue;
+        let removes: Vec<&String> = (present.iter())
+            .filter(|(path, (current, _))| {
+                !manifest.files.contains_key(*path) && (force || is_ours(path, current))
+            })
+            .map(|(path, _)| path)
+            .collect();
+        // One that is there and can't be read isn't written over: what it holds could not be kept.
+        let is_hidden = puts.iter().any(|(path, _)| unread.contains(*path));
+        let outcome = if is_hidden {
+            Err(Undone {
+                why: Vec::new(),
+                stuck: Vec::new(),
+            })
+        } else {
+            self.keep(manifest, &present, &removes)
+                .and_then(|()| self.put_back(&puts, &removes, &present))
+        };
+        let mut edited = Vec::new();
+        let outcome = match outcome {
+            Ok(names) => {
+                edited = names;
+                Outcome::All
             }
-            let entry = left(path, current);
-            if has_all && (force || is_ours(path, current)) {
-                match self
-                    .store_bytes(current, bytes)
-                    .and_then(|()| self.remove_file(path))
-                {
-                    Ok(()) => removed.push(entry),
-                    Err(reason) => fail(&mut failed, path, reason),
+            Err(undone) => {
+                let outcome = if undone.stuck.is_empty() {
+                    Outcome::Nothing
+                } else {
+                    Outcome::Part
+                };
+                for (path, reason) in undone.why.into_iter().chain(undone.stuck) {
+                    fail(&mut failed, &path, reason);
                 }
-            } else {
-                found.push(entry);
+                outcome
+            }
+        };
+        for (path, (current, _)) in &present {
+            match manifest.files.get(path) {
+                Some(hash) if current == hash => {}
+                Some(_) => kept.push(left(path, current)),
+                None => found.push(left(path, current)),
+            }
+        }
+        for path in manifest.files.keys() {
+            if !present.contains_key(path) && !unread.contains(path) {
+                missing.push(Value::object([("path", Value::str(path))]));
+            }
+        }
+        if outcome == Outcome::All {
+            let done: BTreeSet<&str> = (puts.iter().map(|(path, _)| path.as_str()))
+                .chain(removes.iter().map(|path| path.as_str()))
+                .collect();
+            for list in [&mut kept, &mut found, &mut missing] {
+                list.retain(|file| {
+                    !(file.get("path").and_then(Value::as_str))
+                        .is_some_and(|path| done.contains(path))
+                });
+            }
+            for (path, hash) in &puts {
+                let mut entry = vec![
+                    ("path".to_string(), Value::str(path.as_str())),
+                    ("sha256".to_string(), Value::str(hash.as_str())),
+                ];
+                if let Some((current, _)) = present.get(*path) {
+                    entry.push(("replaced".to_string(), Value::str(current)));
+                }
+                restored.push(Value::Object(entry));
+            }
+            for path in &removes {
+                removed.push(left(path, &present[*path].0));
             }
         }
         // What was begun after the unit is undone, unless a file could not be put back.
@@ -1323,16 +1413,89 @@ impl Journal {
             ("removed", Value::Array(removed)),
             ("failed", Value::Array(failed)),
         ]);
-        let hands = if has_all { hands } else { hands.all_stay(walk) };
+        let mut hands = match outcome {
+            Outcome::All => hands,
+            outcome => hands.all_stay(walk, outcome),
+        };
+        hands.edited = edited;
         (report, hands)
     }
 
-    /// Puts `bytes`, whose SHA-256 is `hash`, into the store unless it holds them.
-    fn store_bytes(&self, hash: &str, bytes: &[u8]) -> Result<(), String> {
-        if self.store.holds(hash) {
-            return Ok(());
+    /// Puts what the files hold now into the store, before any of them is written over or removed, and what stays
+    /// though it is not the unit's: the image's own (the review's m3) and a person's. The report names them,
+    /// which keeps them from the store's collection while the session is kept (m2).
+    fn keep(
+        &self,
+        manifest: &Manifest,
+        present: &BTreeMap<String, (String, Vec<u8>)>,
+        removes: &[&String],
+    ) -> Result<(), Undone> {
+        self.store.refresh();
+        let mut new = BTreeMap::new();
+        for (path, (hash, bytes)) in present {
+            let is_other = match manifest.files.get(path) {
+                Some(unit) => unit != hash,
+                None => removes.contains(&path),
+            };
+            if is_other && !self.store.holds(hash) {
+                new.insert(hash.clone(), bytes.clone());
+            }
         }
-        self.store.put(&[(hash.to_string(), bytes.to_vec())])
+        let new: Vec<_> = new.into_iter().collect();
+        self.store
+            .put(&new)
+            .map_err(|reason| Undone::before("build/journal/store", reason))
+    }
+
+    /// Puts the files `puts` back, each to the content with its hash, and removes `removes`: all of it or
+    /// nothing. Every new content is written beside its file first, where a full disk or a missing
+    /// permission shows, and only then the names change. What was there stays under a second name until the
+    /// last one has, and takes its place again if one fails, or if it isn't what was read at the beginning,
+    /// `present`: then somebody has changed the file meanwhile. Answers a sentence for each edit that came later still
+    /// and is kept beside its file.
+    fn put_back(
+        &self,
+        puts: &[(&String, &String)],
+        removes: &[&String],
+        present: &BTreeMap<String, (String, Vec<u8>)>,
+    ) -> Result<Vec<String>, Undone> {
+        let mut steps: Vec<Step> = Vec::new();
+        let mut why = Vec::new();
+        for (path, hash) in puts {
+            crate::supervisor::host_step();
+            let step = self.store.get(hash).and_then(|bytes| {
+                let file = self.source_path(path)?;
+                let was = present.get(*path).map(|(hash, _)| hash.clone());
+                Step::write(path, file, was, (*hash).clone(), &bytes)
+            });
+            match step {
+                Ok(step) => steps.push(step),
+                Err(reason) => why.push(((*path).clone(), reason)),
+            }
+        }
+        for path in removes {
+            match self.source_path(path) {
+                Ok(file) => {
+                    let was = present.get(*path).map(|(hash, _)| hash.clone());
+                    steps.push(Step::remove(path, file, was));
+                }
+                Err(reason) => why.push(((*path).clone(), reason)),
+            }
+        }
+        if why.is_empty() {
+            for step in &mut steps {
+                crate::supervisor::host_step();
+                if let Err(reason) = step.take() {
+                    why.push((step.path.clone(), reason));
+                    break;
+                }
+            }
+        }
+        if why.is_empty() {
+            return Ok(steps.into_iter().filter_map(Step::finish).collect());
+        }
+        let stuck = (steps.into_iter().rev()).filter_map(Step::undo).collect();
+        Err(Undone { why, stuck })
     }
 
     /// The sources root's file `rel` under `mt_net::sources`' rules.
@@ -1342,43 +1505,6 @@ impl Journal {
             relative.push(part);
         }
         mt_net::source_file(&self.sources, &relative).map_err(|error| error.to_string())
-    }
-
-    fn restore_file(&self, rel: &str, hash: &str) -> Result<(), String> {
-        let bytes = self.store.get(hash)?;
-        let file = self.source_path(rel)?;
-        if !file.directory_exists
-            && let Some(dir) = file.path.parent()
-        {
-            fs::create_dir(dir).map_err(|error| format!("cannot create its package: {error}"))?;
-        }
-        let temporary = temporary_beside(&file.path);
-        let written = (|| -> std::io::Result<()> {
-            let mut out = File::options()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)?;
-            out.write_all(&bytes)?;
-            force(&out)?;
-            drop(out);
-            fs::rename(&temporary, &file.path)
-        })();
-        if let Err(error) = written {
-            let _ = fs::remove_file(&temporary);
-            return Err(format!("cannot write it: {error}"));
-        }
-        Ok(())
-    }
-
-    fn remove_file(&self, rel: &str) -> Result<(), String> {
-        let file = self.source_path(rel)?;
-        fs::remove_file(&file.path).map_err(|error| format!("cannot remove it: {error}"))?;
-        if let Some(dir) = file.path.parent()
-            && fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
-        {
-            let _ = fs::remove_dir(dir);
-        }
-        Ok(())
     }
 
     // The primitives.
@@ -1944,6 +2070,237 @@ fn class_of_file(path: &str) -> Option<&str> {
         .or_else(|| file.strip_suffix(".extension.st"))
 }
 
+/// What came of putting a unit's files back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Outcome {
+    /// All of them are, but for what is left for somebody's sake.
+    #[default]
+    All,
+    /// None is, and all files are as they were.
+    Nothing,
+    /// Some are, and could not be taken back when another one failed.
+    Part,
+}
+
+/// Why a unit's files were not put back.
+#[derive(Debug)]
+struct Undone {
+    /// The files that failed, each with the reason.
+    why: Vec<(String, String)>,
+    /// Those that had their new content already and could not get the old one back.
+    stuck: Vec<(String, String)>,
+}
+
+impl Undone {
+    /// Nothing was touched yet.
+    fn before(path: &str, reason: String) -> Undone {
+        Undone {
+            why: vec![(path.to_string(), reason)],
+            stuck: Vec::new(),
+        }
+    }
+}
+
+/// One file of [`Journal::put_back`].
+struct Step {
+    path: String,
+    target: PathBuf,
+    /// The hash of what the file held when the recovery read it, `None` for a file that wasn't there.
+    was: Option<String>,
+    /// The hash of its new content, `None` for a file that goes.
+    becomes: Option<String>,
+    /// The new content beside it, until it has its name; `None` for a file that goes.
+    new: Option<PathBuf>,
+    /// What was there, under another name.
+    old: Option<PathBuf>,
+    /// The directory that was made for it.
+    made: Option<PathBuf>,
+    is_taken: bool,
+}
+
+/// Whether the file `path` holds the content with this hash, or isn't there for `None`.
+fn holds(path: &Path, hash: Option<&String>) -> bool {
+    match (fs::read(path), hash) {
+        (Ok(bytes), Some(hash)) => hex(&sha256(&bytes)) == *hash,
+        (Err(error), None) => error.kind() == std::io::ErrorKind::NotFound,
+        _ => false,
+    }
+}
+
+/// Writes `bytes` to the new file `path`, on the device when this returns.
+fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut out = File::options().write(true).create_new(true).open(path)?;
+    out.write_all(bytes)?;
+    force(&out)
+}
+
+/// Whether the file `path` can be renamed or written over now: on Windows another program that has it open may
+/// forbid that, and forbids then also that a second name of it is removed.
+#[cfg(windows)]
+fn is_free(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE: u32 = 0x0001_0000;
+    const SHARE_ALL: u32 = 7;
+    let mut options = File::options();
+    options.access_mode(DELETE).share_mode(SHARE_ALL);
+    options.open(path).map(|_| ())
+}
+
+impl Step {
+    /// Writes `bytes`, whose hash is `hash`, beside `file`.
+    fn write(
+        path: &str,
+        file: mt_net::SourceFile,
+        was: Option<String>,
+        hash: String,
+        bytes: &[u8],
+    ) -> Result<Step, String> {
+        let mut step = Step::remove(path, file.clone(), was);
+        step.becomes = Some(hash);
+        if !file.directory_exists
+            && let Some(dir) = file.path.parent()
+            && !dir.is_dir()
+        {
+            fs::create_dir(dir).map_err(|error| format!("cannot create its package: {error}"))?;
+            step.made = Some(dir.to_path_buf());
+        }
+        let new = temporary_beside(&step.target);
+        step.new = Some(new.clone());
+        match write_new(&new, bytes) {
+            Ok(()) => Ok(step),
+            Err(error) => {
+                step.undo();
+                Err(format!("cannot write it: {error}"))
+            }
+        }
+    }
+
+    fn remove(path: &str, file: mt_net::SourceFile, was: Option<String>) -> Step {
+        Step {
+            path: path.to_string(),
+            target: file.path,
+            was,
+            becomes: None,
+            new: None,
+            old: None,
+            made: None,
+            is_taken: false,
+        }
+    }
+
+    /// Gives the file its new content, or takes it away. What was there keeps a second name. Of a file that is
+    /// written over it is made first, so that the file has its name at every moment: a process that ended
+    /// in between would leave a file missing that the next start takes for removed by a person.
+    ///
+    /// Fails where the file isn't what it was when the recovery read it. That is looked at after the rename, in the
+    /// second name, which an editor's write into the file reaches as well.
+    fn take(&mut self) -> Result<(), String> {
+        #[cfg(test)]
+        tests::fails_now("a test ends it here")?;
+        #[cfg(test)]
+        tests::meanwhile(tests::Moment::Before, &self.target);
+        let is_there = fs::symlink_metadata(&self.target).is_ok();
+        if !is_there && self.was.is_some() {
+            return Err("somebody has taken it away meanwhile".to_string());
+        }
+        #[cfg(windows)]
+        if is_there {
+            is_free(&self.target).map_err(|error| format!("cannot write it: {error}"))?;
+        }
+        let old = second_name(&self.target);
+        if let Some(new) = &self.new {
+            if is_there {
+                self.old = Some(old.clone());
+                // A file system without hard links gets a copy, and not one with the file's flags: the copy of a
+                // locked file would be locked, and stay.
+                fs::hard_link(&self.target, &old)
+                    .or_else(|_| fs::read(&self.target).and_then(|bytes| write_new(&old, &bytes)))
+                    .map_err(|error| format!("cannot keep what it holds: {error}"))?;
+            }
+            #[cfg(test)]
+            tests::meanwhile(tests::Moment::Within, &self.target);
+            fs::rename(new, &self.target).map_err(|error| format!("cannot write it: {error}"))?;
+            self.new = None;
+        } else {
+            fs::rename(&self.target, &old).map_err(|error| format!("cannot remove it: {error}"))?;
+            self.old = Some(old);
+        }
+        self.is_taken = true;
+        if (self.old.as_ref()).is_some_and(|old| !holds(old, self.was.as_ref())) {
+            return Err("somebody has changed it meanwhile".to_string());
+        }
+        Ok(())
+    }
+
+    /// Makes it as it was. Answers the path and the reason where that fails, or where somebody has changed the
+    /// file since it was taken.
+    fn undo(self) -> Option<(String, String)> {
+        if let Some(new) = &self.new {
+            let _ = fs::remove_file(new);
+        }
+        #[cfg(test)]
+        tests::meanwhile(tests::Moment::Undoing, &self.target);
+        if self.is_taken && !holds(&self.target, self.becomes.as_ref()) {
+            let kept = self.let_go().unwrap_or_default();
+            let why = format!("somebody has changed it since, and it stays so{kept}");
+            return Some((self.path, why));
+        }
+        let undone = match &self.old {
+            #[cfg(test)]
+            Some(_) if self.is_taken && tests::UNDO_FAILS.get() => {
+                Err(std::io::Error::other("a test keeps it from going back"))
+            }
+            Some(old) if self.is_taken => fs::rename(old, &self.target),
+            Some(old) => {
+                let _ = fs::remove_file(old);
+                Ok(())
+            }
+            None if self.is_taken => fs::remove_file(&self.target),
+            None => Ok(()),
+        };
+        if let Some(made) = &self.made {
+            let _ = fs::remove_dir(made);
+        }
+        undone
+            .err()
+            .map(|error| (self.path, format!("has its new content, and {error}")))
+    }
+
+    /// Lets go of what was there, and of a directory that is empty now. Answers a sentence where what was there is
+    /// kept.
+    fn finish(self) -> Option<String> {
+        #[cfg(test)]
+        tests::meanwhile(
+            tests::Moment::After,
+            self.old.as_ref().unwrap_or(&self.target),
+        );
+        let kept = self.let_go();
+        if let Some(dir) = self.target.parent()
+            && fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
+        {
+            let _ = fs::remove_dir(dir);
+        }
+        kept.map(|kept| {
+            format!(
+                "Somebody has changed {} while it was put back{kept}",
+                self.path
+            )
+        })
+    }
+
+    /// Removes what was there, whose content is in the store, unless an editor that had the file open has written
+    /// into it since. That gets a name that a person finds and no build reads, and the answer says which.
+    fn let_go(&self) -> Option<String> {
+        let old = self.old.as_ref()?;
+        if holds(old, self.was.as_ref()) {
+            let _ = fs::remove_file(old);
+            return None;
+        }
+        let kept = keep_beside(&self.target, old);
+        Some(format!(": what was written then is in {}", kept.display()))
+    }
+}
+
 /// What a recovery leaves for somebody's sake ([`Journal::hands`]).
 #[derive(Debug, Default)]
 struct Hands {
@@ -1957,8 +2314,10 @@ struct Hands {
     groups: Vec<BTreeSet<String>>,
     /// The files of changes that were interrupted.
     begun: BTreeSet<String>,
-    /// Whether all stay, since the store lacks something that the unit had.
-    lacks: bool,
+    /// What came of it.
+    outcome: Outcome,
+    /// What somebody wrote while the files were put back, a sentence for each.
+    edited: Vec<String>,
 }
 
 /// What a recovery says of the changes that it left in the files, or took back half done.
@@ -1970,12 +2329,12 @@ struct Told {
 }
 
 impl Hands {
-    /// The same where nothing could be put back.
-    fn all_stay(mut self, walk: &read::Walk) -> Hands {
+    /// The same where not all could be put back.
+    fn all_stay(mut self, walk: &read::Walk, outcome: Outcome) -> Hands {
         let changes = walk.changes.iter().flat_map(|(_, files)| files);
         self.stays.extend(changes.chain(&self.begun).cloned());
         self.with = BTreeSet::new();
-        self.lacks = true;
+        self.outcome = outcome;
         self
     }
 
@@ -2236,19 +2595,21 @@ fn digest_of(
 /// Moves this session's journal and units to `previous/1`, the older sessions one further, the
 /// oldest beyond [`SESSIONS_KEPT`] removed; then the store keeps what the kept sessions name.
 ///
+/// With `replaces` it takes the place of `previous/1`, and the older ones keep theirs.
+///
 /// Relies on the lock (the module documentation, items 3 and 7): no live process owns the
 /// journal moved, and `previous/` is renumbered by one process at a time.
-fn rotate(layout: &Layout, store: &Store) -> Result<(), String> {
+fn rotate(layout: &Layout, store: &Store, replaces: bool) -> Result<Vec<String>, String> {
     let previous = layout.previous();
     private_dir(&previous)?;
     let slot = |k: usize| previous.join(k.to_string());
-    let oldest = slot(SESSIONS_KEPT - 1);
+    let oldest = slot(if replaces { 1 } else { SESSIONS_KEPT - 1 });
     if fs::symlink_metadata(&oldest).is_ok() {
         fs::remove_dir_all(&oldest)
             .map_err(|error| format!("cannot remove {}: {error}", oldest.display()))?;
     }
     for k in (1..SESSIONS_KEPT - 1).rev() {
-        if fs::symlink_metadata(slot(k)).is_ok() {
+        if !replaces && fs::symlink_metadata(slot(k)).is_ok() {
             fs::rename(slot(k), slot(k + 1)).map_err(|error| error.to_string())?;
         }
     }
@@ -2269,61 +2630,108 @@ fn rotate(layout: &Layout, store: &Store) -> Result<(), String> {
     // Of the session before; its files are as it left them.
     let _ = fs::remove_file(layout.writes());
     private_dir(&layout.units())?;
-    collect_store(layout, store);
-    Ok(())
+    Ok(collect_store(layout, store))
+}
+
+/// Where the journal that was read names no unit: how many manifests `units` has all the same. There are more than
+/// none where a start was ended between a unit's manifest and its line, and where the journal was cut to
+/// nothing, as a power cut may leave it. `None` for a journal with a unit or an unread line, and a great number for a
+/// directory that can't be listed.
+fn manifests_without_a_line(reading: &Reading, units: &Path) -> Option<usize> {
+    let names_none = reading.stopped.is_none()
+        && (reading.lines.iter()).all(|line| matches!(line.kind, Kind::Writers | Kind::Stop));
+    if !names_none {
+        return None;
+    }
+    match fs::read_dir(units).and_then(Iterator::collect::<Result<Vec<_>, _>>) {
+        Ok(entries) => Some(
+            (entries.iter())
+                .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+                .count(),
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(0),
+        Err(_) => Some(usize::MAX),
+    }
 }
 
 /// Removes the journal of a session that has no unit, and what it may have left of its first one.
 ///
 /// Relies on the lock, as [`rotate`] does.
-fn drop_session(layout: &Layout, store: &Store) -> Result<(), String> {
+fn drop_session(layout: &Layout, store: &Store) -> Result<Vec<String>, String> {
     fs::remove_file(layout.journal())
         .map_err(|error| format!("cannot remove {}: {error}", layout.journal().display()))?;
     for entry in fs::read_dir(layout.units()).into_iter().flatten().flatten() {
         let _ = fs::remove_file(entry.path());
     }
     let _ = fs::remove_file(layout.writes());
-    collect_store(layout, store);
-    Ok(())
+    Ok(collect_store(layout, store))
 }
 
 /// Removes the store's contents that no kept manifest and no kept recovery names.
 ///
 /// Relies on the lock (the module documentation, item 7): no other session stores a file
 /// meanwhile, whose manifest or recovery this reading would not see.
-fn collect_store(layout: &Layout, store: &Store) {
+///
+/// Where it can't be known what a kept session names, its manifests or its journal not being readable or not
+/// theirs, nothing is removed: a content may be named there alone. Answers a sentence for each such file.
+fn collect_store(layout: &Layout, store: &Store) -> Vec<String> {
     let mut named = BTreeSet::new();
+    let mut unknown: Vec<(PathBuf, String)> = Vec::new();
     let mut sessions = vec![layout.dir().to_path_buf()];
     for k in 1..SESSIONS_KEPT {
         sessions.push(layout.previous().join(k.to_string()));
     }
+    // What is not there names nothing; anything else that keeps a file from being read hides what it names.
+    let is_gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
     for session in &sessions {
-        for entry in fs::read_dir(session.join("units"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let Ok(bytes) = fs::read(entry.path()) else {
+        let units = session.join("units");
+        let listed = fs::read_dir(&units).and_then(Iterator::collect::<Result<Vec<_>, _>>);
+        let entries = listed.unwrap_or_else(|error| {
+            if !is_gone(&error) {
+                unknown.push((units, error.to_string()));
+            }
+            Vec::new()
+        });
+        for entry in entries {
+            // A manifest has its name once it is whole.
+            if entry.file_name().to_string_lossy().starts_with('.') {
                 continue;
+            }
+            let read = (fs::read(entry.path()).map_err(|error| error.to_string()))
+                .and_then(|bytes| json::parse(&bytes).map_err(|error| error.to_string()));
+            let files = match &read {
+                Ok(value) => (value.get("files").and_then(Value::as_array))
+                    .ok_or_else(|| "it is no manifest".to_string()),
+                Err(reason) => Err(reason.clone()),
             };
-            let Ok(value) = json::parse(&bytes) else {
-                continue;
-            };
-            for file in value.get("files").and_then(Value::as_array).unwrap_or(&[]) {
-                if let Some(hash) = file.get("sha256").and_then(Value::as_str) {
-                    named.insert(hash.to_string());
-                }
+            match files {
+                Ok(files) => named.extend(
+                    (files.iter())
+                        .filter_map(|file| file.get("sha256").and_then(Value::as_str))
+                        .map(str::to_string),
+                ),
+                Err(reason) => unknown.push((entry.path(), reason)),
             }
         }
-        let Ok(bytes) = fs::read(session.join(JOURNAL_FILE)) else {
-            continue;
-        };
-        for line in bytes.split(|b| *b == b'\n') {
+        let journal = session.join(JOURNAL_FILE);
+        let bytes = fs::read(&journal).unwrap_or_else(|error| {
+            if !is_gone(&error) {
+                unknown.push((journal.clone(), error.to_string()));
+            }
+            Vec::new()
+        });
+        for line in bytes.split_inclusive(|b| *b == b'\n') {
             if !line.windows(11).any(|w| w == b"\"recovered\"") {
                 continue;
             }
-            let Ok(value) = json::parse(line) else {
-                continue;
+            let value = match json::parse(line.strip_suffix(b"\n").unwrap_or(line)) {
+                Ok(value) => value,
+                // The last line of a process that ended while it wrote it.
+                Err(_) if line.last() != Some(&b'\n') => continue,
+                Err(error) => {
+                    unknown.push((journal.clone(), error.to_string()));
+                    continue;
+                }
             };
             let files = value.get("report").and_then(|r| r.get("files"));
             for key in ["kept", "removed", "found", "restored"] {
@@ -2341,7 +2749,17 @@ fn collect_store(layout: &Layout, store: &Store) {
             }
         }
     }
-    store.collect(&named);
+    if unknown.is_empty() {
+        store.collect(&named);
+    }
+    (unknown.iter())
+        .map(|(path, why)| {
+            format!(
+                "{} could not be read ({why}): it is not known what it names, so nothing of the change journal's store is removed",
+                path.display()
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -2353,6 +2771,46 @@ mod tests {
         /// The forced writes of this thread ([`force`]), and the files that it read ([`read_limited`]).
         pub(super) static FORCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// After how many files the putting back of a unit fails on this thread, and whether it can't be undone.
+        static FAILS_AFTER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+        pub(super) static UNDO_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// When somebody writes into a file that is being put back.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum Moment {
+        /// Before it is touched.
+        Before,
+        /// When it has its second name and not yet its new content.
+        Within,
+        /// When all files have their new contents; the path is the second name's.
+        After,
+        /// When it is about to be taken back.
+        Undoing,
+    }
+
+    type Meanwhile = Box<dyn Fn(Moment, &Path)>;
+
+    thread_local! {
+        static MEANWHILE: std::cell::RefCell<Option<Meanwhile>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn meanwhile(moment: Moment, path: &Path) {
+        MEANWHILE.with_borrow(|edit| {
+            if let Some(edit) = edit {
+                edit(moment, path);
+            }
+        });
+    }
+
+    pub(super) fn fails_now(why: &str) -> Result<(), String> {
+        match FAILS_AFTER.get() {
+            Some(0) => Err(why.to_string()),
+            left => {
+                FAILS_AFTER.set(left.map(|left| left - 1));
+                Ok(())
+            }
+        }
     }
 
     /// A scratch project: `build/` and a sources root with one package.
@@ -3330,12 +3788,176 @@ mod tests {
             assert_eq!(read(other), format!("circle {version}\n"), "{notes}");
             assert_eq!(read(square), format!("square {version}\n"), "{notes}");
             assert_eq!(
-                notes.contains("Nothing was put back, and all files stay as they are, for the store does not have all that the unit had: Shapes/Circle.class.st (the store's copy "),
+                notes.contains("Nothing was put back, and all files stay as they are: Shapes/Circle.class.st (the store's copy "),
                 hurt,
                 "{notes}"
             );
             assert!(pack.is_file());
         }
+    }
+
+    /// A write that fails in the middle of it is taken back with all before it, and only if that fails too are the
+    /// files in between, which the start says.
+    #[test]
+    fn a_unit_that_is_half_put_back_is_taken_back() {
+        let (square, circle, made, gone) = (
+            "Shapes/Square.class.st",
+            "Shapes/Circle.class.st",
+            "Made/Oval.class.st",
+            "Gone/Line.class.st",
+        );
+        let all = [square, circle, made, gone];
+        for (after, undo_fails) in [
+            (0, false),
+            (1, false),
+            (2, false),
+            (3, false),
+            (2, true),
+            (9, false),
+        ] {
+            let scratch = Scratch::new("half");
+            let read = || all.map(|rel| fs::read_to_string(scratch.file(rel)).ok());
+            fs::write(scratch.file(circle), "circle v1\n").unwrap();
+            fs::create_dir(scratch.src().join("Gone")).unwrap();
+            fs::write(scratch.file(gone), "line v1\n").unwrap();
+            let unit = read();
+            {
+                let journal = Journal::open(&scratch.build(), &scratch.src())
+                    .unwrap()
+                    .journal;
+                append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+                image_writes(&journal, &scratch, square, "square v2\n");
+                image_writes(&journal, &scratch, circle, "circle v2\n");
+                fs::create_dir(scratch.src().join("Made")).unwrap();
+                image_writes(&journal, &scratch, made, "oval v2\n");
+                image_writes(&journal, &scratch, gone, "line v2\n");
+            }
+            let before = read();
+            FAILS_AFTER.set(Some(after));
+            UNDO_FAILS.set(undo_fails);
+            let notes = Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .notes;
+            FAILS_AFTER.set(None);
+            UNDO_FAILS.set(false);
+            let notes = notes.join("\n");
+            if after == 9 {
+                assert_eq!(read(), unit, "{notes}");
+                assert!(!scratch.src().join("Made").exists());
+            } else if undo_fails {
+                assert!(notes.contains("Only a part was put back"), "{notes}");
+                assert!(notes.contains("has its new content, and"), "{notes}");
+            } else {
+                assert_eq!(read(), before, "{after}: {notes}");
+                assert!(
+                    notes.contains("Nothing was put back, and all files stay as they are: "),
+                    "{notes}"
+                );
+                assert!(notes.contains("a test ends it here"), "{notes}");
+                // The next start can.
+                Journal::open(&scratch.build(), &scratch.src()).unwrap();
+                assert_eq!(read(), unit, "{after}");
+            }
+            if !undo_fails {
+                let left: Vec<_> = (fs::read_dir(scratch.src()).unwrap().flatten())
+                    .flat_map(|dir| fs::read_dir(dir.path()).unwrap().flatten())
+                    .map(|file| file.file_name().into_string().unwrap())
+                    .filter(|name| name.contains(".writing-") || name.contains(BEFORE))
+                    .collect();
+                assert!(left.is_empty(), "{left:?}");
+            }
+        }
+    }
+
+    /// A source file that is there and can't be read is not written over, not even where the unit is forced: what it
+    /// holds could not be kept. The others stay with it.
+    #[cfg(unix)]
+    #[test]
+    fn a_source_file_that_cannot_be_read_is_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        for force in [false, true] {
+            let scratch = Scratch::new("hidden");
+            let (square, circle) = ("Shapes/Square.class.st", "Shapes/Circle.class.st");
+            let mode = |mode: u32| {
+                let path = scratch.file(square);
+                fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+            };
+            fs::write(scratch.file(circle), "circle v1\n").unwrap();
+            let journal = Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .journal;
+            append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+            // Unforced it stays as one that somebody took away; forced it would be put back.
+            image_writes(&journal, &scratch, square, "square v2\n");
+            if force {
+                image_writes(&journal, &scratch, circle, "circle v2\n");
+            }
+            let before = fs::read_to_string(scratch.file(circle)).unwrap();
+            mode(0o000);
+            if File::open(scratch.file(square)).is_ok() {
+                return; // Nothing is closed to this user.
+            }
+            let told = journal.rewind(Some(0), force, Value::Null).unwrap();
+            mode(0o644);
+            let read = |rel: &str| fs::read_to_string(scratch.file(rel)).unwrap();
+            assert_eq!(read(square), "square v2\n", "{told}");
+            assert_eq!(read(circle), before, "{told}");
+            assert!(told.contains(square), "{told}");
+            if force {
+                assert!(told.contains("Nothing was put back"), "{told}");
+            }
+        }
+    }
+
+    /// What a kept session names has to be known before anything is removed for not being named.
+    #[test]
+    fn nothing_is_removed_while_a_manifest_cannot_be_read() {
+        let scratch = Scratch::new("unknown");
+        let hash = hex(&sha256(b"square v1\n"));
+        // A session from its start to its stop: whether the store still has the first one's content, and what
+        // the start said. It has ended before the next begins, which can't move its open journal on Windows.
+        let session = |text: &str| {
+            fs::write(scratch.file("Shapes/Square.class.st"), text).unwrap();
+            let opened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
+            let journal = opened.journal;
+            append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+            append(&journal, &line(2, 1, "stop", ""), true);
+            (journal.store.get(&hash).is_ok(), opened.notes.join("\n"))
+        };
+        session("square v1\n");
+        session("square v2\n");
+        let manifest = Layout::under(&scratch.build())
+            .previous()
+            .join("1/units/0.json");
+        let text = fs::read(&manifest).unwrap();
+        // It moves on with its session, and has to be looked for there.
+        let at = |k: u32| {
+            let previous = Layout::under(&scratch.build()).previous();
+            previous.join(k.to_string()).join("units/0.json")
+        };
+        fs::write(&manifest, "{\"files\":").unwrap();
+        let (has_it, notes) = session("square v3\n");
+        assert!(has_it, "{notes}");
+        assert!(
+            notes.contains(
+                "it is not known what it names, so nothing of the change journal's store is removed"
+            ),
+            "{notes}"
+        );
+        // A directory in its place, as one that can't be read.
+        fs::remove_dir_all(at(2).parent().unwrap()).unwrap();
+        fs::write(at(2).parent().unwrap(), "no directory").unwrap();
+        let (has_it, notes) = session("square v4\n");
+        assert!(has_it, "{notes}");
+        // Readable again, and named: it stays, and nothing is said. Named no more: it goes.
+        fs::remove_file(at(3).parent().unwrap()).unwrap();
+        fs::create_dir(at(3).parent().unwrap()).unwrap();
+        fs::write(at(3), &text).unwrap();
+        let (has_it, notes) = session("square v5\n");
+        assert!(has_it, "{notes}");
+        assert!(!notes.contains("could not be read"), "{notes}");
+        let (has_it, _) = session("square v6\n");
+        assert!(!has_it);
     }
 
     /// A start that is ended before its first unit, again and again, pushes no session out that has one.
@@ -3356,28 +3978,261 @@ mod tests {
             let previous = Layout::under(&scratch.build()).previous();
             previous.join(k.to_string()).join("units/0.json").is_file()
         };
+        let previous = |k: u32| {
+            Layout::under(&scratch.build())
+                .previous()
+                .join(k.to_string())
+        };
+        let count = |dir: PathBuf| fs::read_dir(dir).unwrap().count();
         fs::write(scratch.file("Shapes/Square.class.st"), "square v2\n").unwrap();
         fs::write(scratch.file("Shapes/Circle.class.st"), "circle v1\n").unwrap();
+        // Ended while the first unit's contents went into the store: nothing of those starts is left.
         for _ in 0..7 {
-            let journal = open();
-            // Ended between the unit's manifest and its line.
-            journal.snapshot(0).unwrap();
+            let content = |text: &str| (hex(&sha256(text.as_bytes())), text.as_bytes().to_vec());
+            let some = [content("square v2\n"), content("circle v1\n")];
+            open().store.put(&some).unwrap();
         }
         let journal = open();
-        // Nothing of those is left, neither the manifest nor the contents that it named.
-        let count = |dir: PathBuf| fs::read_dir(dir).unwrap().count();
         assert_eq!(count(journal.layout.units()), 0);
         assert_eq!(count(journal.layout.store()), 1);
-        assert!(first(1));
-        assert!(
-            !Layout::under(&scratch.build())
-                .previous()
-                .join("2")
-                .exists()
-        );
+        assert!(first(1) && !previous(2).exists());
+        drop(journal);
+        // Ended between the unit's manifest and its line, which looks as a journal does that was cut to nothing. One
+        // of them is kept, the last, and the session stays behind it.
+        for _ in 0..7 {
+            open().snapshot(0).unwrap();
+        }
+        let journal = open();
+        assert!(first(1) && first(2) && !previous(3).exists());
         // What the session had is there still.
         let hash = hex(&sha256(b"square v1\n"));
         assert_eq!(journal.store.get(&hash).unwrap(), b"square v1\n");
+    }
+
+    /// A journal that was cut to nothing says of no unit, and units/ has them all the same: nothing is dropped.
+    #[test]
+    fn a_session_whose_journal_was_cut_is_kept() {
+        for units in [1, 3] {
+            let scratch = Scratch::new("cut");
+            let open = || Journal::open(&scratch.build(), &scratch.src()).unwrap();
+            {
+                let journal = open().journal;
+                for unit in 0..units {
+                    let text = format!("square v{unit}\n");
+                    image_writes(&journal, &scratch, "Shapes/Square.class.st", &text);
+                    append(
+                        &journal,
+                        &snapshot_line(&journal, unit + 1, unit, "start"),
+                        true,
+                    );
+                }
+            }
+            let layout = Layout::under(&scratch.build());
+            fs::write(layout.journal(), "").unwrap();
+            for _ in 0..3 {
+                let opened = open();
+                let kept = layout.previous().join("1").join("units");
+                if units > 1 {
+                    assert_eq!(fs::read_dir(&kept).unwrap().count(), units as usize);
+                }
+                let text = format!("square v{}\n", units - 1);
+                let hash = hex(&sha256(text.as_bytes()));
+                assert_eq!(opened.journal.store.get(&hash).unwrap(), text.as_bytes());
+                let said = opened.notes.join("\n");
+                if said.contains("names no unit") {
+                    assert!(said.contains(&format!(" has {units}: ")), "{said}");
+                }
+                if units > 1 {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Who edits a file while a unit is put back keeps the edit: in the file where everything can still be taken back,
+    /// else beside it under a name that the start says.
+    #[test]
+    fn an_edit_during_a_restore_is_not_lost() {
+        let (square, circle) = ("Shapes/Square.class.st", "Shapes/Circle.class.st");
+        for moment in [
+            Moment::Before,
+            Moment::Within,
+            Moment::After,
+            Moment::Undoing,
+        ] {
+            for edited in [circle, square] {
+                let scratch = Scratch::new("edit");
+                fs::write(scratch.file(circle), "circle v1\n").unwrap();
+                {
+                    let journal = Journal::open(&scratch.build(), &scratch.src())
+                        .unwrap()
+                        .journal;
+                    append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+                    image_writes(&journal, &scratch, square, "square v2\n");
+                    image_writes(&journal, &scratch, circle, "circle v2\n");
+                }
+                // An editor writes into the file that it has open, once.
+                let is_done = std::cell::Cell::new(false);
+                let name = edited.rsplit('/').next().unwrap().to_string();
+                let edit: Meanwhile = Box::new(move |now, path| {
+                    let is_it = path.file_name().unwrap().to_string_lossy().contains(&name);
+                    if now == moment && is_it && !is_done.replace(true) {
+                        fs::write(path, "by hand\n").unwrap();
+                    }
+                });
+                MEANWHILE.set(Some(edit));
+                if moment == Moment::Undoing {
+                    // The second of the two files fails, and the first is taken back.
+                    FAILS_AFTER.set(Some(1));
+                }
+                let notes = Journal::open(&scratch.build(), &scratch.src())
+                    .unwrap()
+                    .notes;
+                MEANWHILE.set(None);
+                FAILS_AFTER.set(None);
+                let notes = notes.join("\n");
+                let read = |rel: &str| fs::read_to_string(scratch.file(rel)).unwrap();
+                let beside = format!("{edited}.edited-1");
+                let other = if edited == square { circle } else { square };
+                let other_version = |k: u32| {
+                    format!(
+                        "{} v{k}\n",
+                        if other == square { "square" } else { "circle" }
+                    )
+                };
+                match moment {
+                    Moment::Before | Moment::Within => {
+                        assert_eq!(read(edited), "by hand\n", "{notes}");
+                        assert_eq!(read(other), other_version(2), "{notes}");
+                        assert!(notes.contains("Nothing was put back"), "{notes}");
+                        assert!(
+                            notes.contains("somebody has changed it meanwhile"),
+                            "{notes}"
+                        );
+                    }
+                    Moment::After => {
+                        assert_eq!(read(other), other_version(1), "{notes}");
+                        assert_eq!(read(&beside), "by hand\n", "{notes}");
+                        assert!(
+                            notes.contains(&format!(
+                                "Somebody has changed {edited} while it was put back"
+                            )),
+                            "{notes}"
+                        );
+                        assert!(notes.contains(".edited-1"), "{notes}");
+                    }
+                    // Circle was taken, by the order of the names; square never was, and an edit of it is its own.
+                    Moment::Undoing => {
+                        assert_eq!(read(edited), "by hand\n", "{moment:?} {edited} {notes}");
+                        assert_eq!(read(other), other_version(2), "{notes}");
+                        if edited == circle {
+                            assert!(
+                                notes.contains("somebody has changed it since, and it stays so"),
+                                "{notes}"
+                            );
+                        }
+                    }
+                }
+                let left = (fs::read_dir(scratch.src().join("Shapes"))
+                    .unwrap()
+                    .flatten())
+                .map(|file| file.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.contains(".writing-") || name.contains(BEFORE))
+                .count();
+                assert_eq!(left, 0, "{moment:?} {edited}");
+            }
+        }
+    }
+
+    /// A process that ends while it puts a unit back leaves second names. The next start clears those whose content is
+    /// known, and keeps the one into which somebody had written meanwhile.
+    #[test]
+    fn a_second_name_with_an_edit_survives_the_process() {
+        let square = "Shapes/Square.class.st";
+        for (held, is_known) in [
+            ("square v2\n", true),
+            ("square v1\n", true),
+            ("by hand\n", false),
+        ] {
+            let scratch = Scratch::new("second");
+            {
+                let journal = Journal::open(&scratch.build(), &scratch.src())
+                    .unwrap()
+                    .journal;
+                append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+                image_writes(&journal, &scratch, square, "square v2\n");
+            }
+            let second = second_name(&scratch.file(square));
+            fs::write(&second, held).unwrap();
+            let notes = Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .notes
+                .join("\n");
+            assert!(!second.exists(), "{notes}");
+            let kept = scratch.file("Shapes/Square.class.st.edited-1");
+            assert_eq!(kept.exists(), !is_known, "{notes}");
+            assert_eq!(
+                notes.contains("was being put back when the process ended"),
+                !is_known,
+                "{notes}"
+            );
+            if !is_known {
+                assert_eq!(fs::read_to_string(&kept).unwrap(), held);
+            }
+        }
+    }
+
+    /// A file that can't be written over, as the system locks it or another program has it open, leaves no second
+    /// name beside it, and all files as they are.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn a_locked_file_gets_no_second_name() {
+        let scratch = Scratch::new("locked");
+        let (square, circle) = ("Shapes/Square.class.st", "Shapes/Circle.class.st");
+        fs::write(scratch.file(circle), "circle v1\n").unwrap();
+        {
+            let journal = Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .journal;
+            append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+            image_writes(&journal, &scratch, square, "square v2\n");
+            image_writes(&journal, &scratch, circle, "circle v2\n");
+        }
+        #[cfg(target_os = "macos")]
+        let lock = |flag: &str| {
+            let mut chflags = std::process::Command::new("/usr/bin/chflags");
+            let status = chflags.arg(flag).arg(scratch.file(square)).status();
+            assert!(status.unwrap().success());
+        };
+        #[cfg(target_os = "macos")]
+        lock("uchg");
+        #[cfg(windows)]
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Others may read and write it, and not rename or remove it.
+            let mut options = File::options();
+            options.read(true).share_mode(3);
+            options.open(scratch.file(square)).unwrap()
+        };
+        let notes = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .notes;
+        #[cfg(target_os = "macos")]
+        lock("nouchg");
+        #[cfg(windows)]
+        drop(held);
+        let notes = notes.join("\n");
+        assert!(notes.contains("Nothing was put back"), "{notes}");
+        let mut names: Vec<_> = (fs::read_dir(scratch.src().join("Shapes"))
+            .unwrap()
+            .flatten())
+        .map(|file| file.file_name().into_string().unwrap())
+        .collect();
+        names.sort();
+        assert_eq!(names, ["Circle.class.st", "Square.class.st", "package.st"]);
+        for (rel, text) in [(square, "square v2\n"), (circle, "circle v2\n")] {
+            assert_eq!(fs::read_to_string(scratch.file(rel)).unwrap(), text);
+        }
     }
 
     #[test]

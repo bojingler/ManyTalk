@@ -170,12 +170,17 @@ impl Store {
         });
         let packs = state.packs.iter().filter_map(|(name, pack)| {
             let path = self.dir.join(name);
-            pack.unread.as_ref().map(|why| {
-                format!(
+            match &pack.unread {
+                Some(why) => Some(format!(
                     "{} could not be read ({why}): it stays, and what it alone holds can't be put back until it can be read again",
                     path.display()
-                )
-            })
+                )),
+                None if !pack.is_whole => Some(format!(
+                    "{} is torn or was changed: what is whole in it is used, and it stays as long as a kept unit names something that is missing",
+                    path.display()
+                )),
+                None => None,
+            }
         });
         unlisted.chain(packs).collect()
     }
@@ -752,6 +757,11 @@ mod tests {
         let named = some[1..].iter().map(|(hash, _)| hash.clone()).collect();
         scratch.open().collect(&named);
         assert_eq!(fs::read(&pack).unwrap(), &whole[..whole.len() - 3]);
+        let said = scratch.open().unread();
+        assert!(
+            said.len() == 1 && said[0].contains("is torn or was changed"),
+            "{said:?}"
+        );
         scratch.open().put(&some[some.len() - 1..]).unwrap();
         scratch.open().collect(&named);
         assert!(!pack.exists());

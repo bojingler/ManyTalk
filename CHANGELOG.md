@@ -54,7 +54,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   a part of what it should: a method that you had just moved to another category may then be in no file, and only be offered to Claude again. If it has crashed,
   start this version once more and stop it.
 - **After a crash your files go back to the last unit together, or not at all.** If the project's record had lost what one of them was, the others went back without it,
-  and nothing but a field of `image_info` said so. Now they all stay as they are, and standard error says which one is missing and why.
+  and nothing but a field of `image_info` said so; so it was if one could not be written. Now they all stay as they are, and standard error says which one it is and why.
+  If you edit a file while that goes on, your edit is kept, where it vanished before: in the file, or beside it as `<file>.edited-1`, and the start says so.
+- **What the project's record can't read at a start it keeps.** If one of its files was closed to you or on a disk that failed, the contents that it alone named
+  were cleared away, and with them the way back to a unit.
 - **Starts that end at once no longer use up the kept sessions.** Five of them, killed before they had served anything, replaced the four earlier sessions in the
   project's record.
 
