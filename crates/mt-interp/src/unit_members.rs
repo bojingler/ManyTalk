@@ -23,6 +23,11 @@
 //! would yield it to the new owner: if the owner holds it, the unit is refused on its account, and otherwise the
 //! reference is cleared. A refused transfer clears nothing.
 //!
+//! **Several units of one message** (§15.11.3), or of one creation of an actor, go in one event, and each may refer into
+//! the others. So the decision is one about all of them together: one walk from all their roots, in which an object of any
+//! of them is a member. A member of one can be held by another one alone, and a refusal keeps all of them. So nothing
+//! depends on the order of the arguments.
+//!
 //! **What is the recipient's already** (§15.11.4). The unit of a message may refer to an object that the actor owns by
 //! now and that the sender has kept a reference to. Nothing behind it is judged. But it can hold an object of the
 //! unit, if the unit was the actor's before, and then the actor gets at that one through it. In that case somebody
@@ -55,8 +60,9 @@
 
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
+use std::ops::Range;
 
-use mt_authority::boundary::{Holders, Holding, Member, Receiving, Violation, judge_member};
+use mt_authority::boundary::{Holders, Holding, Member, Receiving, Units, Violation, judge_member};
 use mt_authority::{AuthorityTables, IdHasher, Principal, RegionId};
 use mt_core::layout::{block_closure, context};
 use mt_core::{Format, Oop, Tag};
@@ -170,11 +176,12 @@ enum Phase {
     Doubts,
 }
 
-/// The decision about one unit, from its first step until what is left out has been cleared. The interpreter
+/// The decision about the units that go together, from its first step until what is left out has been cleared. The interpreter
 /// keeps it ([`Interpreter::unit_walks`]), a root of every collection.
 #[derive(Debug)]
 pub(crate) struct UnitWalk {
-    region: RegionId,
+    /// The units: whatever lies in one of them is a member if somebody holds it.
+    units: Units,
     recipient: Receiving,
     /// Whose storage is looked through.
     holders: Holders,
@@ -182,14 +189,14 @@ pub(crate) struct UnitWalk {
     /// somebody holds it.
     shared_too: bool,
     /// The decision has been made and carried out, or nothing had to be left out. What is left to say is whether
-    /// somebody other than the new owner may hold an object of the unit from now on.
-    decided: Option<bool>,
+    /// somebody other than the new owner may hold an object of a unit from now on ([`held`](Self::held)).
+    decided: bool,
     phase: Phase,
     /// How many slots the next step looks at.
     step: usize,
     /// What the unit consists of, the values in it included.
     members: Found,
-    /// How many of the members the root reaches; the others are the ones that the owner holds.
+    /// How many of the members the roots reach; the others are the ones that the owner holds.
     from_root: Option<usize>,
     /// The contexts of the activations that run, and then what else the owner holds directly: what hasn't been
     /// asked for yet.
@@ -236,8 +243,8 @@ pub(crate) struct UnitWalk {
     gone_through: u64,
     /// It isn't known where the objects of that region lie.
     lost: bool,
-    /// Whether the owner has a reference to an object of the unit, a weak one included.
-    held: bool,
+    /// For each unit whether the owner has a reference to an object of it, a weak one included.
+    held: Box<[bool]>,
     /// Whether the unit refers to an object that the recipient owns already, and that has been looked into.
     behind_theirs: bool,
     /// Weak slots, and ephemerons by their first slot, of which the walks can't tell whether somebody holds what
@@ -311,13 +318,14 @@ impl Roots for UnitWalk {
 }
 
 impl UnitWalk {
-    fn new(region: RegionId, recipient: Receiving, holders: Holders) -> UnitWalk {
+    fn new(units: Units, recipient: Receiving, holders: Holders) -> UnitWalk {
         UnitWalk {
-            region,
+            held: vec![false; units.regions().len()].into(),
+            units,
             recipient,
             holders,
             shared_too: false,
-            decided: None,
+            decided: false,
             phase: Phase::Members,
             step: STEP,
             members: Found::default(),
@@ -347,7 +355,6 @@ impl UnitWalk {
             lying: None,
             gone_through: 0,
             lost: false,
-            held: false,
             behind_theirs: false,
             untold: Vec::new(),
             uncertain: false,
@@ -357,12 +364,13 @@ impl UnitWalk {
         }
     }
 
-    /// A decision that has been carried out, or needs nothing more: `held` says whether somebody other than the new
-    /// owner may hold an object of the unit.
-    fn decided(region: RegionId, recipient: Receiving, held: bool) -> UnitWalk {
+    /// A decision that has been carried out, or needs nothing more: `held` says for each unit whether somebody other
+    /// than the new owner may hold an object of it.
+    fn decided(units: Units, recipient: Receiving, held: Box<[bool]>) -> UnitWalk {
         UnitWalk {
-            decided: Some(held),
-            ..UnitWalk::new(region, recipient, Holders::Everybody)
+            decided: true,
+            held,
+            ..UnitWalk::new(units, recipient, Holders::Everybody)
         }
     }
 
@@ -405,11 +413,20 @@ impl UnitWalk {
     }
 
     fn in_unit(&self, at: &At, oop: Oop) -> bool {
-        at.tables.region_of_tag(at.heap.tag(oop)) == Some(self.region)
+        (at.tables.region_of_tag(at.heap.tag(oop)))
+            .is_some_and(|region| self.units.contains(region))
+    }
+
+    /// The owner has a reference to the member `oop`.
+    fn note_held(&mut self, at: &At, oop: Oop) {
+        let region = at.tables.region_of_tag(at.heap.tag(oop));
+        if let Some(place) = region.and_then(|region| self.units.position(region)) {
+            self.held[place] = true;
+        }
     }
 
     fn holding(&self, at: &At, oop: Oop) -> Holding {
-        at.tables.holding(at.heap, oop, self.region, self.holders)
+        at.tables.holding(at.heap, oop, &self.units, self.holders)
     }
 
     /// The published contents of slot `i` of `holder`: an open attempt may have written there.
@@ -434,7 +451,7 @@ impl UnitWalk {
         if !oop.is_reference() || at.heap.is_reference_free(oop) || self.members.contains(oop) {
             return Ok(());
         }
-        match judge_member(at.heap, at.tables, oop, self.region, self.recipient)? {
+        match judge_member(at.heap, at.tables, oop, &self.units, self.recipient)? {
             Member::Whole => self.look_behind(at, oop)?,
             // Where the owner's storage alone is looked through, nobody else can hold anything of the unit.
             Member::Theirs if self.holders == Holders::Everybody => {
@@ -480,7 +497,7 @@ impl UnitWalk {
         match self.holding(at, oop) {
             Holding::Foreign => self.look_behind(at, oop)?,
             Holding::Member => {
-                self.held = true;
+                self.note_held(at, oop);
                 self.take_along(at, oop).map_err(|violation| Refused {
                     violation,
                     member: Some(oop),
@@ -674,7 +691,7 @@ impl UnitWalk {
                 let holding = self.holding(at, oop);
                 if holding.is_exclusive()
                     || self.bound.contains(oop)
-                    || judge_member(at.heap, at.tables, oop, self.region, self.recipient).is_err()
+                    || judge_member(at.heap, at.tables, oop, &self.units, self.recipient).is_err()
                 {
                     // What was seen beside the path may lead there as well, by a way that wasn't gone to its end.
                     for &oop in &seen {
@@ -780,7 +797,7 @@ impl UnitWalk {
         if format == Format::Ephemeron && len > 0 {
             let key = self.contents(heap, oop, 0);
             if self.is_unreached(heap, key) {
-                self.held |= self.holding(at, key) == Holding::Member;
+                self.note_held(at, key);
                 if self.is_told(at, key) {
                     self.wait_for(key, oop);
                 } else {
@@ -797,7 +814,7 @@ impl UnitWalk {
                 // A shared object leads to nothing that is left out, but can be the key of a cleared ephemeron.
                 let matters = holding != Holding::Foreign
                     || (self.shared_too && !heap.is_reference_free(referent));
-                if !self.note(holding, (oop, i)) && matters {
+                if !self.note(at, referent, holding, (oop, i)) && matters {
                     self.sort_weak(at, (oop, i), referent);
                 }
                 continue;
@@ -807,10 +824,12 @@ impl UnitWalk {
         Ok(())
     }
 
-    /// Notes `slot` of the owner's, which holds nothing, if what it designates is an object of the unit or the
+    /// Notes `slot` of the owner's, which holds nothing, if `referent`, what it designates, is an object of a unit or the
     /// owner's alone.
-    fn note(&mut self, holding: Holding, slot: Weak) -> bool {
-        self.held |= holding == Holding::Member;
+    fn note(&mut self, at: &At, referent: Oop, holding: Holding, slot: Weak) -> bool {
+        if holding == Holding::Member {
+            self.note_held(at, referent);
+        }
         if holding.is_exclusive() {
             self.weak.push(slot);
         }
@@ -838,7 +857,7 @@ impl UnitWalk {
             self.hold(at, receiver)?;
         } else if receiver.is_reference() {
             let holding = self.holding(at, receiver);
-            self.note(holding, (oop, block_closure::RECEIVER));
+            self.note(at, receiver, holding, (oop, block_closure::RECEIVER));
         }
         self.hold(at, outer)
     }
@@ -870,7 +889,7 @@ impl UnitWalk {
                 // Nobody but this variable loses a value or a read-only object by it.
                 Holding::Value => self.weak.push((oop, i)),
                 holding => {
-                    self.note(holding, (oop, i));
+                    self.note(at, referent, holding, (oop, i));
                 }
             }
         }
@@ -945,7 +964,7 @@ impl UnitWalk {
             return;
         }
         if self.reached(oop) {
-            self.held |= self.in_unit(at, oop);
+            self.note_held(at, oop);
             return;
         }
         match self.holding(at, oop) {
@@ -1039,67 +1058,74 @@ impl Interpreter {
         recipient: Receiving,
         after: Afterwards,
     ) -> Result<(), String> {
-        for &root in &self.scratch[roots..roots + regions.len()] {
+        self.unit_walks.clear();
+        if regions.is_empty() {
+            return Ok(());
+        }
+        let roots = roots..roots + regions.len();
+        for &root in &self.scratch[roots.clone()] {
             // ADR-037 C.4: what crosses escapes first, with everything that it refers to.
             heap.local_escape(root);
         }
-        self.unit_walks.clear();
-        (regions.iter().zip(roots..)).try_for_each(|(&region, root)| {
-            let outcome = self.judge_unit(heap, process, root, region, recipient, after);
-            #[cfg(feature = "heap-verify")]
-            self.assert_everybody_agrees(heap, process, root, region, recipient, after, &outcome);
-            outcome
-        })
+        let units = Units::from(regions);
+        let outcome = self.judge_together(heap, process, &roots, regions, &units, recipient, after);
+        #[cfg(feature = "heap-verify")]
+        self.assert_everybody_agrees(heap, process, &roots, &units, recipient, after, &outcome);
+        outcome
     }
 
-    /// Judges one unit, in the cheapest way that can decide.
-    fn judge_unit(
+    /// Judges the units in the cheapest way that can decide. `units` has the same regions as `regions`, which are in the order
+    /// of their roots.
+    #[allow(clippy::too_many_arguments)]
+    fn judge_together(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
-        root: usize,
-        region: RegionId,
+        roots: &Range<usize>,
+        regions: &[RegionId],
+        units: &Units,
         recipient: Receiving,
         after: Afterwards,
     ) -> Result<(), String> {
-        let others = self.others_can_hold(process, region, after);
+        let others = (regions.iter()).any(|&r| self.others_can_hold(process, r, after));
         let owner = Principal::of(&process.authority).domain();
-        let mut besides = self.authority.read().regions_held_outside(owner, region);
-        // A process that ends holds nothing, and if nobody else does, what the root reaches decides.
+        let mut besides = self.authority.read().regions_held_outside(owner, units);
+        // A process that ends holds nothing, and if nobody else does, what the roots reach decides.
         if others || after == Afterwards::GoesOn || !besides.is_empty() {
-            let mut look = self.whole_region_may_go(heap, process, root, region, recipient);
+            let mut look = self.all_regions_may_go(heap, process, roots, regions, units, recipient);
             // With a young space of each process's own, children allocate there, where no walk finds their objects. If
             // nobody else can hold anything of this unit, what follows decides without stopping the others.
             if others && look == Look::Unknown && !heap.low_latency() {
                 self.find_regions_again(heap, process, &besides);
-                look = self.whole_region_may_go(heap, process, root, region, recipient);
+                look = self.all_regions_may_go(heap, process, roots, regions, units, recipient);
             }
             if look == Look::MayGo {
                 // Nobody has asked who holds what.
-                (self.unit_walks).push(UnitWalk::decided(region, recipient, true));
+                let held = vec![true; units.regions().len()].into();
+                (self.unit_walks).push(UnitWalk::decided(units.clone(), recipient, held));
                 return Ok(());
             }
         }
         if !others {
             self.ask_if_it_pays(heap, process, &mut besides);
-            match self.walk_unit(heap, process, root, region, recipient, after, besides) {
+            match self.walk_units(heap, process, roots, units, recipient, after, besides) {
                 // It hangs on something that others may hold, or nobody.
                 Err((_, true)) => {}
                 judged => return judged.map_err(|(why, _)| why),
             }
         }
-        self.walk_everywhere(heap, process, root, region, recipient, after)
+        self.walk_everywhere(heap, process, roots, units, recipient, after)
     }
 
     /// Decides by the storage of the owner alone; `besides` are its other regions that had another owner before. With the reason of a refusal it answers whether that may hang on
     /// something that nobody holds.
     #[allow(clippy::too_many_arguments)]
-    fn walk_unit(
+    fn walk_units(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
-        root: usize,
-        region: RegionId,
+        roots: &Range<usize>,
+        units: &Units,
         recipient: Receiving,
         after: Afterwards,
         besides: Vec<RegionId>,
@@ -1108,18 +1134,20 @@ impl Interpreter {
             domain: Principal::of(&process.authority).domain(),
             default: process.authority.default.and_then(|lease| lease.sub),
         };
-        let mut walk = UnitWalk::new(region, recipient, owner);
+        let mut walk = UnitWalk::new(units.clone(), recipient, owner);
         {
             let at = &At {
                 interp: self,
                 heap,
                 tables: &self.authority.read(),
             };
-            if let Err(violation) = walk.take_along(at, self.scratch[root]) {
-                return Err((violation.describe().to_owned(), false));
+            for &root in &self.scratch[roots.clone()] {
+                if let Err(violation) = walk.take_along(at, root) {
+                    return Err((violation.describe().to_owned(), false));
+                }
             }
         }
-        // Found before the first stop, and looked into after what the root reaches.
+        // Found before the first stop, and looked into after what the roots reach.
         self.held_by_owner(heap, process, after, &mut walk);
         walk.maybe_held = besides;
         let mut found_again = false;
@@ -1201,7 +1229,7 @@ impl Interpreter {
         }
         let regions = {
             let tables = self.authority.read();
-            tables.registered_regions(walk.holders, walk.region)
+            tables.registered_regions(walk.holders, &walk.units)
         };
         self.add_registered(heap, &regions, walk);
     }
@@ -1312,38 +1340,44 @@ impl Interpreter {
         )
     }
 
-    /// The unit of `region` has changed its owner: whatever [`judge_units`](Self::judge_units) has found nobody
-    /// to hold is left out, and nothing yields it from here on. Called before anybody else can reach the unit.
+    /// All the units that [`judge_units`](Self::judge_units) has judged last have changed their owner: whatever it has
+    /// found nobody to hold is left out, and nothing yields it from here on. Called before anybody else can reach them.
     /// Allocates nothing in the heap, and is no GC point.
-    pub(crate) fn leave_out(&mut self, heap: &Heap, region: RegionId) {
-        let Some(i) = self.unit_walks.iter().position(|w| w.region == region) else {
-            debug_assert!(false, "a unit changes its owner after it has been judged");
+    pub(crate) fn leave_out(&mut self, heap: &Heap) {
+        let Some(walk) = self.unit_walks.pop() else {
+            debug_assert!(
+                false,
+                "units change their owner after they have been judged"
+            );
             return;
         };
-        let walk = self.unit_walks.swap_remove(i);
-        if let Some(held) = walk.decided {
-            self.authority.note_held_outside(region, held);
-            return;
+        for (&region, &held) in walk.units.regions().iter().zip(&walk.held) {
+            if walk.decided || held {
+                self.authority.note_held_outside(region, held);
+            }
         }
-        if walk.held {
-            self.authority.note_held_outside(region, true);
+        if !walk.decided {
+            self.clear_left_out(heap, walk);
         }
-        self.clear_left_out(heap, walk);
     }
 
-    /// Nothing else than the members is in the region from now on, as far as anybody can tell. So the next transfer needs
+    /// Nothing else than the members is in the regions from now on, as far as anybody can tell. So the next transfer needs
     /// no more than a look at them, though what was left behind still lies there.
     fn note_members(&self, heap: &Heap, walk: &mut UnitWalk) {
         walk.refresh(heap);
         let tables = self.authority.read();
-        let Some((_, Some(stretches))) = tables.region_to_allocate_in(walk.region) else {
-            return;
-        };
-        let lies_there = |&oop: &Oop| tables.region_of_tag(heap.tag(oop)) == Some(walk.region);
-        let mut members: Vec<Oop> = (walk.members.order.iter().copied())
-            .filter(lies_there)
-            .collect();
-        heap.note_all(stretches, &mut members);
+        let mut members = vec![Vec::new(); walk.units.regions().len()];
+        for &oop in &walk.members.order {
+            let region = tables.region_of_tag(heap.tag(oop));
+            if let Some(place) = region.and_then(|region| walk.units.position(region)) {
+                members[place].push(oop);
+            }
+        }
+        for (&region, members) in walk.units.regions().iter().zip(&mut members) {
+            if let Some((_, Some(stretches))) = tables.region_to_allocate_in(region) {
+                heap.note_all(stretches, members);
+            }
+        }
     }
 
     /// Clears what yields an object that `walk` has found nobody to hold.
@@ -1367,7 +1401,11 @@ impl Interpreter {
         }
         // The registration of a range ends with its object, as if that had been collected. A subregion goes on
         // with the members that it has left.
-        for what in registered(self, heap, walk.region) {
+        let regions = walk.units.regions().to_vec();
+        for what in regions
+            .iter()
+            .flat_map(|&region| registered(self, heap, region))
+        {
             // Only here the index is asked once more, and a region without a registration doesn't need it.
             walk.refresh(heap);
             match what {

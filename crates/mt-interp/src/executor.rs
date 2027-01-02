@@ -2754,7 +2754,7 @@ impl<'vm> Executor<'vm> {
                 self.state_failure(process, "the unit could not enter escrow"),
             );
         }
-        self.interp.leave_out(self.heap, region);
+        self.interp.leave_out(self.heap);
         // The handshake is a GC point: the root is re-read from the scratch holder afterwards.
         let mark = self.interp.scratch.len();
         self.interp.scratch.push(root);

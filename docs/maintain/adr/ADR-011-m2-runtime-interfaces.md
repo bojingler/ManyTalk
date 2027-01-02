@@ -5754,7 +5754,7 @@ embedder and by what an operation under way keeps; the ledger and the world by t
 
 **What nobody holds is left out in the same stop.** At the acceptance, a moment later, somebody could have read it from a weak
 reference. So in this third case weak references are cleared before the acceptance, and stay so if the transfer is refused
-after all, for another unit of the same message, say. To a program that is what a collection does at any time.
+after all, because the actor has ended meanwhile, say. To a program that is what a collection does at any time.
 
 **Clearing is final** (§28.4). If the unit's weak reference to an object outside it is cleared, nothing yields that object any more,
 and nothing from which it can be reached. So the weak references of the owner, or of everybody who was asked, are cleared with

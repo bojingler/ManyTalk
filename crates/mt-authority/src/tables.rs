@@ -71,7 +71,7 @@ use mt_heap::{Roots, Stretches, Visit};
 pub use mt_ledger::LeaseKind;
 
 use crate::barrier::AccessFault;
-use crate::boundary::BoundaryKinds;
+use crate::boundary::{BoundaryKinds, Units};
 use crate::context::{Access, AuthorityContext};
 use crate::grant_versions::GrantSubject;
 use crate::orecs::StripeTable;
@@ -3434,7 +3434,7 @@ impl AuthorityTables {
     }
 
     /// The regions of `owner`, but `except`, of which somebody else may hold an object ([`Region::held_outside`]).
-    pub fn regions_held_outside(&self, owner: Domain, except: RegionId) -> Vec<RegionId> {
+    pub fn regions_held_outside(&self, owner: Domain, except: &Units) -> Vec<RegionId> {
         let theirs = |region: &Region| region.held_outside && region.domain == owner;
         let mut next = list_of(owner).and_then(|list| self.held_outside[list]);
         let listed = std::iter::from_fn(|| {
@@ -3452,7 +3452,7 @@ impl AuthorityTables {
                 .filter(|entry| theirs(&entry.region))
                 .count()
         );
-        found.retain(|&id| id != except);
+        found.retain(|&id| !except.contains(id));
         found
     }
 
@@ -3785,18 +3785,18 @@ mod tests {
         let given = t.create_region(sender);
         let unit = t.seal(3, given).unwrap();
         t.note_held_outside(given, true);
-        assert_eq!(t.regions_held_outside(sender, none), [given]);
-        assert_eq!(t.regions_held_outside(sender, given), []);
+        assert_eq!(t.regions_held_outside(sender, &none.into()), [given]);
+        assert_eq!(t.regions_held_outside(sender, &given.into()), []);
         // By a message, and by a claim.
         t.transfer_to(given, unit, 3, first).unwrap();
-        assert_eq!(t.regions_held_outside(sender, none), []);
-        assert_eq!(t.regions_held_outside(first, none), [given]);
+        assert_eq!(t.regions_held_outside(sender, &none.into()), []);
+        assert_eq!(t.regions_held_outside(first, &none.into()), [given]);
         let turn =
             AuthorityContext::for_turn(9, given, SubdivisionId(t.root_tag(given).0), actor(7));
         t.publish_escrow(given, unit, &turn, EndpointId(1)).unwrap();
-        assert_eq!(t.regions_held_outside(first, none), []);
+        assert_eq!(t.regions_held_outside(first, &none.into()), []);
         t.claim_escrow(given, unit, second).unwrap();
-        assert_eq!(t.regions_held_outside(second, none), [given]);
+        assert_eq!(t.regions_held_outside(second, &none.into()), [given]);
         // What its owner has gone through there counts half after an answer in vain.
         t.note_gone_through(given, 10);
         t.note_asked(given, true);
@@ -3804,10 +3804,10 @@ mod tests {
         assert_eq!(t.gone_through(&[own, given]), 5);
         // Nobody else has anything of it: it is found no more. Nor is one that retires.
         t.note_asked(given, false);
-        assert_eq!(t.regions_held_outside(second, none), []);
+        assert_eq!(t.regions_held_outside(second, &none.into()), []);
         t.note_held_outside(given, true);
         assert!(t.retire_region(given));
-        assert_eq!(t.regions_held_outside(second, none), []);
+        assert_eq!(t.regions_held_outside(second, &none.into()), []);
     }
 
     #[test]
@@ -3838,7 +3838,7 @@ mod tests {
                     t.discard(region, unit).unwrap();
                 }
                 left.retain(|&other| other != region);
-                let mut found = t.regions_held_outside(recipient, none);
+                let mut found = t.regions_held_outside(recipient, &none.into());
                 found.sort_unstable_by_key(|region| region.0);
                 assert_eq!(found, left);
             }

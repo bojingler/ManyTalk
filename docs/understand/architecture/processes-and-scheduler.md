@@ -526,7 +526,8 @@ runtime of milestone M3; WS-A4 built its core.
   refers into the sender's units (`boundary::validate_message`). Then its state is asked, who owns the unit, whether the unit is still
   there and whether something of it is lent (`Interpreter::check_unit`), before the message is made and once more in the
   stop. A member that may not go along is a `BoundaryViolation`
-  ([the members of a unit](ownership-and-authority.md#the-quiescence-handshake)).
+  ([the members of a unit](ownership-and-authority.md#the-quiescence-handshake)). The units of one message are judged together and may refer to
+  each other, and so are those of one creation (§15.11.3).
 - **A reference that the sender has kept** into what the receiving actor owns by now may come in a message, by itself, in
   a value or in a unit (§15.11.4; `Interpreter::sends_from_outside`). The actor and the children of its turn can't
   send what is the actor's.

@@ -72,6 +72,25 @@ hand it on, make a new argument: each goes once. A reference into the region tha
 the same actor in a later message, `shop send: #reprice: with: anItem`, and the actor can use it. Until a message has been accepted, all of it is yours, and after a refusal you
 can send the same argument again.
 
+Regions that refer to each other go in one message, each with an argument of its own, in any order. By itself either is refused,
+because it would lead the actor to what stays with you:
+
+```smalltalk
+| one two names prices first second shop alone |
+one := OwnedRegion create.
+two := OwnedRegion create.
+names := one allocateDuring: [ OrderedCollection with: 'ink' ].
+prices := two allocateDuring: [ OrderedCollection with: names with: 3 ].
+names add: prices.
+first := TransferArgument root: names unit: (TransferUnit define: one).
+second := TransferArgument root: prices unit: (TransferUnit define: two).
+shop := (Actor spawn: OrderedCollection) reference.
+alone := [ shop send: #add: with: first. #gone ] on: BoundaryViolation do: [ :error | #refused ].
+shop send: #addAll: with: { first. second } asReadOnlyCopy.
+{ alone. first state. second state }
+"=> #(#refused #accepted #accepted)"
+```
+
 ## Start an actor with what you have built
 
 `Actor createFrom:` takes the same argument. Its root is the actor then, as it is, and the actor can work at once:

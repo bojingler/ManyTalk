@@ -407,7 +407,8 @@ unit goes to another owner only if every object that somebody still holds may go
 Where the owner ends with the transfer, nobody else can hold one, and the walk from the root decides. Where it goes on, the
 objects that lie in the region are judged first, all of them and without asking who holds them: if each may go, the unit
 goes, and nothing is left out. Where they lie is noted at their allocation (`mt_heap::Stretches`), as long as the owner alone
-has allocated there and no collection has come. Otherwise a second walk looks through what the owner holds itself: its stack, its
+has allocated there and no collection has come. The units of one message are judged together, and a reference from one into another is
+an internal one (`boundary::Units`). Otherwise a second walk looks through what the owner holds itself: its stack, its
 bindings, the state of its actor. What neither finds is left out, and nothing yields it any longer:
 weak references, registered footprints and the variables of activations that have ended are cleared. Both walks go in
 steps, between which they answer a stop. A region remembers whether an earlier owner may have kept a reference

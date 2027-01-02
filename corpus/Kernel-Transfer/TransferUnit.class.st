@@ -2,7 +2,8 @@
 that moves between owners as a whole. It can move if each of its members may: each object in it that
 somebody still holds, whether or not the root of the transfer leads there (§4.17.4). Otherwise the
 transfer fails with BoundaryViolation, and the unit stays with its owner. A member may not go along
-if it refers to storage of the owner outside the region, or if it is a block, a context or an
+if it refers to storage of the owner outside the region, unless that is another unit of the same message
+(§15.11.3), or if it is a block, a context or an
 exception that a settled child left there, since that belongs to the execution that created it. Who
 builds a unit and goes on with a helper object of that kind lets go of it before the transfer, by
 assigning nil for example, or makes it outside the region. What nobody holds stays behind, and a

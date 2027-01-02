@@ -135,14 +135,14 @@ impl LeftOut<'_> {
 }
 
 impl Interpreter {
-    /// Decides about the unit of `region` with the root in the scratch slot `root` by what everybody holds, and
+    /// Decides about `units` with their roots in the scratch slots `roots` by what everybody holds, and
     /// leaves out what nobody does. A GC point.
     pub(super) fn walk_everywhere(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
-        root: usize,
-        region: RegionId,
+        roots: &Range<usize>,
+        units: &Units,
         recipient: Receiving,
         after: Afterwards,
     ) -> Result<(), String> {
@@ -152,14 +152,14 @@ impl Interpreter {
         }
         let stop = self.stop_world(heap, process);
         let begun = Instant::now();
-        let (walk, refused) = self.ask_everybody(&stop, process, root, region, recipient, after);
+        let (walk, refused) = self.ask_everybody(&stop, process, roots, units, recipient, after);
         let judged = match refused {
             Some(refused) => Err(self.why_refused(&stop, &walk, &refused)),
             None => {
                 self.recall_attempts(&stop, &walk);
-                let held = walk.held;
+                let held = walk.held.clone();
                 self.clear_left_out(&stop, walk);
-                (self.unit_walks).push(UnitWalk::decided(region, recipient, held));
+                (self.unit_walks).push(UnitWalk::decided(units.clone(), recipient, held));
                 Ok(())
             }
         };
@@ -167,7 +167,7 @@ impl Interpreter {
         judged
     }
 
-    /// The walk from the root and from what everybody holds, and why the unit can't go, if so. Changes nothing.
+    /// The walk from the roots and from what everybody holds, and why the units can't go, if so. Changes nothing.
     ///
     /// Most of the time everybody's own storage tells enough. But a weak reference can designate something that
     /// shared storage has too, like the key of an ephemeron, and a refusal can hang on whether somebody holds it.
@@ -176,15 +176,15 @@ impl Interpreter {
         &mut self,
         stop: &WorldStop<'_>,
         process: &Process,
-        root: usize,
-        region: RegionId,
+        roots: &Range<usize>,
+        units: &Units,
         recipient: Receiving,
         after: Afterwards,
     ) -> (UnitWalk, Option<Refused>) {
         let mut asked = None;
         for shared_too in [false, true] {
             let (walk, refused) =
-                self.ask(stop, process, root, region, recipient, after, shared_too);
+                self.ask(stop, process, roots, units, recipient, after, shared_too);
             let told = refused.is_none() || !walk.uncertain;
             asked = Some((walk, refused));
             if told {
@@ -199,13 +199,13 @@ impl Interpreter {
         &mut self,
         stop: &WorldStop<'_>,
         process: &Process,
-        root: usize,
-        region: RegionId,
+        roots: &Range<usize>,
+        units: &Units,
         recipient: Receiving,
         after: Afterwards,
         shared_too: bool,
     ) -> (UnitWalk, Option<Refused>) {
-        let mut walk = UnitWalk::new(region, recipient, Holders::Everybody);
+        let mut walk = UnitWalk::new(units.clone(), recipient, Holders::Everybody);
         walk.step = ALL;
         walk.shared_too = shared_too;
         self.held_by_others(stop, &mut walk, None);
@@ -219,7 +219,7 @@ impl Interpreter {
                 heap: stop,
                 tables: &self.authority.read(),
             };
-            walk.take_along(at, self.scratch[root])
+            (self.scratch[roots.clone()].iter()).try_for_each(|&root| walk.take_along(at, root))
         };
         self.held_by_owner(stop, process, after, &mut walk);
         let refused = match begun {
@@ -296,14 +296,15 @@ impl Interpreter {
         regions: &[RegionId],
     ) -> (Option<HashSet<RegionId>>, u64) {
         let owner = Principal::of(&process.authority).domain();
-        let mut from = UnitWalk::new(regions[0], owner.into(), Holders::Everybody);
+        let mut from = UnitWalk::new(regions[0].into(), owner.into(), Holders::Everybody);
         self.held_by_others(stop, &mut from, process.authority.actor);
         let tables = self.authority.read();
         let theirs = |r: &RegionId| tables.region(*r).is_some_and(|r| r.domain != owner);
-        let registered: Vec<_> = (tables.registered_regions(Holders::Everybody, regions[0]))
-            .into_iter()
-            .filter(theirs)
-            .collect();
+        let registered: Vec<_> = (tables
+            .registered_regions(Holders::Everybody, &regions[0].into()))
+        .into_iter()
+        .filter(theirs)
+        .collect();
         drop(tables);
         self.add_registered(stop, &registered, &mut from);
 
@@ -367,7 +368,7 @@ impl Interpreter {
     #[cfg(feature = "heap-verify")]
     fn assert_every_root_is_named(&mut self, stop: &WorldStop<'_>, process: &Process) {
         let owner = Principal::of(&process.authority).domain();
-        let mut names = UnitWalk::new(RegionId(0), owner.into(), Holders::Everybody);
+        let mut names = UnitWalk::new(RegionId(0).into(), owner.into(), Holders::Everybody);
         self.held_by_others(stop, &mut names, process.authority.actor);
         self.held_by_owner(stop, process, Afterwards::GoesOn, &mut names);
         let old = names.displaced.values().map(|&(_, old)| old);
@@ -425,7 +426,7 @@ impl Interpreter {
         if !at.tables.others_are_held_outside(owner) {
             return (Some(kept), found);
         }
-        let mut own = UnitWalk::new(RegionId(0), owner.into(), Holders::Everybody);
+        let mut own = UnitWalk::new(RegionId(0).into(), owner.into(), Holders::Everybody);
         self.held_by_owner(at.heap, process, Afterwards::GoesOn, &mut own);
         let begin = own.activations.iter().chain(&own.owner_holds).copied();
         let mut room = begin
@@ -576,8 +577,8 @@ impl Interpreter {
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
-        root: usize,
-        region: RegionId,
+        roots: &Range<usize>,
+        units: &Units,
         recipient: Receiving,
         after: Afterwards,
         outcome: &Result<(), String>,
@@ -587,11 +588,11 @@ impl Interpreter {
             return;
         }
         let stop = self.stop_world(heap, process);
-        let (_, refused) = self.ask_everybody(&stop, process, root, region, recipient, after);
+        let (_, refused) = self.ask_everybody(&stop, process, roots, units, recipient, after);
         assert!(
             outcome.is_ok() == refused.is_none(),
-            "the unit of {region:?} by its owner alone: {outcome:?}, by everybody: {}",
-            refused.map_or("it may go", |r| r.violation.describe())
+            "{units:?} by their owner alone: {outcome:?}, by everybody: {}",
+            refused.map_or("they may go", |r| r.violation.describe())
         );
     }
 }

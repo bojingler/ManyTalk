@@ -8,10 +8,15 @@
 //! so may every member, whoever holds it, and nothing has to be left out. Otherwise the look says nothing, for
 //! the object in the way may be one that nobody holds, and the walks decide.
 //!
+//! Where several units go together (§15.11.3), all of their regions are looked at, and a reference from one into another
+//! is as good as one within it: the object that it designates is judged where it lies.
+//!
 //! A weak slot and an ephemeron's count like any other here. What they designate in the region goes along, and
 //! what they designate elsewhere, if it may not go, leaves the decision to the walks.
 
-use mt_authority::boundary::{Member, Receiving, judge_member};
+use std::ops::Range;
+
+use mt_authority::boundary::{Member, Receiving, Units, judge_member};
 use mt_authority::{AuthorityTables, RegionId};
 use mt_core::{Oop, Tag};
 use mt_heap::{Heap, Roots, StretchWalk};
@@ -35,11 +40,14 @@ pub(crate) enum Look {
 }
 
 /// The look at one region.
-struct RegionLook {
+struct RegionLook<'a> {
     region: RegionId,
-    /// The tag of its ordinary objects, and the last one seen that is another's: most objects have one of the
-    /// two.
+    /// This unit, and the others that go along with it.
+    units: &'a Units,
+    /// The tag of its ordinary objects, and the last two seen that are others': of a unit that goes along, and of none. Most
+    /// objects have one of the three.
     own: Tag,
+    along: Tag,
     other: Tag,
     recipient: Receiving,
     lying: StretchWalk,
@@ -49,19 +57,22 @@ struct RegionLook {
     values: Found,
 }
 
-impl RegionLook {
-    fn lies_in(&mut self, tables: &AuthorityTables, tag: Tag) -> bool {
-        if tag == self.own {
+impl RegionLook<'_> {
+    /// Whether an object with the tag `tag` lies in one of the units.
+    fn goes_along(&mut self, tables: &AuthorityTables, tag: Tag) -> bool {
+        if tag == self.own || tag == self.along {
             return true;
         }
         if tag == self.other || tag.0 < Tag::FIRST_SUBDIVISION {
             return false;
         }
-        let inside = tables.region_of_tag(tag) == Some(self.region);
-        if !inside {
-            self.other = tag;
-        }
-        inside
+        let along = (tables.region_of_tag(tag)).is_some_and(|region| self.units.contains(region));
+        *(if along {
+            &mut self.along
+        } else {
+            &mut self.other
+        }) = tag;
+        along
     }
 
     /// Judges `oop`, which something of the unit designates.
@@ -69,14 +80,14 @@ impl RegionLook {
         if !oop.is_reference() || oop == heap.nil() {
             return Ok(());
         }
-        // An object of the region is judged where it lies.
-        if self.lies_in(tables, heap.tag(oop)) || heap.is_reference_free(oop) {
+        // An object of a unit is judged where it lies.
+        if self.goes_along(tables, heap.tag(oop)) || heap.is_reference_free(oop) {
             return Ok(());
         }
         if self.values.contains(oop) {
             return Ok(());
         }
-        match judge_member(heap, tables, oop, self.region, self.recipient) {
+        match judge_member(heap, tables, oop, self.units, self.recipient) {
             Ok(Member::Whole | Member::Theirs) => Ok(()),
             Ok(Member::Inside) => self.values.add(oop).map(drop).map_err(|_| Undecided),
             Err(_) => Err(Undecided),
@@ -112,10 +123,11 @@ impl RegionLook {
                 return Ok(true);
             };
             budget -= 1;
-            if !self.lies_in(tables, heap.tag(oop)) {
+            let tag = heap.tag(oop);
+            if tag != self.own && tables.region_of_tag(tag) != Some(self.region) {
                 continue;
             }
-            judge_member(heap, tables, oop, self.region, self.recipient).map_err(|_| Undecided)?;
+            judge_member(heap, tables, oop, self.units, self.recipient).map_err(|_| Undecided)?;
             if heap.format(oop).holds_oops() {
                 self.at = Some((oop, 0));
             }
@@ -125,14 +137,40 @@ impl RegionLook {
 }
 
 impl Interpreter {
+    /// Whether everything that lies in `regions`, and their roots in the scratch slots `roots`, may go to `recipient`
+    /// together. `units` has the same regions. A GC point.
+    pub(crate) fn all_regions_may_go(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        roots: &Range<usize>,
+        regions: &[RegionId],
+        units: &Units,
+        recipient: Receiving,
+    ) -> Look {
+        let mut all = Look::MayGo;
+        for (&region, root) in regions.iter().zip(roots.clone()) {
+            match self.whole_region_may_go(heap, process, root, region, units, recipient) {
+                Look::MayGo => {}
+                Look::Unknown => all = Look::Unknown,
+                Look::SomethingMayNot => return Look::SomethingMayNot,
+            }
+        }
+        if all == Look::MayGo {
+            self.unit_looks += regions.len() as u64;
+        }
+        all
+    }
+
     /// Whether everything that lies in `region`, and the root of its unit in the scratch slot `root`, may go to
-    /// `recipient`. A GC point: another worker's stop is answered between two steps.
-    pub(crate) fn whole_region_may_go(
+    /// `recipient` with the others of `units`. A GC point: another worker's stop is answered between two steps.
+    fn whole_region_may_go(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         root: usize,
         region: RegionId,
+        units: &Units,
         recipient: Receiving,
     ) -> Look {
         let look = {
@@ -145,7 +183,9 @@ impl Interpreter {
             };
             let mut look = RegionLook {
                 region,
+                units,
                 own: record.root_sub.tag(),
+                along: record.root_sub.tag(),
                 other: Tag::RUNTIME,
                 recipient,
                 lying,
@@ -179,7 +219,6 @@ impl Interpreter {
         }
         #[cfg(feature = "heap-verify")]
         self.assert_nothing_missed(heap, process, region);
-        self.unit_looks += 1;
         Look::MayGo
     }
 

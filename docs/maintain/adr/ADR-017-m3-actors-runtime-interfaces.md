@@ -2144,6 +2144,29 @@ while, so a transfer by the actor has counted it as a member.
 
 **A result by transfer** (§4.18) has no such rule in the specification, and is judged as before.
 
+## Amendment (units of one message that refer to each other, 2027-01-02)
+
+§15.11.3, §7.5, in the administrator's words of this day: an outgoing reference of one unit into another one that the same message transfers
+is admissible, and so is one in a root that is a value; the arguments of one creation of an actor likewise. Until now each unit was
+judged by itself, and such a message was refused, in whichever order the arguments came.
+
+**All of them are judged together** (`Interpreter::judge_units`, `boundary::Units`): one walk from all the roots, in which an object of any of
+the units is a member. So the program knows every unit before it looks at a reference of any, and the order of the arguments can't
+change the decision. Nor can a unit leave something behind that another one leads to: what only the other unit holds is a member, goes along,
+and refuses all of them if it may not.
+
+*Not chosen*: a walk for each unit that lets references into the others pass. It would be as good where a whole region may go. But a member of one
+unit that only another one holds is reached by no walk of its own unit. It would stay behind, unjudged, and the actor would get a reference to it.
+
+The look at a whole region (ADR-011, "what lies in the region first") asks each region in turn and lets a reference into another unit pass, since
+its object is judged where it lies. Only if everything in all of them may go, nothing else is asked. Otherwise the walk goes over all. A message
+with many units goes through what its sender holds once now, and not once for each.
+
+`held_outside` is still told for each region by itself: an alias of one unit says nothing about the others.
+
+**Two sends** stay refused: whichever unit goes first refers to what the sender keeps. A unit that refers to one which the actor has already is
+a kept reference, as above.
+
 ## Amendment (the creation of an actor with a handle for its start, 2027-01-01)
 
 §15.12. `Actor spawn:` (E.1) stays as it is. Beside it come `createWith:arguments:` and `createFrom:`, which answer an `ActorCreation`.

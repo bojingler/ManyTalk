@@ -166,8 +166,7 @@ alone, and after it the debugger.
   there;
   1. transfers, each step built on the one before, are complete: the judgment of a transfer by its whole unit (§4.17), a message
      that carries a unit (§15.11.2), the control of its region for the new owner (§4.17.5), and an actor that starts with one
-     (§15.12). The administrator decides what becomes of `Actor spawn:` in 0.12, and whether two units of one message may refer
-     to each other (§15.11.3);
+     (§15.12). The administrator decides what becomes of `Actor spawn:` in 0.12;
   2. contexts that live and die with their activation (§28.1; 6) and protected runtime objects that no reflection
      makes a second time (§28.2; 4), before the debugger, which needs both;
   3. shared regions: a structured child that allocates there itself (§4.21.2; 8), and an extent in which accesses wait

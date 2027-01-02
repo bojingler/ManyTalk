@@ -1867,8 +1867,10 @@ impl Interpreter {
             debug_assert!(moved.is_ok(), "checked inside the same stop");
             let accepted = small(transfer_argument::ACCEPTED);
             rt_set_slot(heap, self.scratch[at], transfer_argument::STATE, accepted)?;
-            self.leave_out(heap, unit.region);
             ledger.add_actor_region(aid, unit.region.0);
+        }
+        if !request.units.is_empty() {
+            self.leave_out(heap);
         }
         if request.creating != Creating::Spawned {
             let answer = self.scratch[made(made::ANSWER)];
@@ -2506,9 +2508,9 @@ impl Interpreter {
                     debug_assert!(moved.is_ok(), "checked inside the same stop");
                     let accepted = small(transfer_argument::ACCEPTED);
                     let _ = rt_set_slot(heap, self.scratch[at], transfer_argument::STATE, accepted);
-                    self.leave_out(heap, unit.region);
                     ledger.add_actor_region(aid, unit.region.0);
                 }
+                self.leave_out(heap);
                 Ok(accepted)
             })
         };

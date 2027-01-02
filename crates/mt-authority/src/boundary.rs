@@ -391,6 +391,47 @@ impl From<Domain> for Receiving {
     }
 }
 
+/// The regions of the units that change their owner in one event: one unit, or all those of a message or of the
+/// creation of an actor (§15.11.3, §7.5). Whatever refers from one of them into another goes along with both, so that is an
+/// internal reference.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Units(Box<[RegionId]>);
+
+impl From<RegionId> for Units {
+    fn from(region: RegionId) -> Units {
+        Units(Box::new([region]))
+    }
+}
+
+impl From<&[RegionId]> for Units {
+    fn from(regions: &[RegionId]) -> Units {
+        let mut regions = regions.to_vec();
+        regions.sort_unstable();
+        regions.dedup();
+        Units(regions.into())
+    }
+}
+
+impl Units {
+    /// The place of `region` among them, in the order of [`regions`](Self::regions).
+    pub fn position(&self, region: RegionId) -> Option<usize> {
+        match &*self.0 {
+            [one] => (*one == region).then_some(0),
+            all => all.binary_search(&region).ok(),
+        }
+    }
+
+    /// Whether the unit of `region` is one of them.
+    pub fn contains(&self, region: RegionId) -> bool {
+        self.position(region).is_some()
+    }
+
+    /// Their regions, each once.
+    pub fn regions(&self) -> &[RegionId] {
+        &self.0
+    }
+}
+
 /// What the arguments of a message carry along (§15.11.2, §15.11.3), noted by [`validate_message`].
 #[derive(Debug)]
 pub struct MessageWalk {
@@ -957,16 +998,23 @@ pub enum Member {
     Inside,
 }
 
-/// The verdict on one reference that a member of the unit `unit` holds, or that designates one, as the unit
-/// goes to `recipient` (§4.17.4): [`Recipient::Transfer`]'s of the walk, one reference at a time, for the
+/// The verdict on one reference that a member of `units` holds, or that designates one, as they go to `to`
+/// together (§4.17.4, §15.11.3): [`Recipient::Transfer`]'s of the walk, one reference at a time, for the
 /// walk that lets others go on in between (`mt_interp::unit_members`). `oop` is a reference.
 pub fn judge_member(
     heap: &Heap,
     tables: &AuthorityTables,
     oop: Oop,
-    unit: RegionId,
+    units: &Units,
     to: Receiving,
 ) -> Result<Member, Violation> {
+    // The unit in which the object lies, if it lies in one of them, and otherwise any: then it makes no difference.
+    let unit = match units.regions() {
+        [one] => *one,
+        all => (tables.region_of_tag(heap.tag(oop)))
+            .filter(|&region| units.contains(region))
+            .unwrap_or(all[0]),
+    };
     let recipient = Recipient::Transfer {
         unit,
         recipient: to,
@@ -1037,8 +1085,8 @@ pub enum Holders {
 }
 
 impl AuthorityTables {
-    /// What the reference `oop` is for the one of `holders` who holds it, as the unit `unit` goes (§4.12.4).
-    pub fn holding(&self, heap: &Heap, oop: Oop, unit: RegionId, holders: Holders) -> Holding {
+    /// What the reference `oop` is for the one of `holders` who holds it, as `units` go (§4.12.4).
+    pub fn holding(&self, heap: &Heap, oop: Oop, units: &Units, holders: Holders) -> Holding {
         if heap.is_reference_free(oop) {
             return Holding::Foreign;
         }
@@ -1069,7 +1117,7 @@ impl AuthorityTables {
         let Some(region) = self.region_of_tag(tag) else {
             return Holding::Foreign;
         };
-        if region == unit {
+        if units.contains(region) {
             return Holding::Member;
         }
         let owned = match holders {
@@ -1089,14 +1137,14 @@ impl AuthorityTables {
     }
 
     /// The explicitly created regions of `holders` with a registered range or subregion, but `except`.
-    pub fn registered_regions(&self, holders: Holders, except: RegionId) -> Vec<RegionId> {
+    pub fn registered_regions(&self, holders: Holders, except: &Units) -> Vec<RegionId> {
         let theirs = |domain| match holders {
             Holders::Owner { domain: owner, .. } => domain == owner,
             Holders::Everybody => domain != Domain::Shared,
         };
         let mut regions: Vec<RegionId> = self
             .registrations_by_region()
-            .filter(|&region| region != except)
+            .filter(|&region| !except.contains(region))
             .filter(|&region| self.region(region).is_some_and(|r| theirs(r.domain)))
             .collect();
         regions.sort_unstable_by_key(|region| region.0);
@@ -2152,9 +2200,58 @@ mod tests {
         ] {
             let tag = w.heap.tag(oop);
             w.tables.set_boundary_kinds(w.kinds.clone());
-            let holding = |holders| w.tables.holding(&w.heap, oop, unit, holders);
+            let holding = |holders| w.tables.holding(&w.heap, oop, &unit.into(), holders);
             assert_eq!(holding(owner), expected, "{tag:?}");
             assert_eq!(holding(Holders::Everybody), of_anybody, "{tag:?}");
+        }
+    }
+
+    /// §15.11.3, §7.5: what lies in any of the units that go together is a member, for each of them, in whichever order they
+    /// were named. Everything else of the sender stays where it is.
+    #[test]
+    fn units_that_go_together_may_refer_to_each_other() {
+        let mut w = World::new();
+        let sender = Domain::Process(1);
+        let regions = [0; 4].map(|_| w.tables.create_region(sender));
+        let tags = regions.map(|region| w.tables.root_tag(region));
+        let objects = tags.map(|tag| w.object(THING, tag, &[]));
+        w.tables.set_boundary_kinds(w.kinds.clone());
+        let to = Receiving::from(Domain::Actor(ActorId {
+            slot: 7,
+            generation: 0,
+        }));
+        let owner = Holders::Owner {
+            domain: sender,
+            default: None,
+        };
+        let all = regions[..3].to_vec();
+        for named in [
+            vec![all[0], all[1], all[2]],
+            vec![all[2], all[0], all[1]],
+            vec![all[1], all[1], all[0], all[2], all[2]],
+        ] {
+            let units = Units::from(&named[..]);
+            assert_eq!(units.regions(), all);
+            for (i, &oop) in objects.iter().enumerate() {
+                let judged = judge_member(&w.heap, &w.tables, oop, &units, to);
+                let held = w.tables.holding(&w.heap, oop, &units, owner);
+                let place = units.position(regions[i]);
+                if i < 3 {
+                    assert_eq!((judged, held), (Ok(Member::Inside), Holding::Member));
+                    assert_eq!(place, Some(i));
+                } else {
+                    let stays = Violation::ProcessOwned { tag: tags[3] };
+                    assert_eq!((judged, held), (Err(stays), Holding::Storage));
+                    assert_eq!(place, None);
+                }
+            }
+        }
+        // By itself, each has the others outside.
+        for (i, &region) in regions.iter().enumerate() {
+            for (k, &oop) in objects.iter().enumerate() {
+                let judged = judge_member(&w.heap, &w.tables, oop, &region.into(), to);
+                assert_eq!(judged.is_ok(), i == k, "{i} {k}");
+            }
         }
     }
 

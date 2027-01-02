@@ -5868,7 +5868,7 @@ An internal reference to another allocation in the same unit is valid because th
 
 A reference outside the unit must be independently admissible for the recipient. In particular:
 
-- a raw reference into producer-owned storage outside the unit is not made valid by the transfer;
+- a raw reference into producer-owned storage outside the unit is not made valid by the transfer, except a reference into another unit that the same message or actor creation transfers (§15.11.3);
 - a borrowed reference cannot acquire a longer lifetime through transfer;
 - an actor reference does not grant actor-storage access;
 - a shared reference retains its restrictions;
@@ -8234,7 +8234,7 @@ The admission conditions of a send (§15.1, Companion §3.5) include, for every 
 - the unit holds no resource that requires externally effectful disposal, unless a declared compatible resource-disposition protocol applies (§4.20.1);
 - the capacity that the ownership change requires is secured (§27.6.2).
 
-The other arguments of the message are validated against the ownership that acceptance makes effective. A reference into a unit that the same message transfers is therefore admissible.
+The other arguments of the message are validated against the ownership that acceptance makes effective. A reference into a unit that the same message transfers is therefore admissible. The same holds for an outgoing reference of one unit into another unit that the same message transfers, and for a root that refers into such a unit. The transfer arguments of one actor creation are treated alike (§15.12.2).
 
 **Acceptance:** The transfers are part of the acceptance event of §15.2. In that event, for every transfer argument of the message:
 
@@ -15327,6 +15327,7 @@ Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.
 - **B** a `Prepared` argument whose unit the sender has dissolved being rejected with `TransferStateError`: the argument still `Prepared`, the region unsealed and accepting the sender’s allocations, and no later send of the argument accepted;
 - **B** a `Prepared` argument whose unit has left the sender through another argument being rejected with `OwnershipError`, also when it is offered to the actor that now owns the unit, and whether or not that actor has dissolved the unit: the argument still `Prepared`, and the unit unchanged;
 - **B** a message with two transfer arguments of which one was accepted before: no message accepted, the other argument still `Prepared` with its unit sealed and with the sender, and that argument accepted by a later send;
+- **B** two transfer units of one message that refer to each other: the message accepted, and the receiving turn following both references; the same with the two arguments of one actor creation; either unit offered alone: `BoundaryViolation`, with both arguments still `Prepared`; and a unit that refers into a unit which the same actor has already accepted, offered to that actor together with the accepted argument: `TransferStateError`, the first unit unchanged and still the sender’s, and its argument accepted by a later send to that actor;
 - **B** actor creation with an argument that an earlier send has accepted being rejected with `TransferStateError`: no actor existing, and the argument still `Accepted`;
 - **B** a transfer argument captured for an independent future or passed to a structured child being rejected with `BoundaryViolation`, and one returned as a reply failing the request with a safe boundary failure, ownership unchanged in each case;
 - **B** a transfer-result descriptor as an argument of a one-way send, of a request and of an actor creation, and embedded in an argument value: each rejected with `BoundaryViolation` before acceptance, the unit still sealed and with the sender, and a transfer argument for the same unit accepted afterwards;

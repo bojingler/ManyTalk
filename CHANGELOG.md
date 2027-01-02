@@ -435,8 +435,9 @@ them now: rename yours.
   `initialization`, a future that completes, fails or is cancelled with the start. `ActorControl >> terminate` is `close` under the
   specification's name. [How to start an actor](docs/use/library/actors.md#start-an-actor-with-what-you-have-built).
 - **`TransferArgument` hands a unit to an actor in a message** (§15.11; ADR-017's amendment). Its `state` tells whoever holds it whether a
-  message has been accepted with it. Whatever refuses a message, the argument can be sent again. See "What to change in a program of
-  0.11", number 34.
+  message has been accepted with it. Whatever refuses a message, the argument can be sent again. Several units can go in one
+  message, or start one actor, and refer to each other
+  ([an example](docs/use/library/actors.md#hand-over-what-you-have-built)). See "What to change in a program of 0.11", number 34.
 - **Who receives a unit gets its region** (§4.17.5; ADR-011's amendment). Until now the claimant of a result could use the objects, but
   neither dissolve the unit nor allocate in its region nor hand it on. Now `receiver region` answers the region of what has been claimed,
   `results regionAt: i` that of a position in the answer of `parallelCollectTransfer:`, and `OwnedRegion containing: anObject` that of

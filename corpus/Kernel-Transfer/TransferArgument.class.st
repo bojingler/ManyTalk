@@ -15,7 +15,8 @@ and in the actor:
 
 root, unit and region answer the owner of the unit alone: the sender before the message is accepted, and every turn of the actor
 after it, as long as the actor owns the unit. I can also lie in a value or in a read-only Array that is sent, and the message may
-refer into the unit elsewhere.
+refer into the unit elsewhere. One message can take several units along, each with an argument of its own, and these may refer to each
+other. So may those of one Actor class >> createWith:arguments:.
 
 I go once. state is #prepared, and #accepted once a message has taken me along, for everybody who holds me. A message with an accepted
 one is refused with TransferStateError, and so is one whose unit has been dissolved, one that names a unit twice, and one to the actor that

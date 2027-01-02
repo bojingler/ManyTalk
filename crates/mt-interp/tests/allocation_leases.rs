@@ -1551,6 +1551,33 @@ fn a_received_region_is_gone_through_only_for_something_left_behind() {
 }
 
 #[test]
+fn what_two_units_of_one_message_leave_behind_is_looked_at_once() {
+    // §15.11.3: they refer to each other, and each has an object that nobody holds and that may not go. So the first message takes a
+    // walk, and the second, which passes both on, no more than a look at each region.
+    let mut s = Session::open(None);
+    let source = "| make one two first second | \
+         make := [ | region root | \
+           region := OwnedRegion create. \
+           root := region allocateDuring: [ Array with: #name with: nil with: nil ]. \
+           ConformanceTransferUnitCase leaveAStrayIn: region. \
+           { region. root } ]. \
+         one := make value. \
+         two := make value. \
+         (one at: 2) at: 2 put: (two at: 2). \
+         (two at: 2) at: 2 put: (one at: 2). \
+         first := (Actor spawn: ConformanceUnitsReader with: (ActorSpec named: 'first')) reference. \
+         second := (Actor spawn: ConformanceUnitsReader with: (ActorSpec named: 'second')) reference. \
+         (first request: #take:and: \
+           with: (TransferArgument root: (one at: 2) unit: (TransferUnit define: (one at: 1))) \
+           with: (TransferArgument root: (two at: 2) unit: (TransferUnit define: (two at: 1)))) value. \
+         (first request: #passOnTo: with: second) value == #accepted ifTrue: [ 1 ] ifFalse: [ 0 ]";
+    assert_eq!(s.int(source), 1);
+    if s.heap.gc_stress_every() == 0 {
+        assert_eq!(s.interp.unit_looks(), 2, "as both are passed on");
+    }
+}
+
+#[test]
 fn after_a_collection_one_walk_through_the_heap_finds_the_regions_again() {
     // The units have had another owner, so that the walk through one owner's storage would not do.
     let mut s = Session::open(None);
