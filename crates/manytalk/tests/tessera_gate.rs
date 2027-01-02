@@ -1053,15 +1053,17 @@ fn a_caller_that_does_not_read_delays_nobody() {
             with < limit,
             "the group stood still: {with:?}, {without:?} without it"
         );
-        let others: Vec<&String> = group
-            .run
-            .lines
-            .iter()
-            .filter(|(at, _, line)| {
-                *at >= asked && line.contains(": ended ") && !line.starts_with(&end)
-            })
-            .map(|(.., line)| line)
-            .collect();
+        // A node names the machine at the other end of a channel that ends. One without a name never was a
+        // channel: whoever connected, and left again or said nothing, did not open it.
+        let ended = |(at, _, line): &&(Instant, usize, String)| {
+            *at >= asked && line.contains(": ended ") && !line.starts_with(&end)
+        };
+        let lines = group.run.lines.iter().filter(ended).map(|(.., line)| line);
+        let (unopened, others): (Vec<&String>, Vec<&String>) =
+            lines.partition(|line| line.contains(": ended nil "));
+        if !unopened.is_empty() {
+            println!("connections that were never opened: {unopened:?}");
+        }
         assert!(others.is_empty(), "other channels ended: {others:?}");
         group.kill(deaf);
         group.commits(5);

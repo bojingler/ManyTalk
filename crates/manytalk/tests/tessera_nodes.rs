@@ -905,8 +905,8 @@ fn a_key_retires_across_processes() {
 
 /// Why a group did not go on from `from` to `to`, where it committed at `commits` and elected a leader at
 /// `elections`, or `None`: thirty seconds without a commit are a standstill, and ten more for each election
-/// within them or up to five seconds before (four until somebody stands, and the caller's own wait for the
-/// one that led); and the lead changes once in ten seconds at most, and once more. Less than thirty would
+/// within them or up to five seconds before, three at the most (four until somebody stands, and the
+/// caller's own wait for the one that led); and the lead changes once in ten seconds at most, and once more. Less than thirty would
 /// judge the machine: where it had no processor to spare for some of the time, a group went 14 s without a
 /// commit and without an election, and needed 0.15 s for one before and after.
 fn standstill(
@@ -920,7 +920,7 @@ fn standstill(
         let near = |at: &&Instant| **at + Duration::from_secs(5) >= two[0] && **at <= two[1];
         let within = u32::try_from(elections.iter().filter(near).count()).expect("a few elections");
         let gap = two[1] - two[0];
-        if gap >= Duration::from_secs(30) + Duration::from_secs(10) * within {
+        if gap >= Duration::from_secs(30) + Duration::from_secs(10) * within.min(3) {
             return Some(format!(
                 "{gap:?} without a commit, {within} elections about it"
             ));
@@ -952,16 +952,19 @@ fn a_standstill_is_told_from_an_election() {
         judge(&[1, 41], 42, &[6]),
         // One long before does not excuse a later standstill.
         judge(&[1, 10, 40], 41, &[4]),
+        // Nor do many, one in every ten seconds: a minute is the most.
+        judge(&[1, 61], 62, &[10, 20, 30, 40, 50, 60]),
         // Commits go on, and the lead does not stay anywhere.
         judge(&[1, 2, 3, 4, 5, 6, 7, 8, 9], 10, &[2, 5, 8]),
     ];
-    assert_eq!(found, [true; 6]);
+    assert_eq!(found, [true; 7]);
     let passes = [
         judge(&[1, 30], 31, &[]),
         judge(&[1, 40], 41, &[6]),
+        judge(&[1, 60], 61, &[10, 20, 30, 40, 50]),
         judge(&[1, 2, 3, 4, 5, 6, 7, 8, 9], 10, &[2, 5]),
     ];
-    assert_eq!(passes, [false; 3]);
+    assert_eq!(passes, [false; 4]);
     // The leader was elected just before, and its home is made ready.
     let before = from.checked_sub(Duration::from_secs(1));
     let elections = [before.expect("a second ago")];
@@ -1081,9 +1084,10 @@ fn nodes_back_their_group_up_while_it_works() {
         drop(processes);
         for id in 1..=3 {
             // Two are kept, and the last one registered beside them, and one that was just made. What is
-            // not whole is the marker that names the one being written, or that one: the next start clears
-            // both away (TesseraBackupKeeper dropUnfinished). The last backup holds what was committed
-            // before the last but one began, each commit an entry.
+            // not whole is the marker that names the one being written, or that one, and where the node was
+            // ended as it put the marker there, the file beside it that was to take its place: the next
+            // start clears each away (TesseraBackupKeeper dropUnfinished). The last backup holds what was
+            // committed before the last but one began, each commit an entry.
             let times = registered(&run, id);
             let held = run.caller("commit ", began, times[times.len() - 3]).len();
             let answer = deployed.step(
@@ -1091,8 +1095,9 @@ fn nodes_back_their_group_up_while_it_works() {
                 &format!("node-{id}"),
                 &format!(
                     "| files facts configuration whole marker marked |
-                files := ((SystemData list: 'backups') collect: [ :each |
-                    TesseraBackupFile on: SystemData at: 'backups/' , each key ]) asArray.
+                files := (((SystemData list: 'backups')
+                    reject: [ :each | each key beginsWith: '.g1.n{id}.l1.writing.replacing-' ])
+                    collect: [ :each | TesseraBackupFile on: SystemData at: 'backups/' , each key ]) asArray.
                 marker := 'backups/g1.n{id}.l1.writing'.
                 marked := (SystemData sizeOf: marker) ifNotNil: [ :size |
                     'backups/' , (SystemData read: marker from: 0 count: size) utf8Decoded ].
