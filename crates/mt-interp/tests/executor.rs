@@ -4552,7 +4552,12 @@ fn run_beside(points: Vec<mt_interp::held::Point>, program: &str) -> (String, Ve
     let (mut s, pool) = open_parallel_with(2, || Box::new(told.clone()));
     // An arrival is kept from here on, also one that nobody waits for yet.
     s.sched.clear_trace();
-    let main = s.admit(program);
+    // Which process is the first is known only when a worker may be running it already, and what it has
+    // made. Until then the workers hold everybody, or the process that the test is about could be past its
+    // point. This thread goes on: it allocates for the program before anybody can know it.
+    let first = Arc::new(OnceLock::new());
+    let known = Arc::clone(&first);
+    let admitting = std::thread::current().id();
     let lines = Arc::clone(&told.lines);
     let mut points = points.into_iter();
     let (mut number, mut next) = (1, points.next());
@@ -4561,7 +4566,10 @@ fn run_beside(points: Vec<mt_interp::held::Point>, program: &str) -> (String, Ve
     let mut said = 0;
     s.interp
         .hold_processes(Some(Box::new(move |interp, heap, process, point| {
-            if process.pid == main.0 {
+            let Some(&Pid(first)) = known.get() else {
+                return std::thread::current().id() != admitting;
+            };
+            if process.pid == first {
                 return false;
             }
             if point == Point::Allocation(MOVES_AN_OBJECT) {
@@ -4584,6 +4592,8 @@ fn run_beside(points: Vec<mt_interp::held::Point>, program: &str) -> (String, Ve
             }
             true
         })));
+    let main = s.admit(program);
+    first.set(main).expect("set once");
     let limit = Some(std::time::Instant::now() + HANG);
     let run = Executor::new(&mut s.interp, &mut s.heap).run_until(main, None, limit);
     let Run::Done(answer) = run else {
