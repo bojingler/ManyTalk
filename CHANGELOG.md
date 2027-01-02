@@ -882,7 +882,9 @@ them now: rename yours.
   collects. To a call that came during such a time it gave back all of it, also what had passed before the call. So it asked that much later whether the image was alive.
 - **Classes whose files were removed or moved to another package come in completely, and fast.** After such a branch was switched, `adopt_changes` and
   *Load from disk…* needed more than a minute for 300 classes that go; now 9 s. A removed class of which an object was still there was asked about each time anew. One that had
-  moved stayed in its old package, so that its next save wrote a second file into the old folder. And one that can't go, since it has a subclass, lost its methods.
+  moved stayed in its old package, so that its next save wrote a second file into the old folder.
+- **A class whose file is gone and that can't go keeps its methods.** Where a class was removed on disk and a subclass of it stayed, `adopt_changes` and *Load from disk…* said that it can't be
+  removed, and had removed its methods already.
 - **More class headers are recognized as unchanged:** with the pairs of `#constraints`, `#escapeSchema` or `#exportProjection` in another order, and with the `#tag` and `#package` that
   other Smalltalks write. So are methods whose category stands in quotes, `#'accessing'` or `'accessing'`. Saves of such classes were refused after *Load from disk…*.
 - **The MCP server says what it doesn't know.** Where a part of the image or the host didn't answer, it went on as if there were nothing: files that could not be

@@ -6724,6 +6724,12 @@ ToolSession >> homesIn: somePairs [
 ]
 
 { #category : #'operations - disk' }
+ToolSession >> replyUnanswered: anError id: id [
+	"The sources writer failed where it was asked what is on disk. That is no answer: nothing was taken in on the strength of it."
+	^ self replyError: id tag: 'unavailable' text: 'the writer of the source files did not say what is on disk, and nothing was taken in: ', (self failureText: anError)
+]
+
+{ #category : #'operations - disk' }
 ToolSession >> diskChanges: args id: id [
 	"code.diskChanges { paths? } (ADR-035 K.8; slice WS-MV5): the files of the sources root that differ from what the image last read or wrote there — those paths names, relative to the root, or every one —, polled now, each { path, hash, targets } with its targets { key, kind, class, side, selector, state, disk, category, image, base } (SourcesWriter >> targetsOfFile:base:disk:), and readOnly. unavailable without a sources writer."
 	| paths entries |
@@ -6731,7 +6737,7 @@ ToolSession >> diskChanges: args id: id [
 	paths := args at: 'paths' ifAbsent: [ nil ].
 	(paths isNil or: [ paths isArray and: [ paths allSatisfy: [ :each | each isKindOf: String ] ] ])
 		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'paths must be an array of paths relative to the sources root (Shapes/Shape.class.st)' ].
-	entries := self comparedDiskChanges: paths.
+	entries := [ self comparedDiskChanges: paths ] on: Error do: [ :error | ^ self replyUnanswered: error id: id ].
 	self reply: id result: (Dictionary new
 		at: 'files' put: (entries collect: [ :entry | self describeDiskEntry: entry ]) asArray;
 		at: 'readOnly' put: self readOnlyWord;
@@ -6796,7 +6802,8 @@ ToolSession >> loadFromDisk: args id: id [
 	(readOnly notNil and: [ requested anySatisfy: [ :each | (each at: 3) notEmpty ] ]) ifTrue: [
 		^ self replyError: id tag: 'readOnly' text: 'this process serves the project read-only (', readOnly, ' writes it): it writes no file, so no target can keep the image''s version over the file — take the changes in without keep' ].
 	entries := Dictionary new.
-	(self comparedDiskChanges: (requested collect: [ :each | each at: 1 ])) do: [ :each | entries at: (each at: 1) put: each ].
+	([ self comparedDiskChanges: (requested collect: [ :each | each at: 1 ]) ] on: Error do: [ :error | ^ self replyUnanswered: error id: id ])
+		do: [ :each | entries at: (each at: 1) put: each ].
 	states := Dictionary new.
 	toApply := OrderedCollection new.
 	requested do: [ :each | | entry |
@@ -6816,7 +6823,7 @@ ToolSession >> loadFromDisk: args id: id [
 			do: [ :path | states at: path put: 'returned' ] ].
 	refused := OrderedCollection new.
 	saved := Set new.
-	moved := self movesIn: toApply.
+	moved := [ self movesIn: toApply ] on: Error do: [ :error | ^ self replyUnanswered: error id: id ].
 	taken := Dictionary new.
 	homes := self homesIn: toApply.
 	headers judging: [ :pair | self problemOfMethod: (pair at: 2) path: (pair at: 1) among: homes ].
@@ -6864,8 +6871,12 @@ ToolSession >> loadFromDisk: args id: id [
 	1 to: settled size by: self class filesSettledAtOnce do: [ :start | | portion |
 		self noteStep: start of: settled size what: 'files'.
 		portion := settled copyFrom: start to: (start + self class filesSettledAtOnce - 1 min: settled size).
-		(self askSourcesWriter: #adoptedFiles: with: { (portion collect: [ :each |
-			{ each at: 1. each at: 2. (each at: 3) asArray asReadOnlyCopy. (taken at: (each at: 1) ifAbsent: [ #() ]) asArray asReadOnlyCopy } asReadOnlyCopy ]) asArray asReadOnlyCopy })
+		([ self askSourcesWriter: #adoptedFiles: with: { (portion collect: [ :each |
+			{ each at: 1. each at: 2. (each at: 3) asArray asReadOnlyCopy. (taken at: (each at: 1) ifAbsent: [ #() ]) asArray asReadOnlyCopy } asReadOnlyCopy ]) asArray asReadOnlyCopy } ]
+			on: Error
+			do: [ :error |
+				warnings add: 'the image has the changes, and files still count as different, for the writer of the source files did not answer: ', (self failureText: error).
+				error return: (portion collect: [ :each | { #remaining. #(). #(). #() } ]) ])
 				with: portion
 				do: [ :report :each |
 					states at: (each at: 1) put: (report at: 1) asString.

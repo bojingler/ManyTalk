@@ -92,6 +92,31 @@ SourcesWriterMovesTest >> testWaysOfMovedClasses [
 	self tryEach: self class waysOfMovedClasses
 ]
 
+{ #category : #tests }
+SourcesWriterMovesTest >> testNothingIsTakenInWhereTheWriterDoesNotSayWhatMoved [
+	"Whether a class's file went to another folder or is gone the writer alone can say. Where it fails, the load fails and says why, and the class stays as it is. It was taken for one that goes, and was removed."
+	| var reply |
+	self begin: #('WayMore') with: #(('WayOrder>>a' 'x' 'WayShop.class')).
+	self moveClass: 'WayOrder' from: 'WayShop' to: 'WayMore'.
+	writer silent: #(#classFilesOf:).
+	#(('WayShop.class') ('WayMore.class' 'WayShop.class')) do: [ :each |
+		reply := self answerToLoad: each of: 'WayOrder'.
+		self assert: (((reply at: 'error') at: 'text') includesSubstring: 'out of order') description: reply printString.
+		self assert: (self methodOf: 'WayOrder>>a') notNil.
+		self assert: #WayShop equals: (Behavior packageOf: (Smalltalk at: #WayOrder)) ].
+	"Failing at the end, when the image has the files: they still count as different, and the next load settles them."
+	writer silent: #(#adoptedFiles:).
+	reply := (self answerToLoad: #('WayMore.class' 'WayShop.class') of: 'WayOrder') at: 'result'.
+	self assert: ((reply at: 'files') allSatisfy: [ :each | (each at: 'state') = 'remaining' ]).
+	self assert: ((reply at: 'warnings') anySatisfy: [ :each | each includesSubstring: 'out of order' ]).
+	writer silent: #().
+	self load: #('WayMore.class' 'WayShop.class') of: 'WayOrder'.
+	writer poll.
+	self assert: writer divergedFiles isEmpty.
+	self assert: (self methodOf: 'WayOrder>>a') notNil.
+	self assert: #WayMore equals: (Behavior packageOf: (Smalltalk at: #WayOrder))
+]
+
 { #category : #steps }
 SourcesWriterMovesTest >> moveClass: aName from: aPackageName to: anotherName [
 	"By hand: the file in the other folder, with the category of its package, as a build asks for it."
@@ -109,7 +134,15 @@ SourcesWriterMovesTest >> newFolder: aPackageName [
 { #category : #steps }
 SourcesWriterMovesTest >> load: someFiles of: aClassName [
 	"Take someFiles in, as adopt_changes and Load from disk do; what stays out is said."
-	| connection session reply |
+	| reply |
+	reply := (self answerToLoad: someFiles of: aClassName) at: 'result'.
+	(reply at: 'refused') do: [ :each | said add: (each at: 'text') ].
+	said addAll: (reply at: 'warnings')
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> answerToLoad: someFiles of: aClassName [
+	| connection session |
 	connection := RecordingConnection new.
 	session := ToolSession on: connection.
 	session sourcesWriter: writer.
@@ -122,9 +155,7 @@ SourcesWriterMovesTest >> load: someFiles of: aClassName [
 			Dictionary new at: 'path' put: path; at: 'hash' put: ((writer divergedFiles detect: [ :one | (one at: 1) = path ] ifNone: [ { path. nil } ]) at: 2); yourself ]) asArray; yourself);
 		yourself)).
 	session step.
-	reply := connection sentObjects last at: 'result'.
-	(reply at: 'refused') do: [ :each | said add: (each at: 'text') ].
-	said addAll: (reply at: 'warnings')
+	^ connection sentObjects last
 ]
 
 { #category : #steps }
