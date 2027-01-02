@@ -1097,9 +1097,10 @@ SourcesWriterTest >> testAClassThatAnEvaluationDefinedIsWrittenBeforeWhatNeedsIt
 	writer syncClass: 'LowerProbe' categories: #().
 	self assert: #gone equals: ([ files read: '/sources/', upper ] on: Error do: [ :error | error return: #gone ]) ]
 		ensure: [
-			PackageManager apply: (PackageRemoval name: more) ifRefused: [ :each | nil ].
+			"The classes first: a package that has a method on another's class is not removed."
 			#(#LowerProbe #UpperProbe) do: [ :each | PackageManager apply: (ClassRemoval className: each) ifRefused: [ :refusal | nil ] ].
-			PackageManager apply: (PackageRemoval name: shop) ifRefused: [ :each | nil ] ]
+			{ more. shop } do: [ :each | PackageManager apply: (PackageRemoval name: each) ifRefused: [ :refusal | nil ] ].
+			SystemChangeNotifier flush ]
 ]
 
 { #category : #support }

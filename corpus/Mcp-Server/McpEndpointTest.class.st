@@ -1261,14 +1261,15 @@ McpEndpointTest >> testARewindKnowsWhatOthersChangedSinceTheUnit [
 { #category : #'tests - writers' }
 McpEndpointTest >> testARewindKnowsWhichServersRun [
 	"ADR-035 J.7, K.4 item 6: people may have put data into a program that serves, whoever started it. Its port is known as long as it listens, one that
-	an evaluation opened too, and the question names it. tests/supervisor.rs has the browser tools' own port, which asks nothing."
-	| w evaluated var port found var message |
+	an evaluation opened too, and the question names it. tests/supervisor.rs has the browser tools' own port, which asks nothing. The evaluations keep the listener's handle in no global: that would be this workspace's, and the next run's could not write it."
+	| w evaluated opened var port found var message |
 	w := self open: 'serves'.
 	evaluated := [ :source | (self structured: (self evaluate: source in: w)) at: 'printString' ].
 	found := [ endpoint serversOfPrograms detect: [ :each | (each at: 1) printString = port ] ifNone: [ nil ] ].
-	port := evaluated value: '| listener | listener := NetListener on: 0. Smalltalk at: #McpEndpointTestServer put: listener handle. listener port'.
+	opened := (evaluated value: '| listener | listener := NetListener on: 0. listener handle * 100000 + listener port') asInteger.
+	port := (opened \\ 100000) printString.
 	self assert: (SystemClock wallMillis - (found value at: 2) between: 0 and: 60000).
-	evaluated value: 'NetListener primClose: (Smalltalk at: #McpEndpointTestServer). Smalltalk removeKey: #McpEndpointTestServer. 0'.
+	evaluated value: 'NetListener primClose: ', (opened // 100000) printString, '. 0'.
 	self assert: nil equals: found value.
 	message := endpoint messageOfRewinding: #() evaluations: nil servers: { { 7400. SystemClock wallMillis - 120000 } } to: nil.
 	self assert: (message includesSubstring: 'An application in this image serves on port 7400. What people have entered there since it began, 2 minutes ago, is gone, unless it has been written to a file.
