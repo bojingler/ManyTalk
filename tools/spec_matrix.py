@@ -501,6 +501,13 @@ REWORDED = {
     "F-34.3-334": "an attempt whose weak-reference read yielded a referent that nothing else reaches, with a "
                   "collection forced while the attempt is live: the weak reference not cleared, the attempt not "
                   "discarded on this account, and the referent held by what the transaction publishes",
+    "F-34.3-585": "the same actor with an initializer that names no cancellation point and returns a valid receiver: in "
+                  "whichever order a run produces, the initialization handle cancelled or complete with the actor "
+                  "reference, and not failed, cancelled where the turn did not start or a VM scheduling safe point "
+                  "delivered the request, and complete where the initializer returned first; and in every case no "
+                  "message turn starting after the closing point (§15.7), a request accepted before the termination "
+                  "settling with the actor-termination failure where its turn had not started by then, and otherwise "
+                  "as its turn ends, and a later send failing before acceptance",
     "F-34.3-688": "a cancellation request recorded while a cleanup block of a transaction attempt runs, the attempt "
                   "then being discarded: the request delivered at the first cancellation point that the new attempt "
                   "reaches outside a cleanup block, or before the new attempt begins",

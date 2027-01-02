@@ -309,8 +309,8 @@ ConformanceActorCreationTest >> testTerminatedBeforeOrInAWait [
 { #category : #'tests - terminated' }
 ConformanceActorCreationTest >> testTerminatedWithoutACancellationPoint [
 	<conforms: 'F-34.3-585'>
-	"Where the initializer has returned and the turn of the request has begun before the termination is accepted, the actor wasn't starting any
-	more: the handle is complete then, and the turn is served or cancelled like any active one (§15.7). In every other order no turn starts."
+	"In whichever order it comes: the turn of the request may have begun before the termination is accepted, once the initializer has returned. The
+	request settles then as that turn ends, with its value or cancelled like any active one (§15.7)."
 	0 to: 24 do: [ :i |
 		| cell creation outcome request |
 		cell := ConformanceCreatedActor newCell.
@@ -325,7 +325,36 @@ ConformanceActorCreationTest >> testTerminatedWithoutACancellationPoint [
 			ifTrue: [
 				self assert: 0 equals: (cell at: 1).
 				self assert: #ActorTerminated equals: request awaitOutcome failureDescription tag ]
-			ifFalse: [ self assert: i -> true equals: i -> outcome isCompleted ] ]
+			ifFalse: [
+				self assert: i -> true equals: i -> outcome isCompleted.
+				request awaitOutcome isCompleted
+					ifTrue: [ self assert: { 1. 1 } equals: { request value. cell at: 1 } ]
+					ifFalse: [ self assert: request awaitOutcome isCancelled ] ] ]
+]
+
+{ #category : #'tests - terminated' }
+ConformanceActorCreationTest >> testTerminatedWhileItsFirstMessageRuns [
+	<conforms: 'F-34.3-585'>
+	"The order that the test above meets by chance, made certain: the turn of the first request runs as the termination is accepted, and goes on. Its
+	request is open until it ends, and doesn't fail. The one behind it never starts, and a later send is refused at once."
+	| cell creation reference running waiting |
+	cell := ConformanceCreatedActor newCell.
+	creation := Actor createWith: ConformanceCreatedActor plain arguments: { cell }.
+	reference := creation reference.
+	running := reference request: #noteInACleanup: with: 1.
+	waiting := reference request: #note: with: 2.
+	self waitUntil: [ (cell at: 1) = 1 ].
+	creation control terminate.
+	self assert: #ActorUnavailable equals: (self nameOf: [ reference send: #note: with: 3 ]).
+	self assert: creation initialization value == reference.
+	self assert: #ActorTerminated equals: waiting awaitOutcome failureDescription tag.
+	10 timesRepeat: [ Processor yield ].
+	self assert: running observation isPending.
+	self deny: reference state == #terminated.
+	cell at: 3 put: 1.
+	self deny: running awaitOutcome isFailed.
+	self assertTerminated: reference.
+	self assert: 1 equals: (cell at: 1)
 ]
 
 { #category : #support }

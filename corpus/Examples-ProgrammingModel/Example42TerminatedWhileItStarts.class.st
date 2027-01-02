@@ -6,8 +6,8 @@ creator terminates the actor. Which of the two comes first isn't decided by the 
 - the termination ends the initialization, whether or not the initializer has begun: the handle is cancelled;
 - the initializer returns first: the handle completes with the actor's reference.
 
-Either way the actor ends, and no message reaches it: its receiver, if there is one, never runs a turn. The handle doesn't fail,
-since nothing has gone wrong. So a creator that may terminate an actor early asks the outcome, and doesn't take value for granted.
+Either way the actor ends, and no message begins to run after the termination (§15.7). The handle doesn't fail, since nothing has gone
+wrong. So a creator that may terminate an actor early asks the outcome, and doesn't take value for granted.
 See docs/understand/programming-model/42-terminated-while-it-starts.md."
 Class {
 	#name : #Example42TerminatedWhileItStarts,

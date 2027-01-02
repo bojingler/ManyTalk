@@ -76,6 +76,12 @@ ConformanceCreatedActor >> note: anObject [
 ]
 
 { #category : #turns }
+ConformanceCreatedActor >> noteInACleanup: anObject [
+	"note:, in a turn that then reads the third cell in a cleanup block until it is 1."
+	^ [ self note: anObject ] ensure: [ [ (cell at: 3) = 1 ] whileFalse: [ Processor yield ] ]
+]
+
+{ #category : #turns }
 ConformanceCreatedActor >> writerOfMyTurn [
 	"Who changes code in this turn, and in a child of it."
 	^ { ChangeJournal writer. [ ChangeJournal writer ] future value } asLiteralArray
