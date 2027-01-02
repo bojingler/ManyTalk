@@ -818,7 +818,10 @@ impl WorkDeque {
 /// What a wait of a worker was: a sleep, with what there was when it ended, or none, and why.
 #[cfg(test)]
 #[derive(Debug)]
-#[expect(dead_code, reason = "read by a failing test's message")]
+#[expect(
+    dead_code,
+    reason = "what there was is read by a failing test's message"
+)]
 enum AWait {
     Slept {
         asked: Duration,
@@ -3365,8 +3368,9 @@ impl Scheduler {
             .count()
     }
 
-    /// Blocks the calling worker until a process is runnable or `timeout` passes; `true` iff
-    /// one is runnable. Wakes and spawns notify, so no runnable process is missed.
+    /// Blocks the calling worker until a process is runnable or `timeout` passes, or until
+    /// [`wake_workers`](Self::wake_workers); `true` iff one is runnable. Wakes and spawns notify, so no
+    /// runnable process is missed. In reference mode it may come back early for nothing.
     pub fn wait_for_runnable(&self, timeout: Duration) -> bool {
         if !self.is_reference()
             && let Some(w) = self.current_worker()
@@ -3492,7 +3496,9 @@ impl Scheduler {
             );
         }
         counted.fetch_sub(1, Ordering::SeqCst);
-        // Still announced: nobody claimed this worker (a timeout or a spurious return).
+        // Still announced: nobody claimed this worker. Its time is over, or the park ended for nothing,
+        // which it does on Windows when a thread elsewhere is woken (ADR-011 A.2, "A park that ends for
+        // nothing"): a look more, and it sleeps again.
         let unclaimed = idle.is_announced(w);
         idle.retract(w);
         let work = self.has_work_for(w);
@@ -3678,13 +3684,19 @@ impl Scheduler {
     /// worker's last look sees the pushed process, or the pusher sees the announcement and wakes
     /// the worker, and an unpark that comes before the park makes the park return at once.
     fn idle_parallel(&self, w: usize, timeout: Duration) -> bool {
+        let (began, seen) = (Instant::now(), self.stirs(true));
         self.idle.announce(w);
         if self.poll_for_work(w) {
             return true;
         }
         self.idle.sleeping[w].store(true, Ordering::SeqCst);
-        if self.idle.is_announced(w) && !self.has_work_for(w) {
-            std::thread::park_timeout(timeout);
+        // A park may end for nothing.
+        while self.idle.is_announced(w) && !self.has_work_for(w) && seen == self.stirs(true) {
+            let left = timeout.saturating_sub(began.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::park_timeout(left);
         }
         self.idle.sleeping[w].store(false, Ordering::SeqCst);
         self.idle.retract(w);
@@ -7187,6 +7199,21 @@ mod tests {
         }
     }
 
+    /// Worker `w` has waited so many times, and no more than `most` but for the parks that ended for nothing.
+    fn loops_waited(sched: &Scheduler, w: usize, waits: usize, most: usize) {
+        let waited = lock(&sched.idle.waited[w]);
+        let for_nothing = |wait: &&AWait| {
+            matches!(wait, AWait::Slept { asked, took, claimed: false, stirred: false }
+                if *took < *asked / 2)
+        };
+        let for_nothing = waited.iter().filter(for_nothing).count();
+        assert!(
+            waits <= most + for_nothing,
+            "{waits} waits of worker {w}, {for_nothing} of them parks that ended for nothing: {:#?}",
+            waited.iter().take(40).collect::<Vec<_>>()
+        );
+    }
+
     #[test]
     fn a_worker_without_work_looks_a_few_times_and_sleeps_until_it_is_woken() {
         let loops = Loops::asleep(3);
@@ -7196,15 +7223,53 @@ mod tests {
         let waits = loops.end();
         assert!(started.elapsed() < SOON, "the stop waited");
         for (w, waits) in (1..).zip(waits) {
-            // There were 184 once, on Windows, and why is not known: the message says what they were.
-            let waited = lock(&sched.idle.waited[w]);
-            assert!(
-                waits <= IDLE_LOOKS as usize + 3,
-                "{waits} waits of worker {w}, of which {} were no polls: {:#?}",
-                waited.len(),
-                waited.iter().take(40).collect::<Vec<_>>()
-            );
+            loops_waited(&sched, w, waits, IDLE_LOOKS as usize + 3);
         }
+    }
+
+    /// The parks end for nothing again and again, as they do on Windows while threads elsewhere are woken. A
+    /// worker looks each time and sleeps again, a push still finds one, and who waits for a time waits for
+    /// all of it.
+    #[test]
+    fn a_park_that_ends_for_nothing_is_no_wake() {
+        let loops = Loops::asleep(3);
+        let sched = Arc::clone(&loops.sched);
+        let end_the_parks = || {
+            for thread in sched.idle.threads.iter().filter_map(OnceLock::get) {
+                thread.unpark();
+            }
+        };
+        for _ in 0..200 {
+            end_the_parks();
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        let pid = sched.next_pid().expect("a pid");
+        sched.spawn(process(pid), 1, PoolId::DEFAULT);
+        loops.free.store(true, Ordering::SeqCst);
+        soon("taken", || {
+            end_the_parks();
+            loops.taken.load(Ordering::SeqCst) == 1
+        });
+        for (w, waits) in (1..).zip(loops.end()) {
+            // The worker that ran the process looks as often again after it.
+            loops_waited(&sched, w, waits, 2 * (IDLE_LOOKS as usize + 3));
+        }
+        let sched = Arc::new(parallel(2));
+        let waiter = {
+            let sched = Arc::clone(&sched);
+            std::thread::spawn(move || {
+                sched.enter_worker(WorkerId(1));
+                let began = Instant::now();
+                let found = sched.wait_for_runnable(Duration::from_millis(50));
+                (found, began.elapsed())
+            })
+        };
+        while !waiter.is_finished() {
+            waiter.thread().unpark();
+            std::thread::yield_now();
+        }
+        let (found, waited) = waiter.join().unwrap();
+        assert!(!found && waited >= Duration::from_millis(50), "{waited:?}");
     }
 
     #[test]

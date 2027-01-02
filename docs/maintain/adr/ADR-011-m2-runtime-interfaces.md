@@ -5457,6 +5457,26 @@ their deadline's keeper wakes for it and not at the end of a slice. The first 10
 pairs' quartiles 0.96 and 1.09). With 127 workers the first future after such a rest takes 90 µs, where it took 69: the
 processors sleep now too. Indicative, not a baseline's readings.
 
+**A park that ends for nothing** (2027-01-02). `park_timeout` may return early though nobody has unparked the thread. On
+Windows it does so often. The standard library parks on an address there (`WaitOnAddress`), and a wake for one address
+also ends waits for others, those with the same low bits. Three threads that waited for addresses nobody else touched
+came back 290,000 times a second each while eight pairs of threads woke one another at addresses a multiple of 4 KiB
+away, and never while the pairs' addresses lay otherwise. So whom it meets depends on where the threads' handles lie in
+memory. macOS and Linux weren't seen to do it.
+
+In `wait_for_work` such a return is a look that brought nothing: the worker goes round its loop and sleeps again. That
+costs nothing that matters, since it happens only while threads are woken. In eight seconds an idle `serve` with 32
+hardware threads had at most 3 among 1,700 parks, an idle `run` 2 among 500. Futures made one after the other as fast as
+one process can had 900 to 13,000 among 200,000 to a million, and took the same processor time with a worker that sleeps
+on without going round. That form was left out: the leader of a collection unparks a waiting worker to have its help
+with the copy, and a worker that sleeps on must ask for that too. Without the question, collections that eight threads
+had copied were often copied by one. `wait_for_runnable` is to wait for its whole time, so on a worker it does sleep on,
+where nothing but tests calls it; under the reference executor the loop goes round. All other timed waits of the runtime
+look at what they wait for and at the clock.
+
+Two tests took the early return for something else. `a_park_that_ends_for_nothing_is_no_wake` ends the parks itself, on
+every system.
+
 ## Amendment (A.2: a stop in which no worker is inside an operation, 2027-01-01)
 
 A.2's stop is over the other workers wherever they can park. Most of these places are inside an
