@@ -36,7 +36,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mt_boot::{BootOptions, BootPlan, plan_roots};
+use mt_boot::{BootError, BootErrorKind, BootOptions, BootPlan, plan_roots};
 use mt_syntax::tonel::{Project, package_names, read_project};
 
 use crate::session::{
@@ -286,9 +286,7 @@ pub fn build_for_at(
         ..BootOptions::default()
     };
     let plan = resolved.plan(&options)?;
-    for warning in &plan.warnings {
-        errln!("warning: {warning}");
-    }
+    print_warnings(&plan.warnings);
     if !plan.is_ok() {
         for error in &plan.errors {
             errln!("{error}");
@@ -329,6 +327,47 @@ pub fn is_test_of(name: &str, packages: &[String]) -> bool {
     })
 }
 
+/// How many warnings of a kind a build prints.
+const WARNINGS_OF_A_KIND: usize = 10;
+
+/// Prints a plan's warnings on standard error: of each kind the first few, and how many more there are. `lint`
+/// has them all.
+pub fn print_warnings(warnings: &[BootError]) {
+    for line in warning_lines(warnings) {
+        errln!("warning: {line}");
+    }
+}
+
+fn warning_lines(warnings: &[BootError]) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut counts: Vec<(&BootErrorKind, usize)> = Vec::new();
+    for warning in warnings {
+        let at =
+            (counts.iter().position(|(kind, _)| **kind == warning.kind)).unwrap_or_else(|| {
+                counts.push((&warning.kind, 0));
+                counts.len() - 1
+            });
+        counts[at].1 += 1;
+        if counts[at].1 <= WARNINGS_OF_A_KIND {
+            lines.push(warning.to_string());
+        }
+    }
+    for (kind, count) in counts {
+        if count > WARNINGS_OF_A_KIND {
+            let of = match kind {
+                BootErrorKind::BoundaryCapture => "what a block captures",
+                BootErrorKind::Category => "the category of a method",
+                _ => "the same",
+            };
+            lines.push(format!(
+                "{} more about {of}: manytalk lint names all of them",
+                count - WARNINGS_OF_A_KIND
+            ));
+        }
+    }
+    lines
+}
+
 /// Whether a method category is an extension category of one of `packages`
 /// ([`mt_syntax::tonel::extension_package`]), so that an application's test added to a kernel test
 /// class runs with the application's (the review's n5). `is_package` knows every package of the image:
@@ -349,6 +388,30 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Three hundred wrong categories are no three hundred lines at every start.
+    #[test]
+    fn a_build_prints_a_few_warnings_of_each_kind_and_how_many_more_there_are() {
+        let warning = |kind: BootErrorKind, line: usize| BootError {
+            kind,
+            path: "Shop/Object.extension.st".into(),
+            line,
+            column: 1,
+            message: "wrong".to_string(),
+        };
+        let mut warnings: Vec<_> = (1..=12)
+            .map(|line| warning(BootErrorKind::Category, line))
+            .collect();
+        assert_eq!(warning_lines(&warnings[..10]).len(), 10);
+        warnings.insert(3, warning(BootErrorKind::BoundaryCapture, 99));
+        let lines = warning_lines(&warnings);
+        assert_eq!(lines.len(), 12);
+        assert_eq!(lines[3], "Shop/Object.extension.st:99:1: wrong");
+        assert_eq!(
+            lines[11],
+            "2 more about the category of a method: manytalk lint names all of them"
+        );
     }
 
     #[test]

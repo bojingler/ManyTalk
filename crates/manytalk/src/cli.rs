@@ -2081,9 +2081,7 @@ fn build(args: &BuildArgs) -> ExitCode {
         );
     }
     // Boundary-capture warnings (slice A13): reported, never fatal.
-    for warning in &plan.warnings {
-        errln!("warning: {warning}");
-    }
+    crate::project::print_warnings(&plan.warnings);
     if !plan.is_ok() {
         for error in &plan.errors {
             errln!("{error}");

@@ -906,8 +906,9 @@ corpus giving the same bytes.
 
 Compile errors are reported as `file:line:column: message`, and no image is written (exit 1); a
 failing boot fails the build with its report, and so does an actor that is not idle or holds a
-region an image cannot carry. Boundary-capture warnings are printed and never fatal (`lint`'s
-`boundary-capture`). No runtime option applies: before the command as after it one is a usage
+region an image cannot carry. Warnings are printed and never fatal: boundary captures (`lint`'s
+`boundary-capture`) and methods whose category names another package than their folder, ten of each
+kind and then how many more; `lint` names all of them. No runtime option applies: before the command as after it one is a usage
 error ([section 2](#2-the-runtime-options)).
 
 ### `inspect`
