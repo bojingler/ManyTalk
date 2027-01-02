@@ -1396,6 +1396,33 @@ SourcesWriterTest >> testTheRemovalOfAClassNamesItsExtensionFilesToo [
 ]
 
 { #category : #'tests - disk changes' }
+SourcesWriterTest >> testCopiesAmongManyFilesAreFoundInOneLook [
+	"Of a hundred files taken in at once each is asked whether another file has a method of it too. The host goes over all files for an answer, so it is asked once, and a file is read only where a class has more than one."
+	| names other asked sentences |
+	names := #(#ToolSession #SourcesWriter #RecordingFiles #ToolSessionEditFixture).
+	names do: [ :name | files at: '/sources/Web-Tools/', name asString, '.class.st' put: 'Class { #name : #', name asString, ' }' ].
+	other := 'Extension { #name : #ToolSessionEditFixture }
+
+{ #category : #''*Web-Server'' }
+ToolSessionEditFixture >> copied [
+	^ 1
+]
+'.
+	files
+		at: '/sources/Web-Tools/package.st' put: 'Package { #name : #''Web-Tools'' }';
+		at: '/sources/Web-Server/package.st' put: 'Package { #name : #''Web-Server'' }';
+		at: '/sources/Web-Tools/ToolSessionEditFixture.extension.st' put: other;
+		at: '/sources/Web-Server/ToolSessionEditFixture.extension.st' put: other.
+	files takeBases.
+	asked := files reads size.
+	sentences := writer twinsOf: (names collect: [ :name | 'Web-Tools/', name asString, '.class.st' ]), #('Web-Tools/ToolSessionEditFixture.extension.st').
+	self assert: #('Web-Tools/ToolSessionEditFixture.extension.st') asArray equals: sentences keys asArray.
+	self assert: ((sentences at: 'Web-Tools/ToolSessionEditFixture.extension.st') first beginsWith: 'ToolSessionEditFixture >> copied is in two files now, Web-Tools/ToolSessionEditFixture.extension.st and Web-Server/ToolSessionEditFixture.extension.st').
+	"The three files of the one class, and whether their two folders have a package.st."
+	self assert: files reads size - asked <= 6 description: (files reads copyFrom: asked + 1 to: files reads size) printString
+]
+
+{ #category : #'tests - disk changes' }
 SourcesWriterTest >> testAHeaderInAnotherFormIsNoChange [
 	"A class whose header on disk says what the image has in another form, its keys in another order and the category as a Symbol, doesn't differ: after it was taken in from the disk it counted as differing for ever, and every save of the class was refused. One that says something else does."
 	self withProbe: [

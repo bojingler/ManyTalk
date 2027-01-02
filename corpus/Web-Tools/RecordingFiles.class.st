@@ -73,12 +73,6 @@ RecordingFiles >> reads [
 ]
 
 { #category : #files }
-RecordingFiles >> paths [
-	"The files there are, in order."
-	^ contents keys asArray sorted
-]
-
-{ #category : #files }
 RecordingFiles >> ignoreCapitals [
 	"Be a disk that doesn't tell capitals apart, as a Mac's and Windows' are: a file is there under every spelling of its path, and keeps the one it was made with."
 	ignoringCapitals := true
@@ -265,6 +259,7 @@ RecordingFiles >> foreignAmong: somePathsOrNil [
 	"As the host's answer: the hidden files of the names that somePathsOrNil give with the folder *."
 	| names |
 	names := ((somePathsOrNil ifNil: [ #() ]) select: [ :each | each beginsWith: '*/' ]) collect: [ :each | each copyFrom: 2 to: each size ].
+	foreign isNil ifTrue: [ ^ #() ].
 	^ ((self paths select: [ :path | (self isHidden: path) and: [ names anySatisfy: [ :name | path endsWith: name ] ] ])
 		collect: [ :path | Dictionary new at: 'path' put: (self relativePathOf: path); at: 'text' put: (self textAt: path); yourself ]) asArray
 ]
@@ -274,9 +269,10 @@ RecordingFiles >> thereAmong: somePathsOrNil [
 	"As the host's answer: the bases' files of the names that somePathsOrNil give with the folder *, in whatever folder, and whatever their capitals; and those in the folders that they give with the file *."
 	| names folders |
 	folders := ((somePathsOrNil ifNil: [ #() ]) select: [ :each | each endsWith: '/*' ]) collect: [ :each | each copyFrom: 1 to: each size - 1 ].
-	names := ((somePathsOrNil ifNil: [ #() ]) select: [ :each | each beginsWith: '*/' ]) collect: [ :each | each copyFrom: 3 to: each size ].
+	names := (((somePathsOrNil ifNil: [ #() ]) select: [ :each | each beginsWith: '*/' ]) collect: [ :each | (each copyFrom: 3 to: each size) asLowercase ]) asSet.
+	(folders isEmpty and: [ names isEmpty ]) ifTrue: [ ^ #() ].
 	^ ((bases keys asArray collect: [ :each | self relativePathOf: each ]) select: [ :each |
-		(folders anySatisfy: [ :folder | each beginsWith: folder ]) or: [ names anySatisfy: [ :name | name sameAs: (each copyFrom: (each indexOf: $/) + 1 to: each size) ] ] ]) asArray sorted
+		(folders anySatisfy: [ :folder | each beginsWith: folder ]) or: [ names includes: (each copyFrom: (each indexOf: $/) + 1 to: each size) asLowercase ] ]) asArray sorted
 ]
 
 { #category : #bases }

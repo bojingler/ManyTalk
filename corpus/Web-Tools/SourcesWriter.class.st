@@ -452,11 +452,22 @@ SourcesWriter >> extensionFileAt: aPath of: aClass from: somePackages [
 
 { #category : #syncing }
 SourcesWriter >> filesOf: aClass [
-	"The paths of the files of aClass under the directory, in the folder of whatever package, in order. The host has them in memory, as they were last read or written (sourcesDiverged, the folder *), and a poll has found those that somebody put there since. Where no host answers, each package's folder is looked into. And those which a build reads and I can't (foreign), with their bytes: in a folder that is a link, or whose name the tools don't write."
-	| name names answer paths |
+	"The paths of the files of aClass under the directory, in the folder of whatever package, in order (filesOfAll:)."
+	| name |
 	name := (Behavior nameOf: aClass) asString.
-	names := { name, '.class.st'. name, '.extension.st' }.
-	answer := self answerTo: (names collect: [ :each | '*/', each ]) asReadOnlyCopy texts: false.
+	^ (self filesOfAll: { name }) at: name
+]
+
+{ #category : #syncing }
+SourcesWriter >> filesOfAll: someClassNames [
+	"The name of each class -> the paths of its files under the directory, in the folder of whatever package, in order. The host has them in memory, as they were last read or written (sourcesDiverged, the folder *), and a poll has found those that somebody put there since. Where no host answers, each package's folder is looked into. And those which a build reads and I can't (foreign), with their bytes: in a folder that is a link, or whose name the tools don't write. Ask for many at once: the host goes over all files each time."
+	| names answer paths files |
+	files := Dictionary new.
+	names := Dictionary new.
+	someClassNames do: [ :each |
+		files at: each put: OrderedCollection new.
+		names at: each, '.class.st' put: each; at: each, '.extension.st' put: each ].
+	answer := self answerTo: (names keys asArray collect: [ :each | '*/', each ]) asReadOnlyCopy texts: false.
 	paths := Set new.
 	foreign := Dictionary new.
 	answer isNil ifFalse: [ (answer at: 'foreign' ifAbsent: [ #() ]) do: [ :each | foreign at: (each at: 'path') put: (each at: 'text') utf8Encoded ] ].
@@ -465,8 +476,11 @@ SourcesWriter >> filesOf: aClass [
 		ifTrue: [
 			paths addAll: (answer at: 'there').
 			diverged keysDo: [ :path | paths add: path ] ]
-		ifFalse: [ (self pathsOfTarget: { #class. name }) do: [ :path | (self read: path) isNil ifFalse: [ paths add: path ] ] ].
-	^ (paths select: [ :path | names includes: (path copyFrom: (path indexOf: $/) + 1 to: path size) ]) asArray sorted
+		ifFalse: [ someClassNames do: [ :name | (self pathsOfTarget: { #class. name }) do: [ :path | (self read: path) isNil ifFalse: [ paths add: path ] ] ] ].
+	paths do: [ :path |
+		(names at: (path copyFrom: (path indexOf: $/) + 1 to: path size) ifAbsent: [ nil ]) ifNotNil: [ :name | (files at: name) add: path ] ].
+	files keys asArray do: [ :name | files at: name put: (files at: name) asArray sorted ].
+	^ files
 ]
 
 { #category : #syncing }
@@ -2178,10 +2192,18 @@ SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys taken: someTaken
 { #category : #requests }
 SourcesWriter >> adoptedFiles: someFiles [
 	"adopted:hash:keep:taken: for each of someFiles, { path. hash. keep. taken } each, and its answers in their order. All are polled at once, and all compared: one poll for each of 2,000 files listed every file that still differed each time. Nothing, and no answer, for anything but plain data."
+	| answers paths twins |
 	(self isPlain: someFiles) ifFalse: [ ^ #() ].
 	self look: (someFiles collect: [ :each | each at: 1 ]) asArray.
 	self compareAll: (someFiles collect: [ :each | each at: 1 ]).
-	^ (someFiles collect: [ :each | self settle: (each at: 1) hash: (each at: 2) keep: (each at: 3) taken: (each at: 4) ]) asArray asReadOnlyCopy
+	answers := (someFiles collect: [ :each | self settle: (each at: 1) hash: (each at: 2) keep: (each at: 3) taken: (each at: 4) ]) asArray.
+	paths := (1 to: answers size) collect: [ :index | ((answers at: index) at: 1) = #adopted ifTrue: [ (someFiles at: index) at: 1 ] ifFalse: [ nil ] ].
+	twins := self twinsOf: (paths reject: [ :each | each isNil ]).
+	^ ((1 to: answers size) collect: [ :index | | answer |
+		answer := answers at: index.
+		(twins at: (paths at: index) ifAbsent: [ nil ])
+			ifNil: [ answer ]
+			ifNotNil: [ :sentences | { answer at: 1. answer at: 2. ((answer at: 3), sentences) asReadOnlyCopy. answer at: 4 } asReadOnlyCopy ] ]) asArray asReadOnlyCopy
 ]
 
 { #category : #'disk changes' }
@@ -2192,7 +2214,7 @@ SourcesWriter >> settle: aPath hash: aHashOrNil keep: someKeys taken: someTakenK
 	entry isNil ifTrue: [
 		"Every difference taken in, which the poll found: the file taken in all the same."
 		(self adopt: aPath hash: aHashOrNil) ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].
-		^ [ :report | { #adopted. report at: 1. ((report at: 2), (self twinsIn: aPath)) asReadOnlyCopy. #() } asReadOnlyCopy ] value: (self writeOwedIn: aPath) ].
+		^ [ :report | { #adopted. report at: 1. report at: 2. #() } asReadOnlyCopy ] value: (self writeOwedIn: aPath) ].
 	(entry at: 1) = aHashOrNil ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].
 	"The host handed its text over to nobody, so nobody knows what of it is in the image."
 	(self isUncompared: aPath epoch: RuntimeDiagnostics codeModificationEpoch) ifTrue: [ ^ { #changedAgain. #(). { aPath, ' could not be read and compared with the image: it is taken for a file that still differs' }. #() } asReadOnlyCopy ].
@@ -2210,7 +2232,6 @@ SourcesWriter >> settle: aPath hash: aHashOrNil keep: someKeys taken: someTakenK
 			report := self syncTarget: target.
 			written addAll: (report at: 1).
 			warnings addAll: (report at: 2) ] ].
-	warnings addAll: (self twinsIn: aPath).
 	^ { #adopted. written asArray asReadOnlyCopy. warnings asArray asReadOnlyCopy. #() } asReadOnlyCopy
 ]
 
@@ -2228,19 +2249,37 @@ SourcesWriter >> writeNewNames: someMethods [
 ]
 
 { #category : #'disk changes' }
-SourcesWriter >> twinsIn: aPath [
-	"A sentence for each file of the same class with methods that aPath has too, which was just taken in: a copy that somebody made by hand. Neither file is touched, and no build takes the project until one of them gives the method up."
-	| class mine sentences |
-	sentences := OrderedCollection new.
-	class := self boundClassNamed: (aPath copyFrom: (aPath indexOf: $/) + 1 to: (aPath indexOf: $.) - 1).
-	(class == nil or: [ aPath endsWith: '/package.st' ]) ifTrue: [ ^ #() ].
-	mine := self keysOfChunks: (self read: aPath).
-	(self filesOf: class) do: [ :path | | both folder |
-		folder := path copyFrom: 1 to: (path indexOf: $/) - 1.
-		both := (path = aPath or: [ (self read: folder, '/package.st') isNil ]) ifTrue: [ #() ] ifFalse: [ ((self keysOfChunks: (self read: path)) select: [ :key | mine includes: key ]) asArray ].
-		both isEmpty ifFalse: [
-			sentences add: (self namesOf: both in: class), (both size = 1 ifTrue: [ ' is' ] ifFalse: [ ' are' ]), ' in two files now, ', aPath, ' and ', path, ', and no build takes that. ', (self whichToKeep: both first of: class among: { aPath. path }) ] ].
-	^ sentences asArray
+SourcesWriter >> twinsOf: somePaths [
+	"The path -> a sentence for each file of the same class that has methods of it too, for those of somePaths, files just taken in, that have such a twin: a copy that somebody made by hand. Neither file is touched, and no build takes the project until one of them gives the method up. Each file is read once however many of somePaths there are."
+	| files twins |
+	files := (somePaths reject: [ :path | path endsWith: '/package.st' ]) asSet.
+	twins := Dictionary new.
+	files isEmpty ifTrue: [ ^ twins ].
+	(self filesOfAll: (files collect: [ :path | path copyFrom: (path indexOf: $/) + 1 to: (path indexOf: $.) - 1 ]) asSet asArray) keysAndValuesDo: [ :name :paths | | class |
+		class := self boundClassNamed: name.
+		(class == nil or: [ paths size < 2 ]) ifFalse: [ | places |
+			places := Dictionary new.
+			paths do: [ :path |
+				(self keysOfChunks: (self bytesForABuildAt: path)) do: [ :key | (places at: key ifAbsentPut: [ OrderedCollection new ]) add: path ] ].
+			paths do: [ :mine | (files includes: mine) ifTrue: [ | both |
+				both := Dictionary new.
+				places keysAndValuesDo: [ :key :all | (all size > 1 and: [ all includes: mine ]) ifTrue: [
+					all do: [ :other | other = mine ifFalse: [ (both at: other ifAbsentPut: [ OrderedCollection new ]) add: key ] ] ] ].
+				both isEmpty ifFalse: [
+					twins at: mine put: (both keys asArray sorted collect: [ :other | self sayThat: (both at: other) asArray of: class areIn: mine and: other ]) ] ] ] ] ].
+	^ twins
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> bytesForABuildAt: aPath [
+	"The bytes of the file aPath, one of filesOfAll:, or nil where no build reads it, in a folder without package.st."
+	(foreign includesKey: aPath) ifTrue: [ ^ foreign at: aPath ].
+	^ (self read: (aPath copyFrom: 1 to: (aPath indexOf: $/)), 'package.st') isNil ifTrue: [ nil ] ifFalse: [ self read: aPath ]
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> sayThat: someKeys of: aClass areIn: aPath and: anotherPath [
+	^ (self namesOf: someKeys in: aClass), (someKeys size = 1 ifTrue: [ ' is' ] ifFalse: [ ' are' ]), ' in two files now, ', aPath, ' and ', anotherPath, ', and no build takes that. ', (self whichToKeep: someKeys first of: aClass among: { aPath. anotherPath })
 ]
 
 { #category : #'disk changes' }

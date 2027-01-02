@@ -56,7 +56,7 @@
 //! says `setAside` once a take-over set aside the session the writer before left without its
 //! `stop`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -639,13 +639,20 @@ impl Sources {
         let there: Vec<Value> = if asked.is_empty() {
             Vec::new()
         } else {
+            // Of a hundred files taken in at once each class's is asked for, and there may be 30,000.
+            let (mut directories, mut files) = (HashSet::new(), HashSet::new());
+            for (directory, name) in &asked {
+                if *directory == "*" {
+                    files.insert(name.to_ascii_lowercase());
+                } else {
+                    directories.insert(*directory);
+                }
+            }
             (lock(&self.state).bases.keys())
                 .filter(|key| {
                     key.split_once('/').is_some_and(|(directory, file)| {
-                        (asked.iter()).any(|(in_directory, name)| {
-                            (*in_directory == "*" && name.eq_ignore_ascii_case(file))
-                                || (*name == "*" && *in_directory == directory)
-                        })
+                        directories.contains(directory)
+                            || !files.is_empty() && files.contains(&file.to_ascii_lowercase())
                     })
                 })
                 .map(Value::str)
