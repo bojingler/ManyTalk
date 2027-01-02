@@ -190,6 +190,15 @@ impl Link {
         lock(&self.stages).spoke
     }
 
+    /// Whether it is a channel in use: it carried a message, or it is open for a second. A node sends on
+    /// its own channel what goes by who leads, entries as the leader and answers to it, so that two nodes
+    /// which follow say nothing to each other: who waits for a node's message waits for its lead too.
+    pub fn stands(&self) -> bool {
+        let second = Duration::from_secs(1);
+        let open = self.opened() && !self.is_over() && self.ended().is_none();
+        self.carried_messages() || open && self.began.elapsed() > second
+    }
+
     /// Whether the relay passes nothing on any more.
     pub fn is_over(&self) -> bool {
         self.over.load(SeqCst)

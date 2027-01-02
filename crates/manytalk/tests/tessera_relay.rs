@@ -252,6 +252,19 @@ impl Group {
         node - 1
     }
 
+    /// The node of the last commit among the lines that nobody has read yet.
+    fn led_last(&mut self) -> Option<usize> {
+        let mut node = None;
+        while let Ok((tag, line)) = self.received.try_recv() {
+            if tag == CALLER && line.starts_with("commit ") {
+                let (_, id) = line.rsplit_once(' ').expect("a node");
+                node = Some(id.parse::<usize>().expect("a node") - 1);
+            }
+            self.seen.push(format!("{tag}: {line}"));
+        }
+        node
+    }
+
     /// Ends the run: the caller's last words, the logs and the history judged. How many commits
     /// were made.
     fn finish(&mut self) -> usize {
@@ -854,21 +867,8 @@ type Blow = (&'static str, fn(&Seen) -> bool, fn(&mut Vec<u8>) -> Act);
 /// fell on a request in between would strike a connection that nobody but this test ends then.
 fn let_fall(group: &mut Group, what: &str, relay: fn(&Group, usize) -> &Relay, blows: &[Blow]) {
     for (name, wanted, act) in blows {
-        let leader = group.commits(1);
+        let (leader, number) = falls(group, &format!("{what}, {name}"), relay, *wanted, *act);
         let its = relay(group, leader);
-        let (present, wanted) = (its.links(), *wanted);
-        let next = present.len();
-        let struck = strike(
-            its,
-            move |seen| seen.connection >= next && wanted(seen),
-            *act,
-        );
-        for link in present {
-            link.cut();
-        }
-        let number = within(SOON, &format!("{what}, {name}: a connection"), || {
-            struck.number()
-        });
         let link = its.links()[number].clone();
         let took = within(SOON, &format!("{what}, {name}: its end"), || {
             let cut = act(&mut vec![0; 100]) != Act::Pass && link.is_over();
@@ -878,11 +878,53 @@ fn let_fall(group: &mut Group, what: &str, relay: fn(&Group, usize) -> &Relay, b
         within(SOON, &format!("{what}, {name}: another connection"), || {
             its.links()[number + 1..]
                 .iter()
-                .any(|link| link.carried_messages())
+                .any(|link| link.stands())
                 .then_some(())
         });
         group.commits(5);
         println!("{what}, {name}: ended within {took:?} of its beginning");
+    }
+}
+
+/// Aims a blow at the connections through `relay` that are made from now on, those there are being cut,
+/// and waits until it falls: who led, and the number of the connection that it struck. An entry and a
+/// request pass where the leader is, so that the blow is aimed anew when the group commits under another.
+fn falls(
+    group: &mut Group,
+    what: &str,
+    relay: fn(&Group, usize) -> &Relay,
+    wanted: fn(&Seen) -> bool,
+    act: fn(&mut Vec<u8>) -> Act,
+) -> (usize, usize) {
+    let deadline = Instant::now() + SOON;
+    loop {
+        let leader = group.commits(1);
+        let its = relay(group, leader);
+        let present = its.links();
+        let next = present.len();
+        let struck = strike(
+            its,
+            move |seen| seen.connection >= next && wanted(seen),
+            act,
+        );
+        for link in present {
+            link.cut();
+        }
+        loop {
+            if let Some(number) = struck.number() {
+                return (leader, number);
+            }
+            if group.led_last().is_some_and(|node| node != leader) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{what}: a connection: not within {SOON:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        println!("{what}: the lead changed before it fell, and it is aimed anew");
+        relay(group, leader).no_rule();
     }
 }
 
@@ -1218,7 +1260,7 @@ fn a_path_that_forgot_its_connections_is_opened_anew() {
             let new = |path: usize| &now[path][before[path]..];
             let both = [0, 1]
                 .iter()
-                .all(|path| new(*path).iter().any(|link| link.carried_messages()));
+                .all(|path| new(*path).iter().any(|link| link.stands()));
             (both && new(2).iter().any(|link| link.opened())).then_some(())
         });
         let first = |path: usize| paths(&group)[path][before[path]].began - since;
@@ -1512,7 +1554,7 @@ fn a_real_peer_returns_while_every_pending_place_is_held() {
         let returned = within(OPENING * 5 / 2, "the peer's return", || {
             relay.links()[back..]
                 .iter()
-                .any(|link| link.carried_messages())
+                .any(|link| link.stands())
                 .then(|| began.elapsed())
         });
         println!("the peer is back {returned:?} after the first of the 70");
@@ -1707,10 +1749,7 @@ fn a_longer_way_costs_time_and_no_election() {
             let began = Instant::now();
             within(SOON, "another channel over the slow path", || {
                 let links = group.peers[leader][peer].links().split_off(opened);
-                links
-                    .iter()
-                    .any(|link| link.carried_messages())
-                    .then_some(())
+                links.iter().any(|link| link.stands()).then_some(())
             });
             println!(
                 "{delay} ms each way: another channel after {:?}",

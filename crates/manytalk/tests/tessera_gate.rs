@@ -810,9 +810,7 @@ fn silent_connections_at_both_doors_stop_nothing() {
             group.pass(Duration::from_millis(100));
             let relay = &group.peers[peer][voter];
             if returned.is_none()
-                && let Some(link) = relay.links()[back..]
-                    .iter()
-                    .find(|link| link.carried_messages())
+                && let Some(link) = relay.links()[back..].iter().find(|link| link.stands())
             {
                 returned = Some((began.elapsed(), link.number - back + 1));
             }
