@@ -149,9 +149,32 @@ pub struct Link {
     near: TcpStream,
     far: TcpStream,
     over: AtomicBool,
+    /// From where it was made, the port it leads to, and how it ended, for a failure's message.
+    from: String,
+    to: u16,
+    end: Mutex<Option<String>>,
 }
 
 impl Link {
+    /// Which connection it is and who ended it, and when, for a failure's message.
+    pub fn tell(&self) -> String {
+        let end = lock(&self.end).clone();
+        format!(
+            "connection {} to port {}, from {}, made {:?} ago, {}",
+            self.number,
+            self.to,
+            self.from,
+            self.began.elapsed(),
+            end.unwrap_or_else(|| "which stands".to_string())
+        )
+    }
+
+    /// The first that is heard of its end stays.
+    fn note(&self, end: &str) {
+        let after = self.began.elapsed();
+        lock(&self.end).get_or_insert_with(|| format!("{end} after {after:?}"));
+    }
+
     /// Every byte that came from the sender of `way`, passed on or not.
     pub fn recorded(&self, way: Way) -> Vec<u8> {
         lock(&self.recorded[way as usize]).clone()
@@ -171,6 +194,10 @@ impl Link {
     /// The side that sends in direction `way` ended the connection, unless the relay did before.
     fn note_end(&self, way: Way) {
         if !self.over.load(SeqCst) {
+            self.note(match way {
+                Way::Up => "ended by who made it",
+                Way::Down => "ended by who took it",
+            });
             lock(&self.ended).get_or_insert((way, Instant::now()));
         }
     }
@@ -206,6 +233,7 @@ impl Link {
 
     /// Ends the connection on both sides.
     pub fn cut(&self) {
+        self.note("cut here");
         self.over.store(true, SeqCst);
         let _ = self.near.shutdown(Shutdown::Both);
         let _ = self.far.shutdown(Shutdown::Both);
@@ -219,6 +247,7 @@ struct Told {
     /// By direction, the number below which connections are stalled: 0 for none.
     stalled: [AtomicUsize; 2],
     refusing: AtomicBool,
+    silent: AtomicBool,
     delay_micros: AtomicU64,
     bytes_per_second: AtomicU64,
     /// Whether the limit is for protocol messages alone, not for what opens a channel.
@@ -257,6 +286,7 @@ impl Relay {
             to: AtomicU16::new(to),
             stalled: Default::default(),
             refusing: AtomicBool::new(false),
+            silent: AtomicBool::new(false),
             delay_micros: AtomicU64::new(0),
             bytes_per_second: AtomicU64::new(0),
             once_open: AtomicBool::new(false),
@@ -269,6 +299,11 @@ impl Relay {
         let its = Arc::clone(&told);
         std::thread::spawn(move || accept(&listener, &its));
         Relay { port, told }
+    }
+
+    /// From now on a connection goes on as soon as it is made, before its maker said anything.
+    pub fn take_silent(&self) {
+        self.told.silent.store(true, SeqCst);
     }
 
     /// From now on each record goes where `rule` says, which may change it.
@@ -376,36 +411,82 @@ fn accept(listener: &TcpListener, told: &Arc<Told>) {
         if told.refusing.load(SeqCst) {
             continue;
         }
-        // A system may give an accepted connection its listener's mode.
-        if near.set_nonblocking(false).is_err() {
-            continue;
-        }
-        let Ok(far) = TcpStream::connect((told.address, told.to.load(SeqCst))) else {
-            continue;
-        };
-        let _ = near.set_nodelay(true);
-        let _ = far.set_nodelay(true);
-        let mut links = lock(&told.links);
-        let link = Arc::new(Link {
-            number: links.len(),
-            began: Instant::now(),
-            recorded: Default::default(),
-            passed: Default::default(),
-            ended: Mutex::new(None),
-            stages: Mutex::new(Stages::default()),
-            near,
-            far,
-            over: AtomicBool::new(false),
+        let told = Arc::clone(told);
+        std::thread::spawn(move || {
+            if let Some(near) = said_something(&told, near) {
+                connect_on(&told, near);
+            }
         });
-        links.push(Arc::clone(&link));
-        drop(links);
-        for way in Way::BOTH {
-            let (told, link) = (Arc::clone(told), Arc::clone(&link));
-            std::thread::spawn(move || {
-                let _ = carry(&told, &link, way);
-                link.cut();
-            });
+    }
+}
+
+/// `near` once whoever made it has sent a byte. Before that it leads nowhere and is no connection of the
+/// relay's: a machine scans ports, and a number that was another's a moment ago is still dialled. Such a
+/// one was counted among a group's, and cost a node a pending place.
+fn said_something(told: &Told, near: TcpStream) -> Option<TcpStream> {
+    if told.silent.load(SeqCst) {
+        // A system may give an accepted connection its listener's mode.
+        near.set_nonblocking(false).ok()?;
+        return Some(near);
+    }
+    let began = Instant::now();
+    near.set_nonblocking(true).ok()?;
+    while !told.stopped.load(SeqCst) {
+        match near.peek(&mut [0]) {
+            Ok(count) if count > 0 => {
+                near.set_nonblocking(false).ok()?;
+                return Some(near);
+            }
+            Err(error) if is_waiting(&error) => std::thread::sleep(Duration::from_millis(1)),
+            end => {
+                println!(
+                    "a stranger at the relay to port {}: {:?} connected, said nothing and was gone \
+                     after {:?} ({end:?})",
+                    told.to.load(SeqCst),
+                    near.peer_addr().ok(),
+                    began.elapsed()
+                );
+                return None;
+            }
         }
+    }
+    None
+}
+
+/// Connects `near` to where the relay leads, and carries both directions.
+fn connect_on(told: &Arc<Told>, near: TcpStream) {
+    let to = told.to.load(SeqCst);
+    let Ok(far) = TcpStream::connect((told.address, to)) else {
+        return;
+    };
+    let _ = near.set_nodelay(true);
+    let _ = far.set_nodelay(true);
+    let from = near.peer_addr();
+    let mut links = lock(&told.links);
+    let link = Arc::new(Link {
+        number: links.len(),
+        began: Instant::now(),
+        recorded: Default::default(),
+        passed: Default::default(),
+        ended: Mutex::new(None),
+        stages: Mutex::new(Stages::default()),
+        near,
+        far,
+        over: AtomicBool::new(false),
+        from: from.map_or_else(|error| error.to_string(), |from| from.to_string()),
+        to,
+        end: Mutex::new(None),
+    });
+    links.push(Arc::clone(&link));
+    drop(links);
+    for way in Way::BOTH {
+        let (told, link) = (Arc::clone(told), Arc::clone(&link));
+        std::thread::spawn(move || {
+            if let Err(error) = carry(&told, &link, way) {
+                link.note(&format!("lost at {error:?}, which came {way:?},"));
+            }
+            link.cut();
+        });
     }
 }
 
@@ -454,9 +535,7 @@ fn carry(told: &Told, link: &Link, way: Way) -> std::io::Result<()> {
         Way::Up => (link.near.try_clone()?, link.far.try_clone()?),
         Way::Down => (link.far.try_clone()?, link.near.try_clone()?),
     };
-    // A system may refuse a limit on a connection that the other side has ended already. The read or
-    // the write that follows says so at once, and a read has the last that was sent before.
-    let _ = to.set_write_timeout(Some(LOOK));
+    limit_writes(&to);
     let mut buffer = vec![0; 64 * 1024];
     let mut arrived = Vec::new();
     let mut behind: Option<Vec<u8>> = None;
@@ -536,21 +615,56 @@ fn carry(told: &Told, link: &Link, way: Way) -> std::io::Result<()> {
             at.saturating_duration_since(Instant::now())
                 .clamp(Duration::from_micros(100), LOOK)
         });
-        let _ = from.set_read_timeout(Some(rest));
-        match from.read(&mut buffer) {
+        match read_within(&mut from, &mut buffer, rest) {
             Ok(0) => ended = true,
             Ok(count) => {
                 lock(&link.recorded[way as usize]).extend_from_slice(&buffer[..count]);
                 arrived.extend_from_slice(&buffer[..count]);
             }
             Err(error) if is_waiting(&error) => {}
-            Err(_) => ended = true,
+            Err(error) => {
+                link.note(&format!("ended at {error:?}, which came {way:?},"));
+                ended = true;
+            }
         }
         if ended {
             link.note_end(way);
         }
     }
     Ok(())
+}
+
+/// Lets a write at `to` give up after [`LOOK`], so that its writer looks at what the test told.
+#[cfg(not(windows))]
+fn limit_writes(to: &TcpStream) {
+    // A system may refuse a limit on a connection that the other side has ended already. The read or
+    // the write that follows says so at once, and a read has the last that was sent before.
+    let _ = to.set_write_timeout(Some(LOOK));
+}
+
+/// What `from` has within `limit`, or an error that [`is_waiting`].
+#[cfg(not(windows))]
+fn read_within(from: &mut TcpStream, buffer: &mut [u8], limit: Duration) -> std::io::Result<usize> {
+    let _ = from.set_read_timeout(Some(limit));
+    from.read(buffer)
+}
+
+/// On Windows no read and no write may end by a time limit of its own (ADR-024 B.12): where data came as
+/// the limit ran out, a read answered error 997, an operation still in progress, and the relay cut a sound
+/// connection (three in 55 runs; 35 in a minute over 250 busy ones). So they wait for nothing there.
+#[cfg(windows)]
+fn limit_writes(to: &TcpStream) {
+    let _ = to.set_nonblocking(true);
+}
+
+/// What `from` has within `limit`, or an error that [`is_waiting`].
+#[cfg(windows)]
+fn read_within(from: &mut TcpStream, buffer: &mut [u8], limit: Duration) -> std::io::Result<usize> {
+    use std::os::windows::io::AsSocket;
+    match mt_platform::wait_readable(from.as_socket(), limit)? {
+        mt_platform::Readiness::TimedOut => Err(ErrorKind::WouldBlock.into()),
+        mt_platform::Readiness::Readable => from.read(buffer),
+    }
 }
 
 /// Gives `bytes` to the receiver, in the pieces the test asked for.
@@ -571,7 +685,12 @@ fn give(
                 link.passed[way as usize].fetch_add(count as u64, SeqCst);
                 bytes = &bytes[count..];
             }
-            Err(error) if is_waiting(&error) => continue,
+            Err(error) if is_waiting(&error) => {
+                if cfg!(windows) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                continue;
+            }
             Err(error) => return Err(error),
         }
         let pause = told.pause_micros.load(SeqCst);

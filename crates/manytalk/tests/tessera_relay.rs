@@ -389,6 +389,24 @@ fn the_relay_does_what_it_is_told() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let relay = Relay::to(listener.local_addr().unwrap().port());
+
+    // Who says nothing reaches nobody and is no connection of the relay's; who says something does.
+    drop(TcpStream::connect(("127.0.0.1", relay.port)).unwrap());
+    let silent = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
+    let mut near = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
+    near.write_all(b"word").unwrap();
+    let (mut far, _) = within(SOON, "the one that speaks", || listener.accept().ok());
+    far.set_nonblocking(false).unwrap();
+    far.set_read_timeout(Some(SOON)).unwrap();
+    let mut word = [0; 4];
+    far.read_exact(&mut word).unwrap();
+    assert_eq!(&word, b"word");
+    assert_eq!(relay.links().len(), 1, "it alone");
+    assert!(listener.accept().is_err(), "and nobody else came");
+    drop((silent, near, far));
+    let relay = Relay::to(listener.local_addr().unwrap().port());
+    relay.take_silent();
+
     let pair = || {
         let near = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
         let (far, _) = within(SOON, "the relay's connection", || listener.accept().ok());
@@ -528,6 +546,7 @@ fn an_end_is_noticed_while_the_other_side_writes() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let relay = Relay::to(listener.local_addr().unwrap().port());
+    relay.take_silent();
     for round in 0..60 {
         let mut near = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
         let (far, _) = within(SOON, "the relay's connection", || listener.accept().ok());
@@ -1178,7 +1197,11 @@ fn account_for(what: &str, relays: &[&Relay], since: Instant) {
         if link.began < since {
             kept += usize::from(link.ended().is_none() && !link.is_over());
         } else {
-            assert!(lasted < OPENING * 3 / 2, "{what}: pending for {lasted:?}");
+            assert!(
+                lasted < OPENING * 3 / 2,
+                "{what}: pending for {lasted:?}: {}",
+                link.tell()
+            );
             held.push(lasted);
         }
     }
@@ -1416,7 +1439,7 @@ fn a_large_opening_in_pieces_succeeds_or_ends_at_the_deadline() {
                 let sent = records(&link.recorded(Way::Up));
                 let opening: usize = sent.iter().map(|(_, length)| length).sum();
                 assert!(opening > 34_000, "the opening message is large: {sent:?}");
-                assert!(link.carried_messages());
+                assert!(link.carried_messages(), "{}", link.tell());
                 println!(
                     "{opening} bytes up in pieces of {size}, {:?} in all",
                     link.lasted()
@@ -1447,7 +1470,7 @@ fn a_large_opening_in_pieces_succeeds_or_ends_at_the_deadline() {
             // The process may have ended before it closed its last attempt's connection.
             let lasted = within(SOON, "its end", || link.lasted());
             println!("slower than the deadline: ended after {lasted:?}");
-            assert!(!link.carried_messages());
+            assert!(!link.carried_messages(), "{}", link.tell());
             // The machine counts from its attempt to connect, a moment before the relay took it.
             assert!(
                 (OPENING * 9 / 10..OPENING * 5 / 4).contains(&lasted),
@@ -1637,7 +1660,8 @@ fn the_third_party(name: &str, address: Option<IpAddr>) {
         for link in &tried {
             assert!(
                 !link.carried_messages(),
-                "{name}: a message to a third party"
+                "{name}: a message to a third party: {}",
+                link.tell()
             );
         }
         group.commits(10);

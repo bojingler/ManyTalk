@@ -774,16 +774,36 @@ fn silent_connections_at_both_doors_stop_nothing() {
         let (without, commits) = group.pause(quiet);
         println!("without them: {commits} commits, the longest time between two {without:?}");
 
-        let open = |group: &Group| -> Vec<Arc<Link>> {
-            let to_it = (0..3).map(|from| &group.peers[from][voter]);
-            let from_it = group.peers[voter].iter();
-            let others = [&group.clients[voter], &group.authority[voter + 1]];
-            to_it
-                .chain(from_it)
-                .chain(others)
-                .flat_map(|relay| relay.open())
-                .filter(|link| link.carried_messages())
-                .collect()
+        let open = |group: &Group| -> Vec<(String, Arc<Link>)> {
+            let (its, of) = (voter + 1, |from: usize| from + 1);
+            let to_it = (0..3).map(|from| {
+                (
+                    format!("node {} to node {its}", of(from)),
+                    &group.peers[from][voter],
+                )
+            });
+            let from_it = (0..3).map(|to| {
+                (
+                    format!("node {its} to node {}", of(to)),
+                    &group.peers[voter][to],
+                )
+            });
+            let others = [
+                (format!("the caller to node {its}"), &group.clients[voter]),
+                (
+                    format!("node {its} to the authority"),
+                    &group.authority[voter + 1],
+                ),
+            ];
+            let all = to_it.chain(from_it).chain(others);
+            all.flat_map(|(name, relay)| {
+                relay
+                    .open()
+                    .into_iter()
+                    .map(move |link| (name.clone(), link))
+            })
+            .filter(|(_, link)| link.carried_messages())
+            .collect()
         };
         let before = open(group);
         assert!(before.len() >= 6, "{} channels", before.len());
@@ -794,10 +814,10 @@ fn silent_connections_at_both_doors_stop_nothing() {
             .map(|door| std::thread::spawn(move || silent_party(door, began)))
             .collect();
         group.pass(Duration::from_secs(2));
-        let ended: Vec<usize> = before
+        let ended: Vec<String> = before
             .iter()
-            .filter(|link| link.is_over())
-            .map(|link| link.number)
+            .filter(|(_, link)| link.is_over())
+            .map(|(name, link)| format!("{name}: {}", link.tell()))
             .collect();
         assert!(ended.is_empty(), "channels ended: {ended:?}");
         // One peer loses its channel now, and opens another.
@@ -838,10 +858,11 @@ fn silent_connections_at_both_doors_stop_nothing() {
                 "a silent connection ends at the opening deadline: {lasted:?}"
             );
         }
-        for link in &before {
+        for (name, link) in &before {
             assert!(
                 !link.is_over() || cut.iter().any(|own| Arc::ptr_eq(own, link)),
-                "a channel that was open ended"
+                "a channel that was open ended, {name}: {}",
+                link.tell()
             );
         }
         let Some((after, attempt)) = returned else {
@@ -1233,7 +1254,8 @@ fn three_rotation_periods_without_an_operator() {
                     tried += usize::from(after);
                     assert!(
                         !link.carried_messages() || (!after && link.is_over()),
-                        "a peer took the credential that the floor had passed"
+                        "a peer took the credential that the floor had passed: {}",
+                        link.tell()
                     );
                 }
             }
