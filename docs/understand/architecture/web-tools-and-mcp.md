@@ -227,7 +227,8 @@ place:
 
 - a failed evaluation answers its logical stack — one `{ className, selector, isBlock }` per
   activation of the session's own process, from the exception's signaller through `sender`, never
-  a value — which the workspace lists under its status line. The handler that builds the answer runs
+  a value — which the workspace lists under its status line; of an exception whose signaller's
+  activation has ended there is none (§28.1). The handler that builds the answer runs
   on the evaluation's stack, under the region the evaluation selected; it builds it with
   `AllocationDomain reporting:` (WS-RG), in the evaluator's default domain where that region admits
   no allocation, whose refusal would otherwise replace the failure, and in the region otherwise;

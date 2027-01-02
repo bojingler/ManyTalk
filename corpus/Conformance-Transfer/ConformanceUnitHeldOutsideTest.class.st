@@ -340,14 +340,15 @@ ConformanceUnitHeldOutsideTest class >> weakArraysAndEnvelope [
 { #category : #'tests - variables' }
 ConformanceUnitHeldOutsideTest >> testWhatAWeakReferenceOfAnEarlierOwnerLeadsTo [
 	"This process has a weak reference to an object of its own that holds a member of the unit, or a variable of an
-	activation that has ended. Nothing else holds that object when the unit goes. Then this process takes it out of there, and
-	with it it holds the member. A collection in between may have cleared the weak reference."
+	activation that has ended. Nothing else holds that object when the unit goes. Then this process takes it out of the weak
+	reference, and with it it holds the member. A collection in between may have cleared that. Out of the variable nobody takes
+	anything any more (§28.1)."
 	#(#nothingBeside #aStrayBeside) do: [ :unit |
 		#(#weak #ended) do: [ :way |
 			| made keeper holder outcome |
 			keeper := self actor.
 			made := self class leadTo: way aHolderOfAMemberThatGoesTo: keeper with: unit.
-			holder := way == #weak ifTrue: [ made at: 1 ] ifFalse: [ made tempAt: 1 ].
+			holder := way == #weak ifTrue: [ made at: 1 ] ifFalse: [ nil ].
 			(keeper request: #spoil) value.
 			outcome := (keeper request: #passOnTo: with: self actor) value.
 			self
@@ -812,7 +813,7 @@ ConformanceUnitHeldOutsideTest >> ways [
 		#weakReference -> { [ :it | WeakArray with: it ]. [ :kept | kept at: 1 ] }.
 		#endedActivation -> {
 			[ :it | ConformanceUnitHoldersTest endedActivationWith: it ].
-			[ :kept | kept tempAt: 1 ] }.
+			[ :kept | [ kept tempAt: 1 ] on: InvalidContextOperation do: [ :e | e return: nil ] ] }.
 		#resultOfATask -> { [ :it | self class taskWhoseResultHolds: it ]. [ :kept | kept value ] } }
 			, ConformanceUnitKeeper waysToAMember
 ]

@@ -274,10 +274,7 @@ fn the_image_carries_the_statement_the_binary_prints() {
         "true"
     );
     assert_eq!(
-        eval(
-            &image,
-            "StagedConformance current deviations includes: #'contexts of live activations only'"
-        ),
+        eval(&image, "StagedConformance current deviations isEmpty"),
         "true"
     );
     // ADR-022 A.1, A.3 (slice M8.0): `run`, `test`, `serve` and `verify --fixpoint` accept

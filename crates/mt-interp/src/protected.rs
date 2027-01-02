@@ -12,14 +12,16 @@
 //! could wait for a loan (§4.14.5), and before the object's tag, which would answer `OwnershipError`. So a
 //! refusal has looked at nothing and says the same whoever asks.
 
-use mt_core::layout::well_known_classes as wk;
+use mt_authority::AccessFault;
+use mt_core::layout::{context, well_known_classes as wk};
 use mt_core::{ClassIndex, Oop};
 use mt_heap::{Heap, RawRule};
 use mt_process::Process;
 
 use crate::placeholders::global_names;
 use crate::primitives::objects::behavior_text;
-use crate::primitives::{PrimCall, PrimResult};
+use crate::primitives::{PrimCall, PrimResult, fault};
+use crate::runtime::rt_slot;
 use crate::{Interpreter, VmError};
 
 /// The classes of protected runtime objects, by their places among the well-known classes. A class
@@ -165,6 +167,17 @@ impl Interpreter {
         class: ClassIndex,
         operation: RawOperation,
     ) -> Result<PrimResult, VmError> {
+        // A copy of a context is a copy of its activation, which §28.1 rejects with its own error, and for
+        // another process as everything of it.
+        if operation == RawOperation::Copy && self.well_known_class(wk::CONTEXT) == Some(class) {
+            let owner = rt_slot(heap, call.receiver(process), context::PROCESS)?;
+            if owner != process.object {
+                return Ok(fault(self, heap, process, call, AccessFault::Ownership));
+            }
+            let text = "an activation is not copied, and nothing enters it again";
+            let error = global_names::INVALID_CONTEXT_OPERATION;
+            return self.signal_from_primitive(heap, process, call, error, text);
+        }
         let name = (self.class_object(heap, class)).map_or_else(
             |_| "this class".to_owned(),
             |class| behavior_text(self, heap, class),

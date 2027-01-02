@@ -328,11 +328,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     handed over, and another region of yours with a registered object that refers to what was left behind, if you
     hold neither.
 
-28. **A context that you keep can answer `nil` for a variable after a transfer.** *Without an error.* This concerns a program only if it
-    keeps `thisContext` beyond the end of the method or block, or asks for `thisContext home` in a block whose method has
-    returned. A variable of such an ended activation holds nothing (§28.1). If it designates an object that a transfer
-    leaves behind, `tempAt:` answers `nil` from then on, and `receiver` likewise. While the activation runs, its variables
-    hold their objects, and what a block has captured stays with the block.
+28. **A context shows nothing any more once its method or block has returned, and changes nothing** (§28.1). *With an error.* This concerns a
+    program only if it keeps `thisContext`, or `signalerContext` of an exception, beyond that, or stores through one:
+
+    | | in 0.11.0 | now |
+    |---|---|---|
+    | `receiver`, `tempAt:`, `sender`, `home` of one that has ended | the old values, `sender` mostly `nil` | `InvalidContextOperation` |
+    | the same of another process's | an answer, but for `tempAt:` | `OwnershipError` |
+    | `tempAt:put:` | stored into a `var` | `InvalidContextOperation` |
+    | `home` in the body of a future, a task, a fork or a safe callable | `nil` | a `HomeDescriptor`, which tells the method |
+    | `[ thisContext ] value` | the context of the method around it | that of the block |
+    | `copy` of a context | `OwnershipError` | `InvalidContextOperation` |
+    | `thisContext sender` in the method that an actor's message calls | the runtime's `ActorMessage` | `nil` |
+
+    Read what you need while it runs, in the handler for example, and keep that. `isLive` tells whether it still does. `selector`, `method`,
+    `printString` and the new `process` are answered as before, also afterwards and for everybody.
+
+    *With an error in the build:* a program whose own package adds a method to `Context` or `BlockClosure` that these classes have now, such as
+    `BlockClosure >> home` or `Context >> isLive`, `process`, `variableNames`, `variableNamed:`, `sourceText` and `sourceRange`. Remove yours, or rename it.
 
 29. **`SharedQueue new: n` is for any number of processes on each side, and who waits at a queue sleeps.** *Without an error.*
 
@@ -467,6 +480,8 @@ them now: rename yours.
 
 ### Added
 
+- **A context tells its variables by name** (§28.1): `thisContext variableNames`, `variableNamed: #total`, `isLive` and `process`. And `aBlock home` is the
+  run of the method in which the block stands, or a `HomeDescriptor` for a block of another process.
 - **Accesses to the objects of a `SharedRegion` can wait for a loan** (§4.14.5; ADR-019's amendment). `SharedRegion awaitAccessDuring: [ counter
   increment ]`: inside the block each read and each write of a variable that a loan suspends waits for its return, in whatever method, where it
   signals `AccessSuspended` otherwise. Accesses to one variable go on in the order in which they began to wait. In a transaction the attempt begins

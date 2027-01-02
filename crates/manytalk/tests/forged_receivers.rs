@@ -579,13 +579,14 @@ fn check_everywhere(doit: &str, expected: &str, why: &str) {
     }
 }
 
-/// The WS-K40 doits' methods, each installed in the class it was compiled for: `k40ctx:` answers
-/// its activation (an argument and an immutable binding), `k40blk` a closure over another
+/// The WS-K40 doits' methods, each installed in the class it was compiled for: `k40ctx:do:` hands
+/// its live activation (an argument and an immutable binding) to a block, `k40blk` a closure over another
 /// method's eleven cells, `k40live:` hands its own live activation to a block, `k40mk` answers a
 /// closure made in its activation, and `k40signal`, compiled for `BlockClosure`, names
 /// `exceptionSignal`.
-const K40_METHODS: &str = "Object addSelector: #k40ctx: withMethod: (Compiler compile: \
-         'k40ctx: a | b := (a printString) | ^ thisContext' in: Object classified: #k40). \
+const K40_METHODS: &str = "Object addSelector: #k40ctx:do: withMethod: (Compiler compile: \
+         'k40ctx: a do: aBlock | b := (a printString) | ^ aBlock value: thisContext' \
+         in: Object classified: #k40). \
      Object addSelector: #k40blk withMethod: (Compiler compile: 'k40blk | var a var b var c \
          var d var e var f var g var h var i var j var k | ^ [ :x | k := x ]' \
          in: Object classified: #k40). \
@@ -597,12 +598,12 @@ const K40_METHODS: &str = "Object addSelector: #k40ctx: withMethod: (Compiler co
          'k40signal <primitive: #exceptionSignal> ^ #failed' in: BlockClosure classified: #k40). ";
 
 /// The prelude of WS-K40's attacks on a closure's copy, with the doit's further temporaries
-/// `temps`: `t` the doit's cell, `blk` a closure writing it and `copy` its copy, `ctx` an
-/// activation of `k40ctx:` whose argument is `#original`.
+/// `temps`: `t` the doit's cell, `blk` a closure writing it and `copy` its copy, `ctx` the
+/// activation of `k40ctx:do:` whose argument is `#original`, which runs as long as the attack.
 fn k40_attack(temps: &str, attack: &str) -> String {
     format!(
-        "| var t blk copy ctx r {temps} | t := 0. blk := [ :x | t := x ]. {K40_METHODS} \
-         ctx := 3 k40ctx: #original. copy := blk shallowCopy. {attack}"
+        "| var t blk copy | t := 0. blk := [ :x | t := x ]. {K40_METHODS} \
+         copy := blk shallowCopy. 3 k40ctx: #original do: [ :ctx | | r {temps} | {attack} ]"
     )
 }
 
@@ -610,7 +611,7 @@ fn k40_attack(temps: &str, attack: &str) -> String {
 fn a_closure_copy_takes_no_other_context_of_its_process() {
     // WS-K34's open m1 (slice WS-K40; §6.8.1, §6.8.4, §28.2): before the slice `basicAt:put:`
     // gave a closure's copy another method's activation as its outer context, and the block's
-    // store wrote that context's argument `a`, which `tempAt:put:` refuses with `ImmutableError`
+    // store wrote that context's argument `a`, which no context's `tempAt:put:` does
     // (main answered `#(#stored #forged 7 0)`: the copy wrote `ctx`, never `t`). The store is
     // refused now, the argument untouched, and the copy still writes its own outer cell.
     check_everywhere(
@@ -1165,7 +1166,7 @@ fn no_raw_door_is_open() {
                CompiledMethod. Array class. SmallInteger. UndefinedObject }"
         } else {
             "{ [ 3 ] future. Task execute: [ 3 ]. Processor activeProcess. OwnedRegion create. \
-               TransferReceiver new. [ 3 ]. thisContext. IdentityObject >> #copy. Array. \
+               TransferReceiver new. [ 3 ]. IdentityObject >> #copy. Array. \
                OwnedRegion create control. Processor }"
         };
         let doit = format!(

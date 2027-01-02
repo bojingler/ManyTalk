@@ -361,7 +361,7 @@ fn a_clean_closure_is_described_and_rebuilt_in_every_mode() {
             "true",
         ),
         (
-            format!("({four} cleanParts at: 1) == thisContext method"),
+            format!("({four} cleanParts at: 1) == thisContext homeMethod"),
             "true",
         ),
         // The rebuilt closure answers what the original does.
@@ -468,7 +468,7 @@ fn a_rebuilt_closures_environment_is_the_runtimes_own() {
     assert_eq!(
         s.eval(
             "| a outer | a := 7. outer := [ :x | [ :y | x + y + a ] ]. \
-             (thisContext method cleanBlockAt: 2 copying: #(1 2)) value: 3"
+             (outer compiledBlock method cleanBlockAt: 2 copying: #(1 2)) value: 3"
         ),
         "6",
         "a doit's method is the doit's own: its block 2 is the nested one"

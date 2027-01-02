@@ -225,13 +225,19 @@ impl Interpreter {
     /// logical stack of the child does not show (§28.1: "A child's chain ends at its own body").
     /// It is the process's lowest activation; a method of that name which the callback itself
     /// reaches is an ordinary one. So is the entry of a child that an answer plan governs
-    /// ([`Interpreter::activate_governed`]), which its marker tells.
+    /// ([`Interpreter::activate_governed`]), which its marker tells. And so is each activation of an
+    /// `ActorMessage`, below the method of a turn.
     pub(crate) fn is_callback_entry(
         &mut self,
         heap: &Heap,
         process: &Process,
         index: usize,
     ) -> bool {
+        // What starts a turn runs in methods of the accepted message, which no program is given: the turn's
+        // own method is its base (§28.1).
+        if crate::actors::is_actor_message(self, heap, process.frames[index].receiver) {
+            return true;
+        }
         if process.frames[..index]
             .iter()
             .any(|frame| !frame.is_native())

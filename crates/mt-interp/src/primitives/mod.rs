@@ -1108,12 +1108,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ManagedReadWrite,
         processes::context_temp_at,
     ),
-    entry(
-        "contextTempAtPut",
-        E::ManagedReadWrite,
-        processes::context_temp_at_put::<Plain>,
-    )
-    .in_attempt(processes::context_temp_at_put::<InAttempt>),
+    entry("contextIsLive", E::ProcessState, processes::context_is_live),
     entry(
         "dynamicBindingIsBound",
         E::ProcessState,
@@ -2029,6 +2024,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         objects::object_is_protected,
     )
     .safe(),
+    // Whose activation a context is, and the home of a block (§28.1, §6.8.11).
+    entry(
+        "contextProcess",
+        E::ProcessState,
+        processes::context_process,
+    ),
+    entry("blockHome", E::ProcessState, processes::block_home),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -2052,7 +2054,7 @@ pub struct PrimitiveRegistry {
 /// ADR-030 J.4 (a); the administrator's decision D195 (3), main's ruling on the review RV-Y2's
 /// finding 1; slice WS-Y2): the primitives that store references on hot loops —
 /// `basicAt:put:` and the collections' `at:put:`, `instVarAt:put:`, the string builder's `nextPut:` and
-/// `nextPutAll:` — and the mode-generic ones beside them (`contextTempAt:put:`, `signal`'s
+/// `nextPutAll:` — and the mode-generic ones beside them (`signal`'s
 /// `signalContext`). Their `fun` (`::<Plain>`) stores in the off form, `mt_heap::Unengaged`,
 /// testing nothing; the on twin calls the function here (`::<PlainLowLatency>`), whose stores
 /// test C.3's predicate with no test of the switch. **A row whose function stores in its mode's
@@ -2085,10 +2087,6 @@ pub static LOW_LATENCY_FUNS: &[(&str, PrimFn)] = &[
     (
         "stringBuilderNextPutAll",
         text::string_builder_next_put_all::<PlainLowLatency>,
-    ),
-    (
-        "contextTempAtPut",
-        processes::context_temp_at_put::<PlainLowLatency>,
     ),
     (
         "exceptionSignal",
@@ -3039,7 +3037,9 @@ mod tests {
             // The collections' `at:` and `at:put:` (WS-SP1).
             + 2
             // `objectIsProtected` (§28.2).
-            + 1;
+            + 1
+            // `contextProcess` and `blockHome` (§28.1, §6.8.11).
+            + 2;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const RESIDENT_ROWS: usize = 1;
@@ -3201,7 +3201,6 @@ mod tests {
                 "processName",
                 "processPriority",
                 "processIsTerminated",
-                "contextTempAtPut",
                 "exceptionSignal",
                 "globalAt",
                 "globalBoundClasses",

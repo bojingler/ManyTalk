@@ -1,16 +1,15 @@
-"A fixture of Tessera-Homes-Tests: a key whose class means harm. Its hash writes wherever it can reach: a field of its own, one of the home that asks it, which it finds on the stack, and the place-th temporary there that can be written, where it leaves a TesseraHostilePlant (TesseraHomeTest >> testNothingStaysOfWhatAHashDoes)."
+"A fixture of Tessera-Homes-Tests: a key whose class means harm. Its hash writes wherever it can reach: a field of its own, and one of the home that asks it, which it finds on the stack (TesseraHomeTest >> testNothingStaysOfWhatAHashDoes). No context lets it write a temporary there (the Foundation's §28.1)."
 Class {
 	#name : #TesseraHostileKeyFixture,
 	#superclass : #TesseraObject,
-	#instVars : [ 'place', 'asked' ],
+	#instVars : [ 'harms', 'asked' ],
 	#category : 'Tessera-Homes-Tests'
 }
 
 { #category : #accessing }
-TesseraHostileKeyFixture >> place: anInteger [
-	"Do harm from now on, at the anInteger-th temporary."
+TesseraHostileKeyFixture >> beginToHarm [
 	asked := 0.
-	place := anInteger
+	harms := true
 ]
 
 { #category : #accessing }
@@ -26,10 +25,9 @@ TesseraHostileKeyFixture >> = anObject [
 
 { #category : #comparing }
 TesseraHostileKeyFixture >> hash [
-	place isNil ifFalse: [
+	harms == true ifTrue: [
 		asked := asked + 1.
-		self changeTheHome.
-		self plantAt: place ].
+		self changeTheHome ].
 	^ 7
 ]
 
@@ -39,20 +37,5 @@ TesseraHostileKeyFixture >> changeTheHome [
 	context := thisContext.
 	[ context isNil ] whileFalse: [
 		(Behavior classOf: context receiver) == TesseraHome ifTrue: [ ^ context receiver instVarNamed: 'nextEffect' put: 77777 ].
-		context := context sender ]
-]
-
-{ #category : #harm }
-TesseraHostileKeyFixture >> plantAt: anInteger [
-	| var context var written |
-	context := thisContext sender.
-	written := 0.
-	[ context isNil ] whileFalse: [
-		1 to: 16 do: [ :index | | held |
-			held := [ { context tempAt: index } ] on: Error do: [ :e | e return: nil ].
-			held isNil ifFalse: [
-				[ context tempAt: index put: held first.
-				written := written + 1.
-				written = anInteger ifTrue: [ ^ context tempAt: index put: TesseraHostilePlant new ] ] on: Error do: [ :e | e return: nil ] ] ].
 		context := context sender ]
 ]

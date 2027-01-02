@@ -67,7 +67,7 @@ it). Built by slice WS-B6.2; the forms' desugaring by WS-B6.3."
 Class {
 	#name : #CodeGenerator,
 	#superclass : #IdentityObject,
-	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source', 'bindsFacilities', 'inlineForms', 'closures', 'captureCount', 'nameBytes' ],
+	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source', 'bindsFacilities', 'inlineForms', 'closures', 'contextNamers', 'captureCount', 'nameBytes' ],
 	#category : 'Kernel-Compiler'
 }
 
@@ -124,6 +124,7 @@ CodeGenerator >> setContext: aScopeAnalyser policy: aSymbol [
 	bindsFacilities := false.
 	inlineForms := IdentityDictionary new.
 	closures := IdentityDictionary new.
+	contextNamers := IdentityDictionary new.
 	captureCount := 0.
 	nameBytes := 0
 ]
@@ -1228,8 +1229,18 @@ CodeGenerator >> inlineFormOf: aSendNode [
 	| form |
 	(self class inlinedSelectors includes: aSendNode selector) ifFalse: [ ^ nil ].
 	form := inlineForms at: aSendNode ifAbsentPut: [ self inlineShapeOf: aSendNode ].
-	(form notNil and: [ (form at: 1) == #bindingBlock and: [ self staysAClosure: (form at: 2) ] ]) ifTrue: [ ^ nil ].
+	(form notNil and: [ (form at: 1) == #bindingBlock and: [
+		(self staysAClosure: (form at: 2)) or: [ self namesThisContext: (form at: 2) ] ] ]) ifTrue: [ ^ nil ].
 	^ form
+]
+
+{ #category : #inlining }
+CodeGenerator >> namesThisContext: aBlockNode [
+	"Whether thisContext stands in aBlockNode, a block in it included (Compiler::names_this_context). A
+	literal block that is sent value is a closure then: thisContext answers the activation that evaluates
+	it (§28.1), which is the block's, and merged into the method there would be none. The blocks of the
+	control messages, as ifTrue:'s, have no activation of their own, and it answers the method's there."
+	^ contextNamers at: aBlockNode ifAbsentPut: [ self bodyCaptures: aBlockNode names: #(#thisContext) inClosure: true ]
 ]
 
 { #category : #inlining }

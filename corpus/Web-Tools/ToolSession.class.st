@@ -1902,7 +1902,10 @@ ToolSession >> stackOf: anException [
 	"The logical stack of the evaluation at the signal (ADR-021 D.5; section 31, section 28.1): from the exception's signalerContext outward through Context >> sender, one { className, selector, isBlock } per activation — the class name of its receiver, the selector of its method (a block's home method's), whether it is a block —, at most stackLimit, ending before the session's own frames (the activation of evaluateSource: and those below it, and Compiler's evaluate: that ran the doit). Logical reflection of the session's own process: no values, no addresses, no physical stack."
 	| frames var context |
 	frames := OrderedCollection new.
-	context := [ anException signalerContext ] on: Error do: [ :error | error return: nil ].
+	"An exception that has been handled already may come from an activation that has ended: no stack then (§28.1)."
+	context := [ anException signalerContext ifNotNil: [ :signaler | signaler isLive ifTrue: [ signaler ] ifFalse: [ nil ] ] ]
+		on: Error
+		do: [ :error | error return: nil ].
 	[ context notNil and: [ frames size < self class stackLimit and: [ (self isSessionFrame: context) not ] ] ] whileTrue: [
 		frames add: (self describeFrame: context).
 		context := context sender ].

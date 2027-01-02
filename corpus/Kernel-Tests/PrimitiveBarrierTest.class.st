@@ -264,9 +264,8 @@ PrimitiveBarrierTest >> testHostOperationsRefuseForeignBytes [
 		"The read is refused at its own send, in this method's activation. Its fallback body,
 		which names the path, never runs: an OwnershipError from there would be signalled in an
 		activation whose receiver is the path."
-		refusal := [ SystemFile read: bytes. nil ] on: OwnershipError do: [ :e | e return: e ].
-		self assert: (refusal isKindOf: OwnershipError).
-		self assert: refusal signalerContext home receiver == self ]
+		refusal := [ SystemFile read: bytes. nil ] on: OwnershipError do: [ :e | e return: e signalerContext home receiver ].
+		self assert: refusal == self ]
 ]
 
 { #category : #tests }

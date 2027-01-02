@@ -3722,10 +3722,11 @@ F-34.3-248, F-34.3-591 to F-34.3-596 and E-33.6-59). On 2027-01-01 the tests of 
 executor, in parallel and with `--low-latency`. And **the waiting-access selection** (§4.14.5, §28.2; F-34.3-436 to F-34.3-445 and
 F-34.3-610 to F-34.3-614), on 2027-01-01 the accesses and on 2027-01-02 the allocations and copies. And **direct shared allocation by
 children** (§4.21.2; F-34.3-524, F-34.3-538, F-34.3-544, F-34.3-545, F-34.3-548 to F-34.3-550 and E-33.6-43), on 2027-01-02. And **protected runtime objects** (§28.2; F-34.3-618 to
-F-34.3-621), on 2027-01-02.
+F-34.3-621), on 2027-01-02. And **contexts of live activations only** (§28.1, §6.8.11; F-34.3-520 and F-34.3-600 to F-34.3-604), on
+2027-01-02. With these the list is empty.
 
-- **contexts of live activations only** (§28.1): 6 rows — a context is an instrument for an activation
-  that still runs; it dies with it, changes nothing in it and shows another process nothing of it
+One sentence of §28.1 that no row tests is not met yet: a context "keeps alive nothing that the activation held". A context that is kept still keeps the
+objects of its variables from being collected, though nobody can read them.
 
 ### Stricter than §28.3's table
 

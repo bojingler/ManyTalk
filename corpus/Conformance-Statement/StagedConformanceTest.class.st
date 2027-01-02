@@ -128,7 +128,7 @@ StagedConformanceTest >> testTheStatementNamesItsPathsWhatItLeavesOutAndItsDevia
 	self assert: (statement leftOut includes: #'provisional execution: nested operations in a candidate').
 	self assert: (statement leftOut includes: #'condition waits').
 	self assert: (statement leftOut includes: #'replay').
-	self assert: statement deviations notEmpty.
+	self assert: statement deviations isEmpty.
 	all := OrderedCollection new.
 	all addAll: statement paths; addAll: statement leftOut; addAll: statement deviations.
 	self assert: all size equals: all asSet size.

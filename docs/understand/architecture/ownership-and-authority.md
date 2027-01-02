@@ -399,7 +399,7 @@ Every method a receiver runs, a super send's too, was therefore compiled for an 
 class; the verifier bounds its receiver-variable indices by that class's instance variables; and
 `BlockClosure`, `IdentityObject` and `Object` declare none. The rule keeps a closure's copy, given
 another context of its own process, from writing that context's argument slots (which
-`Context >> tempAt:put:` refuses) and from returning from a live activation it was never given a
+no context's message does, §28.1) and from returning from a live activation it was never given a
 block of. No layout changed: ADR-005's closure keeps its three slots. A new writer of program
 objects, and a new install path, keeps the rule.
 

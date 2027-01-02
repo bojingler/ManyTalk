@@ -25,7 +25,8 @@ mt-interp         interpreter loop, method cache, closures, primitives; run_jit 
                   what a transferred unit consists of (`unit_members`, `unit_region` for
                   the look that spares most messages the walk, and `unit_members::everybody`
                   where somebody else may hold something of it); which classes are
-                  protected, and the raw operations that ask for it (`protected`, §28.2)
+                  protected, and the raw operations that ask for it (`protected`, §28.2);
+                  a context's reads, of a running activation alone (`primitives::processes`)
 mt-jit            the JIT: arm64 and x86-64 templates on the interpreter's frames (ADR-036)
 mt-sched          workers, pools, waits, helping, schedule injection   (implements Quiescer)
 mt-process        Process, frames (#[repr(C)], ADR-036 B.10), cancellation, checkpoints

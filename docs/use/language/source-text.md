@@ -129,8 +129,7 @@ Semaphore new
 
 - A name begins with a letter or `_`, and goes on with letters, digits and `_`. Letters such as `é` are letters too.
 - `self`, `super`, `thisContext`, `nil`, `true` and `false` are taken. `super` can only receive a message. `thisContext` is the method or
-  block that is running, for tools; it allows more than the specification does ([known
-  deviations](../../maintain/conformance.md#the-known-deviations-stage-10)).
+  block that is running, [for tools](../library/reflection.md#code-that-is-running).
 - Names have no packages: a class has one name in the whole image. There are no shared pools. Classes that need the same constants take them
   from a common superclass, or ask one class for them.
 - Nothing is private. Everybody can send every message. A protocol named `private` is a word to the reader.

@@ -523,8 +523,9 @@ mod tests {
             .collect();
         // ADR-011's amendment "who else holds an object of a unit": `transferStopStats`, the stops that transfers
         // have taken, a diagnostic.
-        // `objectIsProtected` (§28.2), an immutable read, is transactional.
-        assert_eq!(entries.len(), 418);
+        // `objectIsProtected` (§28.2), an immutable read, is transactional. So are `contextIsLive`, `contextProcess` and
+        // `blockHome` (§28.1, §6.8.11), process state.
+        assert_eq!(entries.len(), 420);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -534,7 +535,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 54),
                 ("forbidden", 138),
-                ("transactional", 226),
+                ("transactional", 228),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -666,7 +667,6 @@ mod tests {
                 "processName",
                 "processPriority",
                 "processIsTerminated",
-                "contextTempAtPut",
                 "exceptionSignal",
                 "globalAt",
                 "globalBoundClasses",

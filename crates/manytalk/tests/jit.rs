@@ -150,12 +150,15 @@ fn send_doits() -> String {
             "JitContext",
             &[
                 ("peek", "peek ^ thisContext sender"),
-                ("poke", "poke thisContext sender tempAt: 1 put: 40"),
+                ("read", "read ^ thisContext sender tempAt: 1"),
                 (
                     "outer",
                     "outer | var a | a := 3. self peek. a := a + 1. ^ a",
                 ),
-                ("peekTemp", "peekTemp | var a | a := 3. self poke. ^ a"),
+                (
+                    "peekTemp",
+                    "peekTemp | var a | a := 3. self peek. a := 40. ^ self read",
+                ),
             ],
             "{ c new outer. c new peekTemp }",
         ),
@@ -188,8 +191,8 @@ fn send_doits() -> String {
 
 /// The answers, in the doits' order: fib, a non-local return out of `do:`, one across 50
 /// compiled frames, `ensure:` run by it, ZeroDivide returned and Warning resumed through 30
-/// compiled frames, a compiled caller's context materialised by its callee and written through,
-/// B.6's method replaced under a compiled loop (500 sends of the old, 500 of the new) and its
+/// compiled frames, a compiled caller's context materialised by its callee, which then
+/// reads what the caller has stored since, B.6's method replaced under a compiled loop (500 sends of the old, 500 of the new) and its
 /// compiled frame finishing in the old code.
 const ANSWERS: &str = "#(6765 #(30 0) 99 #(99 #done) #(-1 35) #(4 40) 1500 #(100 0))";
 

@@ -73,9 +73,9 @@ Conventions:
   `OwnershipError`, `stringBuilderNextPut(All)` and `exceptionSignal` by failing —, no
   receiver-variable store reaches one, since `behaviorInstallMethod` installs a method only in
   the class it was compiled for or a subclass of it (D141), and `shallowCopy` copies a closure's
-  three slots as they are.
+  three slots as they were, which §28.2 refuses since (`objectIsProtected`).
   Before it a closure's copy given another context of its own process wrote that context's
-  argument slots, which `contextTempAtPut` refuses. No layout changed (ADR-005).
+  argument slots, which nothing but the activation's own code stores into. No layout changed (ADR-005).
 - An access, a structural operation (`regionRegister*`, `regionUnregister`, `basicResize`, a
   completion) or a borrow establishment (`scopeFork` and the structured operations' plans) that
   only another transaction's **transaction-local grant** excludes — otherwise authorized
@@ -169,7 +169,7 @@ Conventions:
   WS-Y3).
 - Inside a transaction's attempt (slice WS-T1.1; ADR-019 C.1, C.2, C.5) a primitive runs in the
   attempt's mode: a row whose behaviour depends on the mode has a second function, which the
-  attempt's send calls instead of the first — `instVarAtPut`, `instVarNamedPut`, `namedSlotsReplace`, `basicAtPut`, `elementAtPut`, `contextTempAtPut`,
+  attempt's send calls instead of the first — `instVarAtPut`, `instVarNamedPut`, `namedSlotsReplace`, `basicAtPut`, `elementAtPut`,
   the builder's `stringBuilderNextPut` and `stringBuilderNextPutAll` and
   `byteBufferReplaceFrom` (each 64-bit unit of its range once, all before its first store) store
   through the attempt's undo log (an owned object older than the attempt is logged before the
@@ -333,13 +333,15 @@ above every other number; `==` compares representations (`1 == 1.0` false).
 | `processSetName` | `Process >> name: aString` | Relabels the receiver; only the receiver itself (intrinsic authority). The process keeps a completed copy of the String, allocated outside the running attempt (ADR-019 C.6), since any process may read the name at any time. A copy that the heap refuses signals `ResourceExhausted`, the old name kept. | not a completed String → body signals `InvalidArgument`; another process → body signals `OwnershipError` | process state |
 | `processPriority` | `Process >> priority` | Base priority Integer (§6.6), the band the scheduler holds for the process now (inherited from the creator, changed by its task's principal through `Task >> priority:`, §8.11.6); receiver must be the active process or the caller must hold an inspection capability (stage 2). Inside a transaction another process's receiver signals `TransactionEffectError` before effect (ADR-019 H.1: another execution's state). | no authority → body signals `OwnershipError` before inspection | process state |
 | `processIsTerminated` | `Process >> isTerminated` | Whether a terminal outcome is established (§8.5); same authority rule. Inside a transaction another process's receiver signals `TransactionEffectError` before effect, as for `processPriority` (ADR-019 H.1). | no authority → `OwnershipError` | process state |
-| `contextSender` | `Context >> sender` | The logical sender activation, or nil at the bottom (§28.1), which in an invocation of a parallel collection or reduction is the callback's body; never a physical frame nor the runtime's entry method. | a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | process state |
-| `contextMethod` | `Context >> method` | The CompiledMethod or CompiledBlock executing. | a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | process state |
-| `contextReceiver` | `Context >> receiver` | The receiver of the activation. | a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | process state |
-| `contextPC` | `Context >> pc` | Bytecode offset of the next instruction. | a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | process state |
-| `contextHome` | `Context >> home` | The method activation of a block activation (itself for a method; nil for the body of a child or of a safe callable's invocation and the blocks made in it, §6.8.8); descriptive, no return authority. | a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | process state |
-| `contextTempAt` | `Context >> tempAt: index` | Argument or temporary `index` (arguments first) through the barrier; another process's activation signals `OwnershipError` (§6.8.1, §28.1; ADR-018 A9.1). | index out of range, a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | managed read |
-| `contextTempAtPut` | `Context >> tempAt: index put: anObject` | Stores a temporary; an argument slot signals `ImmutableError` (§6.8.4, ADR-004), another process's activation `OwnershipError` (ADR-018 A9.1). | index out of range, a receiver the runtime did not make (a `Context basicNew:`, slice WS-K34) | managed write |
+| `contextSender` | `Context >> sender` | The logical sender of a live activation, or nil at the bottom (§28.1), which in an invocation of a parallel collection or reduction is the callback's body; never a physical frame nor the runtime's entry method. | `OwnershipError` for another process, then `InvalidContextOperation` where the activation has ended (§28.1); a receiver the runtime did not make | process state |
+| `contextMethod` | `Context >> method` | The CompiledMethod or CompiledBlock executing, for everybody. | a receiver the runtime did not make | process state |
+| `contextReceiver` | `Context >> receiver` | The receiver of a live activation. | `OwnershipError` for another process, then `InvalidContextOperation` where the activation has ended (§28.1); a receiver the runtime did not make | process state |
+| `contextPC` | `Context >> pc` | Bytecode offset of the next instruction; of an ended activation and of another process's the last one written down. | a receiver the runtime did not make | process state |
+| `contextHome` | `Context >> primHome` | The method activation of a live block activation (itself for a method); nil where the block crossed a boundary or is another process's, for which `home` answers a `HomeDescriptor` (§6.8.8, §6.8.11). | `OwnershipError` for another process, then `InvalidContextOperation` where the activation has ended (§28.1); a receiver the runtime did not make | process state |
+| `contextTempAt` | `Context >> tempAt: index` | Argument or temporary `index` of a live activation, arguments first. | `OwnershipError` for another process, then `InvalidContextOperation` where the activation has ended (§28.1); index out of range, a receiver the runtime did not make | managed read |
+| `contextIsLive` | `Context >> isLive` | Whether the activation has been entered and has not exited (§28.1), by its frame's stamp, which no other activation of the process gets. | `OwnershipError` for another process; a receiver the runtime did not make | process state |
+| `contextProcess` | `Context >> process` | The Process whose activation it is, for everybody. | a receiver the runtime did not make | process state |
+| `blockHome` | `BlockClosure >> primHome` | The home activation for the process that made the block, which may have ended; nil for another process and where the block was made in the body of a child (§6.8.11). | a receiver that is no closure of the runtime's | process state |
 | `dynamicBindingIsBound` | `DynamicBinding >> isBound` | Whether the current process has a binding for the receiver. | never | process state |
 | `dynamicBindingValue` | `DynamicBinding >> privateValue` | The current process's binding. | unbound | process state |
 | `dynamicBindingBind` | `DynamicBinding >> privateBind: anObject` | Sets the current process's binding (tentative inside a transaction, §17.3). | never | process state |
@@ -951,7 +953,7 @@ other), and the send re-executes inline. Every row's third column is one of thre
   describing or rebuilding a clean block drops the attempt, as `methodCleanBlockAtCopying` does),
   `behaviorFieldConstraintsOf` (the tools' reader, guarded likewise),
   `blockCompiledBlock`, `blockNumArgs`, `contextTempAt`,
-  `contextTempAtPut`, `escapeSchemaFor`, `exceptionIsResumable`, `exportProjectionFor`, `footprintIsValid`,
+  `escapeSchemaFor`, `exceptionIsResumable`, `exportProjectionFor`, `footprintIsValid`,
   `footprintTarget`, `footprintMembers`, `footprintUnion`, `globalBinding`, `handlerMarker`,
   `restartMarker`, `planMarker`, `deliveryMarker`,
   `answerPlanMake`, `methodCleanBlockAtCopying`,
@@ -1072,8 +1074,8 @@ and code — stay global.
 | escapeArgs | `actorSend` | validates each argument for the actor with the boundary engine and accepts the message into the actor's mailbox (the ledger): its arguments become the actor's; the message and its handles are the runtime's Admission objects |
 | escapeArgs | `sharedAtPut` | publishes its value into a cell that every holder of the storage reads (`set_slot_seqcst`, or a granted cell's store): the value escapes before the store, so that its bits precede the publishing store |
 | safe | `objectIsReadOnly`, `objectIsInRegion`, `valueIsAscii` | one header read (the tag, the branch and subdivision, the ASCII kind): reads only |
-| safe | `contextSender` | a dead context's recorded sender, or the next frame below a live context of its own process (`live_frame_of_context` checks the context's process), materialised there (`materialise`, the bytecodes' path) and recorded through `rt_set_bookkeeping_slot`, the store site; nothing kept |
-| safe | `contextMethod`, `contextReceiver` | one slot of a runtime-made context: reads only |
+| safe | `contextSender` | the next frame below a live context of its own process (`live_frame_of_context` checks the context's process), materialised there (`materialise`, the bytecodes' path); nothing kept |
+| safe | `contextMethod`, `contextReceiver` | one slot of a runtime-made context, the second after a look at its frame: reads only |
 | safe | `behaviorPackage`, `behaviorCategory`, `behaviorCategoryOf`, `metaclassSoleInstance`, `escapeSchemaFor` | a recorded class's slot, or its descriptor checked against the schema class: reads only |
 | safe | `behaviorCommentOf` | the comment slot, or a fresh empty String (`new_string`) |
 | safe | `methodHeader` | a fresh Array of the code's header fields, filled through `fill_slot` after its allocation, the receiver read afresh from the process's stack |

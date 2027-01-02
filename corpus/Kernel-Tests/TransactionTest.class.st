@@ -243,18 +243,17 @@ TransactionTest >> testRefusalsSayWhereTheOperationBelongs [
 
 { #category : #tests }
 TransactionTest >> testReflectiveStoresAreRolledBack [
-	"F-34.3-010 (§17.4; ADR-019 C.3, C.5): instVarAt:put: on an owned object, tempAt:put: on the
-	method's context and thisContext stored into an outer cell, in an aborted transaction: all
+	"F-34.3-010 (§17.4; ADR-019 C.3, C.5): instVarAt:put: on an owned object, a var of the
+	method's activation and thisContext stored into an outer cell, in an aborted transaction: all
 	restored. (A return through an activation the abort discarded is mt-interp's executor test:
 	no reference into the discarded chunks survives in the image.)"
-	| var marker var stored context list |
+	| var marker var stored list |
 	marker := 10.
 	stored := nil.
-	context := thisContext.
 	list := OrderedCollection new.
 	self abort: [
 		list instVarAt: 1 put: #changed.
-		context tempAt: 1 put: 99.
+		marker := 99.
 		stored := thisContext ].
 	self assert: 10 equals: marker.
 	self assert: stored isNil.

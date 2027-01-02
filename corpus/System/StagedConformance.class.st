@@ -14,8 +14,8 @@ continuation, coordinated release and recovery that preserve the irrevocable pre
 inline execution, its committed projection refining the reference language too. My fields, each a
 Symbol, an Array of Symbols or Integers, or a String, name what 0.11 provides and what it leaves out,
 each refusal tested by the row named (rows R-21.1-01 to R-21.1-11 of the conformance matrix).
-Since the specification's revision of 2026-12-24 it does not claim full baseline conformance: what
-the revision requires and the image does not meet yet is in deviations.
+What the specification's revision of 2026-12-24 requires, a test of §34.3 asks for and the image does
+not meet yet is in deviations; the list is empty since 2027-01-02.
 
 - version: the release version, '0.11.0' (ADR-021 G.2; the administrator's decision D259 and
   the integrator's D262) — the version manytalk --version
@@ -132,8 +132,7 @@ StagedConformance class >> initialize [
 			#'kept waiting attempt'
 			#'transactional clearing'
 			#'provisional execution: nested operations in a candidate')
-		deviations: #(
-			#'contexts of live activations only');
+		deviations: #();
 		complete
 ]
 

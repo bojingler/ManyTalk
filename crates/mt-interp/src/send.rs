@@ -1897,7 +1897,7 @@ impl Interpreter {
     /// are checked here, whoever sends the message: a name, which becomes the interned Symbol, by which
     /// the choice compares; a text or nil; a checked declaration of as many parameters as the block has, or
     /// nil; and a block. Anything else is `InvalidArgument`, and nothing is established. The slots of
-    /// arguments cannot be stored into afterwards (`contextTempAtPut`). A method with another number of
+    /// arguments cannot be stored into afterwards: no context stores (§28.1). A method with another number of
     /// arguments is no restart, as a primitive fails then.
     #[inline(never)]
     fn establish_restart<M: Mode>(

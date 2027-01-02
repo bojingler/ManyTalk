@@ -78,12 +78,26 @@ ConformanceProtectedObjectsTest >> testNoCopyIsMade [
 	self assertProtected: IdentityObject >> #copy named: 'a method'.
 	self assert: #(4 5) asArray equals: { safe value: 3. block value: 3 }.
 	process := Processor activeProcess.
-	{ process. Processor. thisContext. Array. Array class. Fraction valueDescriptor } do: [ :each | self assertProtected: each named: each class name ].
+	{ process. Processor. Array. Array class. Fraction valueDescriptor } do: [ :each | self assertProtected: each named: each class name ].
 	creation := Actor createWith: [ OrderedCollection new ] asSafeCallable arguments: #() asArray.
 	{ creation reference. creation control } do: [ :each | self assertProtected: each named: each class name ].
 	creation initialization value.
 	creation control close.
 	self assert: process == Processor activeProcess
+]
+
+{ #category : #tests }
+ConformanceProtectedObjectsTest >> testAContextIsNotCopiedEither [
+	<conforms: 'F-34.3-603'>
+	"A copy of a context is a copy of its activation, which §28.1 rejects with the error that it names."
+	| context |
+	context := thisContext.
+	self
+		assert: #(#'shallowCopy: InvalidContextOperation' #'copy: InvalidContextOperation' #'deepCopy: InvalidContextOperation'
+			#'performed: InvalidContextOperation') asArray
+		equals: (self class notRefusedOf: context).
+	self assert: { context } deepCopy first == context.
+	self assert: context isLive
 ]
 
 { #category : #tests }

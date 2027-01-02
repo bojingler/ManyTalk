@@ -5065,10 +5065,9 @@ group = "Delegated allocation"
 text = "reflection by another process on such a block yielding a non-authorizing home descriptor and no receiver, locals, or continuation of the home activation, both while the creating process is live and after it has terminated"
 source = "spec/foundation_specification.md:15266"
 class = "B"
-stage = 10
-awaits = "contexts of live activations only"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Execution.ConformanceLiveContextTest>>testTheHomeOfAnothersBlock"]
+status = "passing"
 notes = "Not shown: Context >> receiver answers for another process's activation (§28.1)."
 
 [[requirement]]
@@ -6198,10 +6197,9 @@ group = "Handles, contexts, and reflective copying"
 text = "a context retained after its activation has exited testing as dead, its reads signaling `InvalidContextOperation`, and no later operation making it live"
 source = "spec/foundation_specification.md:15419"
 class = "B"
-stage = 10
-awaits = "contexts of live activations only"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Execution.ConformanceLiveContextTest>>testAnActivationThatHasEnded"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-601"
@@ -6209,10 +6207,9 @@ group = "Handles, contexts, and reflective copying"
 text = "a write of a temporary or an argument through a context being rejected before effect, the variable unchanged"
 source = "spec/foundation_specification.md:15420"
 class = "B"
-stage = 10
-awaits = "contexts of live activations only"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Execution.ConformanceExecutionTest>>testReflectiveStoreIntoArgumentIsRejected", "Conformance-Execution.ConformanceExecutionTest>>testReflectiveStoreIntoBindingIsRejected", "Conformance-Execution.ConformanceLiveContextTest>>testNothingIsWrittenThroughAContext"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-602"
@@ -6220,10 +6217,9 @@ group = "Handles, contexts, and reflective copying"
 text = "an attempt to replace a context’s sender, to change its position, or to return from, resume, restart, unwind to, or terminate an activation through a context being rejected before effect: the stack unchanged, with an enclosing task scope, lease, restart, and transaction scope as they were"
 source = "spec/foundation_specification.md:15421"
 class = "B"
-stage = 10
-awaits = "contexts of live activations only"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Execution.ConformanceLiveContextTest>>testNoContextMovesControl"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-603"
@@ -6231,10 +6227,9 @@ group = "Handles, contexts, and reflective copying"
 text = "an attempt to copy a stack or to capture a continuation that can be entered being rejected, no activation returning twice"
 source = "spec/foundation_specification.md:15422"
 class = "B"
-stage = 10
-awaits = "contexts of live activations only"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Execution.ConformanceLiveContextTest>>testNoContextMovesControl", "Conformance-Ownership.ConformanceProtectedObjectsTest>>testAContextIsNotCopiedEither"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-604"
@@ -6242,10 +6237,9 @@ group = "Handles, contexts, and reflective copying"
 text = "a context reached by another process through storage yielding no receiver, variable, or sender, each such read signaling `OwnershipError`"
 source = "spec/foundation_specification.md:15423"
 class = "B"
-stage = 10
-awaits = "contexts of live activations only"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Execution.ConformanceLiveContextTest>>testAnotherProcessLearnsWhichActivationItIs"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-605"

@@ -2956,7 +2956,7 @@ fn spawn_permitted(interp: &Interpreter, heap: &Heap, process: &Process) -> bool
 /// `Interpreter::new_actor_message` allocates it with its argument Array. A look-alike's
 /// `ARGUMENTS` slot names what its maker chose, and `privateRunOn:` pushes that object's slots —
 /// a real control's protected ones too — in the number it finds, whatever the selector takes.
-fn is_actor_message(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+pub(crate) fn is_actor_message(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, well_known_classes::ACTOR_MESSAGE)
         && heap.len(oop) >= actor_message::SLOT_COUNT
         && heap.tag(oop) == Tag::RUNTIME

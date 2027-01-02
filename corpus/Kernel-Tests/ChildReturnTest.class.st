@@ -294,12 +294,12 @@ ChildReturnTest >> testAnActorsTurnReturnsFromItsMethod [
 
 { #category : #tests }
 ChildReturnTest >> testTheHomeOfAChildsBody [
-	"Context >> home is nil for the body of a child or of a safe callable's invocation and for the
+	"Context >> home is a HomeDescriptor for the body of a child or of a safe callable's invocation and for the
 	blocks made in it, all of them block activations. A method that the child calls is its own."
-	self assert: [ thisContext home isNil and: [ thisContext isBlockContext ] ] future value.
-	self assert: [ (#(1) collect: [ :x | thisContext home isNil and: [ thisContext isBlockContext ] ]) first ] future value.
-	self assert: (#(1) parallelCollect: [ :x | thisContext home isNil ]) first.
-	self assert: ([ thisContext home isNil and: [ thisContext isBlockContext ] ] asSafeCallable) value.
+	self assert: [ (thisContext home isKindOf: HomeDescriptor) and: [ thisContext isBlockContext ] ] future value.
+	self assert: [ (#(1) collect: [ :x | (thisContext home isKindOf: HomeDescriptor) and: [ thisContext isBlockContext ] ]) first ] future value.
+	self assert: (#(1) parallelCollect: [ :x | (thisContext home isKindOf: HomeDescriptor) ]) first.
+	self assert: ([ (thisContext home isKindOf: HomeDescriptor) and: [ thisContext isBlockContext ] ] asSafeCallable) value.
 	self assert: [ ChildReturnTest homeIsMine ] future value.
 	self assert: ChildReturnTest homeIsMine
 ]

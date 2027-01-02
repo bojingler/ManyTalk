@@ -32,7 +32,8 @@ sends no message, so an override of these selectors is reached only by a send wi
 in a variable or by `perform:`. So it is for every inlined message: the text alone decides whether it is
 sent, never what is in the blocks. Each evaluation of a block has variables of its own, and inlining
 does not change that: a block that a loop evaluates, and of which a closure keeps a parameter or a
-temporary, stays a closure and is evaluated in its place by `value` or `value:`; every other block is
+temporary, stays a closure and is evaluated in its place by `value` or `value:`; so does a binding block in which
+`thisContext` stands, which is the block's own activation there (`names_this_context`; §28.1); every other block is
 merged into the scope around it (`stays_a_closure`; ADR-004's amendments of slice WS-FL). The not-nil arm's parameter binds the receiver as a binding block's
 parameter does: `x ifNotNil: [:y | body]` is `(x == nil) ifTrue: [nil] ifFalse: [[:y | body] value:
 x]`, `x` evaluated once. The form allocates nothing: before the slice each such site made a

@@ -1430,24 +1430,22 @@ TesseraHomeTest >> testAnArrayIsFoundAsAKeyByTheNextTurn [
 
 { #category : #tests }
 TesseraHomeTest >> testNothingStaysOfWhatAHashDoes [
-	"Where an entry is applied the home asks a key for its hash, and the transaction that applies it commits. A hash that wrote there changed the key, at each replica by itself, and the home that asked. And in one of the temporaries on the stack that it can write, the counter of a loop, it left an object that the home sent something after the transaction, where nothing is refused: in a node that could sign with the node's key. Here each such place is tried, in turn and with one more than there are."
-	1 to: 9 do: [ :place | | replica |
-		self reopenWithClasses: #(#TesseraHostileKeyFixture).
-		(SystemData list: '') do: [ :each | each key = 'planted' ifTrue: [ SystemData delete: 'planted' ] ].
-		self assert: (self submit: #keepKeyThatHarmsAt: with: { place } token: 't1') result equals: 'kept'.
-		self assert: (self submit: #keepNew: with: { 0 } token: 't2') isCommitted.
-		self assert: (self query: #askedOfTheKey with: #()) result equals: 0.
-		replica := TesseraHome spawnWith: configuration log: log.
-		self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
-		self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest).
-		self assert: ((SystemData list: '') anySatisfy: [ :each | each key = 'planted' ]) not description: 'the plant at ' , place printString , ' was sent something' ]
+	"Where an entry is applied the home asks a key for its hash, and the transaction that applies it commits. A hash that wrote there changed the key, at each replica by itself, and the home that asked."
+	| replica |
+	self reopenWithClasses: #(#TesseraHostileKeyFixture).
+	self assert: (self submit: #keepKeyThatHarms with: #() token: 't1') result equals: 'kept'.
+	self assert: (self submit: #keepNew: with: { 0 } token: 't2') isCommitted.
+	self assert: (self query: #askedOfTheKey with: #()) result equals: 0.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
+	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest)
 ]
 
 { #category : #tests }
 TesseraHomeTest >> testNothingStaysOfWhatAHashDoesInACopy [
 	"So it is where a turn copies a Set, but for the one time that the turn asks each key itself, from its second copy on, which is the turn's own doing."
 	self reopenWithClasses: #(#TesseraHostileKeyFixture).
-	self assert: (self submit: #copyKeyThatHarmsAt: with: { 100 } token: 't1') result equals: 0
+	self assert: (self submit: #copyKeyThatHarms with: #() token: 't1') result equals: 0
 ]
 
 { #category : #tests }

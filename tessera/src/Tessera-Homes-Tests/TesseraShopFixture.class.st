@@ -1590,19 +1590,19 @@ TesseraShopFixture >> publish: aCount arraysOf: aSize [
 ]
 
 { #category : #accessing }
-TesseraShopFixture >> keepKeyThatHarmsAt: anInteger [
+TesseraShopFixture >> keepKeyThatHarms [
 	"Keep a Set with one key whose hash does harm from now on (TesseraHostileKeyFixture)."
 	| key |
 	key := TesseraHostileKeyFixture new.
 	large := Set new.
 	large add: key.
-	key place: anInteger.
+	key beginToHarm.
 	^ 'kept'
 ]
 
 { #category : #accessing }
 TesseraShopFixture >> askedOfTheKey [
-	"How often the key of keepKeyThatHarmsAt: says that its hash was asked."
+	"How often the key of keepKeyThatHarms says that its hash was asked."
 	| var asked |
 	asked := nil.
 	large do: [ :each | asked := each asked ].
@@ -1610,13 +1610,13 @@ TesseraShopFixture >> askedOfTheKey [
 ]
 
 { #category : #accessing }
-TesseraShopFixture >> copyKeyThatHarmsAt: anInteger [
+TesseraShopFixture >> copyKeyThatHarms [
 	"How often the key in a deeply immutable copy of such a Set says that its hash was asked, and that in the Set."
 	| set key var copied |
 	set := Set new.
 	key := TesseraHostileKeyFixture new.
 	set add: key.
-	key place: anInteger.
+	key beginToHarm.
 	copied := nil.
 	set deeplyImmutableCopy do: [ :each | copied := each asked ].
 	^ copied * 10 + key asked

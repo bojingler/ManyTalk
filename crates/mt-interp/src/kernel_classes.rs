@@ -23,7 +23,7 @@ use crate::placeholders::global_names;
 use crate::runtime::{rt_bytes, rt_slot};
 
 /// The names the runtime asks for, sorted.
-const KERNEL_CLASSES: [&str; 60] = [
+const KERNEL_CLASSES: [&str; 61] = [
     "Actor",
     global_names::ALLOCATION_DOMAIN,
     "AlreadyClaimed",
@@ -49,6 +49,7 @@ const KERNEL_CLASSES: [&str; 60] = [
     global_names::INVALID_ANSWER,
     global_names::INVALID_ARGUMENT,
     "InvalidCapture",
+    global_names::INVALID_CONTEXT_OPERATION,
     global_names::INVALID_DECLARATION,
     "InvalidFootprint",
     "InvalidPriority",

@@ -210,6 +210,8 @@ pub mod global_names {
     pub const IDENTITY_DICTIONARY: &str = "IdentityDictionary";
     /// The abstract root of value classes (`valueClassDeclare` superclass).
     pub const VALUE_OBJECT: &str = "ValueObject";
+    /// Signalled by what §28.1 rejects of a context, and by a read of an activation that has ended.
+    pub const INVALID_CONTEXT_OPERATION: &str = "InvalidContextOperation";
     /// Signalled before effect by a raw operation on a protected runtime object or its class (§28.2).
     pub const PROTECTED_OBJECT_ERROR: &str = "ProtectedObjectError";
     /// Signalled by `behaviorInstallMethod` for protected selectors of value classes.

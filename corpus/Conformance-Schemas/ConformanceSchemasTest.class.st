@@ -475,6 +475,6 @@ ConformanceSchemasTest >> testRepeatedOutcomeObservationsExposeSafeRecords [
 	self deny: e1 identityHash = (log at: 1).
 	self deny: e2 identityHash = (log at: 1).
 	self deny: e1 signalContext == e2 signalContext.
-	self assert: (e1 signalContext isNil or: [ e1 signalContext home receiver == self or: [ e1 signalContext receiver == future ] ]).
+	self assert: (e1 signalContext isNil or: [ e1 signalContext process == Processor activeProcess ]).
 	self should: [ [ future value ] on: ConformanceValidationFailure do: [ :e | e resume: 1 ] ] raise: Error
 ]

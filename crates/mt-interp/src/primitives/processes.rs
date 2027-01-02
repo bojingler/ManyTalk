@@ -4,15 +4,14 @@
 use std::sync::atomic::{Ordering, fence};
 
 use mt_authority::AccessFault;
-use mt_bytecode::layout::block;
-use mt_core::layout::{context, process_object, well_known_classes};
+use mt_core::layout::{block_closure, context, process_object, well_known_classes};
 use mt_core::{AllocationClass, Oop, Tag};
 use mt_heap::Heap;
 use mt_process::Process;
 
 use super::{PrimCall, PrimResult, fault, int_arg};
-use crate::runtime::{rt_int, rt_set_bookkeeping_slot, rt_slot, small, symbol_is};
-use crate::transactions::Mode;
+use crate::placeholders::global_names;
+use crate::runtime::{rt_set_bookkeeping_slot, rt_slot, small};
 use crate::{Interpreter, VmError};
 
 type Out = Result<PrimResult, VmError>;
@@ -235,11 +234,47 @@ fn context_receiver_of(
     interp.is_runtime_context(heap, ctx).then_some(ctx)
 }
 
-/// `Context >> sender`: the next non-native frame below a live context (materialised on
-/// demand), the recorded sender for a dead one, `nil` at the bottom. The entry method below the
-/// body of an operation's invocation is no activation of the child's: the body is its base
-/// (§28.1; `Interpreter::is_callback_entry`).
-pub fn context_sender(
+/// Whether `ctx` is an activation of another process than `process`, whose lexical state a
+/// context's representation grants no authority over (§6.8.1, §28.1; ADR-018 A9.1: contexts
+/// reachable from a dead child's surviving storage stay its own).
+fn foreign_context(heap: &Heap, process: &Process, ctx: Oop) -> Result<bool, VmError> {
+    Ok(!process.object.is_null() && rt_slot(heap, ctx, context::PROCESS)? != process.object)
+}
+
+/// The context and the frame of `call`'s receiver where a read of §28.1 may go on: a live activation of the
+/// calling process. Another process's is refused first, whether it lives or not, with `OwnershipError`, and
+/// one that has ended with `InvalidContextOperation`.
+macro_rules! live_activation {
+    ($interp:expr, $heap:expr, $process:expr, $call:expr) => {{
+        let Some(ctx) = context_receiver_of($interp, $heap, $call, $process) else {
+            return Ok(PrimResult::Fail);
+        };
+        if foreign_context($heap, $process, ctx)? {
+            return Ok(fault(
+                $interp,
+                $heap,
+                $process,
+                $call,
+                AccessFault::Ownership,
+            ));
+        }
+        match $interp.live_frame_of_context($heap, $process, ctx)? {
+            Some(index) => (ctx, index),
+            None => {
+                return $interp.signal_from_primitive(
+                    $heap,
+                    $process,
+                    $call,
+                    global_names::INVALID_CONTEXT_OPERATION,
+                    "the activation of this context has ended: what it held can't be read any more",
+                );
+            }
+        }
+    }};
+}
+
+/// `Context >> isLive`: whether the activation has been entered and has not exited (§28.1), for its own process.
+pub fn context_is_live(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -248,26 +283,47 @@ pub fn context_sender(
     let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
         return Ok(PrimResult::Fail);
     };
-    let Some(index) = interp.live_frame_of_context(heap, process, ctx)? else {
-        return ret(rt_slot(heap, ctx, context::SENDER)?);
+    if foreign_context(heap, process, ctx)? {
+        return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
+    }
+    let live = interp.live_frame_of_context(heap, process, ctx)?.is_some();
+    ret(interp.boolean(live))
+}
+
+/// `Context >> process`: whose activation it is, for everybody (§28.1).
+pub fn context_process(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
+        return Ok(PrimResult::Fail);
     };
+    ret(rt_slot(heap, ctx, context::PROCESS)?)
+}
+
+/// `Context >> sender`: the next non-native frame below the live context, materialised on
+/// demand, and `nil` at the bottom. The entry method below the
+/// body of an operation's invocation is no activation of the child's: the body is its base
+/// (§28.1; `Interpreter::is_callback_entry`).
+pub fn context_sender(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (_, index) = live_activation!(interp, heap, process, call);
     let Some(sender) = (0..index).rev().find(|&j| !process.frames[j].is_native()) else {
         return ret(interp.nil);
     };
     if interp.is_callback_entry(heap, process, sender) {
         return ret(interp.nil);
     }
-    let sender_ctx = interp.materialise(heap, process, sender)?;
-    let ctx = call.receiver(process);
-    // C.11 bookkeeping: the sender link of a live context, a runtime cache of the frame chain.
-    // Inside an attempt a context older than the attempt has an older sender, whose context
-    // `materialise` placed outside the attempt's chunks (C.3), so the link stays valid across an
-    // abort; a context of the attempt's own frames goes with the discard.
-    rt_set_bookkeeping_slot(heap, ctx, context::SENDER, sender_ctx)?;
-    ret(sender_ctx)
+    ret(interp.materialise(heap, process, sender)?)
 }
 
-/// `Context >> method`.
+/// `Context >> method`, for everybody (§28.1).
 pub fn context_method(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -287,13 +343,12 @@ pub fn context_receiver(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
-        return Ok(PrimResult::Fail);
-    };
+    let (ctx, _) = live_activation!(interp, heap, process, call);
     ret(rt_slot(heap, ctx, context::RECEIVER)?)
 }
 
-/// `Context >> pc`.
+/// `Context >> pc`, for everybody (§28.1): of a live activation of the calling process where it is, and
+/// otherwise the last position that was written down.
 pub fn context_pc(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -309,114 +364,61 @@ pub fn context_pc(
     }
 }
 
-/// `Context >> home`.
+/// `context` where it is an activation of `process`, and `nil` for another's and for none: who asks for a home
+/// gets its description then (§6.8.8, §6.8.11).
+fn own_home(interp: &Interpreter, heap: &Heap, process: &Process, home: Oop) -> Out {
+    let own = interp.is_runtime_context(heap, home) && !foreign_context(heap, process, home)?;
+    ret(if own { home } else { interp.nil })
+}
+
+/// `Context >> primHome`: the home of a live block activation, itself for a method's, and `nil` where the
+/// block crossed a boundary or is another process's.
 pub fn context_home(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
+    let (ctx, _) = live_activation!(interp, heap, process, call);
+    own_home(interp, heap, process, rt_slot(heap, ctx, context::HOME)?)
+}
+
+/// `BlockClosure >> primHome`: the home activation of the block for the process that has made the block, and
+/// `nil` for another or where the block was made in the body of a child (§6.8.11).
+pub fn block_home(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let closure = call.receiver(process);
+    if !interp.is_runtime_closure(heap, closure) {
         return Ok(PrimResult::Fail);
-    };
-    ret(rt_slot(heap, ctx, context::HOME)?)
+    }
+    let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
+    if !interp.is_runtime_context(heap, outer) {
+        return ret(interp.nil);
+    }
+    own_home(interp, heap, process, rt_slot(heap, outer, context::HOME)?)
 }
 
 fn temp_count(heap: &Heap, ctx: Oop) -> usize {
     heap.len(ctx).saturating_sub(context::NAMED_SLOTS)
 }
 
-/// Whether `ctx` is an activation of another process than `process`, whose lexical state a
-/// context's representation grants no authority over (§6.8.1, §28.1; ADR-018 A9.1: contexts
-/// reachable from a dead child's surviving storage stay its own).
-fn foreign_context(heap: &Heap, process: &Process, ctx: Oop) -> Result<bool, VmError> {
-    Ok(!process.object.is_null() && rt_slot(heap, ctx, context::PROCESS)? != process.object)
-}
-
-/// `Context >> tempAt:` (arguments first, 1-based); another process's activation answers
-/// `OwnershipError`.
+/// `Context >> tempAt:` (arguments first, 1-based).
 pub fn context_temp_at(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
-        return Ok(PrimResult::Fail);
-    };
-    if foreign_context(heap, process, ctx)? {
-        return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
-    }
+    let (ctx, _) = live_activation!(interp, heap, process, call);
     match int_arg(call, process, 0) {
         Some(i) if i >= 1 && (i as usize) <= temp_count(heap, ctx) => {
             ret(rt_slot(heap, ctx, context::NAMED_SLOTS + i as usize - 1)?)
         }
         _ => Ok(PrimResult::Fail),
-    }
-}
-
-/// Whether slot `i` (1-based) of `code` is declared `#binding` in its `TEMPS` table: an inlined
-/// binding-block parameter or loop variable, or an assign-once or initialised temporary
-/// (ADR-012 §5).
-fn is_binding_slot(heap: &Heap, code: Oop, i: usize) -> Result<bool, VmError> {
-    let temps = rt_slot(heap, code, block::TEMPS)?;
-    if !temps.is_reference() || !heap.format(temps).holds_oops() || i > heap.len(temps) {
-        return Ok(false);
-    }
-    let declaration = rt_slot(heap, temps, i - 1)?;
-    if !declaration.is_reference()
-        || !heap.format(declaration).holds_oops()
-        || heap.len(declaration) < 2
-    {
-        return Ok(false);
-    }
-    Ok(symbol_is(heap, rt_slot(heap, declaration, 1)?, b"binding"))
-}
-
-/// `Context >> tempAt:put:`; an argument or binding slot answers `ImmutableError` (§6.8.4,
-/// ADR-004, ADR-012 §5), another process's activation `OwnershipError`. In mode `M` (ADR-019
-/// C.3, C.5): inside an attempt the store into a context older than the attempt is undo-logged
-/// like an object slot, so an abort restores the temporary; the attempt's own contexts need
-/// nothing.
-pub fn context_temp_at_put<M: Mode>(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Out {
-    let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
-        return Ok(PrimResult::Fail);
-    };
-    if foreign_context(heap, process, ctx)? {
-        return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
-    }
-    let value = call.arg(process, 1);
-    let Some(i) = int_arg(call, process, 0) else {
-        return Ok(PrimResult::Fail);
-    };
-    if i < 1 || i as usize > temp_count(heap, ctx) {
-        return Ok(PrimResult::Fail);
-    }
-    let code = rt_slot(heap, ctx, context::CODE)?;
-    let num_args = rt_int(heap, code, block::NUM_ARGS)?;
-    if i <= num_args || is_binding_slot(heap, code, i as usize)? {
-        return Ok(fault(interp, heap, process, call, AccessFault::Immutable));
-    }
-    let slot = context::NAMED_SLOTS + i as usize - 1;
-    // Through the mode (ADR-019 C.3, C.11): with `Plain` the trusted store, inside an attempt the
-    // undo entry first for a context older than the attempt.
-    // ADR-037 F.3 (slice WS-Y2): the store in the mode's form, its off form testing nothing.
-    let stored = crate::runtime::rt_set_owned_slot::<_, M::Store>(
-        &mut M::access(&mut process.attempt),
-        &interp.authority,
-        heap,
-        ctx,
-        slot,
-        value,
-    );
-    match stored {
-        Ok(()) => ret(value),
-        Err(f) => Ok(fault(interp, heap, process, call, f)),
     }
 }
 

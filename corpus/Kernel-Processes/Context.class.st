@@ -1,20 +1,18 @@
-"I am the logical view of one method or block activation (spec §28.1): thisContext answers the
-current one, and sender walks the logical stack of the executing process, never a physical
-worker stack. I am runtime-protected (ADR-005: thisContext produces a lazy context reference),
-so every accessor is a primitive. tempAt:put: writes a temporary through the access barrier
-and the immutability rule of ADR-004: a store into an argument slot fails with ImmutableError.
-A context grants no return or resumption authority; the exception primitives (Kernel-Exceptions)
-are the only control transfers.
+"I am a view of one activation of a method or a block (spec §28.1): thisContext answers the one that evaluates it, and sender walks the logical stack of
+its process, never a physical worker stack. I name the activation. I am no handle on its variables and none on where control goes.
 
-Reflection on a boundary-invoked closure observes the receiving invocation and its imported
-bindings only (§28.1): inside an independent child or a safe-callable invocation, thisContext is
-the block's activation over the one-shot environment the capture plan established (ADR-011
-D.1), and tempNames answers the names of the bindings imported into that environment — the
-omitted source temporaries and the home receiver are not part of it and are not named
-(F-34.3-041). tempNames is derived from the compiled block's capture manifest (§6.8.3), which is
-why it is a pure read and needs no primitive; the activation's own arguments and temporaries are
-reached by position (tempAt:), their names are not recorded in compiled code in M2 (a
-contextTempNames primitive would need them, ADR-005)."
+What I am asked                                  | its own process, while it runs | afterwards               | another process
+process, method, selector, pc, isBlockContext    | answered                       | answered                 | answered
+isLive                                           | true                           | false                    | OwnershipError
+receiver, tempAt:, variableNamed:, sender, home  | answered                       | InvalidContextOperation  | OwnershipError
+tempAt:put:, return:, restart, copy and the like | InvalidContextOperation        | InvalidContextOperation  | OwnershipError
+
+An activation is entered once and ends once, so I never become live again. No process transfers me: I belong to the one that runs the activation.
+
+In the body of a child and of a safe callable home answers a HomeDescriptor, which tells the method that the block is written in, for that activation is
+another's. tempNames there are the names of what the capture plan brought in, and no others (F-34.3-041). A block that stands in the code as the receiver
+of value is an activation of its own where it names thisContext. The blocks of ifTrue:, whileTrue:, to:do: and the other control messages have none:
+thisContext is the method's there."
 Class {
 	#name : #Context,
 	#superclass : #IdentityObject,
@@ -24,6 +22,20 @@ Class {
 { #category : #'instance creation' }
 Context class >> new [
 	^ self shouldNotImplement
+]
+
+{ #category : #testing }
+Context >> isLive [
+	"Whether the activation runs: it has been entered and has not ended. OwnershipError for another process."
+	<primitive: #contextIsLive>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
+Context >> process [
+	"The Process whose activation it is."
+	<primitive: #contextProcess>
+	self primitiveFailed
 ]
 
 { #category : #accessing }
@@ -49,7 +61,7 @@ Context >> receiver [
 
 { #category : #accessing }
 Context >> pc [
-	"The bytecode offset of the next instruction."
+	"The bytecode offset of the next instruction. Of an activation that has ended or is another process's, the last one that was written down."
 	<primitive: #contextPC>
 	self primitiveFailed
 ]
@@ -62,11 +74,19 @@ Context >> tempAt: index [
 ]
 
 { #category : #accessing }
-Context >> tempAt: index put: anObject [
-	"Store into the index-th temporary; an argument slot rejects the store with
-	ImmutableError (§6.8.4)."
-	<primitive: #contextTempAtPut>
-	^ SubscriptOutOfBounds signalFor: index
+Context >> variableNames [
+	"The names of the arguments and temporaries, Symbols in the order of tempAt:, without the hidden ones of the compiler. They are the code's, so everybody may ask."
+	^ (self method temps collect: [ :each | each first ]) reject: [ :each | each includes: $# ]
+]
+
+{ #category : #accessing }
+Context >> variableNamed: aName [
+	"What the argument or temporary aName holds now; where several blocks that are merged into the method have one of the name, the last of them. InvalidArgument without one."
+	| temps |
+	self isLive ifFalse: [ ^ self refuse: 'the activation of this context has ended: what it held can''t be read any more' ].
+	temps := self method temps.
+	temps size to: 1 by: -1 do: [ :i | ((temps at: i) at: 1) == aName asSymbol ifTrue: [ ^ self tempAt: i ] ].
+	^ InvalidArgument signal: self printString , ' has no variable ' , aName asString
 ]
 
 { #category : #accessing }
@@ -105,26 +125,128 @@ Context >> homeMethod [
 { #category : #accessing }
 Context >> home [
 	"The method activation a block activation belongs to; the receiver for a method activation.
-	Nil for the body of a child — a future's, a task's, a fork's, a parallel callback's — or of a
-	safe callable's invocation, and for the blocks made in it: that activation belongs to the process
-	that made the block, and a ^ there signals CannotReturn (§5.4). This is a logical description
-	and carries no return authority (§6.8.8)."
+	A HomeDescriptor for the body of a child — a future's, a task's, a fork's, a parallel callback's —
+	or of a safe callable's invocation, and for the blocks made in it, and where a block of another
+	process is evaluated: that activation isn't this process's, and a ^ there signals CannotReturn
+	(§5.4, §6.8.8)."
+	^ self primHome ifNil: [ HomeDescriptor ofBlock: self method ]
+]
+
+{ #category : #private }
+Context >> primHome [
+	"The home, or nil where it isn't this process's."
 	<primitive: #contextHome>
 	self primitiveFailed
 ]
 
 { #category : #testing }
 Context >> isBlockContext [
-	^ self home ~~ self
+	^ self method isKindOf: CompiledBlock
 ]
 
 { #category : #printing }
 Context >> printOn: aStream [
 	"The class of the receiver and the selector, as Array>>do:, after [] in for a block, however deep it is
-	nested. The body of a child or of a safe callable has no home, and no receiver either unless the block
-	uses self: the class is that of its method then."
+	nested. Where the receiver can't be asked, it is the class of the method: of an activation that has
+	ended or is another process's, and in the body of a child or of a safe callable."
 	| class |
 	(self method isKindOf: CompiledBlock) ifTrue: [ aStream nextPutAll: '[] in ' ].
-	class := self home isNil ifTrue: [ self homeMethod methodClass ] ifFalse: [ self receiver class ].
+	class := [ self primHome isNil ifTrue: [ self homeMethod methodClass ] ifFalse: [ self receiver class ] ]
+		on: OwnershipError, InvalidContextOperation
+		do: [ :e | e return: self homeMethod methodClass ].
 	aStream print: class; nextPutAll: '>>'; nextPutAll: self selector
+]
+
+{ #category : #refused }
+Context >> refuse: aText [
+	"What §28.1 rejects: InvalidContextOperation with aText, and OwnershipError for another process, which isLive signals."
+	self isLive.
+	^ InvalidContextOperation signal: aText
+]
+
+{ #category : #refused }
+Context >> tempAt: index put: anObject [
+	"Refused: a variable changes by the code of its activation and of the blocks that capture it."
+	^ self refuse: 'no context stores into a variable: only the code of the activation does'
+]
+
+{ #category : #refused }
+Context >> variableNamed: aName put: anObject [
+	^ self tempAt: 1 put: anObject
+]
+
+{ #category : #refused }
+Context >> sender: aContext [
+	^ self refuseChange
+]
+
+{ #category : #refused }
+Context >> receiver: anObject [
+	^ self refuseChange
+]
+
+{ #category : #refused }
+Context >> method: aMethod [
+	^ self refuseChange
+]
+
+{ #category : #refused }
+Context >> pc: anInteger [
+	^ self refuseChange
+]
+
+{ #category : #refused }
+Context >> refuseChange [
+	^ self refuse: 'a context changes nothing of its activation: calls and returns alone make the stack'
+]
+
+{ #category : #refused }
+Context >> return [
+	^ self refuseControl
+]
+
+{ #category : #refused }
+Context >> return: anObject [
+	^ self refuseControl
+]
+
+{ #category : #refused }
+Context >> resume [
+	^ self refuseControl
+]
+
+{ #category : #refused }
+Context >> resume: anObject [
+	^ self refuseControl
+]
+
+{ #category : #refused }
+Context >> restart [
+	^ self refuseControl
+]
+
+{ #category : #refused }
+Context >> unwindTo: aContext [
+	^ self refuseControl
+]
+
+{ #category : #refused }
+Context >> terminate [
+	^ self refuseControl
+]
+
+{ #category : #refused }
+Context >> jump [
+	^ self refuseControl
+]
+
+{ #category : #refused }
+Context >> refuseControl [
+	"Each way out of an activation runs the cleanup and settles the scopes that it leaves; a context has none."
+	^ self refuse: 'no control goes where a context points: use ^, return: of an exception, or a restart'
+]
+
+{ #category : #refused }
+Context >> copyStack [
+	^ self copy
 ]

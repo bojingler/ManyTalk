@@ -365,6 +365,8 @@ pub(crate) struct Compiler<'a> {
     analysis: BindingAnalysis,
     /// What [`Self::stays_a_closure`] decided for the unit's blocks.
     closures: RefCell<Decisions>,
+    /// What [`Self::names_this_context`] found in the unit's blocks.
+    context_namers: RefCell<Decisions>,
     /// Whether a class-side name declared `local`, `dynamic` or `once` compiles as the plain
     /// binding instead of the facility's `value`/`value:` (ADR-021 F.1): true only for the
     /// class-side [`DECLARED_BINDINGS_SELECTOR`], which binds the facilities themselves.
@@ -605,6 +607,7 @@ impl<'a> Compiler<'a> {
             names: 0,
             analysis: BindingAnalysis::default(),
             closures: RefCell::default(),
+            context_namers: RefCell::default(),
             binds_facilities: class.is_meta && selector == DECLARED_BINDINGS_SELECTOR,
         }
     }
@@ -1868,9 +1871,27 @@ impl<'a> Compiler<'a> {
     ) -> Option<InlineForm<'b>> {
         let form = inline_shape(receiver, selector, arguments)?;
         match form {
-            InlineForm::BindingBlock { block, .. } if self.stays_a_closure(block) => None,
+            InlineForm::BindingBlock { block, .. }
+                if self.stays_a_closure(block) || self.names_this_context(block) =>
+            {
+                None
+            }
             form => Some(form),
         }
+    }
+
+    /// Whether `thisContext` stands in `block`, a block in it included. A literal block that is sent
+    /// `value` is a closure then: `thisContext` answers the activation that evaluates it (§28.1), which is the
+    /// block's, and merged into the method there would be none. The blocks of the control messages, as
+    /// `ifTrue:`'s, have no activation of their own, and it answers the method's there.
+    fn names_this_context(&self, block: &BlockNode) -> bool {
+        let key = std::ptr::from_ref(block);
+        let decided = self.context_namers.borrow().get(&key).copied();
+        decided.unwrap_or_else(|| {
+            let found = self.body_captures(block, &["thisContext"], true);
+            self.context_namers.borrow_mut().insert(block, found);
+            found
+        })
     }
 
     /// Whether the `block` of an inline form is a closure nevertheless: a loop evaluates it, and a

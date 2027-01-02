@@ -191,15 +191,17 @@ negative step) and `+`. Give the method another name, or pass the block in a var
 
 ## Reflection
 
-A binding is immutable through reflection too: `thisContext tempAt:put:` on it fails.
+A context shows its variables and changes none, binding or `var`: `thisContext tempAt:put:` fails for both.
 
 ```smalltalk refused
 | x |
 x := 3.
 thisContext tempAt: 1 put: 4.
 x
-"=> ImmutableError"
+"=> InvalidContextOperation"
 ```
+
+Once its method or block has returned, a context shows nothing more: `receiver`, `tempAt:` and `sender` signal the same error.
 
 ## Captures: one process, another process
 

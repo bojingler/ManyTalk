@@ -1901,17 +1901,6 @@ fn contexts(w: &mut World) {
     w.install(
         c,
         false,
-        &fails(
-            c,
-            "tempAt:put:",
-            &["i", "v"],
-            "contextTempAtPut",
-            "outOfBounds",
-        ),
-    );
-    w.install(
-        c,
-        false,
         &method(
             c,
             "selector",

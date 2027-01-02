@@ -234,7 +234,10 @@ TestRunner class >> stackTextOf: anException in: aTestCase [
 	signalled := ((anException isKindOf: TestFailure) and: [ CombinedFailureReader exceptions handles: anException cause ])
 		ifTrue: [ anException cause ]
 		ifFalse: [ anException ].
-	context := [ signalled signalerContext ] on: Error do: [ :error | error return: nil ].
+	"The cause of another exception has been handled, and its activation may have ended: then it has no stack to show (§28.1)."
+	context := [ signalled signalerContext ifNotNil: [ :signaler | signaler isLive ifTrue: [ signaler ] ifFalse: [ nil ] ] ]
+		on: Error
+		do: [ :error | error return: nil ].
 	[ context notNil and: [ lines size < self stackLimit and: [ (self isRunnerFrame: context of: aTestCase) not ] ] ] whileTrue: [
 		(leading and: [ self isSignalFrame: context of: signalled ])
 			ifFalse: [

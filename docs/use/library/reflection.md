@@ -87,15 +87,31 @@ If the class has no such method itself, the error is `KeyNotFound`, even if it i
 
 ## Code that is running
 
-`thisContext` is the method or the block that is running, and `signalerContext` of an [exception](exceptions.md) the one that has signalled it:
+`thisContext` is the run of a method or a block that is going on here, and `signalerContext` of an [exception](exceptions.md) the one that has
+signalled it:
 
-| Message | Answers |
-|---|---|
-| `sender` | the one that has called it, `nil` at the end |
-| `receiver`, `selector`, `method` | |
-| `isBlockContext`, `home` | whether it is a block; the method in which the block stands, or `nil` in a child process |
+| Message | Answers | When the run has ended |
+|---|---|---|
+| `selector`, `method`, `isBlockContext`, `process`, `printString` | which method, and whether it is a block in it; whose run it is | the same |
+| `isLive` | `true` | `false` |
+| `sender` | the one that has called it, `nil` at the end | `InvalidContextOperation` |
+| `receiver`, `variableNamed: #total` | the receiver; what the variable holds now | `InvalidContextOperation` |
+| `variableNames` | the names of its arguments and temporaries | the same |
+| `home` | the run of the method in which the block stands; in a child process a `HomeDescriptor`, which only tells the method | `InvalidContextOperation` |
 
-A block that is written where it runs, as in `ifTrue: [ … ]` or `[ … ] value`, is a part of its method and has no context of its own.
+So keep what you need of a context, and not the context: when its method or block has returned, it shows nothing any more.
+
+```smalltalk
+| block kept |
+block := [ :x | thisContext ].
+kept := block value: 7.
+{ kept isLive. kept isBlockContext. [ kept variableNamed: #x ] on: Error do: [ :error | error class ] }
+"=> #(false true InvalidContextOperation)"
+```
+
+Another process that meets a context learns which run it is, and for everything else gets an `OwnershipError`.
+
+The block of `ifTrue: [ … ]`, `to: 9 do: [ … ]` and the like is a part of its method and has no context of its own. `[ thisContext ] value` has.
 
 So a handler can write a log of where an error was:
 
@@ -111,8 +127,9 @@ So a handler can write a log of where an error was:
 "=> 'LiteralArray>>at:'"
 ```
 
-A context is a view, and no way to move the program: nothing in it changes what `sender` is, or goes back to a method that has ended. Use `^`,
-exceptions and [restarts](exceptions.md#restarts).
+A context is a view, and no way to move the program. `tempAt:put:`, `return:`, `restart` and `terminate` signal `InvalidContextOperation`, and so does
+a copy: nothing in it changes a variable or what `sender` is, or goes back to a method that has ended. Use `^`, exceptions and
+[restarts](exceptions.md#restarts).
 
 `Processor activeProcess` is the process that is running. It has a `name`, which it can set itself with `name: 'import'`, and a `priority`.
 

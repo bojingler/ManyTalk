@@ -59,9 +59,8 @@ ConformanceUnitHoldersTest class >> variablesNear: aContext [
 
 { #category : #tests }
 ConformanceUnitHoldersTest >> testTheVariablesOfAnActivationThatHasEnded [
-	"§28.1: a context keeps nothing alive that its activation held. But one that is still held, or that a block asks for
-	when it runs, leads to them, and here a read is not refused yet. So a variable of an activation that has ended doesn't
-	hold a stray, and answers nil once the stray has been left out. The context itself is as before."
+	"§28.1: a context keeps nothing alive that its activation held, and no read gets at it. So a variable of an activation that
+	has ended doesn't hold a stray, whether the context is still held or a block of the activation that asks for its home."
 	#(#context #block) do: [ :holder |
 		| region root weak var made kept names |
 		region := OwnedRegion create.
@@ -71,10 +70,9 @@ ConformanceUnitHoldersTest >> testTheVariablesOfAnActivationThatHasEnded [
 		kept := holder == #context ifTrue: [ (made at: 2) value ] ifFalse: [ made at: 3 ].
 		made := nil.
 		names := [ holder == #context ifTrue: [ self class variablesNear: kept ] ifFalse: [ kept value ] ].
-		self assert: (names value includes: #Array).
+		self assert: (names value allSatisfy: [ :each | each == #none ]).
 		self assert: #accepted equals: (self send: root of: region).
-		self deny: (names value includes: #Array).
-		self assert: (names value includes: #Symbol).
+		self assert: (names value allSatisfy: [ :each | each == #none ]).
 		self assert: (weak at: 1) isNil ]
 ]
 
@@ -1137,14 +1135,15 @@ ConformanceUnitHoldersTest class >> designate: aSymbol in: aRegion [
 { #category : #tests }
 ConformanceUnitHoldersTest >> testNothingYieldsWhatWasCleared [
 	"§28.4, 'Clearing is final': the unit goes, since nobody holds what its weak reference designates, and that is cleared.
-	So the weak references of this process to the same object, and to one from which it can be reached, are cleared too, and
-	the variable of an activation that has ended."
+	So the weak references of this process to the same object, and to one from which it can be reached, are cleared too. The
+	variable of an activation that has ended is read by nobody any more (§28.1)."
 	#(#ownObject #copy #readOnlyKey #sharedKey #keyBehindAnother) do: [ :way |
 		| region made |
 		region := OwnedRegion create.
 		made := self class designate: way in: region.
 		self assert: { way. #accepted } equals: { way. self send: (made at: 1) of: region }.
-		self assert: { way. nil. nil. nil } equals: { way. (made at: 2) at: 1. (made at: 3) at: 1. (made at: 4) tempAt: 1 } ]
+		self assert: { way. nil. nil } equals: { way. (made at: 2) at: 1. (made at: 3) at: 1 }.
+		self should: [ (made at: 4) tempAt: 1 ] raise: InvalidContextOperation ]
 ]
 
 { #category : #tests }

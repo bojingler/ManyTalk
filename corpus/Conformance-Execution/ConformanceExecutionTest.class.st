@@ -130,18 +130,17 @@ ConformanceExecutionTest >> testPlainTemporaryIsAnAssignOnceBinding [
 
 { #category : #tests }
 ConformanceExecutionTest >> testReflectiveStoreIntoBindingIsRejected [
-	"An assign-once temporary is a #binding slot (ADR-012 §5): tempAt:put: fails with
-	ImmutableError as for an argument and the binding keeps its value; a var cell is a #temporary
-	slot that reflection may write."
-	self should: [ self storeIntoBinding ] raise: ImmutableError.
-	self assert: self storeIntoCell = 99
+	<conforms: 'F-34.3-601'>
+	"No variable changes through a context, one that is assigned once as little as a var (§28.1)."
+	self should: [ self storeIntoBinding ] raise: InvalidContextOperation.
+	self should: [ self storeIntoCell ] raise: InvalidContextOperation
 ]
 
 { #category : #tests }
 ConformanceExecutionTest >> testReflectiveStoreIntoArgumentIsRejected [
-	"Arguments are immutable bindings through reflection as well (§6.8.4, ADR-004):
-	tempAt:put: on an argument slot fails with ImmutableError and the binding keeps its value."
-	self should: [ self storeIntoArgument: 1 ] raise: ImmutableError.
+	<conforms: 'F-34.3-601'>
+	"Arguments are immutable bindings through reflection as well (§6.8.4, §28.1)."
+	self should: [ self storeIntoArgument: 1 ] raise: InvalidContextOperation.
 	self assert: (self readArgumentReflectively: 5) = 5
 ]
 

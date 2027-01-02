@@ -201,9 +201,8 @@ ConformanceRollbackTest >> testReflectiveWritesAreRolledBack [
 	<conforms: 'F-34.3-010'>
 	| var reflected pair var saved observed |
 	"§34.3 'reflection across rollback' (§17.4; ADR-019 C.3, C.5, L.3): in an attempt that then
-	aborts, instVarAt:put: writes an owned object's field, Context >> tempAt:put: — the row's
-	contextTempAt:put: — writes a temporary of this method's activation, a materialised context
-	older than the attempt, and thisContext, reified inside the attempt, is stored into an outer
+	aborts, instVarAt:put: writes an owned object's field, a temporary of this method's activation,
+	which is older than the attempt, is assigned and read through its context, and thisContext, reified inside the attempt, is stored into an outer
 	cell. Reflective reads inside see the tentative values, which the abort's message reports;
 	after the abort the field, the temporary and the cell are back at their entry values, and no
 	reference to the discarded activation survives. A return through an activation the abort
@@ -214,7 +213,7 @@ ConformanceRollbackTest >> testReflectiveWritesAreRolledBack [
 	saved := nil.
 	observed := [ Transaction atomic: [
 			pair instVarAt: 1 put: #tentative.
-			thisContext home tempAt: 1 put: #tentative.
+			reflected := #tentative.
 			saved := thisContext.
 			Error signal: (pair instVarAt: 1) printString , ' ' , (thisContext home tempAt: 1) printString , ' ' , saved isNil printString ] ]
 		on: Error

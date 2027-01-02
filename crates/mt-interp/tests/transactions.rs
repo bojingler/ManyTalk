@@ -1580,7 +1580,8 @@ fn contexts_reified_inside_a_layer_for_its_enclosing_label_survive_a_collection_
     // allocation collects, so a collection falls between each detach and its re-attach: the kept
     // frames are emptied, and the layer, attached again, opens a fresh chunk for its next
     // allocation. With the layer merged, its allocations after each re-attach and the reified
-    // contexts are whole after the commit; with the layer discarded, the activation that outlives
+    // contexts are whole after the commit, the transaction's own live and the layer's over (§28.1); with
+    // the layer discarded, the activation that outlives
     // it reads its temporary again (`NestedTransactionTest`'s fixture); no collection clears a
     // reference into a discarded chunk.
     for stress in [false, true] {
@@ -1595,7 +1596,8 @@ fn contexts_reified_inside_a_layer_for_its_enclosing_label_survive_a_collection_
                    kept add: (Array with: depth with: context). context := context sender ] ]. \
                RuntimeDiagnostics collectGarbage. \
                sum := 0. kept do: [ :a | sum := sum + (a at: 1) ]. \
-               outer := kept detect: [ :a | (a at: 2) receiver == Transaction ] ifNone: [ nil ]. \
+               outer := kept detect: [ :a | (a at: 2) isLive and: [ (a at: 2) receiver == Transaction ] ] \
+                 ifNone: [ nil ]. \
                (sum = (depth * (depth + 1) // 2) and: [ outer notNil ]) \
                  ifTrue: [ depth ] ifFalse: [ 0 ] ]. \
              r",

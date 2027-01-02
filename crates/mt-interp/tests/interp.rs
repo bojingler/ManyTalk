@@ -1228,44 +1228,6 @@ fn this_context_reflection_and_context_primitives() {
         vec![int(5), int(1), sym("tempAt:")],
         &[pl(0), pst(0), tc(), pl(1), send(2, 1), ret()],
     );
-    script(
-        &mut w,
-        "ctxTempPut",
-        &[],
-        &["a"],
-        vec![int(5), int(1), int(9), sym("tempAt:put:")],
-        &[
-            pl(0),
-            pst(0),
-            tc(),
-            pl(1),
-            pl(2),
-            send(3, 2),
-            pop(),
-            pt(0),
-            ret(),
-        ],
-    );
-    script(
-        &mut w,
-        "ctxArgPut:",
-        &["x"],
-        &[],
-        vec![int(1), int(3), sym("tempAt:put:")],
-        &[tc(), pl(0), pl(1), send(2, 2), pop(), pt(0), ret()],
-    );
-    let attempt = block(
-        &[],
-        &[],
-        vec![int(1), sym("ctxArgPut:")],
-        &[ps(), pl(0), send(1, 1), retb()],
-    );
-    let (l, c) = on_do(
-        attempt,
-        "ImmutableError",
-        block(&["e"], &[], vec![sym("immutable")], &[pl(0), retb()]),
-    );
-    script(&mut w, "ctxArgImmutable", &[], &[], l, &c);
     let home_receiver = block(
         &[],
         &[],
@@ -1305,13 +1267,6 @@ fn this_context_reflection_and_context_primitives() {
     let r = w.eval("Script", "ctxSender");
     assert!(w.is_symbol(r, "ctxSender"), "{r:?}");
     assert_eq!(int_of(w.eval("Script", "ctxTemps")), 5);
-    assert_eq!(
-        int_of(w.eval("Script", "ctxTempPut")),
-        9,
-        "the frame reads its temporaries from the context once materialised"
-    );
-    let r = w.eval("Script", "ctxArgImmutable");
-    assert!(w.is_symbol(r, "immutable"), "{r:?}");
     let run = w.run("Script", "ctxHome");
     let receiver = w.oop(run.receiver);
     assert_eq!(run.step, Step::Done(receiver));

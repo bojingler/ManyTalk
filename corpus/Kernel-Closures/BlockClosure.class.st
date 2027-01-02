@@ -100,6 +100,21 @@ BlockClosure >> assert [
 ]
 
 { #category : #accessing }
+BlockClosure >> home [
+	"The activation of the method that I am written in, a Context, which may have ended, for the process
+	that has made me. For another process, and where I was made in the body of a child, a
+	HomeDescriptor, which only tells the method (§6.8.11)."
+	^ self primHome ifNil: [ HomeDescriptor ofBlock: self compiledBlock ]
+]
+
+{ #category : #private }
+BlockClosure >> primHome [
+	"My home, or nil where it isn't this process's."
+	<primitive: #blockHome>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
 BlockClosure >> compiledBlock [
 	"The CompiledBlock whose code I run."
 	<primitive: #blockCompiledBlock>

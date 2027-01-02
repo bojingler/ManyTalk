@@ -39,11 +39,11 @@ located them, valid until the next round of the handshake, and decodes the instr
 (WS-T0; ADR-005's amendment). Where a class's layout changes, each frame takes its code's new
 bytecodes in the visit of that stop and goes on at its `pc` (`Frame::renew`;
 [part 7](syntax-sources-image.md#code-under-a-changed-class-layout)). `thisContext` is a lazy
-`ContextRef`. A context's
-`tempAt:put:` (`contextTempAt:put:`) stores in its mode's form, so that under `--low-latency` the
-on twin's row tests the escape predicate and without the switch the row tests nothing (ADR-037
-F.3; slice WS-Y2; [part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions), the on
-twin's table).
+`ContextRef`, the view of one activation
+(§28.1). Its reads ask first whether the activation is the asking process's (`OwnershipError`), then whether its
+frame still stands (`live_frame_of_context`: the frame's stamp, which no other activation of the process
+gets; `InvalidContextOperation`), and only then look. Which activation it is, everybody may know. No primitive
+stores into a context, and none moves control to one.
 
 **The bound of the stacks** (ADR-003's amendment; `mt_interp::stack_bound`). The frames and the values are
 two growable arrays beside the heap. Together they may use the smaller of the heap's ceiling and 1 GiB. Before
@@ -851,8 +851,7 @@ operation is refused before a child is accepted, as an allocation of the invoker
 
 **The runtime's objects** for the child (closures, exceptions, messages, descriptors) are default
 storage too. A closure that another process evaluates signals `OwnershipError` before its body when
-its environment names a mutable cell, and so do `tempAt:` and `tempAt:put:` on another process's
-context.
+its environment names a mutable cell, and so does every read of another process's context.
 
 **Escape and retirement.** The boundary engine marks a default subdivision escaped when it admits an
 object of it for a target outside it, and the retirement batch retires the default subdivisions that
@@ -1081,7 +1080,8 @@ invocation takes (`mt_ledger::Topology`).
   into its position: its result judged for the invoker, or for repeated sharing
   where the result Array lies in a shared region, and written into the Array, its
   failure into the aggregate. The entry method is no part of the child's logical stack: `Context >>
-  sender` ends the chain at the callback's body (`Interpreter::is_callback_entry`, §28.1), as it
+  sender` ends the chain at the callback's body, and in an actor's turn at the method that the message
+  calls (`Interpreter::is_callback_entry`, §28.1), as it
   ends at the body of a future, a task or a fork, which has no entry method. The frame itself stays:
   what reads frames, as the report of an unhandled exception does
   (`Interpreter::describe_exception`), still shows it.

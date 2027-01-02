@@ -1128,3 +1128,23 @@ always had room for, is now that of `Float`.
 **In the same version, which no release has had yet: two slots more in a `transfer_receiver`** (ADR-011's amendment on the control of a region;
 §4.17.5, §4.19.2), appended: `DOMAIN` (6), the receiving domain, a process by its pid or an actor by its packed id `p` as `-1 - p`, and
 `REGION` (7), the `RegionDescriptor` of the claimed unit's region; 8 slots.
+
+## Amendment (§28.1: a context is a view of a running activation, 2027-01-02)
+
+This record has `thisContext` produce a lazy context, whose accessors are primitives. They answered whatever the heap object held, so a kept context showed
+the receiver and the variables of an activation long ended, `tempAt:put:` stored into them, and another process was refused the variables alone. §28.1 has a
+table for all of it, and the primitives follow that.
+
+- **Three questions in this order:** is it the asking process's activation (`OwnershipError`), has it ended (`InvalidContextOperation`), and what is asked. The
+  process comes first, so another one doesn't learn from the error whether the activation lives. Whether it has ended, the frame's stamp tells
+  (`live_frame_of_context`), at no cost for an activation that nobody looks at.
+- **Identification** is for everybody and for ever: `process`, `method`, `selector`, `pc`, `isBlockContext`, `printString`. An activation that has ended or is
+  another's is printed with the class of its method, since its receiver can't be asked.
+- **No write and no control.** `contextTempAtPut` is gone. The corpus has the customary selectors, `tempAt:put:`, `sender:`, `return:`, `restart`, `terminate` and
+  their kin, which refuse: a program from elsewhere gets the reason and no `MessageNotUnderstood`.
+- **The home** of a block that isn't the asking process's is a `HomeDescriptor`, a value made of what the capture manifest says (§6.8.8).
+- **`[ … ] value` with `thisContext` in the block** is a closure and has an activation of its own. ADR-004 merges such a block into its method, which nobody
+  sees but `thisContext`. The blocks of the control messages stay merged, and `thisContext` there is the method's, as in other Smalltalks. What a method that is
+  called from a merged block finds with `thisContext sender` is the method around the block: to show the block there every such block would have to be a closure.
+- **Not yet:** the heap object is still the environment that the activation's blocks use, so a kept context keeps what the variables hold.
+
