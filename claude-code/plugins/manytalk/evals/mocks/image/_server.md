@@ -74,8 +74,8 @@ the tool's reply text. A tool error is a text that begins with its tag (`evaluat
 - `evaluate` evaluates the Smalltalk doit in the image (`3 + 4` → `7`, a line break, `(a
   SmallInteger)`); an object with state gets a handle: `a Square`, a line break,
   `(a Square), handle 1`. A failure answers `evaluationFailed: <text>` and the stack, one
-  `  in <Class> >> <selector>` line a frame, innermost first, ending in
-  `  in UndefinedObject >> DoIt`. A message no class defines answers
+  `  in <Class> >> <selector>, line <n>: <the source's line, the expression between « and »>` line a
+  frame, innermost first, ending in `  in UndefinedObject >> DoIt, line 1: «<the source>»`. A message no class defines answers
   `evaluationFailed: Message not understood: <selector>`; classes understand no `compile:`.
   `Compiler compile: '<source>' in: <Class> classified: #<category>` answers a compiled method
   installed nowhere, and `<Class> addSelector: #<selector> withMethod: <that method>` installs it

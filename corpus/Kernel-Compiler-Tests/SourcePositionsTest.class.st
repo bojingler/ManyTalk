@@ -156,6 +156,17 @@ SourcePositionsTest >> leftByAnError [
 ]
 
 { #category : #tests }
+SourcePositionsTest >> testTheLineOfAnExpression [
+	"Its number, itself without the white space around it, and where the expression is in it; an expression of several lines is marked to the end of the first."
+	| text |
+	text := 'sum: x' , (String with: (Character value: 10)) , '	^ x + ä size ' , (String with: (Character value: 10)) , '		* 2'.
+	self assert: { 1. 'sum: x'. 1. 6 } equals: (SourcePositions lineOf: (1 to: 6) in: text).
+	self assert: { 2. '^ x + ä size'. 7. 12 } equals: (SourcePositions lineOf: (15 to: 20) in: text).
+	self assert: { 2. '^ x + ä size'. 3. 12 } equals: (SourcePositions lineOf: (11 to: text size) in: text).
+	self assert: { 3. '* 2'. 3. 3 } equals: (SourcePositions lineOf: (text size to: text size) in: text)
+]
+
+{ #category : #tests }
 SourcePositionsTest >> testInATransactionAndInALentRegion [
 	"The answer compiles and changes nothing, and what it makes on the way doesn't lie in a region that is selected."
 	| region |

@@ -674,10 +674,11 @@ fn an_evaluation_can_neither_write_nor_read_the_channel() {
     let (status, lines, errors) = mcp.exit_within(Duration::from_secs(30));
     assert!(status.success(), "{errors}");
     assert_only_messages(&lines);
+    // The answer shows the evaluated line, quoted; a request has the method itself.
     assert!(
         !lines
             .iter()
-            .any(|line| line.contains("sampling/createMessage")),
+            .any(|line| line.contains(r#""method":"sampling/createMessage""#)),
         "a forged request reached the client: {lines:?}"
     );
 }

@@ -225,9 +225,11 @@ ManyTalk has no debugger and no debug authority (ADR-021 D.5; WS-E8.4; D37, ques
 staged-conformance statement lists the debugger among what 0.11 leaves out (row `R-21.1-08`). In its
 place:
 
-- a failed evaluation answers its logical stack — one `{ className, selector, isBlock }` per
+- a failed evaluation answers its logical stack — one `{ className, selector, isBlock, source? }` per
   activation of the session's own process, from the exception's signaller through `sender`, never
-  a value — which the workspace lists under its status line; of an exception whose signaller's
+  a value — which the workspace lists under its status line, each with the line of its source in which it is and the expression
+  there underlined (`ToolSession >> placeOf:`, by `Context >> sourceRange`), and Claude's answer for the ten innermost
+  (`McpEndpoint >> writePlaceOf:on:`); of an exception whose signaller's
   activation has ended there is none (§28.1). The handler that builds the answer runs
   on the evaluation's stack, under the region the evaluation selected; it builds it with
   `AllocationDomain reporting:` (WS-RG), in the evaluator's default domain where that region admits

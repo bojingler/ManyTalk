@@ -492,6 +492,8 @@ them now: rename yours.
 - **A context tells its variables by name** (§28.1): `thisContext variableNames`, `variableNamed: #total`, `isLive` and `process`. And `aBlock home` is the
   run of the method in which the block stands, or a `HomeDescriptor` for a block of another process. Where several blocks of `ifTrue:` and the like have a
   variable of the same name, `variableNamed:` answers the one that is meant at the place where the method is.
+- **The stack of a failed evaluation shows the source.** Below each frame in the workspace stands the line it is in, with the expression underlined that it was
+  evaluating, and Claude reads the same in the answer of `evaluate`: `in Order >> total, line 3: sum := sum + «each price»`. Over the protocol it is `source` of a frame.
 - **A context tells where it is in the source** (§28.1): `sourceText` is the expression it evaluates, as it is written, and `sourceRange` the place of its
   characters in the method's `sourceCode`. For a handler's log: `error signalerContext sourceText`. `nil` where the source isn't the code's.
   Once the method or block has returned, it is the whole of it.

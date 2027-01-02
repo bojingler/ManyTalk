@@ -114,6 +114,12 @@ McpEndpoint class >> testsListChars [
 ]
 
 { #category : #constants }
+McpEndpoint class >> framesWithSource [
+	"Of how many frames, from the innermost outward, an error's text has the line of the source. The structured answer has all of them."
+	^ 10
+]
+
+{ #category : #constants }
 McpEndpoint class >> testsTextChars [
 	"The most characters run_tests' text spends on the tests that did not pass (E.6)."
 	^ 10000
@@ -1243,12 +1249,28 @@ waiting '; nextPutAll: (self headOfWaiting: (self withoutStack: waiting)).
 
 { #category : #calls }
 McpEndpoint >> writeStackOf: aDictionary on: aBuilder [
-	"The logical stack of a failed or a waiting evaluation, a line for each frame."
+	"The logical stack of a failed or a waiting evaluation, a line for each frame. Of the innermost ten it has the line of the source, with the expression that is evaluated between « and »."
 	(aDictionary at: 'stack' ifAbsent: [ nil ]) isArray ifFalse: [ ^ self ].
-	(aDictionary at: 'stack') do: [ :frame |
+	(aDictionary at: 'stack') doWithIndex: [ :frame :index |
 		aBuilder nextPutAll: '
   in '; nextPutAll: (frame at: 'className' ifAbsent: [ '?' ]) asString; nextPutAll: ' >> '; nextPutAll: (frame at: 'selector' ifAbsent: [ '?' ]) asString.
-		(frame at: 'isBlock' ifAbsent: [ false ]) == true ifTrue: [ aBuilder nextPutAll: ' [] in a block' ] ]
+		(frame at: 'isBlock' ifAbsent: [ false ]) == true ifTrue: [ aBuilder nextPutAll: ' [] in a block' ].
+		index <= self class framesWithSource ifTrue: [ self writePlaceOf: frame on: aBuilder ] ]
+]
+
+{ #category : #calls }
+McpEndpoint >> writePlaceOf: aFrame on: aBuilder [
+	"Where a frame is in its source. In a reply of the workspace's session, so its shape is looked at."
+	| place line from to |
+	place := aFrame at: 'source' ifAbsent: [ ^ self ].
+	(place isKindOf: Dictionary) ifFalse: [ ^ self ].
+	line := place at: 'text' ifAbsent: [ ^ self ].
+	from := place at: 'from' ifAbsent: [ ^ self ].
+	to := place at: 'to' ifAbsent: [ ^ self ].
+	(line isString and: [ from isInteger and: [ to isInteger and: [ from >= 1 and: [ from <= to and: [ to <= line size ] ] ] ] ]) ifFalse: [ ^ self ].
+	aBuilder nextPutAll: ', line '; nextPutAll: (place at: 'line' ifAbsent: [ 1 ]) printString; nextPutAll: ': ';
+		nextPutAll: (line copyFrom: 1 to: from - 1); nextPutAll: '«'; nextPutAll: (line copyFrom: from to: to); nextPutAll: '»';
+		nextPutAll: (line copyFrom: to + 1 to: line size)
 ]
 
 { #category : #waiting }

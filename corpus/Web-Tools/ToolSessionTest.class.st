@@ -1275,15 +1275,16 @@ ToolSessionTest >> testAnswersTheCollectionDiagnostics [
 
 { #category : #tests }
 ToolSessionTest >> testAnswersTheLogicalStackOfAFailedEvaluation [
-	"evaluationFailed carries the logical stack at the signal (ADR-021 D.5, the error-report viewer; section 31, section 28.1): frames from the signalling activation outward, each exactly { className, selector, isBlock } — the receiver's class, the method's selector (a block's home method's), whether it is a block; no value, no address —: the division, the doit's block that do: runs (a block of the doit, its receiver nil), do: itself and the doit, and none of the session's own machinery (ToolSession, Compiler's evaluate:)."
-	| error stack frame |
+	"evaluationFailed carries the logical stack at the signal (ADR-021 D.5, the error-report viewer; section 31, section 28.1): frames from the signalling activation outward, each exactly { className, selector, isBlock, source } — the receiver's class, the method's selector (a block's home method's), whether it is a block, and the line of its source with the expression that it evaluates (Context >> sourceRange); no value, no address —: the division, the doit's block that do: runs (a block of the doit, its receiver nil), do: itself and the doit, and none of the session's own machinery (ToolSession, Compiler's evaluate:)."
+	| error stack var frame |
 	error := (self replyTo: '{"id": 1, "op": "eval.evaluate", "args": {"source": "#(7) do: [ :x | x / 0 ]"}}') at: 'error'.
 	self assert: 'evaluationFailed' equals: (error at: 'tag').
 	stack := error at: 'stack'.
 	self assert: stack notEmpty.
 	self assert: stack size <= ToolSession stackLimit.
 	stack do: [ :each |
-		self assert: #('className' 'isBlock' 'selector') asArray equals: (self keysOf: each).
+		self assert: #('className' 'isBlock' 'selector' 'source') asArray equals: (self keysOf: each).
+		self assert: #('from' 'line' 'text' 'to') asArray equals: (self keysOf: (each at: 'source')).
 		self assert: (each at: 'className') isString.
 		self assert: (each at: 'selector') isString.
 		self assert: ((each at: 'isBlock') == true or: [ (each at: 'isBlock') == false ]) ].
@@ -1296,7 +1297,40 @@ ToolSessionTest >> testAnswersTheLogicalStackOfAFailedEvaluation [
 	self deny: (stack last at: 'isBlock').
 	self deny: (stack anySatisfy: [ :each | (each at: 'className') = 'ToolSession' ]).
 	self deny: (stack anySatisfy: [ :each | (each at: 'selector') = 'evaluate:' ]).
+	"The evaluated text stands in the source, and the argument nowhere else."
+	frame := stack detect: [ :each | (each at: 'isBlock') ] ifNone: [ nil ].
+	self assert: '#(7) do: [ :x | x / 0 ]' equals: ((frame at: 'source') at: 'text').
+	self assert: 'x / 0' equals: (self markedIn: frame).
+	self assert: 1 equals: ((frame at: 'source') at: 'line').
+	self assert: '#(7) do: [ :x | x / 0 ]' equals: (self markedIn: stack last).
+	stack do: [ :each | each removeKey: 'source' ].
 	self deny: ((Json render: stack) includesSubstring: '7')
+]
+
+{ #category : #support }
+ToolSessionTest >> markedIn: aFrame [
+	| source |
+	source := aFrame at: 'source'.
+	^ (source at: 'text') copyFrom: (source at: 'from') to: (source at: 'to')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testTheLineOfALongSource [
+	"The line in which the expression begins, without the white space around it, cut where it is long with a little of what is before; the marked part ends with the line. And a stack whose sources are long tells the places of the innermost frames alone."
+	| session source var place |
+	session := ToolSession basicNew.
+	source := 'first', (String with: (Character value: 10)), '	  self ', (String new: 300 withAll: $a), ' + (1 / 0) ', (String new: 300 withAll: $b), (String with: (Character value: 10)), 'last'.
+	place := session placeOf: (318 to: 324) in: source.
+	self assert: 2 equals: (place at: 'line').
+	self assert: ToolSession sourceLineLimit equals: (place at: 'text') size.
+	self assert: '(1 / 0)' equals: ((place at: 'text') copyFrom: (place at: 'from') to: (place at: 'to')).
+	self assert: 41 equals: (place at: 'from').
+	place := session placeOf: (9 to: source size) in: source.
+	self assert: 2 equals: (place at: 'line').
+	self assert: 1 equals: (place at: 'from').
+	self assert: ToolSession sourceLineLimit equals: (place at: 'to').
+	place := session placeOf: (1 to: source size) in: source.
+	self assert: { 'first'. 1. 5 } equals: { place at: 'text'. place at: 'from'. place at: 'to' }
 ]
 
 { #category : #tests }

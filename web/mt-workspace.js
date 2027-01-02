@@ -14,7 +14,8 @@
 // The error-report viewer (ADR-021 D.5; slice WS-E8.4): an evaluationFailed error carries
 // "stack", the logical stack at the signal — [{ className, selector, isBlock }], innermost first —,
 // listed under the status line as ClassName>>selector, a block's frame as [] in ClassName>>selector;
-// class and selector only, no values.
+// class and selector only, no values. Where the frame has "source", { line, text, from, to }, the line of
+// its method's source stands below it, the expression marked that it evaluates (§28.1).
 // Durable sessions (the owner's decision D42, slice WS-E9.0): while an evaluation of the tab's
 // session runs (client.evaluating) the workspace does not react — its buttons are disabled, the
 // editor is read-only, the pointer over it is the busy cursor (data-busy, style.css) — and every
@@ -705,12 +706,28 @@ class MtWorkspace extends HTMLElement {
     return [...this.#stack.children].map((item) => item.textContent);
   }
 
+  /** The line of the source in which an activation is, its expression marked; null where the reply has none. */
+  #placeOf(source) {
+    const { line, text, from, to } = source ?? {};
+    if (typeof text !== 'string' || !(from >= 1 && from <= to)) return null;
+    // The server counts characters, and a letter outside the basic plane is two units here.
+    const letters = [...text];
+    const place = document.createElement('code');
+    place.className = 'mt-workspace-place';
+    const mark = document.createElement('mark');
+    mark.textContent = letters.slice(from - 1, to).join('');
+    place.append(`${line}: ${letters.slice(0, from - 1).join('')}`, mark, letters.slice(to).join(''));
+    return place;
+  }
+
   #setStack(frames) {
     this.#stack.replaceChildren(...frames.map((frame) => {
       const item = document.createElement('li');
       const where = `${frame.className ?? '?'}>>${frame.selector ?? '?'}`;
       item.textContent = frame.isBlock === true ? `[] in ${where}` : where;
       item.dataset.block = String(frame.isBlock === true);
+      const place = this.#placeOf(frame.source);
+      if (place) item.append(place);
       return item;
     }));
     this.#stack.hidden = frames.length === 0;

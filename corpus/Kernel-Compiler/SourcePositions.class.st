@@ -123,3 +123,25 @@ SourcePositions class >> charactersOf: aString from: start to: end [
 	bytes size = aString size ifTrue: [ ^ start + 1 to: end ].
 	^ (bytes copyFrom: 1 to: start) utf8Decoded size + 1 to: (bytes copyFrom: 1 to: end) utf8Decoded size
 ]
+
+{ #category : #asking }
+SourcePositions class >> lineOf: anInterval in: aString [
+	"For people: the line of aString in which the characters of anInterval begin, as { its number. the line without the white space around it. the first and the
+	last character of them in it }. What goes on in the next lines is marked up to the end of this one."
+	| source var start var end var first lineFeed |
+	source := aString.
+	lineFeed := Character value: 10.
+	start := anInterval first.
+	[ start > 1 and: [ (source at: start - 1) ~= lineFeed ] ] whileTrue: [ start := start - 1 ].
+	end := anInterval first.
+	[ end <= source size and: [ (source at: end) ~= lineFeed ] ] whileTrue: [ end := end + 1 ].
+	first := start.
+	[ first < anInterval first and: [ (source at: first) isSeparator ] ] whileTrue: [ first := first + 1 ].
+	end := end - 1.
+	[ end > anInterval first and: [ (source at: end) isSeparator ] ] whileTrue: [ end := end - 1 ].
+	^ {
+		((source copyFrom: 1 to: start - 1) occurrencesOf: lineFeed) + 1.
+		source copyFrom: first to: end.
+		anInterval first - first + 1.
+		(anInterval last min: end) - first + 1 }
+]

@@ -84,11 +84,13 @@ first, and the compiler's warnings.
 
 ```text
 evaluationFailed: division by zero
-  in SmallInteger >> /
-  in UndefinedObject >> DoIt [] in a block
-  in Array >> collect:
-  in UndefinedObject >> DoIt
+  in SmallInteger >> /, line 4: aNumber isZero ifTrue: [ ^ «(ZeroDivide dividend: self) signal» ].
+  in UndefinedObject >> DoIt [] in a block, line 1: { 1 } collect: [ :x | «x / 0» ]
+  in Array >> collect:, line 4: 1 to: self size do: [ :index | result at: index put: «(aBlock value: (self at: index))» ].
+  in UndefinedObject >> DoIt, line 1: «{ 1 } collect: [ :x | x / 0 ]»
 ```
+
+Each of the ten innermost frames has the line of its source, and the expression that it was evaluating stands between « and ».
 
 - Each frame names the **receiver's class** and the method's selector (a block's home method's,
   marked `[] in a block`); the doit itself is `UndefinedObject >> DoIt`. No values, no positions

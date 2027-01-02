@@ -6031,12 +6031,15 @@ McpEndpointTest >> testRepliesWithoutWaitAtErrorAreAsBefore [
 (a SmallInteger)' }.
 	{ '1 / 0'. 'evaluationFailed: division by zero
   in SmallInteger >> /
-  in UndefinedObject >> DoIt' }.
+  in UndefinedObject >> DoIt, line 1: «1 / 0»' }.
 	{ '[ Error signal: ''no'' ] withRestart: #skip do: [ 1 ]'. nil }.
 	{ 'McpEndpointFixture new mcpNever'. nil } } do: [ :pair | | plain given |
 		plain := self evaluate: (pair at: 1) in: handle.
 		given := self call: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: (pair at: 1); at: 'waitAtError' put: false; yourself).
-		(pair at: 2) isNil ifFalse: [ self assert: (pair at: 2) equals: (self text: plain) ].
+		"Where the kernel's own method is in its source is the kernel's matter."
+		(pair at: 2) isNil ifFalse: [
+			self assert: (pair at: 2) equals: (((self text: plain) lines collect: [ :line | (line startsWith: '  in SmallInteger >> /, line ') ifTrue: [ '  in SmallInteger >> /' ] ifFalse: [ line ] ])
+				inject: nil into: [ :all :line | all isNil ifTrue: [ line ] ifFalse: [ all, (String with: (Character value: 10)), line ] ]) ].
 		self deny: ((self text: plain) includesSubstring: 'answer_evaluation').
 		self assert: (self text: plain) equals: (self text: given).
 		self assert: (plain at: 'isError') equals: (given at: 'isError').

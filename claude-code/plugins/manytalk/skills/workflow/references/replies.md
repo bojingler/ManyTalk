@@ -11,7 +11,7 @@ A tool that fails answers an error whose text begins with its tag:
 
 | Tag | Meaning |
 |---|---|
-| `evaluationFailed` | The evaluation signalled an error, or did not compile (`CompilationError: …`); the text, then the logical stack, innermost frame first. `CodeChangeConflict: …` names a method, a class or a global another writer changed last — or the image's own code, as the build loaded it (D143) —, which an evaluation — or an actor or a future it started — does not replace |
+| `evaluationFailed` | The evaluation signalled an error, or did not compile (`CompilationError: …`); the text, then the logical stack, innermost frame first, the ten innermost with the line of the source and the expression in it between « and ». `CodeChangeConflict: …` names a method, a class or a global another writer changed last — or the image's own code, as the build loaded it (D143) —, which an evaluation — or an actor or a future it started — does not replace |
 | `evaluationWaiting` | Not run: an evaluation of the workspace waits at its error; `waiting` and the text have its number and the choices for `answer_evaluation` ([waiting.md](waiting.md)) |
 | `evaluationNotWaiting` | `answer_evaluation` for a wait that is over: `ended` says how that evaluation ended, once it has |
 | `badRequest` | An argument that does not fit; from `answer_evaluation`, a choice that does not fit, the evaluation waiting as before |
@@ -112,8 +112,8 @@ a Square
 
 ```text
 evaluationFailed: Message not understood: perimeter
-  in Square >> doesNotUnderstand:
-  in UndefinedObject >> DoIt
+  in Square >> doesNotUnderstand:, line 4: ^ (MessageNotUnderstood new) message: aMessage; receiver: self; «signal»
+  in UndefinedObject >> DoIt, line 1: «(Square side: 3) perimeter»
 ```
 
 A doit the compiler refuses:

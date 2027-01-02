@@ -581,7 +581,7 @@ bytecode (ADR-021 B.4, B.5):
   the debug binary.
 - **One method, for its positions** (§28.1). `SourcePositions rangeIn:before:` has a method compiled again by `PositionedGenerator`, a `CodeGenerator` that
   records the expression of each instruction, compares the result as the fixpoint does, and answers a place in the source only if nothing differs.
-  `Context >> sourceRange` asks it. Compiled code has no table of positions.
+  `Context >> sourceRange` asks it, and `lineOf:in:` makes the line for a person of it. Compiled code has no table of positions.
 - **The whole corpus.** `Recompiler fixpointReport` walks every package in load order and compiles
   its methods as the callbacks of one plain `parallelCollect:` over `{ class. selector. source }`
   triples, then compares them serially in B.4's order. The callbacks capture nothing owned, lend

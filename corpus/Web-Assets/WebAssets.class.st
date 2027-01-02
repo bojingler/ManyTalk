@@ -1544,7 +1544,7 @@ customElements.define(''mt-transcript'', MtTranscript);
 
 { #category : #assets }
 WebAssets class >> mtWorkspaceJs [
-	"web/mt-workspace.js, 35482 bytes, in 5 literals of at most 8192 bytes."
+	"web/mt-workspace.js, 36442 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-workspace>: a textarea whose selection (or current line) is evaluated by the image.
 // "Do it" (Ctrl/Cmd-D) shows the result''s printString in the status line; "Print it"
@@ -1562,7 +1562,8 @@ WebAssets class >> mtWorkspaceJs [
 // The error-report viewer (ADR-021 D.5; slice WS-E8.4): an evaluationFailed error carries
 // "stack", the logical stack at the signal — [{ className, selector, isBlock }], innermost first —,
 // listed under the status line as ClassName>>selector, a block''s frame as [] in ClassName>>selector;
-// class and selector only, no values.
+// class and selector only, no values. Where the frame has "source", { line, text, from, to }, the line of
+// its method''s source stands below it, the expression marked that it evaluates (§28.1).
 // Durable sessions (the owner''s decision D42, slice WS-E9.0): while an evaluation of the tab''s
 // session runs (client.evaluating) the workspace does not react — its buttons are disabled, the
 // editor is read-only, the pointer over it is the busy cursor (data-busy, style.css) — and every
@@ -1687,10 +1688,10 @@ class MtWorkspace extends HTMLElement {
       client.events.on(''client.evaluating'', (on) => this.#setBusy(on)),
       client.events.on(''eval.completed'', () => this.#showResumed(client.takeOutcome())),
       client.events.on(''session.attached'', (session) => this.#onAttached(session)),
-      client.events.on(''client.waiting'', (wait) => this.#onWaiting(wait)),
-      client.events.on(''client.waitTick'', (wait) => this.#showTime(wait)),
 '.
-		'      client.events.on(''client.waitEnded'', (reason) => this.#onWaitEnded(reason)),
+		'      client.events.on(''client.waiting'', (wait) => this.#onWaiting(wait)),
+      client.events.on(''client.waitTick'', (wait) => this.#showTime(wait)),
+      client.events.on(''client.waitEnded'', (reason) => this.#onWaitEnded(reason)),
       client.events.on(''client.state'', () => this.#onConnection()),
     );
     document.addEventListener(''mt-wait'', this.#leadToWait);
@@ -1914,11 +1915,11 @@ class MtWorkspace extends HTMLElement {
       return;
     }
     if (data.purpose === ''print'' && this.#printAt !== null) {
-      this.#printAfterWait(result.printString, this.#printAt);
+'.
+		'      this.#printAfterWait(result.printString, this.#printAt);
       return;
     }
-'.
-		'    this.#setStatus(`${result.printString} — the answer of the evaluation started before this page connected`, ''result'');
+    this.#setStatus(`${result.printString} — the answer of the evaluation started before this page connected`, ''result'');
     this.#focusEnd();
   }
 
@@ -2129,9 +2130,9 @@ class MtWorkspace extends HTMLElement {
       again.append(this.#waitNote(''once you have written the missing method in the Browser''));
       rows.push(again);
     }
-    const giveUp = this.#choiceRow(''giveUp'', ''Give up'', ''End the evaluation with this error'', () => ({ choice: ''giveUp'' }));
 '.
-		'    const time = this.#waitNote(''It gives up by itself in '');
+		'    const giveUp = this.#choiceRow(''giveUp'', ''Give up'', ''End the evaluation with this error'', () => ({ choice: ''giveUp'' }));
+    const time = this.#waitNote(''It gives up by itself in '');
     time.title = ''The image\''s limit in seconds: Smalltalk at: #EvaluationWaitSeconds put: 1800 gives every later wait half an hour'';
     this.#waitTime = document.createElement(''span'');
     this.#waitTime.className = ''mt-workspace-wait-time'';
@@ -2256,12 +2257,28 @@ class MtWorkspace extends HTMLElement {
     return [...this.#stack.children].map((item) => item.textContent);
   }
 
+  /** The line of the source in which an activation is, its expression marked; null where the reply has none. */
+  #placeOf(source) {
+    const { line, text, from, to } = source ?? {};
+    if (typeof text !== ''string'' || !(from >= 1 && from <= to)) return null;
+    // The server counts characters, and a letter outside the basic plane is two units here.
+    const letters = [...text];
+    const place = document.createElement(''code'');
+    place.className = ''mt-workspace-place'';
+    const mark = document.createElement(''mark'');
+    mark.textContent = letters.slice(from - 1, to).join('''');
+    place.append(`${line}: ${letters.slice(0, from - 1).join('''')}`, mark, letters.slice(to).join(''''));
+    return place;
+  }
+
   #setStack(frames) {
     this.#stack.replaceChildren(...frames.map((frame) => {
       const item = document.createElement(''li'');
       const where = `${frame.className ?? ''?''}>>${frame.selector ?? ''?''}`;
       item.textContent = frame.isBlock === true ? `[] in ${where}` : where;
       item.dataset.block = String(frame.isBlock === true);
+      const place = this.#placeOf(frame.source);
+      if (place) item.append(place);
       return item;
     }));
     this.#stack.hidden = frames.length === 0;
@@ -2325,7 +2342,8 @@ class MtWorkspace extends HTMLElement {
 
   #build() {
     this.classList.add(''mt-tool'');
-    // On the whole workspace: after a wait the focus is on the status line, and the keys are the same there.
+'.
+		'    // On the whole workspace: after a wait the focus is on the status line, and the keys are the same there.
     this.addEventListener(''keydown'', (event) => this.#onKeyDown(event));
     const bar = document.createElement(''div'');
     bar.className = ''mt-toolbar'';
@@ -2340,8 +2358,7 @@ class MtWorkspace extends HTMLElement {
     this.#waitBox = document.createElement(''input'');
     this.#waitBox.type = ''checkbox'';
     this.#waitBox.addEventListener(''change'', this.#remember);
-'.
-		'    waitLabel.append(this.#waitBox, '' Wait at errors'');
+    waitLabel.append(this.#waitBox, '' Wait at errors'');
     bar.append(...this.#buttons, waitLabel);
 
     this.#textarea = document.createElement(''textarea'');
@@ -14288,7 +14305,7 @@ customElements.define(''mt-system'', MtSystem);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 48808 bytes, in 6 literals of at most 8192 bytes."
+	"web/style.css, 49152 bytes, in 7 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -14703,6 +14720,22 @@ mt-inspector[data-waiting="true"] .mt-button {
   font-style: italic;
 }
 
+/* Where the frame is in its source: a line, the expression marked. */
+.mt-workspace-place {
+  display: block;
+  padding-left: 1.5em;
+  font-style: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mt-workspace-place mark {
+  background: none;
+  color: var(--mt-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* "Wait at errors" and an evaluation that waits at its error (D243, D267): under the error a line that
    says so, then a row for each thing to choose. The editor keeps its height meanwhile and what is below
    it grows downwards, scrolling where the pane ends, so that nothing moves under the pointer. */
@@ -15080,7 +15113,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
   resize: none;
   background: var(--mt-pane);
   color: var(--mt-fg);
-  font: 13px/1.5 var(--mt-mono);
+'.
+		'  font: 13px/1.5 var(--mt-mono);
   tab-size: 4;
 }
 
@@ -15099,8 +15133,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-'.
-		'  margin-left: auto;
+  margin-left: auto;
   font-size: 12px;
   color: var(--mt-muted);
 }
@@ -15437,7 +15470,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
   padding: 6px 12px;
   border-top: 1px solid var(--mt-border);
   color: var(--mt-muted);
-  font: 12px/1.5 var(--mt-mono);
+'.
+		'  font: 12px/1.5 var(--mt-mono);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -15460,8 +15494,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
   display: flex;
   flex-direction: column;
   gap: 4px;
-'.
-		'  font-size: 12px;
+  font-size: 12px;
   color: var(--mt-muted);
 }
 
@@ -15826,7 +15859,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 .mt-collections-counters dt {
-  color: var(--mt-muted);
+'.
+		'  color: var(--mt-muted);
 }
 
 .mt-collections-counters dd {
@@ -15850,8 +15884,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
 .mt-cancel-connection {
   color: var(--mt-error);
 }
-'.
-		'
+
 .mt-button-danger:hover {
   border-color: var(--mt-error);
 }
@@ -16246,7 +16279,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
   overflow-wrap: anywhere;
 }
 
-.mt-system-parts {
+'.
+		'.mt-system-parts {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 32px;
@@ -16271,8 +16305,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 @media (max-width: 900px) {
-'.
-		'  .mt-browser-lists {
+  .mt-browser-lists {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     height: auto;
   }
@@ -16658,7 +16691,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
 
 .mt-browser-load-keep {
   display: block;
-  margin: 2px 0 4px;
+'.
+		'  margin: 2px 0 4px;
   font-size: 13px;
 }
 

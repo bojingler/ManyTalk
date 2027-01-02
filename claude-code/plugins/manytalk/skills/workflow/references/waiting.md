@@ -31,7 +31,8 @@ far is kept: here the sum goes on in the middle of its loop.
 ```tools run
 evaluate {"source": "#(2 3) inject: 0 into: [ :sum :n | sum + (Square side: n) perimeter ]", "waitAtError": true}
 => The evaluation waits under number 1: Message not understood: perimeter
-=>   in Square >> doesNotUnderstand:
+=>   in Square >> doesNotUnderstand:, …
+=>   in UndefinedObject >> DoIt [] in a block, line 1: #(2 3) inject: 0 into: [ :sum :n | sum + «(Square side: n) perimeter» ]
 => It stands at the error, nothing unwound, until answer_evaluation { workspace, number: 1, choice } says how it goes on; in …
 =>   choice "value", 1 argument — it takes the place of what failed
 =>   choice "sendAgain" — the message once more: save the missing method first (save_method)

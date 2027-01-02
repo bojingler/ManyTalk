@@ -410,6 +410,22 @@ mt-inspector[data-waiting="true"] .mt-button {
   font-style: italic;
 }
 
+/* Where the frame is in its source: a line, the expression marked. */
+.mt-workspace-place {
+  display: block;
+  padding-left: 1.5em;
+  font-style: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mt-workspace-place mark {
+  background: none;
+  color: var(--mt-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* "Wait at errors" and an evaluation that waits at its error (D243, D267): under the error a line that
    says so, then a row for each thing to choose. The editor keeps its height meanwhile and what is below
    it grows downwards, scrolling where the pane ends, so that nothing moves under the pointer. */
