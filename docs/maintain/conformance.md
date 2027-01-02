@@ -3754,6 +3754,15 @@ One thing is refused that §4.12.4 lets go: a variable of a block that the compi
 body of a loop or of an `ifTrue:`, counts until it is bound again or the method returns, and not only until the
 block ends. The method doesn't say where the block ends.
 
+### Sentences without a row
+
+The matrix follows the lists of §34.3, §27.6.10 and Companion §6, the numbered examples of §33.6 and a few rows of our own. Much of what the chapters say stands in none
+of them. On 2027-01-02 the chapters 1 to 20 and 27 to 33 were read sentence by sentence, with some 350 small programs for what no test showed. One demand was not
+met, the names in a rule of a class-side variable's declaration (§4.9.3), and is met now. Of the programs, 130 are tests, in `Conformance-Sentences`: a table of
+sentence, program and answer for each chapter. A sentence gets a row of the matrix when the specification lists its test, and then its program leaves that table.
+What §16.7, §16.8, §§21 to 26 and the Companion say of an attempt's evidence and of Level 0 can't be seen from a program; the differential runs of the executors stand
+for it.
+
 ### The withdrawn rows
 
 Twelve rows carry the status `withdrawn`: F-34.3-326 by the Foundation revision of 2026-12-26, F-34.3-194
