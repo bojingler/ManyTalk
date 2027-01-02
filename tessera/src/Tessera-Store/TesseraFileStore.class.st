@@ -500,6 +500,25 @@ TesseraFileStore >> endRestoring: anIncarnation [
 ]
 
 { #category : #opening }
+TesseraFileStore class >> removeLeftoversIn: aDirectory of: aDisk [
+	"Delete what a replace left in aDirectory of aDisk, '' for the data directory itself, where the process ended in it: the file that was to take another's place, '.<its name>.replacing-<process>-<number>'. Nobody reads one, and it may be as large as what it was to replace. For whoever alone writes there. My own directories I clear when I open (removeStrayFilesIn:)."
+	(aDisk list: aDirectory) do: [ :each |
+		(each value not and: [ self isLeftover: each key ]) ifTrue: [
+			aDisk delete: (aDirectory isEmpty ifTrue: [ each key ] ifFalse: [ aDirectory , '/' , each key ]) ] ]
+]
+
+{ #category : #opening }
+TesseraFileStore class >> isLeftover: aName [
+	"Whether aName is '.<a name>.replacing-<process>-<number>', as the kernel's replace makes it and nobody else would."
+	| parts end |
+	parts := aName substrings: '-'.
+	parts size < 3 ifTrue: [ ^ false ].
+	((parts last: 2) allSatisfy: [ :each | each allSatisfy: [ :character | character isDigit ] ]) ifFalse: [ ^ false ].
+	end := '.replacing-' , (parts at: parts size - 1) , '-' , parts last.
+	^ (aName beginsWith: '.') and: [ (aName endsWith: end) and: [ aName size > (end size + 1) ] ]
+]
+
+{ #category : #opening }
 TesseraFileStore >> removeStrayFilesIn: aDirectory [
 	"Delete the files a crashed replace left in aDirectory: their names begin with a dot."
 	(disk list: aDirectory) do: [ :each |

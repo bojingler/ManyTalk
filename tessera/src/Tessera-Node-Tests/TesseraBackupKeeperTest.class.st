@@ -247,6 +247,19 @@ TesseraBackupKeeperTest >> testABackupThatCameToItsEndStays [
 ]
 
 { #category : #tests }
+TesseraBackupKeeperTest >> testWhatAKilledWriteLeftGoes [
+	"A process that ends while it replaces a small file leaves the one that was to take its place. The next look clears it away, and nothing that somebody else put there."
+	disk put: 'backups/.g4.n2.l1.writing.replacing-671-61' bytes: #[].
+	disk put: 'backups/.a-b.replacing-7-1' bytes: #[1].
+	#('.mine' 'a.replacing-7-1' '.notes.replacing-the-disk.txt' '.notes.replacing-7-disk' '.notes-7-1' '.replacing-7-1' '.notes.replacing-7-1.txt' '.notes.replacing-7' 'notes.replacing-7-1' '.notes-of-the-fourth-of-7-1' '.notes.replacing-disk-7') do: [ :each |
+		disk put: 'backups/' , each bytes: #[1] ].
+	keeper step.
+	self assert: (self names reject: [ :each | each beginsWith: 'g4.' ])
+		equals: #('.mine' '.notes-7-1' '.notes-of-the-fourth-of-7-1' '.notes.replacing-7' '.notes.replacing-7-1.txt' '.notes.replacing-7-disk' '.notes.replacing-disk-7' '.notes.replacing-the-disk.txt' '.replacing-7-1' 'a.replacing-7-1' 'notes.replacing-7-1') asArray.
+	self assert: self names size equals: 12
+]
+
+{ #category : #tests }
 TesseraBackupKeeperTest >> testAHomeThatWasNeverUsedIsInTheBackup [
 	"Home 2 was opened after the last checkpoint and has none; the node knows its configuration."
 	| authority configuration |

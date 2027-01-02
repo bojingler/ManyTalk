@@ -188,8 +188,9 @@ TesseraBackupKeeper >> write: aBackup word: aPair [
 
 { #category : #private }
 TesseraBackupKeeper >> dropUnfinished [
-	"The process, or the writing, ended before the backup did whose name was noted: it is none. One that has come to its end is whole, and stays."
+	"The process, or the writing, ended before the backup did whose name was noted: it is none. One that has come to its end is whole, and stays. Where the process ended as it noted the name, what was to be the note is left."
 	| size name |
+	TesseraFileStore removeLeftoversIn: self class directory of: disk.
 	size := disk sizeOf: self markPath.
 	size isNil ifTrue: [ ^ self ].
 	name := (disk read: self markPath from: 0 count: size) utf8Decoded.

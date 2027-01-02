@@ -379,6 +379,7 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 	"Run the node over aDisk under aSuite (my class comment)."
 	| keeper trust connections facts configurations named base replicas served store loop shared told |
 	SystemClock continuousMicros.
+	TesseraFileStore removeLeftoversIn: '' of: aDisk.
 	keeper := TesseraCredentialKeeper startOn: aDisk suite: aSuite at: authorityPort staying: true telling: [ :why | Transcript show: 'tessera node ' , id printString , ': ' , why; cr ].
 	trust := keeper trust.
 	connections := keeper connections.

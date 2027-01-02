@@ -8206,7 +8206,8 @@ An independent reader took slices 9g0 and 9g1, asking first who gets a right tha
   data directory's operations make directories and remove none.
 - **The disk is the voter's too.** A full one would stop the voter. So the part of a backup that could not be written is deleted at once, and old
   ones are let go whether or not the authority can be reached. The last registered one stays beside those kept, and a damaged file is told and left.
-  What a stop left of the one being written is known by a file that holds its name, and nothing else is deleted.
+  What a stop left of the one being written is known by a file that holds its name, and nothing else is deleted but what a killed write of that small file itself left, `.<name>.replacing-<process>-<number>`
+  (since 2027-01-02; `TesseraFileStore class >> removeLeftoversIn:of:`, which a node asks for its data directory too as it starts).
 - **The authority is not told of a deleted backup.** Its list names every backup that was registered and not destroyed on an operator's word
   (record 121). Only who holds the files knows which are there; a node's word would say no more about the copies that were made of them.
 - **Measured** on a Linux machine, a log of 48 MiB in entries of 8 KiB and a copy of 8 MiB: opening 1.8 s, reading 3.4 s, writing 0.5 s. The longest time in which another

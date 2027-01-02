@@ -348,7 +348,13 @@ fn the_decisive_case(name: &str, address: Option<IpAddr>) {
             errors(&dir)
         );
         println!("the caller, {phase1}");
-        // The node that ended restarts over its data directory; the caller waits for its replica.
+        // The node that ended restarts over its data directory; the caller waits for its replica. A file
+        // that it was replacing as it ended would lie there: the start clears that away, and no other.
+        let data = directories(&dir, &format!("node-{first}")).0;
+        let [left, other] = [".facts.replacing-7-1", ".facts.mine"].map(|name| data.join(name));
+        std::fs::write(&left, b"half")
+            .and_then(|()| std::fs::write(&other, b"mine"))
+            .unwrap();
         let run = (&*deployed, dir.as_path());
         restart_node(
             run,
@@ -359,6 +365,7 @@ fn the_decisive_case(name: &str, address: Option<IpAddr>) {
             &received,
             &mut seen,
         );
+        assert_eq!([left.exists(), other.exists()], [false, true]);
         // Phase 2: a sale's reply is lost and its leader killed at once.
         let Some((_, sent)) = wait_for_line(
             &received,
