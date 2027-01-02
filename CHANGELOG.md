@@ -60,6 +60,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   were cleared away, and with them the way back to a unit.
 - **Starts that end at once no longer use up the kept sessions.** Five of them, killed before they had served anything, replaced the four earlier sessions in the
   project's record.
+- **No save writes a method into a second file.** A category names the longest name of a package that there is. When Shop has a method in `*Shop-Core-accessing` and somebody defines Shop-Core, the
+  method belongs to that one, and is still in Shop's file. The next save into the category wrote it into Shop-Core's file as well, and the project did not start. That file is not written now, and the
+  answer says which method has to be saved first, and how. What you saved is written as soon as that is done.
 
 ## [0.11.2] - 2027-01-01
 
