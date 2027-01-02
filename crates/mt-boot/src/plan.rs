@@ -2324,15 +2324,25 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             let (_, advice) = errors[0].split_once(", with ").unwrap();
             advice.to_string()
         };
+        // A path as the system writes it, as in every message of the build.
+        let file = |package: &str| {
+            let directory = PathBuf::from(format!("corpus/{package}"));
+            directory.join("Object.extension.st").display().to_string()
+        };
+        let (shop, more) = (file("Shop"), file("More"));
         let in_more = "{ #category : #'*More-x' }\nObject >> early [ ^ 1 ]";
         let in_shop = "{ #category : #'*Shop-x' }\nObject >> early [ ^ 1 ]";
         assert_eq!(
             message(in_more, in_more),
-            "the same text: there in `*More-x`, here in `*More-x`. Keep it in corpus/More/Object.extension.st, for its category there is one of More, and delete it in corpus/Shop/Object.extension.st"
+            format!(
+                "the same text: there in `*More-x`, here in `*More-x`. Keep it in {more}, for its category there is one of More, and delete it in {shop}"
+            )
         );
         assert_eq!(
             message(in_shop, "{ #category : #x }\nObject >> early [ ^ 2 ]"),
-            "another text: there in `*Shop-x`, here in `x`. Keep it in corpus/Shop/Object.extension.st, for its category there is one of Shop, and delete it in corpus/More/Object.extension.st"
+            format!(
+                "another text: there in `*Shop-x`, here in `x`. Keep it in {shop}, for its category there is one of Shop, and delete it in {more}"
+            )
         );
         assert_eq!(
             message(in_shop, in_more),
