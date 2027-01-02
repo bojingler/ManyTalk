@@ -89,6 +89,9 @@ Most of these are meant to be. Claude knows what to do and tells you.
 - **`… is already defined in …, with the same text`**: a method is in two files. The message names both, with the lines and the categories, and
   says which one to keep: the one in the folder of the package that its category names. Delete the method in the other. If each is in its place,
   a save in another category was interrupted between the two files. Delete the one whose category you don't want.
+- **`… file name does not match the class name ORDER. The two differ in capitals alone …`**: version 0.11.2 and the ones before wrote a new class
+  ORDER over the file of Order where the disk takes both names for one file, on a Mac and on Windows. Get the file of Order back from your
+  repository. Under Claude Code its methods may also be in `build/journal/`. Then give ORDER another name.
 - **`… its category has to name Shop`**: a method stands in the wrong [category](../language/packages.md#methods-for-a-class-of-another-package).
   The message says which one to write.
 

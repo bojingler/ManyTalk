@@ -2445,6 +2445,18 @@ pub fn parse_runtime_layout(path: &Path, text: &str) -> Result<u16> {
     Ok(version)
 }
 
+/// That the file `stem` has the class `name`. Where the two differ in capitals alone, a new class was written over
+/// the file of another one, as versions up to 0.11.2 did on a disk that takes both names for one file.
+fn misnamed(stem: &str, name: &str, kind: &str, suffix: &str) -> String {
+    let message = format!("file name does not match the {kind} name {name}");
+    if !stem.eq_ignore_ascii_case(name) {
+        return message;
+    }
+    format!(
+        "{message}. The two differ in capitals alone, and on a Mac and on Windows that is one file: if there was a class {stem}, an earlier version has written {name} over it. Then get this file back as it was, from your repository for instance, and give {name} another name. If there was none, name the file {name}{suffix}"
+    )
+}
+
 /// Reads one package directory: `package.st` plus every `*.class.st` and `*.extension.st`
 /// file in file-name order. The kernel's [`RUNTIME_LAYOUT_FILE`] is no part of the package.
 pub fn read_package(dir: &Path) -> Result<TonelPackage> {
@@ -2492,7 +2504,7 @@ pub fn read_package(dir: &Path) -> Result<TonelPackage> {
             if stem != class.name {
                 return Err(TonelError::file(
                     &path,
-                    format!("file name does not match the class name {}", class.name),
+                    misnamed(stem, &class.name, "class", ".class.st"),
                 ));
             }
             classes.push(class);
@@ -2502,9 +2514,11 @@ pub fn read_package(dir: &Path) -> Result<TonelPackage> {
             if stem != extension.class_name {
                 return Err(TonelError::file(
                     &path,
-                    format!(
-                        "file name does not match the extended class name {}",
-                        extension.class_name
+                    misnamed(
+                        stem,
+                        &extension.class_name,
+                        "extended class",
+                        ".extension.st",
                     ),
                 ));
             }
@@ -4637,6 +4651,31 @@ Registry >> count [ ^ count ]
                 .message
                 .contains("file name does not match the class name Right")
         );
+        assert!(
+            !error.message.contains("capitals"),
+            "another name: {}",
+            error.message
+        );
+        // What a new class ORDER left where the disk took its file for Order's.
+        for (file, text, expected) in [
+            (
+                "Order.class.st",
+                "Class { #name : #ORDER, #superclass : nil }",
+                "file name does not match the class name ORDER. The two differ in capitals alone, and on a Mac and on Windows that is one file: if there was a class Order, an earlier version has written ORDER over it.",
+            ),
+            (
+                "Order.extension.st",
+                "Extension { #name : #ORDER }",
+                "If there was none, name the file ORDER.extension.st",
+            ),
+        ] {
+            let path = format!("Capitals/{file}");
+            dir.write("Capitals/package.st", "Package { #name : #Capitals }");
+            dir.write(&path, text);
+            let error = read_package(&dir.0.join("Capitals")).unwrap_err();
+            assert!(error.message.contains(expected), "{}", error.message);
+            std::fs::remove_file(dir.0.join(path)).unwrap();
+        }
         std::fs::remove_file(dir.0.join("Kernel-Values/Wrong.class.st")).unwrap();
 
         dir.write(

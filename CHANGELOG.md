@@ -965,7 +965,9 @@ them now: rename yours.
   - A method whose star named a package that somebody defined or removed later. In 0.11 the next save wrote it twice. Here a new package takes
     what another one's files have under its star; where it can't, because a file is read-only or has what an evaluation changed, the package
     waits, and the answer says for what.
-- **Where two files define a method, the build says which one stays:** the one whose folder is that of the package that its category names.
+- **Where two files define a method, the build says which one stays:** the one whose folder is that of the package that its category names,
+  and of a class's own file and an extension file beside it the one where the tools write such a method. And where a file `Order.class.st` has the class ORDER, the build
+  says what has happened there, and how to get Order back.
 - **An extension of a class that 2,000 packages extend, `Object` for instance, is saved in a second.** It took more than a minute, so that the image was taken for hung and
   started anew.
 - **A program may define its package again.** A script that defines a package at each start finds it there as soon as something was saved into it, for it gets a

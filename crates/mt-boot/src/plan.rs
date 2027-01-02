@@ -1485,7 +1485,33 @@ impl<'a> Planner<'a> {
             "with another text"
         };
         let right = |def, package| self.category_problem(class_name, def, package).is_none();
+        let has_star = |def: &MethodDef| {
+            let category = def.category.as_deref().unwrap_or("");
+            category.starts_with('*')
+        };
+        let keep_of = |keep: &Path, why: String, delete: &Path| {
+            format!(
+                "Keep it in {}, {why}, and delete it in {}",
+                keep.display(),
+                delete.display()
+            )
+        };
         let what_to_do = match (right(other, other_package), right(def, package)) {
+            // A class's own file and its package's extension file of it. Both take such a category, and the
+            // tools write one with a star into the second.
+            (true, true) if other_package == package && has_star(other) == has_star(def) => {
+                let is_extension =
+                    |path: &Path| path.to_string_lossy().ends_with(".extension.st");
+                let why = format!(
+                    "where the tools write a method with {} star",
+                    if has_star(def) { "a" } else { "no" }
+                );
+                if is_extension(first) == has_star(def) {
+                    keep_of(first, why, path)
+                } else {
+                    keep_of(path, why, first)
+                }
+            }
             (true, true) => "Each is where its category puts it, so a save in another category was interrupted between the two files. Delete it in the one whose category you don't want".to_string(),
             (false, false) => "Delete it in one of the two, and give the other one a category that names its package".to_string(),
             (first_is_right, _) => {
@@ -1494,11 +1520,8 @@ impl<'a> Planner<'a> {
                 } else {
                     (path, package, first)
                 };
-                format!(
-                    "Keep it in {}, for its category there is one of {named}, and delete it in {}",
-                    keep.display(),
-                    delete.display()
-                )
+                let why = format!("for its category there is one of {named}");
+                keep_of(keep, why, delete)
             }
         };
         (
@@ -2474,6 +2497,49 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             message(in_more, in_shop),
             "the same text: there in `*More-x`, here in `*Shop-x`. Delete it in one of the two, and give the other one a category that names its package"
         );
+    }
+
+    /// A class's own file and its package's extension file of it take the same categories: the one stays where the
+    /// tools write it.
+    #[test]
+    fn of_two_definitions_in_one_package_the_one_where_the_tools_write_it_stays() {
+        let object = [
+            "Class { #name : #Object, #superclass : nil }",
+            "Class { #name : #IdentityObject, #superclass : #Object }",
+        ];
+        let file = |kind: &str| {
+            let directory = PathBuf::from("corpus/Shop");
+            directory
+                .join(format!("Order.{kind}.st"))
+                .display()
+                .to_string()
+        };
+        for (category, keep, delete, star) in [
+            ("'*Shop-x'", "extension", "class", "a"),
+            ("x", "class", "extension", "no"),
+        ] {
+            let method = format!("{{ #category : #{category} }}\nOrder >> early [ ^ 1 ]");
+            let class =
+                format!("Class {{ #name : #Order, #superclass : #IdentityObject }}\n{method}");
+            let extension = format!("Extension {{ #name : #Order }}\n{method}");
+            let plan = BootPlan::build(
+                &[
+                    package("Kernel-Objects", &[], &[], &object, &[]),
+                    package("Shop", &["Kernel-Objects"], &[], &[&class], &[&extension]),
+                ],
+                &BootOptions::default(),
+            );
+            let errors: Vec<_> = plan.errors.iter().map(|e| e.message.clone()).collect();
+            let expected = format!(
+                "Keep it in {}, where the tools write a method with {star} star, and delete it in {}",
+                file(keep),
+                file(delete)
+            );
+            assert!(
+                matches!(&errors[..], [one] if one.ends_with(&expected)),
+                "{expected}: {errors:?}"
+            );
+        }
     }
 
     /// The category of a method names the package in whose directory it stands: the message says what
