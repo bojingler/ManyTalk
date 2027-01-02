@@ -2013,7 +2013,9 @@ fn a_test_whose_worker_never_comes_back_ends_the_run() {
         let mut command = common::manytalk_command();
         command
             .args(["test", "--image", image.to_str().unwrap()])
-            .args(["--timeout", "0.5", "--filter", test])
+            // Long enough for the operation to have begun on a busy machine (0.55 s, once): before, the limit
+            // ends the test between two quanta, as it does any other. The watch waits 20 s all the same.
+            .args(["--timeout", "2", "--filter", test])
             .args(["--coverage", "-o"])
             .arg(temporary.with_extension("json"))
             .arg(executor)
@@ -2045,8 +2047,8 @@ fn a_test_whose_worker_never_comes_back_ends_the_run() {
         assert_eq!(output.status.code(), Some(1), "{context}");
         let of = match test {
             // Worker 0 may be the one that takes the actor's turn, and then it is the test.
-            "testLeavesAnActorAtIt" => " is not over 20".to_string(),
-            test => format!("EndlessTest>>{test}, with a limit of 0.5 s, is not over 20.5 s after"),
+            "testLeavesAnActorAtIt" => " is not over 2".to_string(),
+            test => format!("EndlessTest>>{test}, with a limit of 2 s, is not over 22 s after"),
         };
         for said in [
             &of[..],
