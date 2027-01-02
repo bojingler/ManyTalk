@@ -136,6 +136,11 @@ SourcesWriterWaysTest class >> waysOfClassesAndHands [
 			(('WayItem>>a' '*WayShop-x' 'WayShop.extension'))
 			((byHandMove:from:to:in: 'WayItem>>a' 'WayShop.extension' 'WayMore.extension' '*WayMore-x') (save:in: 'WayItem>>b' '*WayShop-x') (save:in: 'WayItem>>a' '*WayMore-x'))
 			(('WayItem>>a' 'WayMore.extension') ('WayItem>>b' 'WayShop.extension')) nil)
+		('copied by hand into another file, and taken in' ('WayMore')
+			(('WayItem>>a' '*WayShop-x' 'WayShop.extension'))
+			((byHandCopy:to:in: 'WayItem>>a' 'WayMore.extension' '*WayMore-x'))
+			(('WayItem>>a' 'WayMore.extension' 'WayShop.extension'))
+			'WayItem >> a is in two files now, WayMore/WayItem.extension.st and WayShop/WayItem.extension.st, and no build takes that. Delete it in WayShop/WayItem.extension.st: its category, `*WayMore-x`, puts it in the other')
 		('the old file can''t be written' ('WayMore')
 			(('WayItem>>a' '*WayShop-x' 'WayShop.extension'))
 			((refuse:of: 'WayShop.extension' 'WayItem') (save:in: 'WayItem>>a' '*WayMore-x'))
@@ -390,6 +395,14 @@ SourcesWriterWaysTest >> removeClass: aName [
 { #category : #steps }
 SourcesWriterWaysTest >> byHandDelete: aFile of: aClassName [
 	files remove: '/sources/', (self pathOf: aFile of: aClassName)
+]
+
+{ #category : #steps }
+SourcesWriterWaysTest >> byHandCopy: aMethod to: aFile in: aCategory [
+	"Somebody writes the method into another file too, and says yes to taking the file in."
+	self put: aMethod in: aCategory into: aFile.
+	self evaluated: aMethod in: aCategory.
+	self takeIn: (self pathOf: aFile of: (self classNameOf: aMethod))
 ]
 
 { #category : #steps }
