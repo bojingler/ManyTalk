@@ -3472,7 +3472,7 @@ McpEndpoint >> closeUnitIfDue [
 	((status at: 4) == false and: [ (status at: 3) == true or: [ accepted notNil or: [ labels notEmpty ] ] ]) ifFalse: [
 		intents := OrderedCollection new.
 		^ self ].
-	state := self compareFiles.
+	state := self compareForms: self compareFiles.
 	filesState := state.
 	(self isUnknown: state) ifTrue: [
 		journalNote := 'unit ', unit printString, ' is not closed yet: whether the project''s files match the image is not known (', (state at: 'unknown'), '). It closes at the next quiet point at which they can be compared and match'.
@@ -3855,12 +3855,18 @@ McpEndpoint >> refusesForFiles: aCall [
 { #category : #journal }
 McpEndpoint >> refusesForFiles: aCall byWalk: aNumberOrNil [
 	"The rewind's detection (J.7), before every tool call while a journal is kept: the sources root compared with the last snapshot and the image's writes since (SystemJournal compare). When the files no longer match, a call that would change code is refused before any effect, naming the files and the unit they match; any other call is answered with the same report. Answers whether aCall was refused."
-	| state conflicts |
+	| var state var conflicts |
 	journal isNil ifTrue: [ ^ false ].
 	state := self compareFilesByWalk: aNumberOrNil.
 	filesState := state.
 	state isNil ifTrue: [ ^ false ].
 	conflicts := self conflictsOf: (self targetsOf: aCall) in: state.
+	"The poll compares the first few files alone: one whose form is another and nothing else refuses no change."
+	(conflicts notEmpty and: [ (self isUnknown: state) not and: [ self compareWithImage: conflicts ] ]) ifTrue: [
+		state := self compareFiles.
+		filesState := state.
+		state isNil ifTrue: [ ^ false ].
+		conflicts := self conflictsOf: (self targetsOf: aCall) in: state ].
 	conflicts isEmpty ifTrue: [
 		aCall filesChanged: state.
 		^ false ].
@@ -3871,6 +3877,29 @@ McpEndpoint >> refusesForFiles: aCall byWalk: aNumberOrNil [
 		at: 'conflicts' put: conflicts;
 		yourself).
 	^ true
+]
+
+{ #category : #journal }
+McpEndpoint >> compareWithImage: somePaths [
+	"Have the sources writer compare those of somePaths that no poll has come to with the image. One that differs in form alone is taken note of there, for the journal too (SourcesWriter >> take:epoch:). Answers whether it could be asked."
+	| var left var now |
+	sourcesWriter isNil ifTrue: [ ^ false ].
+	left := somePaths size + 1.
+	[ now := self asking: 'the sources writer' do: [ self askSourcesWriter: #compareNext: with: { somePaths asArray asReadOnlyCopy } ] ifFailed: [ :why | ^ false ].
+	now > 0 and: [ now < left ] ] whileTrue: [ left := now ].
+	^ true
+]
+
+{ #category : #journal }
+McpEndpoint >> compareForms: aComparison [
+	"aComparison, or the host's anew where files differ and none of them is known to differ in what it says: a checkout on Windows gives every file other line ends, and a unit closes over them. Once one is known to differ, no more are compared."
+	| var left var now |
+	(aComparison isNil or: [ (self isUnknown: aComparison) or: [ sourcesWriter isNil ] ]) ifTrue: [ ^ aComparison ].
+	left := nil.
+	[ (self divergedFiles anySatisfy: [ :entry | (entry at: 3) notEmpty ]) ifTrue: [ ^ aComparison ].
+	now := self asking: 'the sources writer' do: [ self askSourcesWriter: #compareNext: with: { nil } ] ifFailed: [ :why | ^ aComparison ].
+	now > 0 and: [ left isNil or: [ now < left ] ] ] whileTrue: [ left := now ].
+	^ self compareFiles
 ]
 
 { #category : #journal }
@@ -6567,9 +6596,13 @@ McpEndpoint >> adoptChanges: aCall [
 	(files isEmpty and: [ unread notEmpty ]) ifTrue: [
 		^ self finish: aCall structured: (Dictionary new at: 'files' put: #(); at: 'unread' put: unread asArray; yourself) text: (self textOfUnread: unread) ].
 	files isEmpty ifTrue: [
+		"All were compared for this reply, and those that differ in form alone are taken note of."
+		journal isNil ifFalse: [
+			filesState := self compareFiles.
+			aCall filesChanged: filesState ].
 		^ self finish: aCall structured: (Dictionary new at: 'files' put: #(); yourself) text: (filesState isNil
 			ifTrue: [ 'Nothing differs on disk: the files are what the image read or wrote (adopt_changes took nothing); a notice marked returned says a file came back to that.' ]
-			ifFalse: [ (self isUnknown: filesState) ifTrue: [ 'No code differs on disk. ', (self textOfFiles: filesState) ] ifFalse: [ 'No code differs on disk, but the files'' bytes differ from the last unit''s snapshot (blank lines, comments outside methods, a rewind of no code): adopt_changes took nothing. checkpoint { accept: true } asks the user to close the unit over the files as they are.' ] ]) ].
+			ifFalse: [ (self isUnknown: filesState) ifTrue: [ 'No code differs on disk. ', (self textOfFiles: filesState) ] ifFalse: [ 'No code differs on disk, but the files'' bytes differ from the last unit''s snapshot (a file changed again just now, or is not where the image reads it): adopt_changes took nothing. checkpoint { accept: true } asks the user to close the unit over the files as they are.' ] ]) ].
 	keep := (aCall argument: 'keep') ifNil: [ #() ].
 	names := StringBuilder new.
 	files do: [ :file | names nextPutAll: (file at: 'path') ] separatedBy: [ names nextPutAll: ', ' ].

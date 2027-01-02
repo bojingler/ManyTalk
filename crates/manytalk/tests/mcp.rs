@@ -1932,9 +1932,244 @@ fn whatever_the_build_reads_an_adoption_takes_in() {
     for (live, built) in live.iter().zip(&built) {
         assert_eq!(live.len(), built.len());
         for (live, built) in live.iter().zip(built) {
-            assert_eq!(live, built);
+            // A save writes its file's line ends, which the build reads, and the image has its own.
+            assert_eq!(live.replace("\\r", ""), built.replace("\\r", ""));
         }
     }
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+}
+
+/// What differs in form alone is no change (ADR-035 K.8): a checkout on Windows gives every file of a
+/// project CRLF, and somebody writes a header in another order. Nobody is asked, no save is refused, a unit
+/// closes, and a save writes the line ends that its file has. A file that differs in what it says is asked
+/// about, beside them; so is a method with a line break in a string, which has another value then.
+#[test]
+fn a_file_in_another_form_is_no_change() {
+    let Some(project) = shapes("line-ends") else {
+        return;
+    };
+    let src = project.join("src/Shapes");
+    let header = |name: &str| {
+        format!(
+            "\"{name}: it's made\nfor a test.\"\nClass {{\n\t#name : #{name},\n\t#superclass : #IdentityObject,\n\t#instVars : [ 'a' ],\n\t#category : 'Shapes'\n}}"
+        )
+    };
+    // More files than a poll hands over the texts of.
+    let names: Vec<String> = (0..40).map(|k| format!("Line{k}")).collect();
+    let path = |name: &str| src.join(format!("{name}.class.st"));
+    for name in &names {
+        std::fs::write(
+            path(name),
+            format!(
+                "{}\n\n{{ #category : #probe }}\n{name} >> answer [\n\t\"It's\n\ttwo lines.\"\n\n\t^ $'\n]\n",
+                header(name)
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        path("Broken"),
+        format!(
+            "{}\n\n{{ #category : #probe }}\nBroken >> lines [\n\t^ 'one\ntwo'\n]\n",
+            header("Broken")
+        ),
+    )
+    .unwrap();
+    // Keys that say nothing to a build, and a method's too.
+    std::fs::write(
+        path("Odd"),
+        "Class {\n\t#name : #Odd,\n\t#superclass : #IdentityObject,\n\t#package : 'Elsewhere',\n\t#traits : 'TOne'\n}\n\n{ #note : 1 }\nOdd >> a [\n\t^ 1\n]\n",
+    )
+    .unwrap();
+    let kernel = repo_root().join("corpus");
+    let mut mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    let w = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"forms"}"#)));
+    let save = |mcp: &mut Mcp, id: u32, name: &str| {
+        mcp.ask(
+            id,
+            &modern_call(
+                id,
+                "save_method",
+                &format!(
+                    r#"{{"workspace":"{w}","class":"{name}","side":"instance","source":"later\n\t\"Saved.\"\n\t^ 'it''s'","category":"later","base":"absent"}}"#
+                )
+                .replace("\"Saved.\"", "\\\"Saved.\\\""),
+            ),
+        )
+    };
+    let crlf = |text: &str| text.replace('\n', "\r\n");
+    // What the image only has by now, and no file, is no change on disk either.
+    let evaluated = mcp.ask(
+        20,
+        &modern_call(
+            20,
+            "evaluate",
+            &format!(
+                r#"{{"workspace":"{w}","source":"Behavior in: Line3 addSelector: #answer withMethod: (Compiler compile: 'answer ^ 7' in: Line3 classified: #probe)"}}"#
+            ),
+        ),
+    );
+    assert!(evaluated.contains("\"isError\":false"), "{evaluated}");
+    for folder in [&src, &project.join("src/Shapes-Tests")] {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_name() != "Broken.class.st" {
+                let text = std::fs::read_to_string(entry.path()).unwrap();
+                assert!(!text.contains('\r'));
+                std::fs::write(entry.path(), crlf(&text)).unwrap();
+            }
+        }
+    }
+    // The last of them, whose text no poll has asked for.
+    let before = std::fs::read_to_string(path("Line9")).unwrap();
+    let saved = save(&mut mcp, 2, "Line9");
+    assert!(
+        saved.contains("\"written\":[\"Shapes/Line9.class.st\"]"),
+        "{saved}"
+    );
+    assert!(saved.contains("\"warnings\":[]"), "{saved}");
+    assert_eq!(
+        std::fs::read_to_string(path("Line9")).unwrap(),
+        before.clone()
+            + &crlf("\n{ #category : #later }\nLine9 >> later [\n\t\"Saved.\"\n\t^ 'it''s'\n]\n")
+    );
+    let arguments = format!(r#"{{"workspace":"{w}"}}"#);
+    let none = mcp.ask(3, &call_with(3, "adopt_changes", &arguments, ASKING, ""));
+    assert!(none.contains("Nothing differs on disk"), "{none}");
+    let info = mcp.ask(4, &modern_call(4, "image_info", "{}"));
+    assert!(info.contains("\"diverged\":[]"), "{info}");
+    assert!(info.contains("\"filesChanged\":null"), "{info}");
+
+    // One of another form, beside two that say something else.
+    let edit = |name: &str, old: &str, new: &str| {
+        let text = std::fs::read_to_string(path(name)).unwrap();
+        assert!(text.contains(old), "{text}");
+        std::fs::write(path(name), text.replace(old, new)).unwrap();
+    };
+    edit(
+        "Line1",
+        "\t#name : #Line1,\r\n\t#superclass : #IdentityObject,",
+        "\t#superclass : #IdentityObject,\r\n\t#name : #Line1,",
+    );
+    edit("Line2", "^ $'", "^ 2");
+    edit("Broken", "\n", "\r\n");
+    let asked = mcp.ask(5, &call_with(5, "adopt_changes", &arguments, ASKING, ""));
+    assert!(asked.contains("Line2 >> answer"), "{asked}");
+    assert!(asked.contains("Broken >> lines"), "{asked}");
+    assert!(!asked.contains("Line1"), "{asked}");
+    let state = json_string(&asked, "requestState").unwrap_or_else(|| panic!("{asked}"));
+    let yes = format!(
+        r#""requestState":"{state}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"adopt"}}}}}}"#
+    );
+    let adopted = mcp.ask(6, &call_with(6, "adopt_changes", &arguments, ASKING, &yes));
+    assert!(adopted.contains("\"remaining\":[]"), "{adopted}");
+    assert!(!adopted.contains("filesChanged"), "{adopted}");
+    let saved = save(&mut mcp, 7, "Line1");
+    assert!(
+        saved.contains("\"written\":[\"Shapes/Line1.class.st\"]"),
+        "{saved}"
+    );
+    let value = mcp.ask(
+        8,
+        &modern_call(
+            8,
+            "evaluate",
+            &format!(
+                r#"{{"workspace":"{w}","source":"{{ Line2 new answer. Broken new lines includes: Character cr }}"}}"#
+            ),
+        ),
+    );
+    assert!(value.contains("2 true"), "{value}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+}
+
+/// What a save takes out of a file, since the image doesn't keep it, is said (ADR-035 B.5): the other keys
+/// before a method, the comment after them, and the header's keys that no build reads. A method that isn't
+/// saved keeps them.
+#[test]
+fn a_save_says_what_it_takes_out_of_the_file() {
+    let Some(project) = shapes("losses") else {
+        return;
+    };
+    let file = project.join("src/Shapes/Noted.class.st");
+    std::fs::write(
+        &file,
+        "Class {\n\t#name : #Noted,\n\t#superclass : #IdentityObject,\n\t#traits : 'TOne',\n\t#tag : 'Tools',\n\t#category : 'Shapes',\n\t#package : 'Shapes'\n}\n\n{ #note : 'mine', #category : #probe }\n\"Why it's so.\"\nNoted >> answer [\n\t^ 1\n]\n\n{ #note : 'kept', #category : #probe }\nNoted >> other [\n\t^ 1\n]\n",
+    )
+    .unwrap();
+    let kernel = repo_root().join("corpus");
+    let mut mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    let w = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"losses"}"#)));
+    let read = mcp.ask(
+        2,
+        &modern_call(
+            2,
+            "method_source",
+            &format!(
+                r#"{{"workspace":"{w}","class":"Noted","side":"instance","selector":"answer"}}"#
+            ),
+        ),
+    );
+    let saved = mcp.ask(
+        3,
+        &modern_call(
+            3,
+            "save_method",
+            &format!(
+                r#"{{"workspace":"{w}","class":"Noted","side":"instance","source":"answer\n\t^ 2","category":"probe","base":"{}"}}"#,
+                base_of(&read)
+            ),
+        ),
+    );
+    assert!(
+        saved.contains(
+            "no longer has it: #note, the comment after the dictionary of Noted >> answer."
+        ),
+        "{saved}"
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("#note : 'kept'"), "{text}");
+    assert!(!text.contains("#note : 'mine'"), "{text}");
+    assert!(text.contains("#traits"), "{text}");
+    let described = mcp.ask(
+        4,
+        &modern_call(
+            4,
+            "describe_class",
+            &format!(r#"{{"workspace":"{w}","class":"Noted"}}"#),
+        ),
+    );
+    let defined = mcp.ask(
+        5,
+        &modern_call(
+            5,
+            "define_class",
+            &format!(
+                r#"{{"workspace":"{w}","package":"Shapes","definition":"Class {{ #name : #Noted, #superclass : #IdentityObject, #instVars : [ 'a' ], #category : 'Shapes' }}","base":"{}"}}"#,
+                base_of(&described)
+            ),
+        ),
+    );
+    assert!(
+        defined.contains("no longer has it: #traits, #tag, #package of the class's header."),
+        "{defined}"
+    );
     mcp.close();
     let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
     assert!(status.success(), "{errors}");

@@ -227,7 +227,7 @@ SourcesWriter >> writePackage: aPackageName [
 	isNew ifTrue: [ | keeping |
 		keeping := (self whatKeepsBack: aPackageName asString), (self whatIsTwiceWith: lying of: aPackageName asString).
 		keeping isEmpty ifFalse: [ ^ self answerWritten: written asArray warnings: warnings asArray, (keeping collect: [ :each | path, ' was not written. ', each ]) ] ].
-	(self write: (self tonelOfPackage: record) to: path)
+	(self write: (self text: (self tonelOfPackage: record) withLineEnds: (self lineEndOf: (self read: path))) to: path)
 		ifTrue: [
 			owedPackages remove: aPackageName asSymbol.
 			isNew ifTrue: [ newPackages add: aPackageName asString ].
@@ -930,8 +930,9 @@ SourcesWriter >> warnOfMethodsInNoFile: aClass only: someKeysOrNil but: stayingK
 { #category : #syncing }
 SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: goneKeysOrNil written: written warnings: warnings [
 	"Make the file of anUpdate, a ClassFileUpdate, hold the image's methods that belong to it — only the chunks someKeysOrNil name, or all —, the header too when aBoolean; add its path to written when it was written, a sentence to warnings when it could not be read or written. A file that would not change is not written, nor one whose new text would not read back (text:readsBackAs:only:, slice WS-MC5). A chunk whose method belongs to another file now stays, and is among anUpdate's staying, but for those that goneKeysOrNil names: they are taken out. What anUpdate misses and what stays in it is set anew, for all of someKeysOrNil."
-	| path methods bytes missed var text |
+	| path methods bytes missed var text losses |
 	path := anUpdate path.
+	losses := OrderedCollection new.
 	methods := self methodsOf: anUpdate subject kind: anUpdate kind package: anUpdate package.
 	anUpdate keys: (methods collect: [ :each | self keyOf: each ]); staying: #().
 	bytes := self bytesOf: anUpdate.
@@ -953,7 +954,7 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 			| staying gone |
 			gone := self setOf: goneKeysOrNil.
 			staying := (self keysIn: bytes movedFrom: methods of: anUpdate subject only: someKeysOrNil) reject: [ :key | gone notNil and: [ gone includes: key ] ].
-			text := self edit: (anUpdate isClassFile ifTrue: [ self bytes: bytes inPackage: anUpdate package ] ifFalse: [ bytes ]) class: anUpdate subject methods: methods only: someKeysOrNil staying: staying header: aBoolean.
+			text := self edit: (anUpdate isClassFile ifTrue: [ self bytes: bytes inPackage: anUpdate package ] ifFalse: [ bytes ]) class: anUpdate subject methods: methods only: someKeysOrNil staying: staying header: aBoolean losses: losses.
 			text isNil ifTrue: [
 				self say: path, ' was not written: it does not read as a Tonel class or extension file' in: warnings.
 				^ anUpdate missed: someKeysOrNil ].
@@ -973,6 +974,8 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 		^ anUpdate missed: missed value ].
 	(self write: text to: path) ifTrue: [
 		(written includes: path) ifFalse: [ written add: path ].
+		losses isEmpty ifFalse: [
+			self say: path, ' had what the image doesn''t keep, and no longer has it: ', (losses inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, '; ', each ] ]), '. Put it back by hand if somebody needs it' in: warnings ].
 		bytes isNil ifTrue: [ self warnOfCapitalsOf: path in: warnings ].
 		^ anUpdate finished ].
 	self say: (self notWritten: path) in: warnings.
@@ -1102,11 +1105,12 @@ SourcesWriter >> bytes: bytes inPackage: aPackageName [
 ]
 
 { #category : #syncing }
-SourcesWriter >> edit: bytes class: aClass methods: someMethods only: someKeysOrNil staying: stayingKeys header: aBoolean [
+SourcesWriter >> edit: bytes class: aClass methods: someMethods only: someKeysOrNil staying: stayingKeys header: aBoolean losses: losses [
 	"The text of the Tonel file bytes with the chunks someKeysOrNil name (all, when nil) made the image's: a chunk whose method someMethods holds is kept when its source and category are the method's or its text is the method's rendering, and replaced by the rendering otherwise; a chunk whose method someMethods does not hold is removed with the blank lines before it, unless it is one of stayingKeys; a method of someMethods no chunk holds is added after the last method. The header is kept, or rendered from the image when aBoolean. nil when bytes do not read as a Tonel class or extension file."
-	| split headerEnd out var next seen tail methods wanted staying |
+	| split headerEnd out var next seen tail methods wanted staying lineEnd |
 	split := self chunksOf: bytes.
 	split isNil ifTrue: [ ^ nil ].
+	lineEnd := self lineEndOf: bytes.
 	methods := self methodsByKeyOf: someMethods.
 	wanted := self setOf: someKeysOrNil.
 	staying := stayingKeys asSet.
@@ -1116,7 +1120,8 @@ SourcesWriter >> edit: bytes class: aClass methods: someMethods only: someKeysOr
 		ifTrue: [ | bom |
 			bom := self bomSizeOf: bytes.
 			bom > 0 ifTrue: [ out nextPutAll: (bytes decodeUtf8From: 1 to: bom) ].
-			out nextPutAll: (self headerOf: aClass replacing: (bytes decodeUtf8From: bom + 1 to: headerEnd)) ]
+			self note: (self extrasOfHeader: (bytes decodeUtf8From: bom + 1 to: headerEnd)) of: 'the class''s header' in: losses.
+			out nextPutAll: (self text: (self headerOf: aClass replacing: (bytes decodeUtf8From: bom + 1 to: headerEnd)) withLineEnds: lineEnd) ]
 		ifFalse: [ out nextPutAll: (bytes decodeUtf8From: 1 to: headerEnd) ].
 	next := headerEnd + 1.
 	seen := Set new.
@@ -1133,7 +1138,9 @@ SourcesWriter >> edit: bytes class: aClass methods: someMethods only: someKeysOr
 					ifFalse: [
 						seen add: key.
 						out nextPutAll: (((wanted isNil or: [ wanted includes: key ]) and: [ (self chunk: chunk of: bytes holds: method) not ])
-							ifTrue: [ self renderingOf: method ]
+							ifTrue: [
+								self note: (self extrasOfChunk: chunk of: bytes) of: (self nameOf: key in: aClass) in: losses.
+								self text: (self renderingOf: method) withLineEnds: lineEnd ]
 							ifFalse: [ bytes decodeUtf8From: (chunk at: 1) to: (chunk at: 3) ]) ].
 				next := (chunk at: 3) + 1 ] ].
 	tail := bytes decodeUtf8From: next to: bytes size.
@@ -1141,21 +1148,117 @@ SourcesWriter >> edit: bytes class: aClass methods: someMethods only: someKeysOr
 		| key |
 		key := self keyOf: method.
 		((wanted isNil or: [ wanted includes: key ]) and: [ (seen includes: key) not ]) ifTrue: [
-			out lf; lf; nextPutAll: (self renderingOf: method) ] ].
+			out nextPutAll: lineEnd; nextPutAll: lineEnd; nextPutAll: (self text: (self renderingOf: method) withLineEnds: lineEnd) ] ].
 	out nextPutAll: tail.
-	(tail isEmpty or: [ tail last ~= Character lf ]) ifTrue: [ out lf ].
+	(tail isEmpty or: [ tail last ~= Character lf ]) ifTrue: [ out nextPutAll: lineEnd ].
 	^ out contents
+]
+
+{ #category : #'line ends' }
+SourcesWriter >> lineEndOf: bytesOrNil [
+	"The line end of a file's first line, CRLF or LF, in which a save writes what is new in it: a checkout on Windows gives every file CRLF. LF for no file, and for one of a single line."
+	| first |
+	bytesOrNil isNil ifTrue: [ ^ Character lf asString ].
+	first := self indexOf: 10 in: bytesOrNil from: 1.
+	^ (first notNil and: [ first > 1 and: [ (bytesOrNil at: first - 1) = 13 ] ])
+		ifTrue: [ String with: Character cr with: Character lf ]
+		ifFalse: [ Character lf asString ]
+]
+
+{ #category : #'line ends' }
+SourcesWriter >> text: aString withLineEnds: anEnd [
+	"aString, a part of a file, with anEnd for each of its line ends, CRLF or LF, but for those in a string literal, where they are its value, and a character that a $ stands before. Over the bytes, since a text beyond ASCII is slow to read by its characters."
+	| bytes size out var at var from var quote var kept |
+	((anEnd size = 1 and: [ (aString includes: Character cr) not ]) or: [ (aString includes: Character lf) not ]) ifTrue: [ ^ aString ].
+	bytes := aString utf8Encoded.
+	size := bytes size.
+	out := StringBuilder new.
+	at := 1.
+	from := 1.
+	quote := 0.
+	kept := 0.
+	[ at <= size ] whileTrue: [ | byte |
+		byte := bytes at: at.
+		(quote = 0 and: [ byte = 36 ])
+			ifTrue: [
+				kept := at + 1.
+				at := at + 2 ]
+			ifFalse: [
+				quote = 0
+					ifTrue: [ (byte = 39 or: [ byte = 34 ]) ifTrue: [ quote := byte ] ]
+					ifFalse: [ byte = quote ifTrue: [ quote := 0 ] ].
+				(byte = 10 and: [ quote ~= 39 ]) ifTrue: [ | stop |
+					stop := (at > from and: [ at - 1 > kept and: [ (bytes at: at - 1) = 13 ] ]) ifTrue: [ at - 2 ] ifFalse: [ at - 1 ].
+					out nextPutAll: (bytes decodeUtf8From: from to: stop); nextPutAll: anEnd.
+					from := at + 1 ].
+				at := at + 1 ] ].
+	^ (out nextPutAll: (bytes decodeUtf8From: from to: size); contents)
+]
+
+{ #category : #'line ends' }
+SourcesWriter >> source: aString saysTheSameAs: anotherString [
+	"Whether two sources of a method, or two parts of a file, are the same but for the line ends, CRLF or LF, outside of their string literals."
+	| lf |
+	aString = anotherString ifTrue: [ ^ true ].
+	((aString includes: Character cr) or: [ anotherString includes: Character cr ]) ifFalse: [ ^ false ].
+	lf := Character lf asString.
+	^ (self text: aString withLineEnds: lf) = (self text: anotherString withLineEnds: lf)
+]
+
+{ #category : #syncing }
+SourcesWriter >> extrasOfHeader: aString [
+	"What a class file's header has and the image doesn't keep: the keys that the reader doesn't know, such as #traits, and #tag and #package."
+	| definition |
+	definition := [ ClassDefinitionReader read: aString ] on: Error do: [ :error | ^ #() ].
+	^ ((definition extra ifNil: [ #() ]) collect: [ :each | each key printString ]) asArray
+]
+
+{ #category : #syncing }
+SourcesWriter >> extrasOfChunk: aChunk of: bytes [
+	"What a file has before a method and the image doesn't keep: other keys than #category in the dictionary, and a comment after it."
+	| extras |
+	(aChunk at: 8) isNil ifTrue: [ ^ #() ].
+	extras := OrderedCollection new.
+	([ ClassDefinitionReader keysIn: (bytes decodeUtf8From: (aChunk at: 1) to: (aChunk at: 8)) ] on: Error do: [ :error | error return: #() ])
+		do: [ :key | key == #category ifFalse: [ extras add: key printString ] ].
+	(bytes decodeUtf8From: (aChunk at: 8) + 1 to: (aChunk at: 2) - 1) trimmed isEmpty ifFalse: [ extras add: 'the comment after the dictionary' ].
+	^ extras asArray
+]
+
+{ #category : #syncing }
+SourcesWriter >> note: someExtras of: aName in: losses [
+	"Words for what a save of aName leaves out, among losses."
+	someExtras isEmpty ifTrue: [ ^ self ].
+	losses add: (someExtras inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]), ' of ', aName
 ]
 
 { #category : #chunks }
 SourcesWriter >> chunk: aChunk of: bytes holds: aMethod [
-	"Whether the chunk is aMethod as it stands: its source — the pattern, a space and the body, as the Tonel reader keeps it — and its category the method's (categoryOfChunk:of:), or its text the method's rendering. A method without a category, and one with the word for that, are the same."
-	(self sourceOfChunk: aChunk of: bytes) = aMethod sourceCode ifTrue: [ | mine theirs |
-		((aChunk at: 8) notNil and: [ (bytes decodeUtf8From: (aChunk at: 1) to: (aChunk at: 8)) = (self metadataOf: aMethod) ]) ifTrue: [ ^ true ].
-		mine := aMethod category.
-		theirs := self categoryOfChunk: aChunk of: bytes.
-		(mine = theirs or: [ { mine. theirs } allSatisfy: [ :each | each isNil or: [ each = #'as yet unclassified' ] ] ]) ifTrue: [ ^ true ] ].
-	^ (bytes decodeUtf8From: (aChunk at: 1) to: (aChunk at: 3)) = (self renderingOf: aMethod)
+	"Whether the chunk is aMethod as it stands: its source — the pattern, a space and the body, as the Tonel reader keeps it — or its text after the category is that of the method's rendering, and its category is the method's (categoryOfChunk:of:). Line ends are form in both (source:saysTheSameAs:). A method without a category, and one with the word for that, are the same."
+	| rendering metadata |
+	(self source: (self sourceOfChunk: aChunk of: bytes) saysTheSameAs: aMethod sourceCode) ifTrue: [ ^ self chunk: aChunk of: bytes isInCategoryOf: aMethod ].
+	rendering := self renderingOf: aMethod.
+	metadata := (self metadataOf: aMethod), (String with: Character lf).
+	^ (self
+		source: (bytes decodeUtf8From: (aChunk at: 2) to: (aChunk at: 3))
+		saysTheSameAs: ((rendering beginsWith: metadata) ifTrue: [ rendering copyFrom: metadata size + 1 to: rendering size ] ifFalse: [ rendering ]))
+			and: [ self chunk: aChunk of: bytes isInCategoryOf: aMethod ]
+]
+
+{ #category : #chunks }
+SourcesWriter >> chunk: aChunk of: bytes saysTheSameAs: anotherChunk of: otherBytes [
+	"Whether a method is the same in two versions of a file, which may differ in form. Nothing has changed on disk then, whatever the image has by now."
+	^ (self source: (self sourceOfChunk: aChunk of: bytes) saysTheSameAs: (self sourceOfChunk: anotherChunk of: otherBytes))
+		and: [ (self isRead: anotherChunk of: otherBytes) and: [ (self categoryOfChunk: aChunk of: bytes) = (self categoryOfChunk: anotherChunk of: otherBytes) ] ]
+]
+
+{ #category : #chunks }
+SourcesWriter >> chunk: aChunk of: bytes isInCategoryOf: aMethod [
+	| mine theirs |
+	((aChunk at: 8) notNil and: [ (bytes decodeUtf8From: (aChunk at: 1) to: (aChunk at: 8)) = (self metadataOf: aMethod) ]) ifTrue: [ ^ true ].
+	mine := aMethod category.
+	theirs := self categoryOfChunk: aChunk of: bytes.
+	^ mine = theirs or: [ { mine. theirs } allSatisfy: [ :each | each isNil or: [ each = #'as yet unclassified' ] ] ]
 ]
 
 { #category : #rendering }
@@ -1266,7 +1369,16 @@ SourcesWriter >> read: aRelativePath [
 
 { #category : #files }
 SourcesWriter >> write: aString to: aRelativePath [
-	"Replace the file aRelativePath names under the directory with aString's bytes; whether it was written. Since slice WS-MV5 the reason of a refusal is kept (lastRefusal; reasonOfRefusal:of:), so that the warning names a conflict or a read-only process (notWritten:)."
+	"Replace the file aRelativePath names under the directory with aString's bytes; whether it was written. A file that changed on disk is refused, unless a comparison finds that it changed in form alone: then once more."
+	(self tryToWrite: aString to: aRelativePath) ifTrue: [ ^ true ].
+	(lastRefusal notNil and: [ lastRefusal beginsWith: 'conflict:' ]) ifFalse: [ ^ false ].
+	self look: { aRelativePath } asReadOnlyCopy.
+	^ (diverged includesKey: aRelativePath) not and: [ self tryToWrite: aString to: aRelativePath ]
+]
+
+{ #category : #files }
+SourcesWriter >> tryToWrite: aString to: aRelativePath [
+	"write:to: once. Since slice WS-MV5 the reason of a refusal is kept (lastRefusal; reasonOfRefusal:of:), so that the warning names a conflict or a read-only process (notWritten:)."
 	lastRefusal := nil.
 	^ [ files write: directory, '/', aRelativePath contents: aString. true ]
 		on: Error
@@ -1965,7 +2077,7 @@ SourcesWriter >> returnOf: aTarget [
 
 { #category : #'disk changes' }
 SourcesWriter >> take: aFile epoch: anEpoch [
-	"One file the host answered with its texts as differing from its base — { path, hash, baseHash, base, disk }, { path, hash, baseHash, deferred } or { path, hash, unread } —: its targets (targetsOfFile:base:disk:), kept with the hashes and anEpoch they were compared at (for a package.st its record's state, comparisonKeyOf:epoch:); with none it is its base again (rebase:hash:), else it is listed and each target's new disk version announced (announce:in:). A deferred file is listed, its targets not yet known, and compared at a later poll."
+	"One file the host answered with its texts as differing from its base — { path, hash, baseHash, base, disk }, { path, hash, baseHash, deferred } or { path, hash, unread } —: its targets (targetsOfFile:base:disk:), kept with the hashes and anEpoch they were compared at (for a package.st its record's state, comparisonKeyOf:epoch:); with none it differs in form alone, or the image has caught up with it: what is on disk is its base from now on, and what the journal expects, and nobody is asked (adopt:hash:); else it is listed and each target's new disk version announced (announce:in:). A deferred file is listed, its targets not yet known, and compared at a later poll."
 	| path hash baseHash targets var known |
 	path := aFile at: 'path'.
 	hash := aFile at: 'hash' ifAbsent: [ nil ].
@@ -1983,7 +2095,7 @@ SourcesWriter >> take: aFile epoch: anEpoch [
 			(self targetsOfFile: path base: (aFile at: 'base' ifAbsent: [ nil ]) disk: (aFile at: 'disk' ifAbsent: [ nil ])) collect: [ :target |
 				((target at: 2) == #file and: [ (target at: 10) isNil ]) ifTrue: [ self unreadTargetOf: path hash: hash ] ifFalse: [ target ] ] ].
 	targets isEmpty ifTrue: [
-		(self rebase: path hash: hash) ifTrue: [
+		(self adopt: path hash: hash) ifTrue: [
 			"No poll names it any more: a class's file that went to another folder is looked for here (classFilesOf:)."
 			(path endsWith: '.class.st') ifTrue: [ likeImage add: path ].
 			self forget: path ].
@@ -1994,14 +2106,8 @@ SourcesWriter >> take: aFile epoch: anEpoch [
 ]
 
 { #category : #'disk changes' }
-SourcesWriter >> rebase: aPath hash: aHashOrNil [
-	"Make aPath's bytes now — whose SHA-256 is aHashOrNil, nil for a file that is gone — its base (the host's sourcesRebase): whether the host took it, which it does not when the file changed again."
-	^ [ self host rebase: aPath hash: (aHashOrNil ifNil: [ 'absent' ]) ] on: Error do: [ :error | error return: false ]
-]
-
-{ #category : #'disk changes' }
 SourcesWriter >> adopt: aPath hash: aHashOrNil [
-	"As rebase:hash:, for a file a session took in (adopted:hash:keep:): under the change journal it is what the rewind's detection expects too (J.7)."
+	"Make aPath's bytes now — whose SHA-256 is aHashOrNil, nil for a file that is gone — its base, and under the change journal what the rewind's detection expects (J.7): a session took the file in, or a comparison found that the image has what it says. Answers whether the host took it, which it does not when the file changed again."
 	^ [ self host adopt: aPath hash: (aHashOrNil ifNil: [ 'absent' ]) ] on: Error do: [ :error | error return: false ]
 ]
 
@@ -2117,7 +2223,7 @@ SourcesWriter >> classTargetsOf: aClassName kind: aKind package: aPackageName ba
 		diskChunk := diskChunks at: word ifAbsent: [ nil ].
 		baseText := baseChunk ifNotNil: [ :chunk | baseBytes decodeUtf8From: (chunk at: 1) to: (chunk at: 3) ].
 		diskText := diskChunk ifNotNil: [ :chunk | diskBytes decodeUtf8From: (chunk at: 1) to: (chunk at: 3) ].
-		baseText = diskText ifFalse: [
+		(baseText = diskText or: [ baseChunk notNil and: [ diskChunk notNil and: [ self chunk: baseChunk of: baseBytes saysTheSameAs: diskChunk of: diskBytes ] ] ]) ifFalse: [
 			(diskChunk isNil or: [ self isRead: diskChunk of: diskBytes ]) ifFalse: [ ^ { self unreadTargetOf: aPath hash: nil } ].
 			image := methods at: word ifAbsent: [ nil ].
 			(diskChunk isNil
@@ -2174,13 +2280,14 @@ SourcesWriter >> header: aString says: anotherString in: aPackageName [
 
 { #category : #'disk changes' }
 SourcesWriter >> headerTargetOf: aClassOrNil named: aClassName folder: aFolderName base: baseBytes split: baseSplit disk: diskBytes split: diskSplit [
-	"The class file's header — its comment and definition — as a target when it differs on disk (targetsOfFile:base:disk:), or nil. The image's version is its rendering (headerOf:replacing:); and two headers are the same where they say the same (header:says:in:): another order, or a category written as a Symbol, is no change.
+	"The class file's header — its comment and definition — as a target when it differs on disk (targetsOfFile:base:disk:), or nil. The image's version is its rendering (headerOf:replacing:); and two headers are the same where they say the same (header:says:in:): another order, or a category written as a Symbol, is no change. Nor is another form of what the file said before, whatever the image has by now.
 	The folder is a part of what the file says: a class whose file is in another package's folder now is in that package, whatever its header has."
 	| baseHeader diskHeader image changed place |
 	baseHeader := baseSplit ifNotNil: [ :split | baseBytes decodeUtf8From: 1 to: (split at: 1) ].
 	diskHeader := diskSplit ifNotNil: [ :split | diskBytes decodeUtf8From: 1 to: (split at: 1) ].
 	baseHeader = diskHeader ifTrue: [ ^ nil ].
 	place := self packageOfFolder: aFolderName.
+	(baseHeader notNil and: [ diskHeader notNil and: [ self header: baseHeader saysTheSameAs: diskHeader ] ]) ifTrue: [ ^ nil ].
 	image := aClassOrNil == nil ifTrue: [ nil ] ifFalse: [ self headerOf: aClassOrNil replacing: (diskHeader ifNil: [ baseHeader ifNil: [ '' ] ]) ].
 	(diskHeader isNil
 		ifTrue: [ image isNil ]
@@ -2189,6 +2296,12 @@ SourcesWriter >> headerTargetOf: aClassOrNil named: aClassName folder: aFolderNa
 		ifTrue: [ image notNil ]
 		ifFalse: [ aClassOrNil == nil or: [ (self header: (self headerOf: aClassOrNil replacing: baseHeader) says: baseHeader in: place) not ] ].
 	^ { 'class ', aClassName. #class. aClassName. nil. nil. (changed ifTrue: [ #both ] ifFalse: [ #disk ]). diskHeader. nil. image. baseHeader } asReadOnlyCopy
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> header: aString saysTheSameAs: anotherString [
+	"Whether two versions of a file's header say the same, whatever they say: what somebody was told when the file came in, such as a #package that isn't the folder's, is said once."
+	^ [ (ClassDefinitionReader read: aString) saysTheSameAs: (ClassDefinitionReader read: anotherString) ] on: Error do: [ :error | error return: false ]
 ]
 
 { #category : #'disk changes' }
@@ -2232,12 +2345,12 @@ SourcesWriter >> packageTargetsOf: aPackageName base: aBaseTextOrNil disk: aDisk
 
 { #category : #'disk changes' }
 SourcesWriter class >> partsOfPackageText: aTextOrNil [
-	"What a package.st's text declares, for a comparison (slice WS-K45; ClassDefinitionReader readPackage:): a read-only { name. requires. comment. temporaries. classVariables. others' text } — the comment nil when empty, the #globals and other keys printed —, nil for no text, #unreadable for one that does not read."
+	"What a package.st's text declares, for a comparison (slice WS-K45; ClassDefinitionReader readPackage:): a read-only { name. requires. comment. temporaries. classVariables. others' text } — the comment nil when empty and with LF for its line ends, the #globals and other keys printed —, nil for no text, #unreadable for one that does not read."
 	| read |
 	aTextOrNil isNil ifTrue: [ ^ nil ].
 	read := [ ClassDefinitionReader readPackage: aTextOrNil ] on: Error do: [ :error | error return: nil ].
 	read isNil ifTrue: [ ^ #unreadable ].
-	^ { read at: 1. read at: 2. ((read at: 3) isNil or: [ (read at: 3) isEmpty ]) ifTrue: [ nil ] ifFalse: [ read at: 3 ]. read at: 4. read at: 5. (read at: 6) asArray printString } asReadOnlyCopy
+	^ { read at: 1. read at: 2. ((read at: 3) isNil or: [ (read at: 3) isEmpty ]) ifTrue: [ nil ] ifFalse: [ (read at: 3) copyReplaceAll: (String with: Character cr with: Character lf) with: Character lf asString ]. read at: 4. read at: 5. (read at: 6) asArray printString } asReadOnlyCopy
 ]
 
 { #category : #'disk changes' }
@@ -2245,7 +2358,7 @@ SourcesWriter class >> package: aPackage hasParts: someParts named: aPackageName
 	"Whether the package record aPackage is what someParts (partsOfPackageText:) declare for the directory aPackageName: the same name, requirements, comment — none and the empty one alike — and policies. The #globals and other keys are no part of a record."
 	^ (someParts at: 1) asString = aPackageName asString
 		and: [ (someParts at: 2) asArray = (aPackage requires asArray collect: [ :each | each asSymbol ])
-		and: [ (someParts at: 3) = ((aPackage comment isNil or: [ aPackage comment isEmpty ]) ifTrue: [ nil ] ifFalse: [ aPackage comment ])
+		and: [ (ClassDefinition isComment: (someParts at: 3) like: ((aPackage comment isNil or: [ aPackage comment isEmpty ]) ifTrue: [ nil ] ifFalse: [ aPackage comment ]))
 		and: [ (someParts at: 4) == aPackage temporaries
 		and: [ (someParts at: 5) == aPackage classVariables ] ] ] ]
 ]
@@ -2300,7 +2413,7 @@ SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys [
 
 { #category : #requests }
 SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys taken: someTakenKeys [
-	"After a session applied the disk's versions of aPath's targets (ToolSession's code.loadFromDisk; ADR-035 K.8), the file's bytes aHashOrNil as the session saw them: polled again; when every target changed on disk is the image's now but those someKeys names — whose image's versions the user kept —, the file is taken in (adopt:hash:, so that under the change journal it is what the rewind's detection expects too — the review of slice WS-MV5, M1: the poll's own rebase, which a file holding the image's code gets, leaves the journal's expectation where it was) and the kept ones are written over it. someTakenKeys names targets the session took in otherwise — the removals of a class file moved to another package directory, which its move kept (ToolSession >> movesIn:). Answers a read-only { state. written. warnings. remaining }: state #adopted, #changedAgain (the file changed after it was read: nothing taken) or #remaining (remaining the keys of the targets still differing: one could not be taken in)."
+	"After a session applied the disk's versions of aPath's targets (ToolSession's code.loadFromDisk; ADR-035 K.8), the file's bytes aHashOrNil as the session saw them: polled again; when every target changed on disk is the image's now but those someKeys names — whose image's versions the user kept —, the file is taken in (adopt:hash:, so that under the change journal it is what the rewind's detection expects too) and the kept ones are written over it. someTakenKeys names targets the session took in otherwise — the removals of a class file moved to another package directory, which its move kept (ToolSession >> movesIn:). Answers a read-only { state. written. warnings. remaining }: state #adopted, #changedAgain (the file changed after it was read: nothing taken) or #remaining (remaining the keys of the targets still differing: one could not be taken in)."
 	({ aPath. aHashOrNil. someKeys. someTakenKeys } allSatisfy: [ :each | self isPlain: each ]) ifFalse: [ ^ { #changedAgain. #(). #('the sources writer takes plain data alone: nothing was taken in'). #() } asReadOnlyCopy ].
 	^ (self adoptedFiles: { { aPath. aHashOrNil. someKeys. someTakenKeys } }) first
 ]

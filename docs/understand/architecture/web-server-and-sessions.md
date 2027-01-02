@@ -442,6 +442,9 @@ The folder is a part of what is compared, for it decides the package, as in a bu
 package is said and put right by the next save. What a build reads is taken in, and nothing differs afterwards, in whatever form it is written.
 Of a class that has files in two folders nothing comes in until one of them is deleted.
 
+A file that says what the image has, in another form, is the image's from the comparison on, for the writer and for the journal: other line ends, which a checkout on Windows gives
+to every file, or another order of keys. A save writes the line end of the file's first line.
+
 What a header does to the instance variables of a class that exists is a `DiskHeaders`' matter. It classifies each before anything is taken in, has a
 question where values would go or a name is open, and knows the files' versions of the methods that use such a variable, which go
 along with the header in one change (`adoptClass:path:application:headers:`). The methods that got the new name by themselves are

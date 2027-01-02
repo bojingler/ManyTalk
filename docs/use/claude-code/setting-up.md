@@ -65,7 +65,8 @@ git init && git add . && git commit -m 'A new project'
 Put it under git before Claude begins. Git then shows each change and can undo it. The folder `build/` is left out of git:
 the image and the record of the session are there. [More about projects](../cli.md#application-projects).
 
-On Windows, files may be saved with or without a byte-order mark, and with either kind of line end.
+On Windows, files may be saved with or without a byte-order mark, and with either kind of line end. A checkout that changes the line ends of every file is no change
+to the image, and a save writes the line end that the file's first line has.
 
 ## The plugin
 

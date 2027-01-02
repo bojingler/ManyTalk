@@ -940,8 +940,12 @@ them now: rename yours.
 - **What a build reads, *Load from disk…* and `adopt_changes` take in, and nothing differs afterwards.** A class whose file went to another package's folder by `git mv` alone stayed in its old
   package, and a method without a line for its category, or a comment that was deleted, counted as changed for ever: saves of such classes were refused until the image was started anew.
   The folder decides which package a class is in, as in a build; a `#package` that names another one is said, and the next save puts it right. A file that no build reads is refused, `{#category:#x}` for instance, where the colon belongs to the key.
+- **A file that is written in another form, and says the same, is no change.** Git on Windows can give every file other line ends, and somebody may sort the keys of a header. Saves of such classes
+  were refused, `adopt_changes` found nothing to take in, and only `checkpoint { accept: true }` helped. Nobody is asked now and no save is refused. A save keeps the line ends of its
+  file, where it wrote LF into a file with CRLF. A line break within a string is a part of its value, so there a change of line ends is a change.
 - **Nothing of a class that has files in two folders is taken in,** and the question says so before the answer. `adopt_changes` refused the class and took the methods of the second file; when
   that file was deleted, the image kept them until its next start. It names now, too, a file that extends a class whose own file is gone, for no build takes the project with it.
+- **A save says what it takes out of a file:** other keys than `#category` before a method, a comment after them, and keys of a class header that the image doesn't keep, such as `#traits`.
 - **More class headers are recognized as unchanged:** with the pairs of `#constraints`, `#escapeSchema` or `#exportProjection` in another order, and with the `#tag` and `#package` that
   other Smalltalks write. So are methods whose category stands in quotes, `#'accessing'` or `'accessing'`. Saves of such classes were refused after *Load from disk…*.
 - **The MCP server says what it doesn't know.** Where a part of the image or the host didn't answer, it went on as if there were nothing: files that could not be

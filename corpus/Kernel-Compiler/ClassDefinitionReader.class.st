@@ -130,6 +130,12 @@ ClassDefinitionReader class >> categoryIn: aString [
 ]
 
 { #category : #reading }
+ClassDefinitionReader class >> keysIn: aString [
+	"The keys of the dictionary before a method in a file, Symbols in their order; a ParseError where it doesn't read."
+	^ self new readKeys: aString
+]
+
+{ #category : #reading }
 ClassDefinitionReader class >> header: aString inPackage: aPackageName [
 	"The Class header aString, which may have its comment before it, with #package naming aPackageName; the rest stays as it is written. An Error where it does not read."
 	^ self new header: aString inPackage: aPackageName
@@ -154,6 +160,13 @@ ClassDefinitionReader >> readCategory: aString [
 	self begin: aString.
 	headerStart := 0.
 	^ self pairs: self headerPairs optionalName: #category
+]
+
+{ #category : #reading }
+ClassDefinitionReader >> readKeys: aString [
+	self begin: aString.
+	headerStart := 0.
+	^ (self headerPairs collect: [ :each | each key ]) asArray
 ]
 
 { #category : #reading }

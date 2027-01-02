@@ -292,6 +292,16 @@ ClassDefinition >> printOn: aStream [
 ]
 
 { #category : #testing }
+ClassDefinition class >> isComment: aStringOrNil like: anotherOrNil [
+	"Whether two comments are the same but for their line ends, CRLF or LF."
+	| crlf |
+	(aStringOrNil isNil or: [ anotherOrNil isNil ]) ifTrue: [ ^ aStringOrNil == anotherOrNil ].
+	aStringOrNil = anotherOrNil ifTrue: [ ^ true ].
+	crlf := String with: Character cr with: Character lf.
+	^ (aStringOrNil copyReplaceAll: crlf with: Character lf asString) = (anotherOrNil copyReplaceAll: crlf with: Character lf asString)
+]
+
+{ #category : #testing }
 ClassDefinition >> saysTheSameAs: aClassDefinition [
 	"Whether a header that reads as aClassDefinition defines what I do, however the two are written. = asks more: a value compares
 	the Arrays in its fields by identity, and the order of two keys counts there."
@@ -300,12 +310,12 @@ ClassDefinition >> saysTheSameAs: aClassDefinition [
 
 { #category : #testing }
 ClassDefinition >> saysTheSameAs: aClassDefinition leavingOut: someKeys [
-	"saysTheSameAs: without the header keys someKeys among those that the reader doesn't interpret (extra)."
-	^ (#(#headerKind #name #superclassName #kind #type #instanceVariables #classVariables #classInstanceVariables #category #comment #fields #equalityKey #constraints #domain #escapeSchema #exportProjection)
+	"saysTheSameAs: without the header keys someKeys among those that the reader doesn't interpret (extra). The line ends of a comment are its form, which a checkout on Windows changes."
+	^ (#(#headerKind #name #superclassName #kind #type #instanceVariables #classVariables #classInstanceVariables #category #fields #equalityKey #constraints #domain #escapeSchema #exportProjection)
 		allSatisfy: [ :each | self datum: (self perform: each) saysTheSameAs: (aClassDefinition perform: each) ])
-		and: [ self
+		and: [ (self class isComment: comment like: aClassDefinition comment) and: [ self
 			datum: ((extra ifNil: [ #() ]) reject: [ :each | someKeys includes: each key ])
-			saysTheSameAs: ((aClassDefinition extra ifNil: [ #() ]) reject: [ :each | someKeys includes: each key ]) ]
+			saysTheSameAs: ((aClassDefinition extra ifNil: [ #() ]) reject: [ :each | someKeys includes: each key ]) ] ]
 ]
 
 { #category : #private }

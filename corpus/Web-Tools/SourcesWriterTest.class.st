@@ -1562,3 +1562,22 @@ SourcesWriterTest >> testWhatGoesWithASaveStaysOwedWhereAFileIsNotWritten [
 		self assert: #() asArray equals: writer owedTargets asArray.
 		self assert: { true. true. false. true } equals: { self extensionIn: core has: 'toolEarly'. self extensionIn: core has: 'toolLate'. self extensionIn: shop has: 'toolEarly'. self extensionIn: shop has: 'toolPlain' } ]
 ]
+
+{ #category : #'tests - disk changes' }
+SourcesWriterTest >> testLineEndsAreFormButInStrings [
+	"Both ways, in a method with comments, quotes in them, strings and characters: each line end is another one but those in a string and a line feed that is a character. Two sources that differ in line ends alone say the same, unless it is in a string."
+	| lf crlf with |
+	lf := Character lf asString.
+	crlf := String with: Character cr with: Character lf.
+	with := [ :text :outside :inside | (text copyReplaceAll: '%' with: outside) copyReplaceAll: '~' with: inside ].
+	#('a%	"it''s%two: $"%	^ #(''ä~''''~'' $'' $" #''b~'') %' '%%"%"' '''~' 'ü' '') do: [ :text | | unix windows |
+		unix := with value: text value: lf value: lf.
+		windows := with value: text value: crlf value: lf.
+		self assert: windows equals: (writer text: unix withLineEnds: crlf).
+		self assert: unix equals: (writer text: windows withLineEnds: lf).
+		self assert: windows equals: (writer text: windows withLineEnds: crlf).
+		self assert: (writer source: unix saysTheSameAs: windows).
+		(text includes: $~) ifTrue: [ self deny: (writer source: unix saysTheSameAs: (with value: text value: lf value: crlf)) ] ].
+	self assert: '$', lf, crlf equals: (writer text: '$', lf, lf withLineEnds: crlf).
+	self assert: '$', crlf equals: (writer text: '$', crlf withLineEnds: lf)
+]

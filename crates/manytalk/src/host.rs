@@ -1970,10 +1970,8 @@ impl Host for CliHost {
                     .sources()?
                     .rebase(&path, &hash)
                     .map_err(HostError::Io)?;
-                // A file the image took in is what the rewind's detection expects too (J.7); one
-                // the poll found to hold the image's code in other bytes (blank lines, comments
-                // outside methods) stays the journal's difference, which `checkpoint`'s accept
-                // takes on the user's word.
+                // A file the image took in, or that says what the image has in another form, is what
+                // the rewind's detection expects too (J.7).
                 if taken
                     && adopted
                     && let Some(journal) = self.settings.journal.borrow().as_ref()

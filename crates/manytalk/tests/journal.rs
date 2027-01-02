@@ -1015,6 +1015,35 @@ fn units_closed(project: &Path) -> usize {
         .count()
 }
 
+/// Files that differ in form alone keep no unit open (ADR-035 J.5, K.8): a checkout on Windows gives every file
+/// CRLF, more of them than a poll compares.
+#[test]
+fn a_unit_closes_over_files_of_another_form() {
+    let Some(project) = shapes("forms") else {
+        return;
+    };
+    let src = project.join("src/Shapes");
+    for k in 0..40 {
+        std::fs::write(
+            src.join(format!("Line{k}.class.st")),
+            format!("Class {{\n\t#name : #Line{k},\n\t#superclass : #IdentityObject\n}}\n\nLine{k} >> a [\n\t^ 1\n]\n"),
+        )
+        .unwrap();
+    }
+    let mut mcp = Mcp::start(&project);
+    let saved = mcp.save("isTiny ^ self < 3");
+    assert!(saved.contains(r#""isError":false"#), "{saved}");
+    for k in 0..40 {
+        let path = src.join(format!("Line{k}.class.st"));
+        std::fs::write(&path, read(&path).replace('\n', "\r\n")).unwrap();
+    }
+    let before = units_closed(&project);
+    mcp.checkpoint();
+    assert_eq!(units_closed(&project), before + 1, "the unit closed");
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains("\"filesChanged\":null"), "{info}");
+}
+
 #[test]
 fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targets() {
     // The review's M1 and J.7 per target (ADR-035 K.6, D140): the file a removal's reply asks to
@@ -1062,7 +1091,7 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
     let square = project.join("src/Shapes/Square.class.st");
     let original = read(&square);
     let mut text = original.clone();
-    text.push('\n');
+    text.push_str("\n{ #category : #accessing }\nSquare >> byHand [\n\t^ 1\n]\n");
     std::fs::write(&square, text).unwrap();
     let refused = mcp.save_in("Square", "double ^ side * 2", "accessing");
     assert!(refused.contains(r#""isError":true"#), "{refused}");
@@ -1095,7 +1124,7 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
     // asks the user with `accept`; the user's answer, never an argument, closes the unit over the
     // hand edit, which its line names under `accepted`.
     let mut text = read(&square);
-    text.push('\n');
+    text.push_str("\n{ #category : #accessing }\nSquare >> byHand [\n\t^ 1\n]\n");
     std::fs::write(&square, text).unwrap();
     let before = units_closed(&project);
     let asking = META.replace(
@@ -1154,7 +1183,7 @@ fn a_removed_class_whose_file_is_deleted_and_a_hand_edit_refuse_only_their_targe
     // the same file edited again after the dialog is not what the user accepted, and is asked
     // about again.
     let mut text = read(&square);
-    text.push('\n');
+    text.push_str("\n{ #category : #accessing }\nSquare >> again [\n\t^ 1\n]\n");
     std::fs::write(&square, text).unwrap();
     let stale = state_of(&asked);
     mcp.send(&format!(

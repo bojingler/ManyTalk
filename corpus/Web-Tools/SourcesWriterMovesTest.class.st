@@ -63,7 +63,15 @@ SourcesWriterMovesTest class >> waysOfMovedClasses [
 			(('WayOrder>>a' 'x' 'WayShop.class') ('WayOrder>>e' 'x' 'WayShop.class'))
 			((copyFileOf:from:to: 'WayOrder' 'WayShop' 'WayMore') (put:in:into: 'WayOrder>>c' 'x' 'WayMore.class')
 				(load:of: ('WayMore.class') 'WayOrder') (lacks: 'WayOrder>>c') (deleteFileOf:in: 'WayOrder' 'WayShop') (load:of: ('WayMore.class' 'WayShop.class') 'WayOrder') (save:in: 'WayOrder>>b' 'x'))
-			(('WayOrder>>a' 'WayMore.class') ('WayOrder>>b' 'WayMore.class') ('WayOrder>>c' 'WayMore.class') ('WayOrder>>e' 'WayMore.class')) 'until one of them is deleted'))
+			(('WayOrder>>a' 'WayMore.class') ('WayOrder>>b' 'WayMore.class') ('WayOrder>>c' 'WayMore.class') ('WayOrder>>e' 'WayMore.class')) 'until one of them is deleted')
+		('its file with other line ends: nobody is asked, and a save keeps them' ()
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((lineEndsOf:in: 'WayOrder' 'WayShop') (save:in: 'WayOrder>>b' 'x') (hasOwnLineEnds:in: 'WayOrder' 'WayShop') (otherFormOf:in: 'WayOrder' 'WayShop') (evaluated:in: 'WayOrder>>a' 'y') (differsNot) (save:in: 'WayOrder>>a' 'z') (saveClass: 'WayOrder') (hasOwnLineEnds:in: 'WayOrder' 'WayShop') (differsNot))
+			(('WayOrder>>a' 'WayShop.class') ('WayOrder>>b' 'WayShop.class')) nil)
+		('moved, with other line ends' ('WayMore')
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((lineEndsOf:in: 'WayOrder' 'WayShop') (moveFileOf:from:to: 'WayOrder' 'WayShop' 'WayMore') (load:of: ('WayMore.class' 'WayShop.class') 'WayOrder') (save:in: 'WayOrder>>b' 'x') (hasOwnLineEnds:in: 'WayOrder' 'WayMore') (differsNot))
+			(('WayOrder>>a' 'WayMore.class') ('WayOrder>>b' 'WayMore.class')) nil))
 ]
 
 { #category : #running }
@@ -185,6 +193,41 @@ SourcesWriterMovesTest >> says: aPair of: aName in: aPackageName [
 { #category : #steps }
 SourcesWriterMovesTest >> is: aName inPackage: aPackageName [
 	self assert: aPackageName equals: (Behavior packageOf: (Smalltalk at: aName asSymbol)) asString
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> lineEndsOf: aName in: aPackageName [
+	"As a checkout on Windows leaves the file."
+	| path |
+	path := '/sources/', aPackageName, '/', aName, '.class.st'.
+	files at: path put: ((files textAt: path) copyReplaceAll: (String with: Character lf) with: (String with: Character cr with: Character lf))
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> hasOwnLineEnds: aName in: aPackageName [
+	"Every line end is CRLF still."
+	| text crlf |
+	text := files textAt: '/sources/', aPackageName, '/', aName, '.class.st'.
+	crlf := String with: Character cr with: Character lf.
+	self assert: (text includesSubstring: crlf) description: text.
+	self deny: ((text copyReplaceAll: crlf with: '') includes: Character lf) description: text printString
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> differsNot [
+	writer poll.
+	self assert: writer divergedFiles isEmpty description: writer divergedFiles printString
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> otherFormOf: aName in: aPackageName [
+	"By hand: the keys of the header in another order, and the categories in quotes."
+	| path text |
+	path := '/sources/', aPackageName, '/', aName, '.class.st'.
+	text := files textAt: path.
+	self assert: (text includesSubstring: '#name : #', aName, ',') description: text.
+	files at: path put: (((text copyReplaceAll: '#name : #', aName, ',' with: '') copyReplaceAll: '#superclass : #IdentityObject' with: '#superclass : #IdentityObject, ''name'' : ''', aName, '''')
+		copyReplaceAll: '#category : #x }' with: '''category'':''x''}')
 ]
 
 { #category : #steps }
