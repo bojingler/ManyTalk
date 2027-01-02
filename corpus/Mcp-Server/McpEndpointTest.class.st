@@ -6798,14 +6798,14 @@ McpEndpointTest >> testOnlyWhatNeedsItsWorkspaceIsServedBesideAWork [
 
 { #category : #'tests - work beside' }
 McpEndpointTest >> testAHandlerThatGoesOverManyFilesBreathes [
-	"A loop in the endpoint's own process: a ping is answered in it, and a cancel ends the call there. Without a call in hand nothing is served."
+	"A loop in the endpoint's own process: a ping is answered in it, and a cancel ends the call there. Without a call in hand nothing is served. The cancel is sent once the loop has begun, and is heard before it ends: each round takes at least the time after which the endpoint serves again, so the second one hears it at the latest, however slow the machine is."
 	| inbox call var rounds var goneOn |
 	inbox := McpScriptedInbox new.
 	inbox
 		line: (self lineOfPing: 'ping') when: [ true ];
 		line: (self lineOfCancel: 'long') when: [ (transport responseTo: 'ping') notNil ].
 	endpoint inbox: inbox.
-	self passMillis: 300.
+	self passMillis: McpEndpoint graceMillis + 1.
 	endpoint breathe.
 	self assert: (transport responseTo: 'ping') isNil.
 	call := McpCall
@@ -6821,13 +6821,13 @@ McpEndpointTest >> testAHandlerThatGoesOverManyFilesBreathes [
 	goneOn := false.
 	endpoint calls add: call.
 	endpoint working: call do: [
-		[ rounds < 100 ] whileTrue: [
+		[ rounds < 5 ] whileTrue: [
 			rounds := rounds + 1.
-			self passMillis: 50.
+			self passMillis: McpEndpoint graceMillis + 1.
 			endpoint breathe ].
 		goneOn := true ].
 	self deny: goneOn.
-	self assert: (rounds between: 5 and: 90).
+	self assert: rounds <= 2 description: rounds printString.
 	self assert: (transport responseTo: 'ping') notNil.
 	self assert: 0 equals: endpoint callsInFlight
 ]
