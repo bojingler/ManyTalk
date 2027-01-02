@@ -111,3 +111,19 @@ PackageCategoryTest >> testTheRemovalOfAPackageNamesWhatGoesWithItsFolder [
 	self assert: (SystemChangeFixture includesSelector: #categoryProbe) ]
 		ensure: [ PackageManager apply: (PackageRemoval name: name) ifRefused: [ :refusal | nil ] ]
 ]
+
+{ #category : #tests }
+PackageCategoryTest >> testAProgramMayDefineItsPackageAgain [
+	"A script that defines a package at each start went on for as long as that package had no package.st. It gets one with the first class that is saved into it, so the next start has the package, and the script defines it again."
+	| define apply tool |
+	define := [ :comment | PackageDefinition name: #'Kernel-Tests-ProbeA' requires: #(#'Kernel-Objects') comment: comment ].
+	apply := [ :comment | (PackageManager apply: (define value: comment)) kind ].
+	tool := [ :comment | PackageManager apply: (define value: comment) origin: nil filesFollow: false ifRefused: [ :refusal | refusal text ] ].
+	[ self assert: #packageDefined equals: (apply value: nil).
+	self assert: #noChange equals: (apply value: nil).
+	self assert: #noChange equals: (apply value: '').
+	self should: [ apply value: 'Another.' ] raise: CodeChangeRefused.
+	"Whoever defines one with the tools is told."
+	self assert: 'the package #''Kernel-Tests-ProbeA'' is already defined' equals: (tool value: nil) ]
+		ensure: [ PackageManager apply: (PackageRemoval name: #'Kernel-Tests-ProbeA') ifRefused: [ :refusal | nil ] ]
+]

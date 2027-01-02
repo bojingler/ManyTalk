@@ -1343,12 +1343,16 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 	"ADR-021 C.6: the definition joins the registry as a Package record — its policies #immutable,
 	code written in the image being ADR-012's and ADR-014's — and #packageDefined is published; a
 	name already defined or a requirement the registry does not know is refused. A redefinition
-	is applyPackageRedefinition:'s (slice WS-K42)."
+	is applyPackageRedefinition:'s (slice WS-K42). A program that defines its package at each start
+	finds it there once a class was saved into it, and the same definition again is no change and no
+	refusal for it."
 	| name |
 	aPackageDefinition redefines ifTrue: [ ^ self applyPackageRedefinition: aPackageDefinition ].
 	name := aPackageDefinition name.
-	(packages includesKey: name)
-		ifTrue: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' is already defined' ].
+	(packages includesKey: name) ifTrue: [
+		(ChangeJournal isThroughTools not and: [ self isDefined: name as: aPackageDefinition ]) ifTrue: [
+			^ CodeChangeResult kind: #noChange named: name epoch: RuntimeDiagnostics codeModificationEpoch ].
+		^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' is already defined' ].
 	aPackageDefinition requires do: [ :each |
 		(packages includesKey: each)
 			ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' requires the unknown package ', each printString ] ].
@@ -1361,6 +1365,15 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 		comment: aPackageDefinition comment).
 	applied := applied + 1.
 	^ self publish: #packageDefined for: name
+]
+
+{ #category : #private }
+PackageManager >> isDefined: aName as: aPackageDefinition [
+	"Whether the record of the package aName says what aPackageDefinition does: an empty comment is none, as its package.st has it."
+	| record text |
+	record := packages at: aName.
+	text := [ :comment | comment isNil ifTrue: [ '' ] ifFalse: [ comment asString ] ].
+	^ record requires asArray = aPackageDefinition requires asArray and: [ (text value: record comment) = (text value: aPackageDefinition comment) ]
 ]
 
 { #category : #applying }

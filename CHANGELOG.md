@@ -63,6 +63,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **No save writes a method into a second file.** A category names the longest name of a package that there is. When Shop has a method in `*Shop-Core-accessing` and somebody defines Shop-Core, the
   method belongs to that one, and is still in Shop's file. The next save into the category wrote it into Shop-Core's file as well, and the project did not start. That file is not written now, and the
   answer says which method has to be saved first, and how. What you saved is written as soon as that is done.
+- **A program may define its package again.** A script that defines a package at each start of `mcp` or `serve` finds it there once a class was saved into it, for it gets a `package.st` now. The same
+  definition again is no refusal for a program.
 
 ## [0.11.2] - 2027-01-01
 
