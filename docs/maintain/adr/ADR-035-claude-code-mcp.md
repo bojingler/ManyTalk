@@ -10763,12 +10763,17 @@ version doesn't know, and for a directory that can't be listed. A torn or change
 **A unit is put back whole or not at all.** Where the store lacks what one of its files had, none goes back: with one of two files a method that had moved between them would be in both or in none. The files stay as they are,
 which is as the image wrote them, and the changes are offered with `filesStayed`. Standard error names what could not be put back and why, which only the report's `failed` did.
 
-**A start that ended before its first unit pushes no session out.** Such a session has a journal without a unit, or only the writers it took over. Five of them, as from a start that is killed again and again, had replaced every kept
+**A start that ended before its first unit pushes no session out.** Such a session has a journal without a unit, or only the writers it took over, and no manifest in `units/`. A journal without a unit beside manifests was
+cut to nothing, as a power cut may leave it, and is kept. With one manifest it may as well be a start that ended between the manifest and its line: of those the last one is kept, in the place of the one before it. Five of them, as from a start that is killed again and again, had replaced every kept
 session. Nothing of one is kept now.
 
 *And after its second look.* **A write that fails in the middle** left a unit half put back, by the disk or a permission and not by the store. Every new content is written beside its file first now, where a full disk shows, and only then the names change
 (`Journal::put_back`). What was there keeps a second name until the last file has its own, and takes its place again if one fails. Of a file that is written over the second name is made first, a hard link or a copy, so that it is never missing, not even
 for a process that ends there: the next start would take it for removed by a person. Only if the taking back fails too is a part in between, and the start says which.
+
+**Who edits a file meanwhile keeps the edit.** Between the recovery's reading and its last rename an edit had vanished without a trace. What the second name holds is compared with what was read, after the rename, since an editor that had the file open writes into that:
+if it is another, all is taken back and the edit is in its file. One that comes later still, when all files have their names, is kept beside its file as `<file>.edited-1`, which no build reads, and the start names it. What remains is an editor that puts a
+file of its own in place in the moment between the second name and the rename, as K.7 has it. A file that is locked, by the system or by another program on Windows, gets no second name that would stay.
 
 **Where it isn't known what is named, nothing is removed.** A kept session's `units/`, one of its manifests or its journal that couldn't be read at one start was passed over, and what only it named was collected. Now that start removes nothing from the
 store and names the file. A torn pack that stays is named as well.
