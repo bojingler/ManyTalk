@@ -7,6 +7,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The first question for the senders or implementors of a selector no longer takes minutes in a large program.** With 20,000 classes it took 17 s, and
+  where all of them define the same selectors more than five minutes. Now it takes 1.4 s in both. The names were copied for each class that came.
+
 ## [0.11.2] - 2027-01-01
 
 ManyTalk 0.11.2, the 0.11 series' second patch release (decision D280): 0.11.1 with four repairs: two for whoever works

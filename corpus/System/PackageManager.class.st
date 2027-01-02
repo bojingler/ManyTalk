@@ -2243,13 +2243,17 @@ PackageManager >> buildIndex [
 	walkAttempts times, and the last leaves the index without an epoch, to be built again by the next
 	query. Since slice WS-K76 (the size audit's F7) the classes come from Smalltalk boundClasses,
 	one pass over the table, where a walk of Smalltalk keys looked each name up: the build is linear
-	in the classes and their selectors."
+	in the classes and their selectors. So are the lists of a selector's classes: each is gathered in a
+	collection that grows, and made the Array that the index keeps at the end. With a copy for each class
+	that was entered, a selector of 20,000 classes took minutes."
 	1 to: self class walkAttempts do: [ :attempt |
 		| before |
 		before := RuntimeDiagnostics codeModificationEpoch.
 		instanceImplementors := IdentityDictionary new.
 		classImplementors := IdentityDictionary new.
-		Smalltalk boundClasses do: [ :each | self enterClass: each ].
+		Smalltalk boundClasses do: [ :each | self gatherClass: each ].
+		{ instanceImplementors. classImplementors } do: [ :index |
+			index keys do: [ :selector | index at: selector put: (index at: selector) asArray ] ].
 		indexBuilds := indexBuilds + 1.
 		before = RuntimeDiagnostics codeModificationEpoch ifTrue: [ ^ indexEpoch := before ] ].
 	indexEpoch := nil
@@ -2291,6 +2295,20 @@ PackageManager >> index: aBlock retiring: aClassOrNil afterAdvancing: anInteger 
 PackageManager >> indexOfSide: aSide [
 	"The index of the class's own selectors (#instance) or of its metaclass's (#class)."
 	^ aSide == #class ifTrue: [ classImplementors ] ifFalse: [ instanceImplementors ]
+]
+
+{ #category : #'selector index' }
+PackageManager >> gatherClass: aClass [
+	"enterClass: while the index is built, when each class comes once and no list has to be looked through."
+	| name |
+	name := (Behavior nameOf: aClass) asSymbol.
+	{ { aClass. instanceImplementors }. { Behavior classOf: aClass. classImplementors } } do: [ :side |
+		| index |
+		index := side at: 2.
+		(Behavior methodDictionaryOf: (side at: 1)) keysDo: [ :selector |
+			| names |
+			names := index at: selector ifAbsent: [ nil ].
+			names isNil ifTrue: [ index at: selector put: (OrderedCollection with: name) ] ifFalse: [ names add: name ] ] ]
 ]
 
 { #category : #'selector index' }
