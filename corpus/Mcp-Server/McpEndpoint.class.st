@@ -689,14 +689,20 @@ McpEndpoint >> changesNotWritten [
 McpEndpoint >> writesOwed [
 	"What the tools saved and no file has, since it could not be written (SourcesWriter >> owedTargets), as image_info lists it."
 	(sourcesWriter isNil or: [ floorWords notNil ]) ifTrue: [ ^ #() ].
-	^ [ session askSourcesWriter: #owedTargets with: #() ] on: Error do: [ :error | error return: #() ]
+	^ [ session askSourcesWriter: #owedTargets with: #() ] on: Error do: [ :error | error return: { self textOfUnasked: error } ]
 ]
 
 { #category : #accessing }
 McpEndpoint >> writeOwed: aSelector [
 	"Ask the sources writer to write what it could not before (aSelector, #writeOwed or #writeOwedAtTheEnd); the sentences for what is still missing."
 	(sourcesWriter isNil or: [ floorWords notNil ]) ifTrue: [ ^ #() ].
-	^ [ (session askSourcesWriter: aSelector with: #()) at: 2 ] on: Error do: [ :error | error return: #() ]
+	^ [ (session askSourcesWriter: aSelector with: #()) at: 2 ] on: Error do: [ :error | error return: { self textOfUnasked: error } ]
+]
+
+{ #category : #accessing }
+McpEndpoint >> textOfUnasked: anError [
+	"Said in place of what is owed where the sources writer could not be asked: an empty answer would say that nothing is."
+	^ 'whether every save is in the files is not known: the sources writer did not answer (', (anError messageText ifNil: [ anError class name ]) asString, ')'
 ]
 
 { #category : #receiving }

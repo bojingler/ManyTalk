@@ -1283,3 +1283,43 @@ SourcesWriterTest >> testASuperclassWrittenForItsSubclassStaysOwedWhatItWas [
 		self assert: #() asArray equals: writer owedTargets.
 		self assert: #() asArray equals: (self lostIn: packages classes: classes selectors: #(#mv)) ]
 ]
+
+{ #category : #tests }
+SourcesWriterTest >> testAClassThatIsGoneIsNotWritten [
+	"A method in another package's file is owed when its class is removed. Something still reaches the class, so the image finds it by its name; but its method in a file would extend a class that no build knows, and the project would not start."
+	#(true false) do: [ :told | self owing: [ :packages :classes | | extension lower var answer |
+		files := RecordingFiles new.
+		writer := SourcesWriter on: '/sources' files: files.
+		extension := '/sources/Owe-other/OweLower.extension.st'.
+		packages do: [ :each | writer syncPackage: each ].
+		classes do: [ :each | writer syncClass: each categories: #() ].
+		lower := Smalltalk at: #OweLower.
+		files refuse: extension.
+		self install: 'late
+	^ 1' in: lower classified: #'*Owe-other'.
+		writer syncMethod: #late side: #instance className: 'OweLower' categories: #().
+		self assert: #('OweLower >> late') asArray equals: writer owedTargets.
+		PackageManager apply: (ClassRemoval className: #OweLower) ifRefused: [ :refusal | self fail: refusal text ].
+		self assert: (Smalltalk classNamed: #OweLower) notNil.
+		"An evaluation that removes it tells the writer nothing."
+		told ifTrue: [
+			answer := writer classRemoved: 'OweLower' package: 'Owe-probe'.
+			self assert: 1 equals: (answer at: 2) size ].
+		self assert: #() asArray equals: writer owedTargets.
+		files accept: extension.
+		self assert: { #() asArray. #() asArray } equals: writer writeOwed asArray.
+		self assert: nil equals: (files textAt: extension) ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testTheRemovalOfAClassNamesItsExtensionFilesToo [
+	"Who deletes the class's file alone has an extension of a class that there is not, and no build takes that."
+	self owing: [ :packages :classes | | answer |
+		packages do: [ :each | writer syncPackage: each ].
+		self install: 'late
+	^ 1' in: (Smalltalk at: #OweLower) classified: #'*Owe-other'.
+		writer syncClass: 'OweLower' categories: #().
+		PackageManager apply: (ClassRemoval className: #OweLower) ifRefused: [ :refusal | self fail: refusal text ].
+		answer := writer classRemoved: 'OweLower' package: 'Owe-probe'.
+		self assert: #('Owe-probe/OweLower.class.st' 'Owe-other/OweLower.extension.st') asArray equals: ((answer at: 2) collect: [ :each | each copyFrom: 1 to: (each indexOf: $ ) - 1 ]) ]
+]

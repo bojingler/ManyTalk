@@ -347,7 +347,7 @@ turn renders what the image holds at that moment:
 | a class defined, changed or made anew | the class's files, the header rendered afresh |
 | a package defined or changed | its `package.st` |
 | a class moved to another package | its file there. The old one stays, and a warning names it: delete it by hand, or the next build finds the class twice |
-| a class or package removed | nothing. A warning names the file or directory to delete by hand, for the writer replaces files and deletes none |
+| a class or package removed | nothing, and what is owed of a class is dropped. A warning names the files, those of a class in other packages too, or the directory to delete by hand, for the writer replaces files and deletes none |
 
 **In place.** The writer cuts a file into its header and its methods' chunks as the build's reader does, and replaces, adds
 or removes one chunk. Every other byte stays: the comment, the header's forms, the formatting, the order. So a save shows in

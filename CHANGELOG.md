@@ -830,6 +830,8 @@ them now: rename yours.
     The superclass is written first now, and so is a class that gets a method from another package.
 - **`adopt_changes` asks you only about what it will take in.** The question said that a method's version in the file is taken, and then it was
   refused. What stays out stands apart now, with the reason, and if nothing would come in, you are not asked.
+- **The removal of a class names every file to delete:** those with its methods in other packages too. Whoever deleted the class's own file alone
+  had a project that did not start. What could not be written of the class before is not written afterwards any more.
 - **A replay that is refused shows where the two texts differ.** It gave the first line of then and of now, which is the same for most
   methods. If it is, you see the first line that differs, with its number.
 - **Packages whose names begin alike no longer take each other's methods.** With Shop and Shop-Core, a method in `*Shop-Core-accessing` went

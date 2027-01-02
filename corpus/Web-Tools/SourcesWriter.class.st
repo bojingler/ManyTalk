@@ -257,9 +257,12 @@ SourcesWriter >> snapshotUnit: aUnit [
 
 { #category : #requests }
 SourcesWriter >> classRemoved: aClassName package: aPackageName [
-	"The hook of slice WS-E8.2 after a class removal: fileWrite replaces files and deletes none, so the answer's warning names the file to delete by hand."
+	"The hook of slice WS-E8.2 after a class removal: fileWrite replaces files and deletes none, so the answer's warnings name the files to delete by hand, those with its methods in other packages too: no build takes an extension of a class that there is not. Nothing is owed to them any more."
+	| extensions |
 	((self isPlain: aClassName) and: [ self isPlain: aPackageName ]) ifFalse: [ ^ self notPlainAnswer ].
-	^ self answerWritten: #() warnings: { aPackageName asString, '/', aClassName asString, '.class.st was not deleted: remove it by hand (the sources writer replaces files and deletes none)' }
+	(self boundClassNamed: aClassName) == nil ifTrue: [ owed removeKey: aClassName asSymbol ifAbsent: [ nil ] ].
+	extensions := (((PackageManager packageNames select: [ :each | self mayWrite: each ]) collect: [ :each | each asString, '/', aClassName asString, '.extension.st' ]) select: [ :path | (self read: path) notNil ]) asArray sorted.
+	^ self answerWritten: #() warnings: ({ aPackageName asString, '/', aClassName asString, '.class.st' }, extensions collect: [ :path | path, ' was not deleted: remove it by hand (the sources writer replaces files and deletes none)' ])
 ]
 
 { #category : #requests }
@@ -288,7 +291,7 @@ SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil hea
 	| class known written warnings own places unwritten debt somePackages someKeysOrNil aBoolean gone |
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
-	class := Smalltalk classNamed: aClassName asSymbol.
+	class := self boundClassNamed: aClassName.
 	class == nil ifTrue: [
 		owed removeKey: aClassName asSymbol ifAbsent: [ nil ].
 		^ self answerWritten: #() warnings: { 'no source file was written: no class named ', aClassName asString } ].
@@ -397,7 +400,7 @@ SourcesWriter >> owedTargets [
 	| targets |
 	targets := (owedPackages asArray sorted collect: [ :each | 'the package ', each asString ]) asOrderedCollection.
 	owed keys sorted do: [ :each | | class keys |
-		class := Smalltalk classNamed: each.
+		class := self boundClassNamed: each.
 		keys := (owed at: each) at: 1.
 		class == nil ifFalse: [
 			keys isNil
@@ -411,10 +414,18 @@ SourcesWriter >> writeOwedOf: aClassName [
 	"Write what aClassName's files still lack. Nothing for a class that is gone: its file is deleted by hand."
 	"A class that was written for a subclass's sake in the same turn owes nothing any more."
 	(owed includesKey: aClassName) ifFalse: [ ^ self answerWritten: #() warnings: #() ].
-	(Smalltalk classNamed: aClassName) == nil ifTrue: [
+	(self boundClassNamed: aClassName) == nil ifTrue: [
 		owed removeKey: aClassName.
 		^ self answerWritten: #() warnings: #() ].
 	^ self answerOf: [ self sync: aClassName packages: #() only: #() header: false ] for: 'the class ', aClassName
+]
+
+{ #category : #syncing }
+SourcesWriter >> boundClassNamed: aClassName [
+	"The class that has the name aClassName in the image, or nil. A class that was removed has none, though Smalltalk classNamed: finds it for as long as anything reaches it: its methods in a file would extend a class that no build knows."
+	| value |
+	value := Smalltalk at: aClassName asSymbol ifAbsent: [ nil ].
+	^ (value ~~ nil and: [ Behavior isClass: value ]) ifTrue: [ value ] ifFalse: [ nil ]
 ]
 
 { #category : #syncing }
