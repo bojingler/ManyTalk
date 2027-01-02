@@ -303,7 +303,7 @@ SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil hea
 	"Update every file of aClassName — its class file and the extension files of morePackages and of those its methods name now —, only the chunks that moreKeysOrNil ({ side. selector } each) name or every chunk, the header too when aHeaderToo; and with them whatever these files lack from before (owed). Answers a read-only { written. warnings }.
 
 	Before a method goes into a file that has not got it, the writer looks where it is now, in all files of the class that there are and not only in those that the categories name (formerFilesOf:for:only:from:): by hand, by an evaluation or by another package a category can come to name another file than the one that has the method. A method that changes its file is written into the new one first, and only once it is there taken out of the old one: if the new one can't be written, or the process ends between the two, the method is in a file all the same. If the old one can't be written, the new one doesn't get the method (hold:for:of:only:in:). What can't be written is owed: the next save of whatever class writes it, or says it again. All of it is owed from the start, until every file has been seen to have it."
-	| class written warnings own places unwritten debt somePackages someKeysOrNil aBoolean gone saved former held keys |
+	| class written warnings places unwritten debt somePackages someKeysOrNil aBoolean gone saved former held keys plan |
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
 	foreign := nil.
@@ -317,21 +317,11 @@ SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil hea
 	saved := debt at: 1.
 	somePackages := debt at: 2.
 	aBoolean := aHeaderToo or: [ saved isNil ].
-	own := Behavior packageOf: class.
-	places := OrderedCollection new.
-	(own notNil and: [ PackageManager includesPackage: own ])
-		ifTrue: [
-			"Under a project a kernel class's own file is never written (ADR-035 B.5): the session refused every change of it, so only an extension of the application's brought me here."
-			(self mayWrite: own) ifTrue: [ places add: (ClassFileUpdate of: class kind: #class package: own asString) ] ]
-		ifFalse: [ warnings add: (Behavior nameOf: class) asString, ' belongs to no package PackageManager knows: no source file was written for it' ].
-	"own among them: a class moved into the package that had extended it has methods under that star, in its extension file. Where a few methods are saved it is only their packages: Object may have extensions in 2,000, and formerFilesOf:for:only:from: finds a method elsewhere."
-	((somePackages asArray, (self packagesOfCategories: (saved isNil ifTrue: [ self extensionCategoriesOf: class ] ifFalse: [ self categoriesOf: saved in: class ]))) asSet asArray
-		select: [ :each | (self mayWrite: each) and: [ PackageManager includesPackage: each asSymbol ] ])
-		sorted do: [ :package | places add: (ClassFileUpdate of: class kind: #extension package: package) ].
-	former := self formerFilesOf: class for: places only: saved from: morePackages.
-	former do: [ :each | (places includes: (each at: 1)) ifFalse: [ places add: (each at: 1) ] ].
-	someKeysOrNil := saved isNil ifTrue: [ nil ] ifFalse: [ (former inject: saved into: [ :all :each | all, (each at: 2) ]) asSet asArray ].
-	held := self hold: places for: former of: class only: someKeysOrNil in: warnings.
+	plan := self planFor: class saved: saved packages: somePackages from: morePackages in: warnings.
+	places := plan at: 1.
+	former := plan at: 2.
+	someKeysOrNil := plan at: 3.
+	held := plan at: 4.
 	places do: [ :each | (held includes: each) ifFalse: [ self write: each only: someKeysOrNil header: (aBoolean and: [ each isClassFile ]) moving: nil written: written warnings: warnings ] ].
 	"The second time over all that the file lacks, and not only what leaves it: what it says then that it lacks is all."
 	gone := places collect: [ :each | each staying select: [ :key | places anySatisfy: [ :other | other holds: key ] ] ].
@@ -397,6 +387,27 @@ SourcesWriter >> warnOfCapitalsOf: aPath in: warnings [
 	answer isNil ifTrue: [ ^ self ].
 	((answer at: 'there' ifAbsent: [ #() ]) select: [ :each | each ~= aPath and: [ each sameAs: aPath ] ]) do: [ :each |
 		self say: aPath, ' and ', each, ' differ in capitals alone. On a Mac and on Windows they are one file, and this project can''t be opened there. Give one of the two classes another name' in: warnings ]
+]
+
+{ #category : #syncing }
+SourcesWriter >> planFor: class saved: saved packages: somePackages from: morePackages in: warnings [
+	"What a save of the chunks that saved names, or of every one with nil, comes to, { the files that it is written to, a ClassFileUpdate each. those that lose a method (formerFilesOf:for:only:from:). the chunks that change with it. those of the files that have to wait (hold:for:of:only:in:) }. Nothing is written but each old file as it is."
+	| own places former someKeysOrNil |
+	own := Behavior packageOf: class.
+	places := OrderedCollection new.
+	(own notNil and: [ PackageManager includesPackage: own ])
+		ifTrue: [
+			"Under a project a kernel class's own file is never written (ADR-035 B.5): the session refused every change of it, so only an extension of the application's brought me here."
+			(self mayWrite: own) ifTrue: [ places add: (ClassFileUpdate of: class kind: #class package: own asString) ] ]
+		ifFalse: [ warnings add: (Behavior nameOf: class) asString, ' belongs to no package PackageManager knows: no source file was written for it' ].
+	"own among them: a class moved into the package that had extended it has methods under that star, in its extension file. Where a few methods are saved it is only their packages: Object may have extensions in 2,000, and formerFilesOf:for:only:from: finds a method elsewhere."
+	((somePackages asArray, (self packagesOfCategories: (saved isNil ifTrue: [ self extensionCategoriesOf: class ] ifFalse: [ self categoriesOf: saved in: class ]))) asSet asArray
+		select: [ :each | (self mayWrite: each) and: [ PackageManager includesPackage: each asSymbol ] ])
+		sorted do: [ :package | places add: (ClassFileUpdate of: class kind: #extension package: package) ].
+	former := self formerFilesOf: class for: places only: saved from: morePackages.
+	former do: [ :each | (places includes: (each at: 1)) ifFalse: [ places add: (each at: 1) ] ].
+	someKeysOrNil := saved isNil ifTrue: [ nil ] ifFalse: [ (former inject: saved into: [ :all :each | all, (each at: 2) ]) asSet asArray ].
+	^ { places. former. someKeysOrNil. self hold: places for: former of: class only: someKeysOrNil in: warnings }
 ]
 
 { #category : #syncing }
@@ -671,20 +682,33 @@ SourcesWriter >> bytes: bytes include: aString [
 
 { #category : #syncing }
 SourcesWriter >> whatKeepsBack: aPackageName [
-	"Why the new package aPackageName can't have its package.st now, an Array of sentences: with it no build would take what other files have under its star (methodsInFormerFilesOf:). Those that can be written give it up at once, and each is written as it is to know it; but not a method that an evaluation removed or changed, which is saved in the file alone, nor one that the image has in a package without package.st, for the next build doesn't know that one."
-	^ ((self methodsInFormerFilesOf: aPackageName) collect: [ :each | | path bytes |
+	"Why the new package aPackageName can't have its package.st now, an Array of sentences: with it no build would take what other files have under its star (methodsInFormerFilesOf:). They give it up at once, if the whole move of the class can take place (mayGo:of:to:in:), for a file waits with all that it gets; but not a method that an evaluation removed or changed, which is saved in the file alone, nor one that the image has in a package without package.st, for the next build doesn't know that one."
+	^ ((self methodsInFormerFilesOf: aPackageName) collect: [ :each | | path said |
 		path := each at: 1.
-		bytes := self read: path.
+		said := OrderedCollection new.
 		(each at: 4) isEmpty
 			ifTrue: [
-				(self write: (bytes decodeUtf8From: 1 to: bytes size) to: path)
+				(self mayGo: (each at: 3) of: (each at: 2) to: aPackageName in: said)
 					ifTrue: [ nil ]
-					ifFalse: [ 'Methods of ', aPackageName, ' are still in ', path, ', which can not be written now, and with the package.st of ', aPackageName, ' no build takes them from there. ', (self notWritten: path) ] ]
+					ifFalse: [ 'Methods of ', aPackageName, ' are still in ', path, ' and can not leave it now, and with the package.st of ', aPackageName, ' no build takes them from there. ', (said inject: '' into: [ :all :sentence | all isEmpty ifTrue: [ sentence ] ifFalse: [ all, '. ', sentence ] ]) ] ]
 			ifFalse: [ | other |
 				other := (each at: 4) inject: nil into: [ :found :key | found ifNil: [ self packageWithoutFileOf: key of: (each at: 2) ] ].
 				path, ' has ', (self wordsOf: (each at: 4) in: (each at: 2)), ' under the star of ', aPackageName, ', and with its package.st no build takes that from there. ', (other isNil
 					ifTrue: [ 'The image does not have it so, since an evaluation removed or changed it. Save it in the category that it is to have, or take it out of the file, and save again' ]
 					ifFalse: [ 'In the image it belongs to ', other, ', which only an evaluation has defined, and which has no package.st yet. Save a method of ', other, ' first: then it goes there' ]) ] ]) reject: [ :each | each isNil ]
+]
+
+{ #category : #syncing }
+SourcesWriter >> mayGo: someKeys of: aClassName to: aPackageName in: warnings [
+	"Whether these methods would go to the file of aPackageName now, with what else the class's files lack. If not, warnings says which file it is that can't be written."
+	| debt |
+	debt := owed at: aClassName ifAbsent: [ { #(). #() } ].
+	^ ((self
+		planFor: (self boundClassNamed: aClassName)
+		saved: ((debt at: 1) isNil ifTrue: [ nil ] ifFalse: [ ((debt at: 1) asArray, someKeys) asSet asArray ])
+		packages: ((debt at: 2) asArray, { aPackageName }) asSet asArray
+		from: #()
+		in: warnings) at: 4) allSatisfy: [ :place | place package asString ~= aPackageName ]
 ]
 
 { #category : #syncing }
