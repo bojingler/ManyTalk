@@ -2992,7 +2992,7 @@ fn a_clean_stop_writes_what_a_save_could_not_or_names_it() {
 }
 
 /// A method that is saved in another category is written into its new file before it is taken out of the old one,
-/// and the process ends at each point of the two writes (`MANYTALK_TEST_STOP_AT_WRITE`). Without a journal, nobody
+/// and the process ends at each point of the writes (`MANYTALK_TEST_STOP_AT_WRITE`). Without a journal, nobody
 /// puts the files right: the method is in a file at every point, and where it is in two, the next build names both
 /// places with what to do. Both ways, out of the class's file and back into it.
 #[test]
@@ -3011,7 +3011,7 @@ fn a_server_that_ends_at_any_write_leaves_a_moved_method_in_a_file() {
     const AREA: &str = "Square >> area [\n\t^ side * side\n]\n";
     let mut in_two = 0;
     for back in [false, true] {
-        for stop in 1..=7 {
+        for stop in 1..=10 {
             let project = dir.join(format!("{back}-{stop}"));
             copy_tree(&repo_root().join("examples/shapes"), &project);
             let _ = std::fs::remove_dir_all(project.join("build"));
@@ -3049,8 +3049,8 @@ fn a_server_that_ends_at_any_write_leaves_a_moved_method_in_a_file() {
                     r#"{{"id": 1, "op": "code.save", "args": {{"class": "Square", "side": "instance", "source": "area\n\t^ side * side", "category": "{category}"}}}}"#
                 ),
             );
-            if stop == 7 {
-                // Two writes of three points each.
+            if stop == 10 {
+                // Three writes of three points each: the old file as it is, the new one, the old one.
                 let reply = reply_to(&mut socket, 1);
                 assert!(reply.contains("\"result\""), "{reply}");
                 drop(server);
@@ -3063,7 +3063,7 @@ fn a_server_that_ends_at_any_write_leaves_a_moved_method_in_a_file() {
             };
             let (before, after) = (holds(old), holds(new));
             // The new file from its rename on, the old one until its own.
-            assert_eq!((before, after), (stop < 6, stop > 2), "{back} {stop}");
+            assert_eq!((before, after), (stop < 9, stop > 5), "{back} {stop}");
             let built = manytalk()
                 .arg("build")
                 .args(args)

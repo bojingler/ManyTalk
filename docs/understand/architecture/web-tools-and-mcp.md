@@ -282,7 +282,8 @@ page adds no count to that path, which is why the JIT's exits show only while `M
 The browser's changes live in the running image and vanish with it — no image is saved at run time
 (ADR-005) — unless `--sources-dir` or `--project` grants a directory of Tonel files. The `SourcesWriter` actor then writes
 each change into them, [in place](web-server-and-sessions.md#writing-the-sources), and
-[follows what changes there from outside](web-server-and-sessions.md#files-that-change-outside-the-image).
+[follows what changes there from outside](web-server-and-sessions.md#files-that-change-outside-the-image). A method is in one file
+of its class: before one goes into another file, the writer looks where it is.
 
 **The loop closes.** `manytalk build` and `manytalk verify` from the directory then see the
 change, and the bootstrap fixpoint

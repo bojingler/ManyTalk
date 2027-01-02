@@ -356,8 +356,15 @@ a diff as that method alone, a new one after the last. A file that does not exis
 reads the new text back, so that it never writes what the next build could not read. The methods and the chunks are filed by their keys
 once for each of these steps (`methodsByKeyOf:`, `chunksByKeyOf:`), so a write takes time by the number of the class's methods.
 
+**Where a method is** the writer looks up before it writes it into a file that has not got it (`formerFilesOf:for:only:from:`), and when one that
+was removed is not where its category says. For a category can come to name another file without a save: an evaluation changes it, a
+package with the name is defined, or one is removed and its folder left. The host names the class's files in whatever folder from what it
+keeps in memory (`sourcesDiverged` with the folder `*`), and the writer reads those, which takes half a second where 2,000 packages extend the class. A save of a method that is in
+its file looks at no other.
+
 **A method that moves** is written into its new file first, and taken out of the old one only once it is there. If the new
-file can't be written, it stays in the old one as it was. A process that ends between the two leaves it in both: with a
+file can't be written, it stays in the old one as it was. Before that the old one takes a write of what it has. If it can't, the new one
+waits, and with it each file that gets a method from one that waits (`hold:for:of:only:in:`). A process that ends between the two leaves it in both: with a
 [journal](web-tools-and-mcp.md#the-change-journal-and-recovery) the next start puts the files back, and without one the build refuses, and names both
 places and what to delete.
 
@@ -370,6 +377,9 @@ one of the kernel, is such a sentence too, by whatever way it came into the imag
 letters A to Z, digits, `-` and `_` for it, and `PackageManager` refuses to define a package with another name.
 A process that writes does not start where a `package.st` names another package than its folder (`Sources::take`), the
 host writes no class's file beside a missing `package.st`, and the writer makes the one of a package that an evaluation has defined, after those of the packages that it requires.
+With its `package.st` a new package also takes what stands under its star in the files of another one, for the next build. So the writer asks those files
+before (`whatKeepsBack:`). If one of them can't give a method up, or has one that an evaluation changed or removed in the image alone, the package waits. Likewise a method
+waits whose star names a removed package with a folder that is still there (`folderLeftFor:`).
 
 **A class that only an evaluation has defined** is in no file either. Before the file of its subclass, or of an extension of it, the writer makes its own
 (`writeClassBefore:written:warnings:`), and where that can't be written, the other one isn't and is owed: no build takes a class without

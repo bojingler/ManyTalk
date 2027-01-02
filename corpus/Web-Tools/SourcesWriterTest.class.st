@@ -998,9 +998,11 @@ SourcesWriterTest >> testAMethodIsInItsNewFileBeforeItLeavesTheOldOne [
 				files afterEachWrite: nil.
 				self assert: { new. old } equals: (answer at: 1).
 				self assert: #() asArray equals: (answer at: 2).
-				self assert: 2 equals: states first size.
+				"The old one first, as it is: it can be written."
+				self assert: { old -> '^ #before' } equals: states first asArray.
+				self assert: 2 equals: (states at: 2) size.
 				self assert: { new -> ('^ ', text) } equals: states last asArray.
-				self assert: 2 equals: states size ].
+				self assert: 3 equals: states size ].
 			"The new file can't be written: the old one keeps the method as it was, and the next save of the class writes both."
 			self moveFrom: (row at: 1) to: (row at: 2) text: source during: [ :before |
 				| var answer |
@@ -1015,17 +1017,19 @@ SourcesWriterTest >> testAMethodIsInItsNewFileBeforeItLeavesTheOldOne [
 				answer := writer syncMethod: #toolWriterOther side: #instance className: 'ToolSessionEditFixture' categories: #().
 				self assert: #() asArray equals: (answer at: 2).
 				self assert: { new -> ('^ ', text) } equals: self filesWithTheMethod asArray ].
-			"The old one can't be: the method is in two files, which is said, and the next save takes it out."
+			"The old one can't be: the new one waits, for no build takes a method from two files."
 			self moveFrom: (row at: 1) to: (row at: 2) text: source during: [ :before |
 				| var answer |
 				files refuse: '/sources/', old.
 				answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: before.
-				self assert: { new } equals: (answer at: 1).
-				self assert: ((answer at: 2) includes: 'ToolSessionEditFixture >> toolWriterMoved is in two files now, and no build takes that: delete it in ', old, ', or save again').
-				self assert: 2 equals: self filesWithTheMethod size.
+				self assert: #() asArray equals: (answer at: 1).
+				self assert: ((answer at: 2) anySatisfy: [ :each | each beginsWith: old, ' was not written' ]).
+				self assert: ((answer at: 2) includes: 'ToolSessionEditFixture >> toolWriterMoved stays in ', old, ' as it was, until its new file is written').
+				self assert: { old -> '^ #before' } equals: self filesWithTheMethod asArray.
+				self assert: #('ToolSessionEditFixture >> toolWriterMoved') asArray equals: writer owedTargets asArray.
 				files accept: '/sources/', old.
 				answer := writer syncMethod: #original side: #instance className: 'ToolSessionEditFixture' categories: #().
-				self assert: { { old }. #() asArray } equals: { answer at: 1. answer at: 2 }.
+				self assert: { { new. old }. #() asArray } equals: { answer at: 1. answer at: 2 }.
 				self assert: { new -> ('^ ', text) } equals: self filesWithTheMethod asArray ] ] ]
 ]
 
@@ -1449,6 +1453,7 @@ SourcesWriterTest >> targetsOfFixtureWith: aString [
 SourcesWriterTest >> withShopCore: aBlock [
 	"Evaluate aBlock with the package Shop, which has Object-like methods of ToolSessionEditFixture in a file under `*Shop-Core-x` and `*Shop-x`, and Shop-Core, defined since: nobody has saved the first method again, and it is that one's now. Its values are the two packages' names and a block that installs a method and saves it, given its selector and category."
 	| shop core save |
+	self setUp.
 	shop := 'WriterShop', (Array new: 1) identityHash printString.
 	core := shop, '-Core'.
 	save := [ :selector :category |
@@ -1458,6 +1463,7 @@ SourcesWriterTest >> withShopCore: aBlock [
 	[ PackageManager apply: (PackageDefinition name: shop asSymbol requires: #(#'Web-Tools') comment: 'A probe.').
 	self assert: #() asArray equals: ((save value: 'toolEarly' value: '*', core, '-x') at: 2) asArray.
 	self assert: #() asArray equals: ((save value: 'toolPlain' value: '*', shop, '-x') at: 2) asArray.
+	files takeBases.
 	PackageManager apply: (PackageDefinition name: core asSymbol requires: { shop asSymbol } comment: 'A probe.').
 	aBlock value: shop value: core value: save ]
 		ensure: [
@@ -1478,7 +1484,7 @@ SourcesWriterTest >> testNoMethodIsWrittenIntoASecondFile [
 	self withShopCore: [ :shop :core :save | | answer |
 		answer := save value: 'toolLate' value: '*', core, '-x'.
 		self assert: { core, '/package.st'. core, '/ToolSessionEditFixture.extension.st'. shop, '/ToolSessionEditFixture.extension.st' } equals: (answer at: 1) asArray.
-		self assert: { 'ToolSessionEditFixture >> toolEarly belongs to ', core, ' since that package is there, and went with this save from ', shop, '/ToolSessionEditFixture.extension.st to ', core, '/ToolSessionEditFixture.extension.st' } equals: (answer at: 2) asArray.
+		self assert: { 'ToolSessionEditFixture >> toolEarly went with this save from ', shop, '/ToolSessionEditFixture.extension.st to ', core, '/ToolSessionEditFixture.extension.st, where its category puts it' } equals: (answer at: 2) asArray.
 		self assert: { true. true. false. true } equals: { self extensionIn: core has: 'toolEarly'. self extensionIn: core has: 'toolLate'. self extensionIn: shop has: 'toolEarly'. self extensionIn: shop has: 'toolPlain' }.
 		self assert: #() asArray equals: writer owedTargets asArray.
 		self assert: #() asArray equals: ((save value: 'toolLate' value: '*', core, '-x') at: 2) asArray ].
@@ -1516,9 +1522,9 @@ SourcesWriterTest >> testWhatGoesWithASaveStaysOwedWhereAFileIsNotWritten [
 		answer := save value: 'toolLate' value: '*', core, '-x'.
 		self assert: edited equals: (files textAt: path).
 		self assert: #() asArray equals: (answer at: 1) asArray.
-		self assert: ((answer at: 2) anySatisfy: [ :each | each beginsWith: core, '/package.st was not written: methods of ', core, ' are still in ', shop, '/ToolSessionEditFixture.extension.st, which changed on disk' ]).
-		self assert: (writer owedTargets includes: 'the package ', core).
-		self assert: (writer owedTargets includes: 'ToolSessionEditFixture >> toolLate').
+		self assert: ((answer at: 2) anySatisfy: [ :each | each beginsWith: shop, '/ToolSessionEditFixture.extension.st was not written: it changed on disk' ]).
+		self assert: nil equals: (files textAt: '/sources/', core, '/package.st').
+		self assert: #('ToolSessionEditFixture >> toolEarly' 'ToolSessionEditFixture >> toolLate') asArray equals: writer owedTargets asArray sorted.
 		"Once the edit is taken in, the next save writes all of it."
 		entry := writer poll at: 1.
 		self install: 'toolPlain

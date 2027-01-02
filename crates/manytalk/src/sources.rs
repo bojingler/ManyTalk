@@ -592,18 +592,44 @@ impl Sources {
     /// in `more` —, and `unread` true for a file that is no UTF-8 text or cannot be read. A write
     /// in progress whose bytes the file holds already is no difference. A poll of every file also answers
     /// `walk`, its walk's number, and gives the walk, for the comparison of the same call ([`walk`]).
+    ///
+    /// A path of `paths` whose directory is `*` asks another question, which touches no disk: `there`
+    /// names the files of that name in whatever directory, as the image last read or wrote them, so that
+    /// a class's files are found without a look into each of 2,000 packages. Capitals don't count: what
+    /// differs in them alone is one file on some systems. Likewise `Shop/*` asks for the files in `Shop`.
     pub fn diverged(
         &self,
         paths: Option<&[String]>,
         texts: bool,
     ) -> Result<(String, Option<walk::Walk>), String> {
+        let asked: Vec<(&str, &str)> = (paths.unwrap_or_default().iter())
+            .filter_map(|path| path.split_once('/'))
+            .filter(|(directory, file)| *directory == "*" || *file == "*")
+            .collect();
+        let there: Vec<Value> = if asked.is_empty() {
+            Vec::new()
+        } else {
+            (lock(&self.state).bases.keys())
+                .filter(|key| {
+                    key.split_once('/').is_some_and(|(directory, file)| {
+                        (asked.iter()).any(|(in_directory, name)| {
+                            (*in_directory == "*" && name.eq_ignore_ascii_case(file))
+                                || (*name == "*" && *in_directory == directory)
+                        })
+                    })
+                })
+                .map(Value::str)
+                .collect()
+        };
         let mut made = None;
         let mut candidates: Vec<String> = match paths {
             Some(paths) => {
                 let state = lock(&self.state);
                 paths
                     .iter()
-                    .filter(|rel| is_listed_path(rel))
+                    .filter(|rel| {
+                        is_listed_path(rel) && !rel.starts_with("*/") && !rel.ends_with("/*")
+                    })
                     .map(|rel| self.key(&state, rel))
                     .collect()
             }
@@ -732,6 +758,7 @@ impl Sources {
                 floor.set_aside.as_deref().map_or(Value::Null, Value::str),
             ),
             ("files", Value::Array(files)),
+            ("there", Value::Array(there)),
             ("more", Value::count(more)),
         ]));
         Ok((text, made))
@@ -1191,6 +1218,42 @@ mod tests {
         if cfg!(unix) {
             assert_eq!(files.len(), 1, "the change time tells it (the review's n2)");
         }
+    }
+
+    /// A class's files, wherever they are, without a look at the disk.
+    #[test]
+    fn the_files_of_a_name_are_answered_from_what_was_read() {
+        let scratch = Scratch::new("there");
+        for file in [
+            "Extra/package.st",
+            "More/Order.extension.st",
+            "More/Ordering.extension.st",
+            "Shop/Order.class.st",
+            "Shop/Order.extension.st",
+        ] {
+            let file = scratch.file(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "one\n").unwrap();
+        }
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        write(&sources, &scratch.file("Extra/ORDER.extension.st"), "two\n").unwrap();
+        fs::remove_dir_all(scratch.0.join("Shop")).unwrap();
+        let there = |names: &[&str]| {
+            let names: Vec<_> = names.iter().map(|name| name.to_string()).collect();
+            let answer = parse(&sources.diverged(Some(&names), false).unwrap().0);
+            assert!(files_of(&answer).is_empty(), "no file is compared");
+            json::render(answer.get("there").unwrap())
+        };
+        assert_eq!(
+            there(&["*/Order.class.st", "*/Order.extension.st"]),
+            r#"["Extra/ORDER.extension.st","More/Order.extension.st","Shop/Order.class.st","Shop/Order.extension.st"]"#
+        );
+        assert_eq!(
+            there(&["Shop/*"]),
+            r#"["Shop/Order.class.st","Shop/Order.extension.st"]"#
+        );
+        assert_eq!(there(&["*/None.class.st"]), "[]");
+        assert_eq!(there(&["Shop/None.class.st"]), "[]");
     }
 
     #[test]

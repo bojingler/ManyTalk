@@ -931,7 +931,7 @@ them now: rename yours.
 - **A reference into a region that you have handed over may be sent to its new owner,** if that is an actor (§15.11.4): in a message of its
   own, in a value, or in another unit. To you it is no use any more, and the actor can use it like everything that it owns. Until now
   the message was refused with `BoundaryViolation`. Any other actor still gets none.
-- **Seven ways in which saved code was gone after the next start, or nothing started, are closed.** The first three were seen with 0.8.1 and 0.11.0; as its source reads,
+- **Nine ways in which saved code was gone after the next start, or nothing started, are closed.** The first three were seen with 0.8.1 and 0.11.0; as its source reads,
   0.1.0 had the first five, for the browser. Nothing had said so, but for a warning at the save itself in the fourth and the fifth.
   - A method that came with its class, in a category whose star names no package (`define_class` with `methods`, `*Nowhere-x`), or
     under a project a package of the kernel. It got into no file. It is refused now, and whatever way a method comes, a class's file that is
@@ -953,6 +953,16 @@ them now: rename yours.
     The files of one change stay together now, and the start says which change that was.
   - A class whose superclass only an evaluation had defined. It had a file, and its superclass had none, so the project did not start.
     The superclass is written first now, and so is a class that gets a method from another package.
+  - A method whose category came to name another file without a save: an evaluation changed it, a class was removed and made again, a file was
+    written by hand. The next save there wrote it into the new file as well, and the project did not start. Now a save looks where a method is before
+    it goes into another file. It goes over, into the new file first and then out of the old one, and the answer says which ones went. If the old file
+    can't be written, the new one waits. A method that you removed, and that was in another file than its category said, came back after the next
+    start; it doesn't any more.
+  - A method whose star named a package that somebody defined or removed later. In 0.11 the next save wrote it twice. Here a new package takes
+    what another one's files have under its star; where it can't, because a file is read-only or has what an evaluation changed, the package
+    waits, and the answer says for what.
+- **An extension of a class that 2,000 packages extend, `Object` for instance, is saved in a second.** It took more than a minute, so that the image was taken for hung and
+  started anew.
 - **A program may define its package again.** A script that defines a package at each start finds it there as soon as something was saved into it, for it gets a
   `package.st` now. The same definition again is no change then, and no refusal. Another one is refused as before. Nor is a class refused that is there with the same
   header and methods.
