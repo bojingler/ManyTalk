@@ -308,6 +308,35 @@ RemoteStandInTest >> testAStandInCrossesAnActorRequestAFutureAndASharedCell [
 	self assert: [ (cell at: 1) timeline ] future value equals: 7
 ]
 
+{ #category : #support }
+RemoteStandInTest >> requesting: aSelector ofAnActorFor: aClass timeline: anInteger [
+	"What goes to the home as an actor that has a stand-in for its receiver gets one request, and what the request answers: a value, or the text of
+	its failure."
+	| s actor var answer sent |
+	s := RemoteStandIn for: aClass oid: self oid timeline: anInteger.
+	actor := (Actor spawn: [ s ] asSafeCallable) reference.
+	sent := RemoteServedFixture sentDuring: [
+		answer := [ (actor request: aSelector) value ] on: Error do: [ :e | e return: e messageText ] ].
+	^ { sent asArray. answer }
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testAnActorsTurnSendsWhatTheProgramHasWritten [
+	"§15.12.3: a stand-in is data that all may share, so it can be the receiver of an actor's turns. The runtime's own question before a turn goes to
+	the home only where the remote object's class has an answer of its own. Where the home can't be reached, the turn fails at the message
+	that was sent."
+	| var answer |
+	self assert: { #(#balance) asArray. 7 } equals: (self requesting: #balance ofAnActorFor: RemoteServedFixture timeline: 7).
+	self assert: { #(#acceptsActorMessage: #balance) asArray. 7 } equals: (self requesting: #balance ofAnActorFor: RemoteChoosyFixture timeline: 7).
+	answer := self requesting: #secret ofAnActorFor: RemoteChoosyFixture timeline: 7.
+	self assert: #(#acceptsActorMessage:) asArray equals: (answer at: 1).
+	self assert: ((answer at: 2) includesSubstring: 'outside its protocol').
+	answer := self requesting: #balance ofAnActorFor: RemoteServedFixture timeline: 0.
+	self assert: { #(#balance) asArray. 'no home for balance' } equals: answer.
+	"Without an actor nobody asks."
+	self assert: 8 equals: (RemoteStandIn for: RemoteChoosyFixture oid: self oid timeline: 7) secret
+]
+
 { #category : #tests }
 RemoteStandInTest >> testAForwardInsideATransaction [
 	| s answer |

@@ -354,6 +354,14 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    through its class's route); a tool or an application's own copy may. The slot accessors
    `basicAt:`, `basicAt:put:`, `basicSize` and `basicResize:` stay forwarded, as `instVarAt:`
    is: they read and change the remote object's fields, which only its home holds.
+   *Amended 2027-01-02:* `acceptsActorMessage:`, which the runtime asks the receiver before each turn of an actor
+   (ADR-017), is the protocol's own. A stand-in may be a receiver, being data that all may share (§15.12.3). Forwarded, the question
+   was a message of its own to the home, besides the one that the program had written: a second round trip, a strict query and
+   an entry in the home's log. The stand-in answers true where the real class has `Object`'s method, and forwards the question
+   where the class has its own. That refusal protects nothing: whoever holds the stand-in can send the same message
+   directly, and the home, whose behaviour is the home and not the object, performs it without asking. Authority is decided at the
+   home (TESSERA §6.3). So where the class in the caller's image lacks the override that the home's has, the refusal is lost, and
+   nothing else.
    *Amended 2026-12-15 (the merge of main's batch AY: the administrator's decision D190, slice
    WS-K93; ADR-004's note for TESSERA's merge):* identity is the virtual machine's. The runtime
    answers every send of `==` and `~~` before the prelude and any lookup, for every receiver

@@ -817,6 +817,9 @@ them now: rename yours.
 
 ### Fixed
 
+- **An actor whose receiver is a stand-in for a remote object sends its home one message a turn, and no longer two.** Before each turn the
+  runtime asks the receiver whether it takes the message (`acceptsActorMessage:`), and that question went to the home as well. The stand-in
+  answers it now, unless the object's class has a method of its own for it.
 - **A reference into a region that you have handed over may be sent to its new owner,** if that is an actor (§15.11.4): in a message of its
   own, in a value, or in another unit. To you it is no use any more, and the actor can use it like everything that it owns. Until now
   the message was refused with `BoundaryViolation`. Any other actor still gets none.

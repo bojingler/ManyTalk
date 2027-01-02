@@ -24,7 +24,9 @@ deepCopy is a local copy with nothing remote left in it, made from one snapshot 
 level1Copy copies the objects of the home and keeps every object outside it as a stand-in; a local
 deep copy that meets a stand-in (deepCopyIn:, once its walk is complete: RemoteDeepCopies) copies a
 deeply immutable remote object in and is refused for a mutable one (DeepCopyRefused), since its one
-pass would read each stand-in at its own revision. Every other message — instVarAt:, the slot
+pass would read each stand-in at its own revision. Before a turn of an actor that has me for its receiver
+the runtime asks me acceptsActorMessage:, which I answer where the remote object's class says nothing of its
+own. Every other message — instVarAt:, the slot
 accessors basicAt:, basicAt:put:, basicSize and basicResize: (the remote object's fields, as
 instVarAt:'s) and copy among them — goes to the stand-in's class as remoteForward: aSelector
 arguments: anArray to: aStandIn (RemoteObject class), with no Message and no doesNotUnderstand:; a
@@ -269,6 +271,18 @@ RemoteStandIn >> isMemberOf: aClass [
 RemoteStandIn >> respondsTo: aSymbol [
 	"What the remote object's class answers, so that respondsTo: #reserve is truthful."
 	^ self class canUnderstand: aSymbol
+]
+
+{ #category : #testing }
+RemoteStandIn >> acceptsActorMessage: aSelector [
+	"What the runtime asks before each turn of an actor whose receiver I am (ActorMessage >> runOn:). No program has written it, so it costs no
+	round trip where the answer is known: every class takes every message unless it has a method of its own for this question (one that
+	replaces Object's isn't noticed here). That one is asked at the home, like any other. It protects nothing there: whoever has me can send the same message without an actor, and the home
+	performs it. Who may do what is decided at the home (TESSERA §6.3)."
+	| class |
+	class := self class.
+	(class lookupSelector: #acceptsActorMessage:) == (Object lookupSelector: #acceptsActorMessage:) ifTrue: [ ^ true ].
+	^ class remoteForward: #acceptsActorMessage: arguments: { aSelector } to: self
 ]
 
 { #category : #printing }
