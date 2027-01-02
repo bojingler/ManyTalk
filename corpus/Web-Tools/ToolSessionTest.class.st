@@ -1332,6 +1332,7 @@ ToolSessionTest >> testWritesTheSourcesAfterASaveAndARemoval [
 	"Under manytalk serve --sources-dir (ADR-021 D.6; slice WS-E8.4) the session asks its sources writer — here a SourcesWriter over RecordingFiles, a plain object; the served one is an actor — after a successful code.save and code.removeMethod: the replies gain written, the class's file named, and the file holds the saved method's chunk and then no longer; a refused save writes nothing; without a writer the replies keep their shapes (testSavesAMethodThroughTheCodeModificationPath)."
 	| files path var session var save var removal var refusal var text |
 	files := RecordingFiles new.
+	files at: '/sources/Web-Tools/package.st' put: 'Package { #name : #''Web-Tools'' }'.
 	path := '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
 	files at: path put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
 	[ session := ToolSession on: connection.
@@ -4821,6 +4822,7 @@ ToolSessionTest >> testRemovesAProtocolWithItsMethodsOrNothing [
 	"code.removeProtocol { class, side, protocol, selectors? } (slice WS-E10.1): under --sources-dir — a SourcesWriter over RecordingFiles — every method filed under the protocol removed through the code.removeMethod path, the reply { protocol, removed, epoch, written, warnings } naming the class's file once and the file the class's own again; the other protocols kept. Refused before any removal, every method kept: stale { selectors } when the confirmed methods are not the protocol's; refused for the class side's protocol that holds the generated initializeDeclaredBindings (properties initializeDeclaredBindings) and for a retired version (retired); inside a transaction (TransactionEffectError); notFound for a protocol without a method; badRequest for a missing protocol or mistyped selectors."
 	| files path session doomed var result var refusal initialization package name replies |
 	files := RecordingFiles new.
+	files at: '/sources/Web-Tools/package.st' put: 'Package { #name : #''Web-Tools'' }'.
 	path := '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
 	files at: path put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
 	doomed := #(#toolDoomedOne #toolDoomedTwo #toolDoomedThree).

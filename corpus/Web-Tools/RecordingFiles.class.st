@@ -4,7 +4,7 @@ Since slice WS-MV5 (ADR-035 K.7, K.8) I stand in for the host's bases too, once 
 Class {
 	#name : #RecordingFiles,
 	#superclass : #IdentityObject,
-	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside', 'pathsAtOnce', 'unanswered' ],
+	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside', 'pathsAtOnce', 'unanswered', 'afterWrite' ],
 	#category : 'Web-Tools'
 }
 
@@ -39,6 +39,18 @@ RecordingFiles >> refuse: aPath [
 ]
 
 { #category : #files }
+RecordingFiles >> afterEachWrite: aBlockOrNil [
+	"Evaluate aBlockOrNil once a file is written: what it finds then is what a process would leave that ended there."
+	afterWrite := aBlockOrNil
+]
+
+{ #category : #files }
+RecordingFiles >> accept: aPath [
+	"Take writes of aPath again (refuse:)."
+	refused remove: aPath ifAbsent: [ nil ]
+]
+
+{ #category : #files }
 RecordingFiles >> read: aPath [
 	"The file's bytes, as SystemFile read: answers them; an Error for a missing file."
 	^ contents at: aPath ifAbsent: [ self error: 'cannot read the file ', aPath ]
@@ -57,6 +69,7 @@ RecordingFiles >> write: aPath contents: aStringOrByteArray [
 		bases at: aPath put: bytes ].
 	contents at: aPath put: bytes.
 	writes add: aPath.
+	afterWrite isNil ifFalse: [ afterWrite value ].
 	^ bytes size
 ]
 

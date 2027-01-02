@@ -9,6 +9,7 @@ Class {
 { #category : #running }
 SourcesWriterTest >> setUp [
 	files := RecordingFiles new.
+	#('Web-Tools' 'Web-Server') do: [ :each | files at: '/sources/', each, '/package.st' put: 'Package { #name : #''', each, ''' }' ].
 	writer := SourcesWriter on: '/sources' files: files
 ]
 
@@ -220,12 +221,12 @@ toolWriterCommented: aName
 %^ aName
 ]
 ').
-	self assert: (writer text: good readsBackAs: { method } only: { #instance. #toolWriterCommented: }).
-	self assert: (writer text: good readsBackAs: { method } only: nil).
-	self deny: (writer text: broken readsBackAs: { method } only: { #instance. #toolWriterCommented: }).
-	self deny: (writer text: broken readsBackAs: { method } only: nil).
+	self assert: (writer text: good readsBackAs: { method } onlyKeys: { { #instance. #toolWriterCommented: } }).
+	self assert: (writer text: good readsBackAs: { method } onlyKeys: nil).
+	self deny: (writer text: broken readsBackAs: { method } onlyKeys: { { #instance. #toolWriterCommented: } }).
+	self deny: (writer text: broken readsBackAs: { method } onlyKeys: nil).
 	"A method twice in a file, which the reader refuses (the review of slice WS-MC5, N6)."
-	self deny: (writer text: good, (String with: Character lf), (self rendering: #toolWriterCommented:) readsBackAs: { method } only: nil) ]
+	self deny: (writer text: good, (String with: Character lf), (self rendering: #toolWriterCommented:) readsBackAs: { method } onlyKeys: nil) ]
 		ensure: [ self removeSelector: #toolWriterCommented: ]
 ]
 
@@ -656,50 +657,6 @@ X >> c [ ^ 3 ]
 ]
 
 { #category : #support }
-SourcesWriterTest >> stepsOfWriting: aNumber [
-	"The steps of three writes for a class of aNumber methods: its file made, one method saved, and the header with every method."
-	| steps name package path var text var count |
-	steps := OrderedCollection new.
-	package := #'Writer-Steps'.
-	name := 'SourcesWriterSteps'.
-	path := '/sources/', package asString, '/', name, '.class.st'.
-	[ PackageManager apply: (PackageDefinition name: package requires: #(#'Kernel-Objects') comment: 'A probe.') ifRefused: [ :refusal | self fail: refusal text ].
-	PackageManager apply: (ClassSave package: package definition: 'Class { #name : #', name, ', #superclass : #IdentityObject, #category : ''', package asString, ''' }' comment: 'c') ifRefused: [ :refusal | self fail: refusal text ].
-	1 to: aNumber do: [ :index | self install: 'm', index printString, ' ^ ', index printString in: (Smalltalk at: name asSymbol) classified: #probe ].
-	count := [ :block | | before answer |
-		before := writer compareSteps.
-		answer := block value.
-		self assert: #() asArray equals: (answer at: 2) asArray.
-		steps add: writer compareSteps - before ].
-	count value: [ writer syncClass: name categories: #() ].
-	text := files textAt: path.
-	self assert: (text includesSubstring: 'm', aNumber printString, ' [').
-	self install: 'm1 ^ 100' in: (Smalltalk at: name asSymbol) classified: #probe.
-	count value: [ writer syncMethod: #m1 side: #instance className: name categories: #() ].
-	self assert: ((files textAt: path) includesSubstring: '100').
-	files at: path put: text.
-	count value: [ writer syncClass: name categories: #() ].
-	self assert: ((files textAt: path) includesSubstring: '100') ]
-		ensure: [
-			PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ].
-			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ].
-			files remove: path ].
-	^ steps asArray
-]
-
-{ #category : #tests }
-SourcesWriterTest >> testAWriteIsLinearInTheMethodsOfTheClass [
-	"A save into a class of 5,000 methods took 37 s, as all methods were gone through for each of its chunks. Twice the methods, a little more than twice
-	the steps at most, by counts and not by time."
-	| few many |
-	few := self stepsOfWriting: 20.
-	many := self stepsOfWriting: 40.
-	few with: many do: [ :one :two |
-		self assert: one >= 20.
-		self assert: two <= (one * 2 + 10) description: one printString, ' and ', two printString ]
-]
-
-{ #category : #support }
 SourcesWriterTest >> probeClassFile: aName methods: anInteger changing: anIndexOrNil [
 	"A class file of aName, a class the image does not hold, with anInteger methods m1, m2, … — the one at anIndexOrNil answering otherwise."
 	| out |
@@ -731,6 +688,53 @@ SourcesWriterTest >> testTheComparisonIsLinearInAFilesMethodsAndNotRedone [
 	before := writer compareSteps.
 	writer poll; poll.
 	self assert: 0 equals: writer compareSteps - before
+]
+
+{ #category : #support }
+SourcesWriterTest >> stepsOfWriting: aNumber [
+	"The steps of four writes for a class of aNumber methods: its file made, one method saved, all methods saved by name after
+	their sources had changed on disk, and the header with every method."
+	| steps |
+	steps := OrderedCollection new.
+	self owing: [ :packages :classes |
+		| class name path count text |
+		name := classes first.
+		class := Smalltalk at: name.
+		files := RecordingFiles new.
+		writer := SourcesWriter on: '/sources' files: files.
+		packages do: [ :each | writer syncPackage: each ].
+		path := '/sources/', packages first asString, '/', name asString, '.class.st'.
+		1 to: aNumber do: [ :index | self install: 'm', index printString, ' ^ ', index printString in: class classified: #probe ].
+		count := [ :block | | before answer |
+			before := writer compareSteps.
+			answer := block value.
+			self assert: #() asArray equals: (answer at: 2) asArray.
+			steps add: writer compareSteps - before ].
+		count value: [ writer syncClass: name categories: #() ].
+		text := files textAt: path.
+		self assert: (text includesSubstring: 'm', aNumber printString, ' [').
+		self install: 'm1 ^ 100' in: class classified: #probe.
+		count value: [ writer syncMethod: #m1 side: #instance className: name categories: #() ].
+		self assert: ((files textAt: path) includesSubstring: '100').
+		files at: path put: text.
+		count value: [ writer sync: name packages: #() only: ((1 to: aNumber) collect: [ :index | { #instance. ('m', index printString) asSymbol } ]) asArray header: false ].
+		self assert: ((files textAt: path) includesSubstring: '100').
+		files at: path put: text.
+		count value: [ writer syncClass: name categories: #() ].
+		self assert: ((files textAt: path) includesSubstring: '100') ].
+	^ steps asArray
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAWriteIsLinearInTheMethodsOfTheClass [
+	"A save into a class of 5,000 methods took 37 s, as all methods were gone through for each of its chunks. Twice the methods, a little more than twice
+	the steps at most, by counts and not by time."
+	| few many |
+	few := self stepsOfWriting: 20.
+	many := self stepsOfWriting: 40.
+	few with: many do: [ :one :two |
+		self assert: one >= 20.
+		self assert: two <= (one * 2 + 10) description: one printString, ' and ', two printString ]
 ]
 
 { #category : #support }
@@ -807,4 +811,579 @@ SourcesWriterTest >> testAPollHandsOverAFewFilesAndComparesTheRestLater [
 	self assert: (writer refusalForTargets: { { #class. 'SourcesWriterProbeB' } }) notNil.
 	second := writer poll.
 	self assert: #(1 1) asArray equals: (second collect: [ :entry | (entry at: 3) size ]) asArray
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testPackagesWhoseNamesBeginAlikeKeepTheirMethodsApart [
+	"*Web-Server-Near-probe is Web-Server-Near's as soon as there is such a package, and not Web-Server's protocol Near-probe: in the export and in the files that a save writes. Until then the one package took the other's methods along, and the next build found two definitions."
+	| near session serverFile nearFile |
+	near := #'Web-Server-Near'.
+	serverFile := '/sources/Web-Server/ToolSessionEditFixture.extension.st'.
+	nearFile := '/sources/Web-Server-Near/ToolSessionEditFixture.extension.st'.
+	session := ToolSession on: nil.
+	files at: self classFile put: self fixtureFile.
+	PackageManager apply: (PackageDefinition name: near requires: #() comment: 'A scratch package of SourcesWriterTest.').
+	[ self install: 'toolWriterMoved
+	^ #server' in: ToolSessionEditFixture classified: #'*Web-Server-probe'.
+	self install: 'toolWriterNear
+	^ #near' in: ToolSessionEditFixture classified: #'*Web-Server-Near-probe'.
+	self assert: 'Web-Server-Near' equals: (session extensionPackageOf: #'*Web-Server-Near-probe').
+	self assert: 'Web-Server' equals: (session extensionPackageOf: #'*Web-Server-probe').
+	self deny: ((session tonelOfExtensionsOf: ToolSessionEditFixture inPackage: 'Web-Server') includesSubstring: 'toolWriterNear').
+	self deny: ((session tonelOfExtensionsOf: ToolSessionEditFixture inPackage: 'Web-Server-Near') includesSubstring: 'toolWriterMoved').
+	writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+	writer syncMethod: #toolWriterNear side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: ((files textAt: serverFile) includesSubstring: '#server').
+	self deny: ((files textAt: serverFile) includesSubstring: 'toolWriterNear').
+	self assert: ((files textAt: nearFile) includesSubstring: '#near').
+	self deny: ((files textAt: nearFile) includesSubstring: 'toolWriterMoved') ]
+		ensure: [
+			#(#toolWriterMoved #toolWriterNear) do: [ :each | (ToolSessionEditFixture includesSelector: each) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: each ] ].
+			PackageManager apply: (PackageRemoval name: near) ifRefused: [ :each | nil ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAMethodWhoseStarNamesTheClasssOwnPackageIsInItsExtensionFile [
+	"A class moved into the package that extended it has such methods. They stay in the extension file, once, for the writer and for an export."
+	| extensionFile |
+	extensionFile := '/sources/Web-Tools/ToolSessionEditFixture.extension.st'.
+	files at: self classFile put: self fixtureFile.
+	[ | exported |
+	self install: 'toolWriterMoved
+	^ #own' in: ToolSessionEditFixture classified: #'*Web-Tools-own'.
+	self assert: #('Web-Tools/ToolSessionEditFixture.extension.st') asArray equals: ((writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #()) at: 1).
+	self assert: (files textAt: self classFile) equals: self fixtureFile.
+	self assert: ((files textAt: extensionFile) includesSubstring: '#own').
+	exported := (ToolSession on: nil) extensionFilesOfPackage: 'Web-Tools'.
+	self assert: (files textAt: extensionFile) equals: ((exported detect: [ :each | (each at: 'path') = 'Web-Tools/ToolSessionEditFixture.extension.st' ]) at: 'tonel') ]
+		ensure: [ (ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAMethodThatNoFileHoldsIsSaid [
+	"The last net: by whatever way a method came into the image, a file that is written says of the class's methods which are in none. Here one that was installed without PackageManager."
+	| confined |
+	files at: self classFile put: self fixtureFile.
+	files at: '/sources/Kernel-Actors/package.st' put: 'Package { #name : #''Kernel-Actors'' }'.
+	confined := SourcesWriter on: '/sources' files: files applicationPackages: #(#'Web-Tools').
+	[ | var answer |
+	self install: 'toolWriterMoved
+	^ #lost' in: ToolSessionEditFixture classified: #'*Nowhere-x'.
+	answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: #('ToolSessionEditFixture >> toolWriterMoved is in no file and would be gone after a restart: its category `*Nowhere-x` names no package that the image has (capitals count). Save it in a category of a package of yours') asArray equals: (answer at: 2).
+	answer := writer syncClass: 'ToolSessionEditFixture' categories: #().
+	self assert: 1 equals: (answer at: 2) size.
+	"Another method of the class says nothing of it."
+	answer := writer syncMethod: #original side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: #() asArray equals: (answer at: 2).
+	"Under a project neither are the kernel's files written."
+	self install: 'toolWriterMoved
+	^ #lost' in: ToolSessionEditFixture classified: #'*Kernel-Actors-x'.
+	answer := confined syncClass: 'ToolSessionEditFixture' categories: #().
+	self assert: 1 equals: (answer at: 2) size.
+	self assert: (((answer at: 2) at: 1) includesSubstring: 'names Kernel-Actors, a package of the kernel, whose files a project never writes').
+	self assert: #() asArray equals: ((writer syncClass: 'ToolSessionEditFixture' categories: #()) at: 2) ]
+		ensure: [ (ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAFileIsNeverWrittenBesideAMissingPackageFile [
+	"An evaluation that defines a package writes no file. The first class saved in it took its folder without a package.st, which no build reads: it gets one. Where the package.st of a package that the image was built with is missing, somebody having removed it or a folder of another name having it, the class's file is written as it always was, and the warning says what that means; a second package.st is what the host refuses."
+	| package var answer text |
+	"No folder is there yet."
+	files := RecordingFiles new.
+	writer := SourcesWriter on: '/sources' files: files.
+	package := ('WriterTest', (Array new: 1) identityHash printString) asSymbol.
+	[ PackageManager apply: (PackageDefinition name: package requires: #(#'Web-Tools') comment: 'A scratch package of SourcesWriterTest.').
+	self install: 'toolWriterMoved
+	^ #moved' in: ToolSessionEditFixture classified: ('*', package) asSymbol.
+	answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: { package, '/package.st'. package, '/ToolSessionEditFixture.extension.st' } equals: (answer at: 1).
+	self assert: ((files textAt: '/sources/', package, '/package.st') includesSubstring: '#requires : [ #''Web-Tools'' ]') ]
+		ensure: [
+			(ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :each | nil ] ].
+	text := 'The folder Web-Tools has no package.st, so no build reads what is saved there, and it is missing after the next start. If the package.st that names Web-Tools is in a folder of another name, rename that folder to Web-Tools, with what is in Web-Tools now; else put the package.st back'.
+	files := RecordingFiles new.
+	files at: self classFile put: self fixtureFile.
+	writer := SourcesWriter on: '/sources' files: files.
+	answer := writer syncClass: 'ToolSessionEditFixture' categories: #().
+	self assert: { { text } } equals: { answer at: 2 }.
+	self assert: 1 equals: (answer at: 1) size.
+	self assert: 'notWritten: the package.st that names this package is in a folder of another name. Give that folder the package''s name, and start again' equals: (writer reasonOfRefusal: (Error new messageText: 'refused'; yourself) of: 'Web-Tools/package.st').
+	#('Läden' 'Shop X') do: [ :each |
+		self assert: 'notWritten: the tools write packages whose names have the letters A to Z and a to z, digits, - and _, and no - in front. Give the package such a name, in its package.st, for its folder and behind the star of its categories' equals: (writer reasonOfRefusal: (Error new messageText: 'refused'; yourself) of: each, '/Order.class.st') ].
+	files at: '/sources/Web-Tools/package.st' put: 'Package { #name : #''Web-Tools'' }'.
+	self assert: 'refused' equals: (writer reasonOfRefusal: (Error new messageText: 'refused'; yourself) of: 'Web-Tools/Order.class.st')
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testThePackagesThatAPackageRequiresAreWrittenBeforeIt [
+	"An evaluation defines one package and then another that requires it, and writes neither. The first method saved in the second one brought its package.st alone, which required a package that no build found, and the project did not start any more."
+	| number first second third var answer |
+	"No folder is there yet."
+	files := RecordingFiles new.
+	writer := SourcesWriter on: '/sources' files: files.
+	number := (Array new: 1) identityHash printString.
+	first := ('WriterFirst', number) asSymbol.
+	second := ('WriterSecond', number) asSymbol.
+	third := ('WriterThird', number) asSymbol.
+	[ PackageManager apply: (PackageDefinition name: first requires: #(#'Web-Tools') comment: nil).
+	PackageManager apply: (PackageDefinition name: second requires: { first } comment: nil).
+	PackageManager apply: (PackageDefinition name: third requires: { second. first } comment: nil).
+	files refuse: '/sources/', first, '/package.st'.
+	answer := writer syncPackage: third.
+	self assert: #() asArray equals: (answer at: 1).
+	self assert: 3 equals: (answer at: 2) size.
+	self assert: third, '/package.st was not written: the package requires ', second, ', ', first, ', and with no package.st of those no build would take the project' equals: (answer at: 2) last.
+	files accept: '/sources/', first, '/package.st'.
+	self install: 'toolWriterMoved
+	^ #moved' in: ToolSessionEditFixture classified: ('*', third) asSymbol.
+	answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: { first, '/package.st'. second, '/package.st'. third, '/package.st'. third, '/ToolSessionEditFixture.extension.st' } equals: (answer at: 1).
+	self assert: #() asArray equals: (answer at: 2) ]
+		ensure: [
+			(ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ].
+			{ third. second. first } do: [ :each | PackageManager apply: (PackageRemoval name: each) ifRefused: [ :refusal | nil ] ] ]
+]
+
+{ #category : #support }
+SourcesWriterTest >> moveFrom: aCategory to: anotherCategory text: aString during: aBlock [
+	"aBlock with toolWriterMoved written in aCategory and then changed in the image to aString, in anotherCategory, but not yet written: aBlock writes it. One file is the class's own, the other Web-Server's."
+	files at: self classFile put: self fixtureFile.
+	files at: '/sources/Web-Server/ToolSessionEditFixture.extension.st' put: 'Extension { #name : #ToolSessionEditFixture }
+'.
+	[ | before |
+	self install: 'toolWriterMoved
+	^ #before' in: ToolSessionEditFixture classified: aCategory.
+	writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+	before := (ToolSession on: nil) extensionCategoriesOf: ToolSessionEditFixture.
+	self install: aString in: ToolSessionEditFixture classified: anotherCategory.
+	aBlock value: before ]
+		ensure: [ #(#toolWriterMoved #toolWriterOther) do: [ :each | (ToolSessionEditFixture includesSelector: each) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: each ] ] ]
+]
+
+{ #category : #support }
+SourcesWriterTest >> filesWithTheMethod [
+	"The files of the sources that have toolWriterMoved, each with the text of its first line of code."
+	^ (#('Web-Tools/ToolSessionEditFixture.class.st' 'Web-Server/ToolSessionEditFixture.extension.st') collect: [ :path |
+		| text at |
+		text := files textAt: '/sources/', path.
+		at := text indexOfSubstring: 'toolWriterMoved ['.
+		at = 0
+			ifTrue: [ nil ]
+			ifFalse: [ path -> (((text copyFrom: at to: text size) lines at: 2) trimBoth) ] ]) reject: [ :each | each isNil ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAMethodIsInItsNewFileBeforeItLeavesTheOldOne [
+	"Whatever file can't be written, and wherever the process ends, a method that is saved in another category is in a file: in both for a moment, never in none. Both ways, with its text and with another one."
+	| own other |
+	own := 'Web-Tools/ToolSessionEditFixture.class.st'.
+	other := 'Web-Server/ToolSessionEditFixture.extension.st'.
+	{ { #checks. #'*Web-Server'. own. other }. { #'*Web-Server'. #checks. other. own } } do: [ :row |
+		#('#before' '#after') do: [ :text |
+			| old new source |
+			old := row at: 3.
+			new := row at: 4.
+			source := 'toolWriterMoved
+	^ ', text.
+			self moveFrom: (row at: 1) to: (row at: 2) text: source during: [ :before |
+				| states answer |
+				states := OrderedCollection new.
+				files afterEachWrite: [ states add: self filesWithTheMethod ].
+				answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: before.
+				files afterEachWrite: nil.
+				self assert: { new. old } equals: (answer at: 1).
+				self assert: #() asArray equals: (answer at: 2).
+				self assert: 2 equals: states first size.
+				self assert: { new -> ('^ ', text) } equals: states last asArray.
+				self assert: 2 equals: states size ].
+			"The new file can't be written: the old one keeps the method as it was, and the next save of the class writes both."
+			self moveFrom: (row at: 1) to: (row at: 2) text: source during: [ :before |
+				| var answer |
+				files refuse: '/sources/', new.
+				answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: before.
+				self assert: #() asArray equals: (answer at: 1).
+				self assert: ((answer at: 2) anySatisfy: [ :each | each beginsWith: new, ' was not written' ]).
+				self assert: ((answer at: 2) includes: 'ToolSessionEditFixture >> toolWriterMoved stays in ', old, ' as it was, until its new file is written').
+				self assert: { old -> '^ #before' } equals: self filesWithTheMethod asArray.
+				files accept: '/sources/', new.
+				self install: 'toolWriterOther ^ 1' in: ToolSessionEditFixture classified: #checks.
+				answer := writer syncMethod: #toolWriterOther side: #instance className: 'ToolSessionEditFixture' categories: #().
+				self assert: #() asArray equals: (answer at: 2).
+				self assert: { new -> ('^ ', text) } equals: self filesWithTheMethod asArray ].
+			"The old one can't be: the method is in two files, which is said, and the next save takes it out."
+			self moveFrom: (row at: 1) to: (row at: 2) text: source during: [ :before |
+				| var answer |
+				files refuse: '/sources/', old.
+				answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: before.
+				self assert: { new } equals: (answer at: 1).
+				self assert: ((answer at: 2) includes: 'ToolSessionEditFixture >> toolWriterMoved is in two files now, and no build takes that: delete it in ', old, ', or save again').
+				self assert: 2 equals: self filesWithTheMethod size.
+				files accept: '/sources/', old.
+				answer := writer syncMethod: #original side: #instance className: 'ToolSessionEditFixture' categories: #().
+				self assert: { { old }. #() asArray } equals: { answer at: 1. answer at: 2 }.
+				self assert: { new -> ('^ ', text) } equals: self filesWithTheMethod asArray ] ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testWhatCouldNotBeWrittenIsWrittenOrSaidWithTheNextSave [
+	"A failed write was forgotten with its warning: the next save succeeded without the method. Here the next save is one of another class."
+	| fixture var answer |
+	fixture := '/sources/Web-Tools/RecordingFiles.class.st'.
+	files at: fixture put: ((ToolSession on: nil) tonelOfClass: RecordingFiles).
+	files at: self classFile put: self fixtureFile.
+	files refuse: self classFile.
+	[ | var said |
+	self install: 'toolWriterMoved
+	^ #owed' in: ToolSessionEditFixture classified: #checks.
+	said := (writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #()) at: 2.
+	self assert: 1 equals: said size.
+	answer := writer syncMethod: #accept: side: #instance className: 'RecordingFiles' categories: #().
+	self assert: { #() asArray. { 'From a save before this one: ', said first } } equals: { answer at: 1. answer at: 2 }.
+	"A method that is removed is owed like one that is saved."
+	self install: 'toolWriterOther ^ 1' in: ToolSessionEditFixture classified: #checks.
+	writer syncMethod: #toolWriterOther side: #instance className: 'ToolSessionEditFixture' categories: #().
+	files accept: self classFile.
+	answer := writer syncMethod: #accept: side: #instance className: 'RecordingFiles' categories: #().
+	self assert: { { 'Web-Tools/ToolSessionEditFixture.class.st' }. #() asArray } equals: { answer at: 1. answer at: 2 }.
+	#('#owed' 'toolWriterOther') do: [ :each | self assert: ((files textAt: self classFile) includesSubstring: each) ].
+	files refuse: self classFile.
+	#(#toolWriterMoved #toolWriterOther) do: [ :each |
+		ToolSessionEditFixture privateRemoveSelector: each.
+		writer syncMethod: each side: #instance className: 'ToolSessionEditFixture' categories: #() ].
+	files accept: self classFile.
+	answer := writer syncPackage: 'Web-Tools'.
+	self assert: #('Web-Tools/package.st' 'Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (answer at: 1).
+	self assert: (files textAt: self classFile) equals: self fixtureFile.
+	"Nothing is owed any more."
+	self assert: { #() asArray. #() asArray } equals: (writer syncMethod: #accept: side: #instance className: 'RecordingFiles' categories: #()) asArray ]
+		ensure: [ #(#toolWriterMoved #toolWriterOther) do: [ :each | (ToolSessionEditFixture includesSelector: each) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: each ] ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAMethodWhoseNewCategoryHasNoFileStaysWhereItWas [
+	"A method that some way has brought under a star which names no package, or one of the kernel's under a project, keeps its place in the file that has it."
+	| confined |
+	confined := SourcesWriter on: '/sources' files: files applicationPackages: #(#'Web-Tools').
+	{ writer -> #'*Nowhere-x'. confined -> #'*Kernel-Actors-x' } do: [ :each |
+		#(true false) do: [ :alone |
+			files at: self classFile put: self fixtureFile.
+			[ | answer |
+			self install: 'toolWriterMoved
+	^ #before' in: ToolSessionEditFixture classified: #checks.
+			each key syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+			self install: 'toolWriterMoved
+	^ #after' in: ToolSessionEditFixture classified: each value.
+			answer := alone
+				ifTrue: [ each key syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #() ]
+				ifFalse: [ each key syncClass: 'ToolSessionEditFixture' categories: #() ].
+			self assert: #('ToolSessionEditFixture >> toolWriterMoved stays in Web-Tools/ToolSessionEditFixture.class.st as it was, for no file of its new category is written') asArray equals: (answer at: 2).
+			self assert: ((files textAt: self classFile) includesSubstring: '#before') ]
+				ensure: [
+					(ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ].
+					each key syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #() ] ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testTheLastTurnWritesWhatIsOwedOrNamesIt [
+	"What is owed is named for image_info, and the end of the process tries it once more, and says once what is left."
+	| said |
+	said := 'Web-Tools/ToolSessionEditFixture.class.st was not written'.
+	files at: self classFile put: self fixtureFile.
+	#(true false) do: [ :again |
+		[ | var answer |
+		files refuse: self classFile.
+		self install: 'toolWriterMoved
+	^ #owed' in: ToolSessionEditFixture classified: #checks.
+		self assert: #() asArray equals: writer owedTargets.
+		writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+		self assert: #('ToolSessionEditFixture >> toolWriterMoved') asArray equals: writer owedTargets.
+		answer := writer writeOwed.
+		self assert: #() asArray equals: (answer at: 1).
+		self assert: (((answer at: 2) at: 1) beginsWith: said).
+		again ifTrue: [ files accept: self classFile ].
+		answer := writer writeOwedAtTheEnd.
+		again
+			ifTrue: [ self assert: { #('Web-Tools/ToolSessionEditFixture.class.st') asArray. #() asArray } equals: { answer at: 1. answer at: 2 } ]
+			ifFalse: [
+				self assert: (((answer at: 2) at: 1) beginsWith: 'The files do not have as the image had it: ToolSessionEditFixture >> toolWriterMoved. They stay as they are: ').
+				self deny: (((answer at: 2) at: 2) includesSubstring: 'the image keeps the change').
+				self assert: (((answer at: 2) at: 2) beginsWith: said) ].
+		self assert: again equals: ((files textAt: self classFile) includesSubstring: '#owed').
+		self assert: { #() asArray. #() asArray } equals: { writer owedTargets. writer writeOwedAtTheEnd at: 2 } ]
+			ensure: [
+				(ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ].
+				files at: self classFile put: self fixtureFile ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAClassThatAnEvaluationDefinedIsWrittenBeforeWhatNeedsIt [
+	"An evaluation's class definition writes no file. Its subclass's file and an extension file of it need that one, or no build takes the project: it is written first, and where it can't be, they are not written either and are owed."
+	| shop more upper lower extension define |
+	shop := #'Shop-probe'.
+	more := #'More-probe'.
+	upper := 'Shop-probe/UpperProbe.class.st'.
+	lower := 'Shop-probe/LowerProbe.class.st'.
+	extension := 'More-probe/UpperProbe.extension.st'.
+	define := [ :name :superclass |
+		PackageManager
+			apply: (ClassSave package: shop definition: 'Class { #name : #', name, ', #superclass : #', superclass, ', #category : ''Shop-probe'' }' comment: nil)
+			ifRefused: [ :refusal | self fail: refusal text ] ].
+	[ | var answer said |
+	PackageManager apply: (PackageDefinition name: shop requires: #(#'Kernel-Objects') comment: 'A probe.') ifRefused: [ :refusal | self fail: refusal text ].
+	PackageManager apply: (PackageDefinition name: more requires: { shop } comment: 'A probe.') ifRefused: [ :refusal | self fail: refusal text ].
+	define value: 'UpperProbe' value: 'IdentityObject'.
+	define value: 'LowerProbe' value: 'UpperProbe'.
+	files refuse: '/sources/', upper.
+	answer := writer syncClass: 'LowerProbe' categories: #().
+	self assert: #('Shop-probe/package.st') asArray equals: (answer at: 1).
+	said := lower, ' was not written: UpperProbe, its superclass, is in no file, and no build would take the project'.
+	self assert: ((answer at: 2) includes: said).
+	self assert: #('the class LowerProbe' 'the class UpperProbe') asArray equals: writer owedTargets.
+	self install: 'late
+	^ 1' in: (Smalltalk at: #UpperProbe) classified: #'*More-probe'.
+	answer := writer syncMethod: #late side: #instance className: 'UpperProbe' categories: #().
+	self deny: ((answer at: 1) includes: extension).
+	files accept: '/sources/', upper.
+	answer := writer writeOwed.
+	self assert: #() asArray equals: (answer at: 2).
+	self assert: { upper. lower. 'More-probe/package.st'. extension } sorted asArray equals: (answer at: 1) asArray sorted asArray.
+	self assert: ((files writes indexOf: '/sources/', upper) < (files writes indexOf: '/sources/', lower)).
+	self assert: #() asArray equals: writer owedTargets.
+	"Written once: the next save of the subclass leaves it alone, and one that somebody deleted is not written again."
+	self assert: #() asArray equals: ((writer syncClass: 'LowerProbe' categories: #()) at: 1).
+	files takeBases.
+	files remove: '/sources/', upper.
+	writer syncClass: 'LowerProbe' categories: #().
+	self assert: #gone equals: ([ files read: '/sources/', upper ] on: Error do: [ :error | error return: #gone ]) ]
+		ensure: [
+			"The classes first: a package that has a method on another's class is not removed."
+			#(#LowerProbe #UpperProbe) do: [ :each | PackageManager apply: (ClassRemoval className: each) ifRefused: [ :refusal | nil ] ].
+			{ more. shop } do: [ :each | PackageManager apply: (PackageRemoval name: each) ifRefused: [ :refusal | nil ] ].
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #support }
+SourcesWriterTest >> owing: aBlock [
+	"Evaluate aBlock with a world in which much can be owed: three packages, two classes of the first, one under the other, and no file of them yet. It takes the packages' and the classes' names; all of it is gone afterwards."
+	| packages classes |
+	packages := #(#'Owe-probe' #'Owe-probe-more' #'Owe-other').
+	classes := #(#OweUpper #OweLower).
+	[ packages doWithIndex: [ :name :index |
+		PackageManager apply: (PackageDefinition name: name requires: (index = 1 ifTrue: [ #(#'Kernel-Objects') ] ifFalse: [ { packages at: 1 } ]) comment: 'A probe.') ifRefused: [ :refusal | self fail: refusal text ] ].
+	classes do: [ :name | PackageManager apply: (ClassSave package: (packages at: 1) definition: (self oweHeaderOf: name) comment: 'c0') ifRefused: [ :refusal | self fail: refusal text ] ].
+	aBlock value: packages value: classes ]
+		ensure: [
+			packages reverse do: [ :name |
+				classes reverse do: [ :each | (Smalltalk includesKey: each) ifTrue: [
+					{ Smalltalk at: each. Behavior classOf: (Smalltalk at: each) } do: [ :behavior |
+						(Behavior selectorsOf: behavior) do: [ :selector | behavior privateRemoveSelector: selector ] ] ] ].
+				name == (packages at: 1) ifTrue: [ classes reverse do: [ :each | PackageManager apply: (ClassRemoval className: each) ifRefused: [ :refusal | nil ] ] ].
+				PackageManager apply: (PackageRemoval name: name) ifRefused: [ :refusal | nil ] ] ]
+]
+
+{ #category : #support }
+SourcesWriterTest >> oweHeaderOf: aName [
+	^ 'Class { #name : #', aName, ', #superclass : #', (aName = #OweUpper ifTrue: [ 'IdentityObject' ] ifFalse: [ 'OweUpper' ]), ', #category : ''Owe-probe'' }'
+]
+
+{ #category : #support }
+SourcesWriterTest >> lostIn: packages classes: classes selectors: selectors [
+	"What the image has of owing:'s world and the files do not, or the other way round, and owedTargets does not name: each method in one file, its own, as the image has it; each comment in its file."
+	| lost owed |
+	lost := OrderedCollection new.
+	owed := writer owedTargets.
+	packages do: [ :name | | text |
+		text := files textAt: '/sources/', name, '/package.st'.
+		((text notNil and: [ text includesSubstring: (PackageManager packageNamed: name) comment ]) or: [ owed includes: 'the package ', name ]) ifFalse: [ lost add: name ] ].
+	classes do: [ :name | | class var chunks |
+		class := Smalltalk at: name.
+		(owed includes: 'the class ', name) ifFalse: [
+			chunks := OrderedCollection new.
+			packages doWithIndex: [ :package :index |
+				(index = 1 ifTrue: [ #('.class.st' '.extension.st') ] ifFalse: [ #('.extension.st') ]) do: [ :suffix | | path bytes |
+					path := '/sources/', package, '/', name, suffix.
+					bytes := [ files read: path ] on: Error do: [ :error | error return: nil ].
+					bytes isNil ifFalse: [ ((writer chunksOf: bytes) at: 2) do: [ :each |
+						chunks add: { each at: 4. each at: 5. suffix = '.class.st' ifTrue: [ nil ] ifFalse: [ package ]. each. bytes } ] ] ] ].
+			(((files textAt: '/sources/', (packages at: 1), '/', name, '.class.st') ifNil: [ '' ]) includesSubstring: (Behavior commentOf: class))
+				ifFalse: [ lost add: name ].
+			#(#instance #class) do: [ :side | selectors do: [ :selector | | behavior method found |
+				behavior := side == #class ifTrue: [ Behavior classOf: class ] ifFalse: [ class ].
+				method := Behavior methodOf: behavior at: selector.
+				found := chunks select: [ :each | (each at: 1) = side and: [ (each at: 2) = selector ] ].
+				((method isNil
+					ifTrue: [ found isEmpty ]
+					ifFalse: [ found size = 1 and: [
+						(found first at: 3) = (PackageManager packageOfCategory: method category) and: [
+						writer chunk: (found first at: 4) of: (found first at: 5) holds: method ] ] ])
+					or: [ owed includes: (Behavior nameOf: behavior) asString, ' >> ', selector ]) ifFalse: [ lost add: { name. side. selector. found size. method ifNotNil: [ :each | each category ] } ] ] ] ] ].
+	^ lost asArray
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testASaveOwedBesideAMoveStaysOwed [
+	"The old file of a method that moves can't be written, and lacked another one already: both are owed."
+	self owing: [ :packages :classes | | path upper |
+		path := '/sources/Owe-probe/OweUpper.class.st'.
+		upper := Smalltalk at: #OweUpper.
+		self install: 'mv
+	^ 1' in: upper classified: #x.
+		packages do: [ :each | writer syncPackage: each ].
+		classes do: [ :each | writer syncClass: each categories: #() ].
+		files refuse: path.
+		self install: 'lost
+	^ 2' in: upper classified: #x.
+		writer syncMethod: #lost side: #instance className: 'OweUpper' categories: #().
+		self install: 'mv
+	^ 1' in: upper classified: #'*Owe-other-y'.
+		writer syncMethod: #mv side: #instance className: 'OweUpper' categories: #().
+		self assert: #('OweUpper >> lost' 'OweUpper >> mv') asArray equals: writer owedTargets asArray sorted.
+		"The folder can be written again between the two times that the file is tried."
+		files afterEachWrite: [ files accept: path ].
+		writer writeOwed.
+		files afterEachWrite: nil.
+		files accept: path.
+		writer writeOwed.
+		self assert: #() asArray equals: (self lostIn: packages classes: classes selectors: #(#mv #lost)).
+		self assert: ((files textAt: path) includesSubstring: '^ 2') ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testADefinitionStaysOwedWhenItsPackageStComesBack [
+	"The package.st can't be written, somebody edits it and puts it back: it lacks the definition still."
+	self owing: [ :packages :classes | | path base |
+		path := '/sources/Owe-other/package.st'.
+		packages do: [ :each | writer syncPackage: each ].
+		files takeBases.
+		base := files textAt: path.
+		files refuse: path.
+		PackageManager apply: (PackageDefinition redefining: #'Owe-other' requires: #(#'Owe-probe') comment: 'Another one.') ifRefused: [ :refusal | self fail: refusal text ].
+		writer syncPackage: #'Owe-other'.
+		self assert: #('the package Owe-other') asArray equals: writer owedTargets.
+		files at: path put: base, '
+'.
+		files at: path put: '"Edited." ', base.
+		writer poll.
+		files at: path put: base.
+		writer poll.
+		self assert: #('the package Owe-other') asArray equals: writer owedTargets.
+		files accept: path.
+		writer writeOwed.
+		self assert: ((files textAt: path) includesSubstring: 'Another one.').
+		self assert: #() asArray equals: writer owedTargets ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testWhatIsSavedIsInAFileOrIsNamed [
+	1 to: 3 do: [ :seed | self saveAtRandom: seed steps: 25 ]
+]
+
+{ #category : #support }
+SourcesWriterTest >> saveAtRandom: seed steps: count [
+	"Saves, moves, removals, comments and packages in a random order, while files can't be written by turns, also between the two writes of a move: after each step every method is in its file, and in no other, or is named as owed. Once all can be written, nothing is owed and everything is there."
+	self owing: [ :packages :classes |
+		| random selectors categories paths toggle pick |
+		files := RecordingFiles new.
+		writer := SourcesWriter on: '/sources' files: files.
+		random := Random seed: seed.
+		pick := [ :things | things at: (random nextInt: things size) ].
+		selectors := #(#a #b #c #d).
+		categories := #(#x #y #'*Owe-other' #'*Owe-probe-more-z' #'*Owe-probe-own').
+		paths := #('Owe-probe/OweUpper.class.st' 'Owe-probe/OweLower.class.st' 'Owe-probe/OweUpper.extension.st' 'Owe-other/OweUpper.extension.st' 'Owe-other/OweLower.extension.st' 'Owe-probe-more/OweUpper.extension.st' 'Owe-probe/package.st' 'Owe-other/package.st').
+		toggle := [ | path |
+			path := '/sources/', (pick value: paths).
+			(random nextInt: 2) = 1 ifTrue: [ files refuse: path ] ifFalse: [ files accept: path ] ].
+		packages do: [ :each | writer syncPackage: each ].
+		classes do: [ :each | writer syncClass: each categories: #() ].
+		files afterEachWrite: [ (random nextInt: 3) = 1 ifTrue: [ toggle value ] ].
+		1 to: count do: [ :step | | kind name side behavior selector before |
+			kind := random nextInt: 12.
+			name := pick value: classes.
+			side := pick value: #(#instance #instance #class).
+			behavior := side == #class ifTrue: [ Behavior classOf: (Smalltalk at: name) ] ifFalse: [ Smalltalk at: name ].
+			selector := pick value: selectors.
+			before := Behavior methodOf: behavior at: selector.
+			kind <= 6 ifTrue: [
+				self install: selector, '
+	^ ', step printString in: behavior classified: (pick value: categories) ].
+			(kind between: 7 and: 8) ifTrue: [ before isNil ifFalse: [ behavior privateRemoveSelector: selector ] ].
+			kind <= 8 ifTrue: [ writer syncMethod: selector side: side className: name categories: (before isNil ifTrue: [ #() ] ifFalse: [ { before category } ]) ].
+			kind = 9 ifTrue: [
+				PackageManager apply: (ClassUpdate className: name definition: (self oweHeaderOf: name) comment: 'c', step printString, '.') ifRefused: [ :refusal | self fail: refusal text ].
+				writer syncClass: name categories: #() ].
+			kind = 10 ifTrue: [ | package |
+				package := pick value: packages.
+				PackageManager apply: (PackageDefinition redefining: package requires: (PackageManager packageNamed: package) requires comment: 'p', step printString, '.') ifRefused: [ :refusal | self fail: refusal text ].
+				writer syncPackage: package ].
+			kind > 10 ifTrue: [ toggle value ].
+			self assert: { seed. step. #() asArray } equals: { seed. step. self lostIn: packages classes: classes selectors: selectors } ].
+		files afterEachWrite: nil.
+		paths do: [ :each | files accept: '/sources/', each ].
+		self assert: #() asArray equals: (writer writeOwed at: 2).
+		self assert: #() asArray equals: writer owedTargets.
+		self assert: { seed. #() asArray } equals: { seed. self lostIn: packages classes: classes selectors: selectors } ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testASuperclassWrittenForItsSubclassStaysOwedWhatItWas [
+	"The superclass's file is gone, and a method of it still has to leave an extension file: written first for its subclass's sake, it is brought there too."
+	self owing: [ :packages :classes | | upper |
+		upper := Smalltalk at: #OweUpper.
+		packages do: [ :each | writer syncPackage: each ].
+		self install: 'mv
+	^ 1' in: upper classified: #'*Owe-other-y'.
+		writer syncClass: 'OweUpper' categories: #().
+		files remove: '/sources/Owe-probe/OweUpper.class.st'.
+		files refuse: '/sources/Owe-probe/OweUpper.class.st'.
+		self install: 'mv
+	^ 1' in: upper classified: #x.
+		writer syncMethod: #mv side: #instance className: 'OweUpper' categories: #(#'*Owe-other-y').
+		self assert: #('OweUpper >> mv') asArray equals: writer owedTargets.
+		files accept: '/sources/Owe-probe/OweUpper.class.st'.
+		writer syncClass: 'OweLower' categories: #().
+		self assert: #() asArray equals: writer owedTargets.
+		self assert: #() asArray equals: (self lostIn: packages classes: classes selectors: #(#mv)) ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAClassThatIsGoneIsNotWritten [
+	"A method in another package's file is owed when its class is removed. Something still reaches the class, so the image finds it by its name; but its method in a file would extend a class that no build knows, and the project would not start."
+	#(true false) do: [ :told | self owing: [ :packages :classes | | extension lower var answer |
+		files := RecordingFiles new.
+		writer := SourcesWriter on: '/sources' files: files.
+		extension := '/sources/Owe-other/OweLower.extension.st'.
+		packages do: [ :each | writer syncPackage: each ].
+		classes do: [ :each | writer syncClass: each categories: #() ].
+		lower := Smalltalk at: #OweLower.
+		files refuse: extension.
+		self install: 'late
+	^ 1' in: lower classified: #'*Owe-other'.
+		writer syncMethod: #late side: #instance className: 'OweLower' categories: #().
+		self assert: #('OweLower >> late') asArray equals: writer owedTargets.
+		PackageManager apply: (ClassRemoval className: #OweLower) ifRefused: [ :refusal | self fail: refusal text ].
+		self assert: (Smalltalk classNamed: #OweLower) notNil.
+		"An evaluation that removes it tells the writer nothing."
+		told ifTrue: [
+			answer := writer classRemoved: 'OweLower' package: 'Owe-probe'.
+			self assert: 1 equals: (answer at: 2) size ].
+		self assert: #() asArray equals: writer owedTargets.
+		files accept: extension.
+		self assert: { #() asArray. #() asArray } equals: writer writeOwed asArray.
+		self assert: nil equals: (files textAt: extension) ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testTheRemovalOfAClassNamesItsExtensionFilesToo [
+	"Who deletes the class's file alone has an extension of a class that there is not, and no build takes that."
+	self owing: [ :packages :classes | | answer |
+		packages do: [ :each | writer syncPackage: each ].
+		self install: 'late
+	^ 1' in: (Smalltalk at: #OweLower) classified: #'*Owe-other'.
+		writer syncClass: 'OweLower' categories: #().
+		PackageManager apply: (ClassRemoval className: #OweLower) ifRefused: [ :refusal | self fail: refusal text ].
+		answer := writer classRemoved: 'OweLower' package: 'Owe-probe'.
+		self assert: #('Owe-probe/OweLower.class.st' 'Owe-other/OweLower.extension.st') asArray equals: ((answer at: 2) collect: [ :each | each copyFrom: 1 to: (each indexOf: $ ) - 1 ]) ]
 ]

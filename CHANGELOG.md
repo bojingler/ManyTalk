@@ -34,6 +34,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **An export has all methods of a class that was moved into the package that had added methods to it.** Those stand under that package's star, in its extension file,
   which the export left out.
 - **The removal of a package names the methods that go with its folder:** those on classes of other packages, which stay in the image until it ends.
+- **What you save in the browser or what Claude saves is in a file, or a warning says that it isn't.** In these cases it was gone after the next start, or nothing started, and mostly nothing had said so:
+  - A method in a category whose star names no package, `*Nowhere-x`, or under a project a package of the kernel. It is in the image alone, as before, and each save of it says so,
+    with what to do. *To find what was lost:* under `mcp --project` and `serve --project --mcp` the project's record has the source, in `build/journal/journal.jsonl` and in
+    `build/journal/previous/`. Search for the method's name.
+  - Everything in a package whose folder has no `package.st`. Each save says so.
+  - Everything in a package that an evaluation had defined: its folder got no `package.st`. It gets one now, and so do the packages that it requires. *It is still there:* define the package again with the
+    browser or `define_package`, and the next start reads the folder.
+  - A method that was saved in another category, and so went to another file, if the new file couldn't be written or the process ended between the two: it had been taken out of the old one already. It
+    stays there now until the new file is written. A process that ends between the two leaves it in both, and the next start says where, and what to delete; with a journal it puts the files back by itself.
+  - Whatever could not be written, in a read-only folder for instance. The next save of the class succeeded without it. Every save writes now what is still missing, or says it again.
+  - A class whose superclass only an evaluation had defined. It had a file, and its superclass had none, so the project did not start. The superclass is written first now.
+- **The removal of a class names every file to delete:** those with its methods in other packages too. Whoever deleted the class's own file alone had a project that did not start.
 
 ## [0.11.2] - 2027-01-01
 
