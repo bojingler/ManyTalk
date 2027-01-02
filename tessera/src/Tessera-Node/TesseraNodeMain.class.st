@@ -379,6 +379,7 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 	"Run the node over aDisk under aSuite (my class comment)."
 	| keeper trust connections facts configurations named base replicas served store loop shared told |
 	SystemClock continuousMicros.
+	TesseraChannelPools check: NetSocket descriptorLimit callers: callersBound.
 	TesseraFileStore removeLeftoversIn: '' of: aDisk.
 	keeper := TesseraCredentialKeeper startOn: aDisk suite: aSuite at: authorityPort staying: true telling: [ :why | Transcript show: 'tessera node ' , id printString , ': ' , why; cr ].
 	trust := keeper trust.
@@ -490,8 +491,10 @@ TesseraNodeMain >> startServing: someServed group: aGroupNumber trust: aSharedTr
 	port := clientPorts at: id.
 	gives := evidence.
 	name := tells ifTrue: [ 'tessera node ' , id printString ] ifFalse: [ nil ].
-	bound := callersBound ifNil: [ TesseraProfile callerChannelsBound ].
-	callersBound isNil ifFalse: [ Transcript show: 'tessera node ' , id printString , ' channels with callers ' , bound printString; cr ].
+	bound := callersBound ifNil: [ TesseraChannelPools callersWithin: NetSocket descriptorLimit ].
+	callersBound isNil
+		ifTrue: [ (TesseraChannelPools shortageWithin: NetSocket descriptorLimit) ifNotNil: [ :words | Transcript show: 'tessera node ' , id printString , ' ' , words; cr ] ]
+		ifFalse: [ Transcript show: 'tessera node ' , id printString , ' channels with callers ' , bound printString; cr ].
 	listening := SharedStorage size: 1 initial: 0.
 	task := Task execute: [ main serve: someServed group: aGroupNumber trust: someEnds suite: aSuite port: port evidence: gives callers: bound telling: name listening: listening ].
 	[ (listening at: 1) = 0 ] whileTrue: [

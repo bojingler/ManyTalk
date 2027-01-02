@@ -936,6 +936,22 @@ TesseraNodeCaller class >> crowdAt: aNode ports: someClientPorts authorityPort: 
 ]
 
 { #category : #'gate cases' }
+TesseraNodeCaller class >> throngAt: aNode ports: someClientPorts authorityPort: aPort times: aCount [
+	"The callers of the case of a node's own files (§6.5.4, 'Open channels'): every caller for which this process's machine is certified opens aCount channels to node aNode, one after the other, and keeps those that open. The line 'throng <open> of <tried>' says how many that were, and then I stay."
+	| var held kept |
+	kept := OrderedCollection new.
+	held := 0.
+	aCount timesRepeat: [ | caller |
+		caller := self ports: someClientPorts authorityPort: aPort.
+		kept add: caller.
+		caller callers do: [ :each | | client |
+			client := caller clientTo: aNode as: each.
+			(client notNil and: [ (caller asking: client do: [ :it | it hello ]) notNil ]) ifTrue: [ held := held + 1 ] ] ].
+	Transcript show: 'throng ' , held printString , ' of ' , (aCount * kept first callers size) printString; cr.
+	[ true ] whileTrue: [ SystemClock sleepMillis: 1000 ]
+]
+
+{ #category : #'gate cases' }
 TesseraNodeCaller class >> deafAt: aNode ports: someClientPorts authorityPort: aPort [
 	"TM7's slice 7o, the caller of the case of a peer that does not read (§6.5.4, L1983; §7.10): it opens a channel to node aNode, asks two thousand times for the group's whole log, and takes no answer. The line 'deaf after 2000 questions' says so; until the process ends."
 	| caller client |

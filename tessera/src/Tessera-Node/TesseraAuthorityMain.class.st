@@ -65,6 +65,7 @@ TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames resto
 	"runAuthority:obeying:period:bound:testing: of a deployment that gives someCallers the right to order a restoration, moreCallers the one to give up a body and otherCallers the one to decide about lost changes; declared is true only where one person runs the deployment and holds both, since otherwise whoever had a part in a restoration does not decide about what it lost (TesseraAuthority restoredBy:bodiesGivenUpBy:lossesDecidedBy:oneHolder:; TM9's slice 9g1). The first is best given for the time of a restoration alone. Restoring is disabled in the profile: whatever the rights, the authority refuses it, except where aBoolean is true, for a test, and then a line says so."
 	| authority loop lease say |
 	SystemClock continuousMicros.
+	TesseraChannelPools check: NetSocket descriptorLimit callers: nil.
 	authority := self issuingAuthorityOn: SystemData suite: TesseraSignedSuite new.
 	authority checkStanding.
 	authority obeying: someCallerNames.
@@ -86,6 +87,7 @@ TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames resto
 	Transcript show: 'tessera authority session rate ' , authority sessionRate printString , ' a minute to one caller'; cr.
 	Transcript show: 'tessera authority keeps old data ' , (TesseraLineages wordsForRetention: authority oldDataKept); cr.
 	someCallers isEmpty ifFalse: [ Transcript show: 'tessera authority ' , (aBoolean ifTrue: [ 'restores, for a test: the profile disables it' ] ifFalse: [ 'restores nothing: the profile disables it' ]); cr ].
+	(TesseraChannelPools shortageWithin: NetSocket descriptorLimit) ifNotNil: [ :words | Transcript show: 'tessera authority ' , words; cr ].
 	Transcript show: 'tessera authority ready'; cr.
 	^ TesseraNodeLoop run: { loop }
 ]

@@ -282,6 +282,9 @@ lag bound, 1 hour; a manifest qualifies once verified copies of its checkpoint a
 | Unsent bytes of a channel | 1 MiB, then nothing more is read from it; after 10 seconds without progress it ends | `TesseraChannelLink crowdedBytes`, `stallMicros` |
 | Identity and roles of a machine, encoded together | 4,096 bytes, so that every opening fits its bound | `machineBound` |
 
+**Channels with callers** are fewer where a process may open fewer files and connections than 1,184: that number less 160; below 176 a node does not start ([deploying.md](deploying.md),
+"Callers at a time"). A node reports the number at its start.
+
 Measured under TS-1 with a full floor and every name at its bound (`TesseraTrustSizesTest`): an
 opening has 95,012 bytes, the identity authority's own as many, the answer to an enrollment 104,739.
 

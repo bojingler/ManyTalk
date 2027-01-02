@@ -4,12 +4,22 @@ What changed in TESSERA on ManyTalk, by milestone, the newest first. TESSERA has
 own. It was developed on the branch `TESSERA` until it was merged into `main` after ManyTalk 0.10.0
 (decisions T5, D256), and is maintained there. Each milestone lists what the
 project `tessera/` gained and, apart, what changed **under the hood** — ManyTalk's kernel, crates
-and commands, the hood items H1 to H17 —, which ManyTalk's own
+and commands, the hood items H1 to H18 —, which ManyTalk's own
 [CHANGELOG.md](../CHANGELOG.md) tells by subject. The reasons are in the design record
 [ADR-T01](../docs/maintain/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
 ## Since the slice 6o
+
+### Many callers no longer end a node (2027-01-02)
+
+A node took up to 1,024 callers, whatever the operating system allowed its process to open. Linux usually allows 1,024 files and connections, a Mac often 256. When callers had them all, the node could not open its own log any more and its
+process ended; the group went on under another leader, where the same could happen. It took about 1,000 callers at a time on Linux, and about 230 on a Mac. Now a node and the authority keep 160 for themselves, take as many callers as are left, and say at their start how many that is
+([deploying.md](docs/deploying.md), "Callers at a time"). Below 176 they do not start, and say what they need.
+
+**If you have many callers, raise the limit.** With the usual ones a node now takes fewer callers than it did until it ended: 864 on Linux, where it was about 1,000, and 96 on a Mac with 256, where it was about 230. With `ulimit -n 1184` or more it takes all 1,024.
+
+- **Under the hood** (H18): `NetSocket class >> descriptorLimit`, how many files and connections a process may open.
 
 ### What a key's hash writes is undone (2027-01-02)
 

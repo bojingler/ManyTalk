@@ -333,8 +333,21 @@ impl Deployed {
 
     /// `manytalk run --image` over the directories of `machine` under `dir`, and `more`.
     pub fn launch(&self, dir: &Path, machine: &str, more: &[&str]) -> Command {
+        self.launch_under(None, dir, machine, more)
+    }
+
+    /// [`launch`](Self::launch) under a soft limit of `files` open files and connections, where
+    /// given (`common::manytalk_with_descriptors`).
+    pub fn launch_under(
+        &self,
+        files: Option<u32>,
+        dir: &Path,
+        machine: &str,
+        more: &[&str],
+    ) -> Command {
         let (data, keys) = directories(dir, machine);
-        let mut command = common::manytalk_command();
+        let mut command =
+            files.map_or_else(common::manytalk_command, common::manytalk_with_descriptors);
         command
             .args(["run", "--image", self.image().to_str().unwrap()])
             .args(["--no-step-limit", "--data-dir", data.to_str().unwrap()])
@@ -837,6 +850,8 @@ pub struct Start<'a> {
     pub events: bool,
     pub backups: Option<(u32, u32)>,
     pub beginning: Option<&'a str>,
+    /// The soft limit on the files and connections that the process may have open.
+    pub files: Option<u32>,
 }
 
 /// Starts the process of `machine` under `dir` on `eval`, granted the ports `connect`, its lines
@@ -869,7 +884,19 @@ pub fn start_at(
     eval: &str,
     lines: &Sender<(usize, String)>,
 ) -> Child {
-    let mut command = deployed.launch(dir, machine, &[]);
+    let command = deployed.launch(dir, machine, &[]);
+    start_from(command, dir, (machine, tag), (listen, connect), eval, lines)
+}
+
+/// [`start_at`] on `command`, which [`Deployed::launch`] made.
+fn start_from(
+    mut command: Command,
+    dir: &Path,
+    (machine, tag): (&str, usize),
+    (listen, connect): (&[Place], &[Place]),
+    eval: &str,
+    lines: &Sender<(usize, String)>,
+) -> Child {
     for place in listen {
         if let Place::At(address) = place {
             command.arg("--listen").arg(address.to_string());
@@ -1012,8 +1039,8 @@ pub fn start_node_as(
         eval.push_str(&format!("; beginningFrom: '{path}'"));
     }
     eval.push_str("; givesEvidence: true; run");
-    start_at(
-        deployed,
+    start_from(
+        deployed.launch_under(how.files, dir, who.0, &[]),
         dir,
         who,
         (&[places.peers[id - 1], places.clients[id - 1]], &connect),

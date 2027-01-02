@@ -66,8 +66,8 @@ TesseraConnections class >> listenerAt: aPlace [
 
 { #category : #'instance creation' }
 TesseraConnections class >> trust: aTrust [
-	"The connections of a process under aTrust, the pools the profile's (Appendix A, Channels and pending connections)."
-	^ self trust: aTrust pools: TesseraChannelPools new
+	"The connections of a process under aTrust, the pools the profile's (Appendix A, Channels and pending connections), with fewer callers where the process may not open as many connections."
+	^ self trust: aTrust pools: (TesseraChannelPools within: NetSocket descriptorLimit)
 ]
 
 { #category : #'instance creation' }

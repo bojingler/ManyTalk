@@ -94,6 +94,10 @@ struct How {
     /// The node, from 0, that alone finds the authority behind its relay, the others at its own port,
     /// where a connection that nobody takes is told from one that ends; all of them without.
     routed: Option<usize>,
+    /// The files and connections that a node may have open, or as many as the tests themselves.
+    files: Option<u32>,
+    /// A backup every so many seconds, and how many are kept; none without.
+    backups: Option<(u32, u32)>,
 }
 
 impl Default for How {
@@ -103,6 +107,8 @@ impl Default for How {
             period: 2_592_000,
             caller_channels: None,
             routed: None,
+            files: None,
+            backups: None,
         }
     }
 }
@@ -177,6 +183,8 @@ impl Group {
     fn told(&self) -> Start<'static> {
         Start {
             caller_channels: self.how.caller_channels,
+            files: self.how.files,
+            backups: self.how.backups,
             events: true,
             ..Start::default()
         }
@@ -1025,6 +1033,64 @@ fn a_voter_returns_while_callers_fill_its_pool() {
         // The callers leave, and whoever reads the logs finds a place.
         group.kill(crowd);
         group.again(other);
+        group.finish();
+    });
+}
+
+/// §6.5.4, 'Open channels': callers never take the files and connections that a node needs itself.
+/// Each node may have 176 open, as `ulimit -n` has it, the fewest with which it starts. It keeps 160
+/// of them, says that it takes sixteen callers, and takes no more of the 240 channels that are tried
+/// one after the other at the leader. It goes on committing and making backups. With the profile's
+/// bound of 1,024 its process ended there: the callers had the last place, and it could not open its
+/// own log.
+#[cfg(unix)]
+#[test]
+fn callers_leave_a_node_the_files_that_it_needs() {
+    const CALLERS: usize = 16;
+    let how = How {
+        files: Some(176),
+        backups: Some((2, 2)),
+        ..How::default()
+    };
+    with_group("files", how, |group| {
+        let leader = group.call();
+        let clients = group.ports[3..6].to_vec();
+        let authority = group.ports[6];
+        let eval = format!(
+            "TesseraNodeCaller throngAt: {} ports: {} authorityPort: {authority} times: 30",
+            leader + 1,
+            literal(&clients)
+        );
+        let connect = [&clients[..], &[authority]].concat();
+        let (deployed, dir, lines) = (&group.deployed, &group.dir, &group.lines);
+        let child = start(deployed, dir, ("crowd", CROWDED), &connect, &eval, lines);
+        group.processes.0.push(Some(child));
+        let throng = group.processes.0.len() - 1;
+        let tried = |tag: usize, line: &str| tag == CROWDED && line.starts_with("throng ");
+        let (_, said) = group.wait(SOON, "the callers have tried", tried);
+        let held: usize = said.split(' ').nth(1).unwrap().parse().expect("a count");
+        println!("node {}: {said}", leader + 1);
+        let node = group.processes.0[leader].as_mut().expect("the leader");
+        if let Some(status) = node.try_wait().unwrap() {
+            group.fail(&format!("{said}, and the leader's process ended: {status}"));
+        }
+        // The caller that commits has one or two of the places.
+        assert!((1..=CALLERS).contains(&held), "{said}");
+        group.commits(10);
+        // Two backups more, and with each the copy of the home that it is made from.
+        let full = Instant::now();
+        let registered =
+            |tag: usize, line: &str| tag == leader + 1 && line.ends_with(" is registered");
+        for _ in 0..2 {
+            group.wait(SOON, "a backup beside the callers", registered);
+        }
+        println!("two backups at node {} in {:?}", leader + 1, full.elapsed());
+        let out = std::fs::read_to_string(group.dir.join(format!("node-{}.out", leader + 1)));
+        assert!(
+            out.unwrap()
+                .contains(&format!("takes {CALLERS} callers at a time"))
+        );
+        group.kill(throng);
         group.finish();
     });
 }

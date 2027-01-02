@@ -464,10 +464,18 @@ a node is told stands before `; run`, the same for every node of the group.
 - **Evidence for a checker**: `givesEvidence: true` lets every caller read the group's committed log
   (`entriesFrom:`), which holds what every other caller asked. It is for the runs of a harness:
   leave it out, and the node refuses.
-- **Callers at a time**: `callerChannels: 4` scales how many channels with callers a node keeps open
-  (Appendix A's 1,024), for a gate run, and a line reports it: `tessera node <n> channels with
-  callers 4`. A further caller is refused and tries again. The channels with other voters and the
-  authority have places of their own (§6.5.4).
+- **Callers at a time**: a node, and the authority, takes 1,024 callers at most, and fewer where the operating
+  system lets a process open fewer files and connections. It keeps 160 of them for itself: 64 for its files, 64 for
+  connections that are still opening and 32 for the other machines. So with Linux's usual limit of 1,024 it takes 864 callers,
+  and with the 256 that a Mac often has, 96. It says so at its start: `tessera node 1 takes 864 callers at a time, for it may
+  open 1024 files and connections. 1024 callers need 1184 (ulimit -n)`. For all of them allow 1,184: `LimitNOFILE=1184` in a systemd
+  unit, `ulimit -n 1184` in a shell, `SoftResourceLimits` with `NumberOfFiles` in a launchd job. Windows has no such limit.
+  With fewer than 176, which leaves 16 callers, neither of them starts, and says what it needs.
+  Only the node that leads runs requests, so every node needs places for all callers, and more nodes give no more of them. A caller keeps its
+  place while it is connected, for ten minutes without a question ("Limits"): let one that has nothing to ask for a while close its
+  connection. A further caller is refused: its connection is closed without an answer, as the specification has it (§6.5.4), and it
+  tries again. For a gate run `callerChannels: 4` sets another number, and a line reports it: `tessera node <n> channels
+  with callers 4`; the node then needs 160 and that number.
 - **What happens in a node**: `tellsEvents: true` writes a line for each event of its loop, `tessera
   node <n> at <milliseconds> ms: …`: a change of leader, a lease given or refused, a channel that
   ended and why; and `tessera node <n>, callers: ended <machine> <why>` for a caller's channel. It is

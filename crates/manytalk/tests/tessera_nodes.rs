@@ -729,8 +729,8 @@ fn a_node_that_must_not_start_says_why_and_ends() {
         node.kill().expect("node 2 is ended");
         node.wait().expect("node 2 has ended");
 
-        let refused = |words: &str| {
-            let mut node = start_node(&deployed, &dir, 2, ports, Start::default(), &lines);
+        let refused_as = |how: Start, kind: &str, words: &str| {
+            let mut node = start_node(&deployed, &dir, 2, ports, how, &lines);
             let deadline = Instant::now() + Duration::from_secs(60);
             let status = loop {
                 if let Some(status) = node.try_wait().expect("its state") {
@@ -749,10 +749,22 @@ fn a_node_that_must_not_start_says_why_and_ends() {
             println!("{status:?}: {last}");
             assert!(!status.success(), "{status:?}: {last}");
             assert!(
-                last.starts_with("Unhandled TesseraLogFault: ") && last.contains(words),
+                last.starts_with(&format!("Unhandled {kind}: ")) && last.contains(words),
                 "{last}\n{said}"
             );
         };
+        let refused = |words: &str| refused_as(Start::default(), "TesseraLogFault", words);
+
+        // Too few files and connections to keep its own and serve anybody (§6.5.4).
+        #[cfg(unix)]
+        {
+            let how = Start {
+                files: Some(100),
+                ..Start::default()
+            };
+            let words = "may open 100 files and connections and needs 176";
+            refused_as(how, "Error", words);
+        }
 
         let copies = ["raft-begun", "raft/storage"].map(|name| data.join(name));
         for copy in &copies {
