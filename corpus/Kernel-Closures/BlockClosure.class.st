@@ -99,19 +99,6 @@ BlockClosure >> assert [
 	self assert: self
 ]
 
-{ #category : #copying }
-BlockClosure >> deepCopyInto: copies [
-	"A block is code with its captured environment: its own deep copy (D174 (3))."
-	^ self
-]
-
-{ #category : #copying }
-BlockClosure >> deepCopiesBySnapshot [
-	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
-	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
-	^ false
-]
-
 { #category : #accessing }
 BlockClosure >> compiledBlock [
 	"The CompiledBlock whose code I run."

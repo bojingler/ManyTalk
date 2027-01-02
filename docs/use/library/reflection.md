@@ -24,7 +24,8 @@ What a program can ask about objects, classes, methods and the code that is runn
 | `instVarNamed: 'name' put: 3`, `instVarAt: 1 put: 3` | stores there |
 
 `instVarNamed:put:` goes around the methods of the class, and may leave an object in a state that they don't expect. It is for tools. It doesn't go around
-the rest: a value stays as it is (`ImmutableError`), and an object of another process stays closed (`OwnershipError`).
+the rest: a value stays as it is (`ImmutableError`), an object of another process stays closed (`OwnershipError`), and so does what stands for
+something that the runtime does, a future for example (`ProtectedObjectError`, [below](#what-is-protected-and-why)).
 
 ```smalltalk
 | pair |
@@ -142,13 +143,23 @@ Several processes use the same classes, and the runtime relies on them. So not e
 |---|---|
 | change a method, a class or its method dictionary by a message to the class | the others would run half of a change. `PackageManager` makes each change whole, and in order |
 | give an object another class, or exchange two objects with `become:` | a loan, a value's equality and compiled code count on it |
-| make a `Process` or a `Future` with `basicNew`, or read one's variables | they stand for something that the runtime does, and a copy would stand for nothing |
-| copy a `Future` | the same. Hand on the future itself: everybody may ask for its `value` |
+| make a `Process`, a `Future` or an `OwnedRegion` with `basicNew`, or store into one | they stand for something that the runtime does, and what you made would stand for nothing |
+| copy one, or a block, a class or a loan | the same. Hand on the object itself: everybody may ask a future for its `value` |
 | read an object that belongs to another process | [ownership](plans.md) holds for tools too |
 
 ```smalltalk
-Process new
-"=> Error: This message is not appropriate for this object"
+Future basicNew
+"=> ProtectedObjectError: no instance of Future is made but by the runtime or a creation operation of the class"
+```
+
+`basicIsProtected` tells whether an object is one of those. A `deepCopy` of something that holds such an object keeps it:
+
+```smalltalk
+| order copy |
+order := Array with: [ 3 ] future with: (Array with: 1).
+copy := order deepCopy.
+{ (copy at: 1) == (order at: 1). (copy at: 2) == (order at: 2). (order at: 1) basicIsProtected }
+"=> #(true false true)"
 ```
 
 Not there at all: `allInstances`, for the objects of other processes are none of your business, `halt` and `inspect` in code (the browser's **Inspect it** opens

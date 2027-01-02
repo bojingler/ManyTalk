@@ -131,11 +131,12 @@ DeepCopyTest >> testRegionZeroAndSharedReferentsAreCopied [
 
 { #category : #tests }
 DeepCopyTest >> testProtocolObjectsAndFacilitiesAreThemselves [
-	"Answered as themselves, as referents of a copied Array and as receivers, and never read: a
+	"Answered as themselves as referents of a copied Array, and never read: a
 	SharedReference, a Future and a task scope's result (runtime-protected storage, basicIsInRegion
 	false), a block, a SharedDictionary facade, a DynamicBinding (a variable, the caller's) and the
-	system's facilities Smalltalk, Transcript and Processor, region-0 objects whose classes answer
-	them as their own deep copies (D180)."
+	system's facilities Smalltalk, Transcript and Processor, region-0 objects (D180). Asked
+	themselves, the protected runtime objects among them refuse (§28.2), and the others answer
+	themselves."
 	| reference future result referents copy |
 	reference := SharedStorage size: 1 initial: nil.
 	future := [ 3 ] future.
@@ -156,7 +157,8 @@ DeepCopyTest >> testProtocolObjectsAndFacilitiesAreThemselves [
 	copy := referents deepCopy.
 	self deny: copy == referents.
 	1 to: referents size do: [ :index | self assert: (copy at: index) == (referents at: index) ].
-	referents do: [ :each | self assert: each deepCopy == each ].
+	#(5 6 7 9) do: [ :index | self assert: (referents at: index) deepCopy == (referents at: index) ].
+	#(1 2 3 4 8) do: [ :index | self should: [ (referents at: index) deepCopy ] raise: ProtectedObjectError ].
 	self assert: 3 equals: future value.
 	self assert: 4 equals: result value
 ]

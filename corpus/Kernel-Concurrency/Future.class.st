@@ -167,16 +167,3 @@ Future >> cancellation [
 Future >> printOn: aStream [
 	aStream nextPutAll: 'a Future('; nextPutAll: self state printString; nextPut: $)
 ]
-
-{ #category : #copying }
-Future >> deepCopyInto: copies [
-	"A future is a protocol object: its own deep copy (D174 (3))."
-	^ self
-]
-
-{ #category : #copying }
-Future >> deepCopiesBySnapshot [
-	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
-	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
-	^ false
-]

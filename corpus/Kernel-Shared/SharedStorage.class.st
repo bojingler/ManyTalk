@@ -53,24 +53,3 @@ SharedStorage class >> size: count initial: initialValue [
 	management capability is dropped (§4.14: the minimum protocol)."
 	^ (self managedSize: count initial: initialValue) readWrite
 ]
-
-{ #category : #copying }
-SharedStorage >> copy [
-	"Refused (slice WS-K72, D178): a copy of me has no meaning — no application holds me — my cells
-	are reached through a SharedReference alone —, and a second storage is created by SharedStorage
-	size:initial:."
-	^ self shouldNotImplement
-]
-
-{ #category : #copying }
-SharedStorage >> deepCopyInto: copies [
-	"A protocol object: my own deep copy (D174 (3)), where copy is refused."
-	^ self
-]
-
-{ #category : #copying }
-SharedStorage >> deepCopiesBySnapshot [
-	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
-	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
-	^ false
-]

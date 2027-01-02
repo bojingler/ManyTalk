@@ -6386,10 +6386,9 @@ group = "Handles, contexts, and reflective copying"
 text = "a field-for-field copy of a future, a task control handle, a region control capability, a borrow lease, an allocation lease, a transfer receiver, a transfer argument, a live offer, a safe callable, an ordinary block, a process, and a class each signaling `ProtectedObjectError` before effect or, for a handle that the corpus represents as a value, answering the receiver: in no case a second object, and the receiver usable as before"
 source = "spec/foundation_specification.md:15437"
 class = "B"
-stage = 10
-awaits = "protected runtime objects"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Ownership.ConformanceProtectedObjectsTest>>testALiveOfferIsAnsweredOnce", "Conformance-Ownership.ConformanceProtectedObjectsTest>>testNoCopyIsMade", "Conformance-Ownership.ConformanceProtectedObjectsTest>>testOneShotObjectsStayOneShot", "Conformance-Ownership.ConformanceProtectedObjectsTest>>testTheRefusalComesBeforeEverythingElse"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-619"
@@ -6397,10 +6396,9 @@ group = "Handles, contexts, and reflective copying"
 text = "a one-shot object remaining one-shot under reflection: after every attempted copy of a transfer receiver, a transfer argument, a lease, and a live offer, exactly one claim, one acceptance, one return, and one answer taking effect"
 source = "spec/foundation_specification.md:15438"
 class = "B"
-stage = 10
-awaits = "protected runtime objects"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Ownership.ConformanceProtectedObjectsTest>>testALiveOfferIsAnsweredOnce", "Conformance-Ownership.ConformanceProtectedObjectsTest>>testOneShotObjectsStayOneShot"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-620"
@@ -6408,10 +6406,9 @@ group = "Handles, contexts, and reflective copying"
 text = "raw instantiation of the class of each of those objects, of a subclass of a handle class, of a value class outside its construction protocol, and of the class of `nil` being rejected before effect, and no reflective field store giving an ordinary object the protocol or the authority of a handle"
 source = "spec/foundation_specification.md:15439"
 class = "B"
-stage = 10
-awaits = "protected runtime objects"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Ownership.ConformanceProtectedObjectsTest>>testFieldsMakeNoHandle", "Conformance-Ownership.ConformanceProtectedObjectsTest>>testNoInstanceIsMade", "Conformance-Ownership.ConformanceProtectedObjectsTest>>testTheRefusalComesBeforeEverythingElse"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-621"
@@ -6419,10 +6416,9 @@ group = "Handles, contexts, and reflective copying"
 text = "a reflective field store or a class reassignment directed at a protected runtime object being rejected before effect, its target, principal, permissions, and state unchanged"
 source = "spec/foundation_specification.md:15440"
 class = "B"
-stage = 10
-awaits = "protected runtime objects"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Ownership.ConformanceProtectedObjectsTest>>testARegionKeepsItsParts", "Conformance-Ownership.ConformanceProtectedObjectsTest>>testNoCopyIsMade"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-622"

@@ -4,7 +4,7 @@ descriptor. For mt-interp's executor.rs it keeps the members of a subregion that
 Class {
 	#name : #SharedStorageManagerFixture,
 	#superclass : #IdentityObject,
-	#instVars : [ 'control', 'ranges', 'weakMark', 'lookAlike' ],
+	#instVars : [ 'control', 'ranges', 'weakMark' ],
 	#category : 'Kernel-Tests'
 }
 
@@ -68,8 +68,7 @@ SharedStorageManagerFixture >> register: aKind in: aStorage [
 { #category : #turns }
 SharedStorageManagerFixture >> keepOnlyTheDescriptorOf: aKind by: aSymbol [
 	"Keep the descriptor of a footprint over storage with a new mark and, weakly, the mark. I have
-	registered it myself for #me, or a task that has ended for #another. Beside it I keep an instance of
-	the class that is no descriptor, made by basicNew."
+	registered it myself for #me, or a task that has ended for #another."
 	| cells |
 	cells := SharedStorage size: 2 initial: nil.
 	aSymbol == #me
@@ -77,7 +76,6 @@ SharedStorageManagerFixture >> keepOnlyTheDescriptorOf: aKind by: aSymbol [
 		ifFalse: [ (Task execute: [ FootprintDescriptorTest register: aKind markedIn: cells ]) awaitOutcome ].
 	ranges := cells at: 1.
 	weakMark := WeakArray with: (cells at: 2).
-	lookAlike := FootprintDescriptor basicNew.
 	^ 1
 ]
 

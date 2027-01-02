@@ -65,6 +65,12 @@
 //! which a program can make. An `OwnedRegion` is its owner's own object, so `define:` decides by
 //! the control the handle holds and by that control's descriptor. The first test's doit ended the
 //! run with a stack overflow, others with a fatal error or a panic.
+//!
+//! Since §28.2's protected classes no program can make such an object any more: `basicNew` and
+//! `shallowCopy` refuse with `ProtectedObjectError` (`ConformanceProtectedObjectsTest`). What the
+//! primitives ask for themselves is the second line, and these tests hold it. They run a debug build
+//! with `MANYTALK_TEST_FORGERIES`, which takes the first line away; a release build doesn't know the
+//! variable.
 
 mod common;
 
@@ -114,10 +120,19 @@ fn run(image: &Path, doit: &str) -> String {
 
 /// [`run`] with the runtime options `flags` (an executor, a Level 0 form).
 fn run_with(image: &Path, flags: &[&str], doit: &str) -> String {
+    run_as(image, flags, doit, true)
+}
+
+/// [`run_with`], in which a program can make look-alikes of protected objects, or not (`forging`).
+fn run_as(image: &Path, flags: &[&str], doit: &str, forging: bool) -> String {
     let mut args = vec!["run"];
     args.extend_from_slice(flags);
     args.extend_from_slice(&["--image", image.to_str().unwrap(), "--eval", doit]);
-    let out = common::manytalk_command()
+    let mut command = common::manytalk_command();
+    if forging {
+        command.env("MANYTALK_TEST_FORGERIES", "1");
+    }
+    let out = command
         .args(&args)
         .output()
         .expect("the manytalk binary runs");
@@ -1097,4 +1112,78 @@ fn a_forged_region_descriptor_answers_no_seal() {
         "#(#Error #Error true)",
         "a region's state is asked of the runtime's descriptor",
     );
+}
+
+#[test]
+fn an_imitation_crosses_no_boundary() {
+    // §8.11.1, §28.2; ADR-011 C.5, D.2: the boundary engine judges an instance of a protocol class that the
+    // runtime has not made as its maker's storage, so no reference that was put into it gets out: into
+    // shared storage, as a capture, as a result, inside a value, and beside a unit to an actor.
+    check_everywhere(
+        "| owned imitations shared outcome | owned := Array with: #owned. \
+         imitations := [ | made | \
+             made := OrderedCollection new. \
+             { TransferUnit. ValueDescriptor. CaptureManifest. TransferResult } do: [ :each | \
+                 made add: (each basicNew instVarAt: 1 put: owned; yourself) ]. \
+             { Future. CancellationCapability. Process. TransferReceiver. SharedReference. \
+               SafeCallable. ActorReference. SharedRegion. CompiledMethod. CompiledBlock } \
+                 do: [ :each | made add: ((each basicNew: 4) basicAt: 1 put: owned; yourself) ]. \
+             made ]. \
+         shared := SharedStorage size: 1 initial: nil. \
+         outcome := [ :block | [ block value. #crossed ] on: Error do: [ :e | e return: e class name ] ]. \
+         imitations value do: [ :each | \
+             { [ shared at: 1 put: each ]. [ shared at: 1 put: #key -> each ]. [ [ each ] future ]. \
+               [ [ each ] asSafeCallable ] } with: #(BoundaryViolation BoundaryViolation \
+                   BoundaryViolation InvalidCapture) do: [ :way :expected | \
+                 (outcome value: way) == expected \
+                     ifFalse: [ Error signal: each class name , ' ' , (outcome value: way) ] ] ]. \
+         { shared at: 1. owned at: 1. imitations value size }",
+        "#(nil #owned 14)",
+        "what a program made itself crosses no boundary",
+    );
+}
+
+/// §28.2: no program makes, copies or changes a protected object, by any method that names one of the raw
+/// operations' primitives, whatever class it is installed in. Without the switch that the tests above need.
+#[test]
+fn no_raw_door_is_open() {
+    let Some(image) = kernel() else {
+        return;
+    };
+    for (door, count) in mt_interp::protected::RAW_DOORS {
+        let pattern = match count {
+            0 => "rawDoor".to_owned(),
+            n => (0..n).map(|i| format!("rawDoor{i}: a{i} ")).collect(),
+        };
+        let send = match count {
+            0 => "rawDoor".to_owned(),
+            n => (0..n).map(|i| format!("rawDoor{i}: 1 ")).collect(),
+        };
+        let makes = door.starts_with("basicNew") || door == "valueFromFields";
+        let receivers = if makes {
+            "{ Future. Task. Process. OwnedRegion. TransferReceiver. BlockClosure. Context. \
+               CompiledMethod. Array class. SmallInteger. UndefinedObject }"
+        } else {
+            "{ [ 3 ] future. Task execute: [ 3 ]. Processor activeProcess. OwnedRegion create. \
+               TransferReceiver new. [ 3 ]. thisContext. IdentityObject >> #copy. Array. \
+               OwnedRegion create control. Processor }"
+        };
+        let doit = format!(
+            "| m | m := Compiler compile: '{pattern} <primitive: #{door}> ^ #body' in: Object \
+                 classified: #probes. \
+             Object addSelector: m selector withMethod: m. \
+             ({receivers} collect: [ :each | [ each {send}. #open ] on: Error \
+                 do: [ :e | e return: e class name asSymbol ] ]) asSet size printString , ' ' , \
+             ([ [ 3 ] future {send}. #open ] on: Error do: [ :e | e return: e class name ])"
+        );
+        let doit = match makes {
+            true => doit.replace("[ [ 3 ] future ", "[ Future "),
+            false => doit,
+        };
+        assert_eq!(
+            run_as(image, &[], &doit, false),
+            "'1 ProtectedObjectError'",
+            "{door}"
+        );
+    }
 }

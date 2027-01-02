@@ -174,24 +174,3 @@ SharedReference >> isReadWrite [
 SharedReference >> printOn: aStream [
 	aStream nextPutAll: 'a SharedReference('; print: self size; space; nextPutAll: self mode; nextPut: $)
 ]
-
-{ #category : #copying }
-SharedReference >> deepCopyInto: copies [
-	"A shared reference is a protocol object: its own deep copy (D174 (3))."
-	^ self
-]
-
-{ #category : #copying }
-SharedReference >> deepCopiesBySnapshot [
-	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
-	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
-	^ false
-]
-
-{ #category : #copying }
-SharedReference >> copy [
-	"Refused (slice WS-K72, D178): a copy of me has no meaning — possession is the authority, so
-	another reference to my storage is me or my readOnly one, and a copy of my cells is a new
-	storage, which SharedStorage size:initial: creates outside a transaction."
-	^ self shouldNotImplement
-]

@@ -211,6 +211,7 @@ pub mod placeholders;
 mod plans;
 pub mod primitives;
 mod progress;
+pub mod protected;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub use progress::in_appends;
@@ -1368,6 +1369,7 @@ impl Interpreter {
             host,
         );
         interp.kernel_classes = kernel_classes::KernelClasses::resolve(&interp, heap);
+        interp.protect_kernel_classes(heap);
         // The class table of the boundary engine (ADR-011 D.2, C.5): the well-known classes plus
         // the owner-bound `RegionControl`, the plan class `CapturePlan` and `FootprintDescriptor`,
         // which are not well known (a refused store of a plan under a lease says what to do

@@ -115,16 +115,3 @@ CompiledBlock >> disassembly [
 CompiledBlock >> printOn: aStream [
 	aStream nextPutAll: 'a CompiledBlock in '; print: self method
 ]
-
-{ #category : #copying }
-CompiledBlock >> deepCopyInto: copies [
-	"A compiled block is runtime metadata: its own deep copy (D174 (3))."
-	^ self
-]
-
-{ #category : #copying }
-CompiledBlock >> deepCopiesBySnapshot [
-	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
-	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
-	^ false
-]

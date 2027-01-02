@@ -63,15 +63,17 @@ Behavior >> new: anInteger [
 Behavior >> basicNew [
 	"Allocate an instance in the selected allocation domain (§4.12.2); for a concrete value
 	class the result is construction storage until complete is sent. Fails for an abstract
-	class, for a class with an indexed part and for UndefinedObject, True and False, the one
-	instance of each of which is nil, true and false (the administrator's decision D190)."
+	class and for a class with an indexed part. ProtectedObjectError (§28.2) for the class of a
+	protected runtime object and every class below one, for SmallInteger, Float and Character,
+	whose values the runtime makes, and for UndefinedObject, True and False, the one instance of
+	each of which is nil, true and false (D190)."
 	<primitive: #basicNew>
 	^ self error: 'cannot instantiate ', self name
 ]
 
 { #category : #'instance creation' }
 Behavior >> basicNew: anInteger [
-	"Allocate an instance with anInteger indexed slots (nil or 0 filled)."
+	"Allocate an instance with anInteger indexed slots (nil or 0 filled). Refused as basicNew is."
 	<primitive: #basicNewSize>
 	^ self error: 'cannot instantiate ', self name, ' with ', anInteger printString, ' indexed slots'
 ]
@@ -661,19 +663,6 @@ Behavior >> sourceCodeAt: aSymbol [
 	"The source of the receiver's own method for aSymbol (nil in an image built without sources);
 	KeyNotFound when the receiver has none."
 	^ (self compiledMethodAt: aSymbol) sourceCode
-]
-
-{ #category : #copying }
-Behavior >> deepCopyInto: copies [
-	"A class is its own deep copy (D174 (3))."
-	^ self
-]
-
-{ #category : #copying }
-Behavior >> deepCopiesBySnapshot [
-	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
-	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
-	^ false
 ]
 
 { #category : #'accessing method dictionary' }

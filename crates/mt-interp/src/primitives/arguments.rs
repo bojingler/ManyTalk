@@ -270,6 +270,7 @@ pub static ARGUMENTS: &[(&str, u8)] = &[
     ("objectClassOf", 1),
     ("objectId", 0),
     ("objectIsInRegion", 0),
+    ("objectIsProtected", 0),
     ("objectIsReadOnly", 0),
     ("objectIsShared", 0),
     ("offerAnswer", 2),

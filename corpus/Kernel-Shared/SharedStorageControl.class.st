@@ -117,23 +117,3 @@ SharedStorageControl >> registeredFootprints [
 	<primitive: #sharedStorageRegisteredFootprints>
 	^ OwnershipError signal: 'only the manager of a shared storage may inspect its registrations'
 ]
-
-{ #category : #copying }
-SharedStorageControl >> copy [
-	"Refused (slice WS-K72, D178): a copy of me has no meaning — one control manages its storage
-	for one principal; the principal derives its references from me."
-	^ self shouldNotImplement
-]
-
-{ #category : #copying }
-SharedStorageControl >> deepCopyInto: copies [
-	"A protocol object: my own deep copy (D174 (3)), where copy is refused."
-	^ self
-]
-
-{ #category : #copying }
-SharedStorageControl >> deepCopiesBySnapshot [
-	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
-	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
-	^ false
-]

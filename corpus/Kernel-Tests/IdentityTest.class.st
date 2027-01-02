@@ -46,15 +46,19 @@ IdentityTest >> testTheNilTestOfEveryKindOfOperand [
 { #category : #tests }
 IdentityTest >> testNilTrueAndFalseHaveOneInstanceEach [
 	"D190 (2) (the administrator: 'there are only one instance of each class by definition'):
-	basicNew and basicNew: refuse UndefinedObject, True and False with the Error an abstract
-	class's basicNew signals (Boolean basicNew's), new with its own refusal, fromFields: with
-	ValueConstructionError; nil, true and false, copied in every way, answer themselves."
+	basicNew, basicNew: and fromFields: refuse UndefinedObject, True and False with
+	ProtectedObjectError (§28.2), where an abstract class's signals an Error, new with its own
+	refusal; nil, true and false, copied in every way, answer themselves."
 	self assert: (self refusalOf: [ Boolean basicNew ]) equals: 'cannot instantiate Boolean'.
 	{ UndefinedObject. True. False } do: [ :class |
-		self assert: (self refusalOf: [ class basicNew ]) equals: 'cannot instantiate ' , class name.
-		self assert: (self refusalOf: [ class basicNew: 2 ]) equals: 'cannot instantiate ' , class name , ' with 2 indexed slots'.
+		self should: [ class basicNew ] raise: ProtectedObjectError.
+		self should: [ class basicNew: 2 ] raise: ProtectedObjectError.
 		self should: [ class new ] raise: Error.
-		self should: [ class fromFields: #() ] raise: ValueConstructionError ].
+		self should: [ class fromFields: #() ] raise: ProtectedObjectError ].
+	"Nor a number or a character, which would go wherever a value may."
+	{ SmallInteger. Float. Character } do: [ :class |
+		self should: [ class fromFields: #() ] raise: ProtectedObjectError.
+		self should: [ class fromFields: { 3 } ] raise: ProtectedObjectError ].
 	{ nil. true. false } do: [ :each |
 		self assert: each shallowCopy == each.
 		self assert: each copy == each.

@@ -133,8 +133,7 @@ StagedConformance class >> initialize [
 			#'transactional clearing'
 			#'provisional execution: nested operations in a candidate')
 		deviations: #(
-			#'contexts of live activations only'
-			#'protected runtime objects');
+			#'contexts of live activations only');
 		complete
 ]
 

@@ -189,8 +189,9 @@ An object whose `=` depends on what can change is lost in a `Set` or a `Dictiona
 ## Copying
 
 `copy` makes a new object whose variables mean the same objects. Then it sends the new one `postCopy`: there a class copies what
-each object must have for itself. `deepCopy` copies the objects that it reaches as well. Values, classes, blocks and actors stay as they
-are, and so do the storages that several processes share, such as a `SharedStorage`.
+each object must have for itself. `deepCopy` copies the objects that it reaches as well. Values, classes, blocks and actors that it reaches
+stay as they are, and so do the storages that several processes share, such as a `SharedStorage`. A block, a class or a future that is itself
+asked for a copy signals `ProtectedObjectError`: [there is only the one](../library/reflection.md#what-is-protected-and-why).
 
 ```smalltalk
 Class {

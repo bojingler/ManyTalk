@@ -171,24 +171,3 @@ SharedRegion >> grants [
 SharedRegion >> printOn: aStream [
 	aStream nextPutAll: 'a SharedRegion'
 ]
-
-{ #category : #copying }
-SharedRegion >> copy [
-	"Refused (slice WS-K72, D178): a copy of me has no meaning — I am the capability to allocate
-	into one region and no object is ever converted (§4.5): a region of copies is what
-	allocateDuring: a new region builds."
-	^ self shouldNotImplement
-]
-
-{ #category : #copying }
-SharedRegion >> deepCopyInto: copies [
-	"A protocol object: my own deep copy (D174 (3)), where copy is refused."
-	^ self
-]
-
-{ #category : #copying }
-SharedRegion >> deepCopiesBySnapshot [
-	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
-	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
-	^ false
-]

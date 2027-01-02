@@ -1,7 +1,9 @@
 "What a program makes itself with the class of a protocol object is an ordinary object at every
 boundary (§28.2, §8.11.1: raw instantiation and a reflective store manufacture no protocol handle;
 ADR-011 C.5, D.2). A genuine protocol object crosses, and the boundary never looks behind it; the
-runtime made it and protects it. An imitation is storage of the process that made it, whatever its
+runtime made it and protects it. Of the protected classes no program makes an instance at all
+(ConformanceProtectedObjectsTest; forged_receivers.rs shows that the boundary wouldn't let one pass).
+What is left are the classes of the runtime's reports, which are ordinary ones. An imitation is storage of the process that made it, whatever its
 class, so it crosses no boundary, and with it no reference that was put into it. A read-only object
 that the runtime made to report something, an outcome or a description, crosses where all that it
 holds may. Before 0.10.0 the boundary asked for the class alone, and any such object carried a
@@ -14,12 +16,9 @@ Class {
 
 { #category : #fixture }
 ImitatedProtocolObjectTest >> imitationsHolding: anObject [
-	"Raw instances of the protocol classes, each with a reference to anObject."
-	^ ({ Outcome. FailureDescription. CancellationDescription. TransferUnit. ValueDescriptor. CaptureManifest }
-		collect: [ :each | each basicNew instVarAt: 1 put: anObject; yourself ]) ,
-			({ Future. CancellationCapability. Process. TransferReceiver. SharedReference. SafeCallable.
-				ActorReference. SharedRegion. CompiledMethod. CompiledBlock }
-					collect: [ :each | (each basicNew: 4) basicAt: 1 put: anObject; yourself ])
+	"Raw instances of the classes of the runtime's reports, each with a reference to anObject."
+	^ { Outcome. FailureDescription. CancellationDescription }
+		collect: [ :each | each basicNew instVarAt: 1 put: anObject; yourself ]
 ]
 
 { #category : #tests }
@@ -53,19 +52,6 @@ ImitatedProtocolObjectTest >> testNoImitationIsHiddenInAValue [
 	(self imitationsHolding: (Array with: #owned)) do: [ :each |
 		self should: [ shared at: 1 put: #key -> each ] raise: BoundaryViolation.
 		self assert: (shared at: 1) isNil ]
-]
-
-{ #category : #tests }
-ImitatedProtocolObjectTest >> testAnImitatedEnvelopeMovesNothing [
-	"What a transfer unit refers to outside itself is validated for the recipient (§4.17.2). A
-	TransferResult made with basicNew outside the unit is refused there as any other object of the
-	sender's is, whatever its class says."
-	| control |
-	control := Actor spawn: PrimitiveBarrierTestKeeper with: (ActorSpec named: 'imitatedEnvelopeKeeper').
-	[ { Array new: 2. TransferResult basicNew instVarAt: 2 put: #root; yourself } do: [ :each | | unit |
-		unit := TransferResult build: [ Array with: each ].
-		self should: [ control reference send: #keep: with: unit ] raise: BoundaryViolation ] ]
-			ensure: [ control close ]
 ]
 
 { #category : #tests }

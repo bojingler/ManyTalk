@@ -241,7 +241,8 @@ the digest, the stand-in's three, the clean block's three, a clock and the check
 `namedSlots` and `namedSlotsReplace`, the same for all variables in one step; 147 with `characterProperty` and
 `characterCase`, immediates in and out, and `stringCase`, which copies bytes into a fresh String as
 `stringEncodeUtf8` does; 148 with `actorSenderBinding`, which reads the running turn's message as `actorMessageSelector` does; what the message
-tells of its sender escapes with the message, C.4; 150 with `elementAt` and `elementAtPut`, `basicAt`'s and `basicAtPut`'s accesses); and
+tells of its sender escapes with the message, C.4; 150 with `elementAt` and `elementAtPut`, `basicAt`'s and `basicAtPut`'s accesses; 151 with `objectIsProtected`, which reads
+the class table); and
 **the native frames read per kind**: a handler's search and return, an unwind's continuation, a
 fault's completion, `allocateDuring:`'s return, a parked send reissued (whose primitive `send_at`
 routes by its own row), the fault scope's answer and a parked access re-executed move their own

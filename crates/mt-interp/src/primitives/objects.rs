@@ -16,6 +16,7 @@ use mt_process::{CopyBegun, FaultCompletion, Marker, NativeKind, Process};
 
 use super::{PrimCall, PrimResult, fault, int_arg, read_arguments};
 use crate::placeholders::global_names;
+use crate::protected::RawOperation;
 use crate::runtime::{AllocFault, rt_int, rt_set_slot, rt_slot, small, symbol_is};
 use crate::send::{Resolved, malformed_dictionary};
 use crate::transactions::{InAttempt, Mode};
@@ -149,6 +150,19 @@ pub fn object_is_shared(
 ) -> Out {
     let shared = mt_authority::shares(&interp.authority, heap, call.receiver(process));
     ret(interp.boolean(shared))
+}
+
+/// `Object >> basicIsProtected` (§28.2): whether the receiver is a protected runtime object, of which
+/// nothing is copied and into which no reflection stores ([`crate::protected`]). Its class alone
+/// decides. A deep copy keeps such an object as it is, and refuses one that it is asked for itself.
+pub fn object_is_protected(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    ret(interp.boolean(interp.is_protected(heap, receiver)))
 }
 
 /// `Object >> perform:withArguments:`: a flat re-dispatch. A selector under construction is refused: its
@@ -291,6 +305,9 @@ pub fn inst_var_at_put<M: Mode>(
     call: &PrimCall,
 ) -> Out {
     let receiver = call.receiver(process);
+    if let Some(refused) = refuse_raw_store(interp, heap, process, call) {
+        return refused;
+    }
     let Some(index) = int_arg(call, process, 0) else {
         return Ok(PrimResult::Fail);
     };
@@ -321,6 +338,9 @@ pub fn inst_var_named_put<M: Mode>(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    if let Some(refused) = refuse_raw_store(interp, heap, process, call) {
+        return refused;
+    }
     match variable_named(interp, heap, process, call) {
         Ok(Some(slot)) => {
             let value = call.arg(process, 2);
@@ -329,6 +349,23 @@ pub fn inst_var_named_put<M: Mode>(
         Ok(None) => Ok(PrimResult::Fail),
         Err(f) => Ok(fault(interp, heap, process, call, f)),
     }
+}
+
+/// The refusal of a reflective store into `call`'s receiver where that is a protected runtime object
+/// (§28.2), before anything else is asked.
+#[inline]
+fn refuse_raw_store(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Option<Out> {
+    let receiver = call.receiver(process);
+    if !receiver.is_reference() {
+        return None;
+    }
+    let class = heap.class_index(receiver);
+    interp.refuse_raw(heap, process, call, class, RawOperation::Store)
 }
 
 /// Stores `value` into the receiver's named slot `slot`, and answers it.
@@ -479,6 +516,9 @@ pub fn replace_named_slots<M: Mode>(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    if let Some(refused) = refuse_raw_store(interp, heap, process, call) {
+        return refused;
+    }
     let [olds, news] = [call.arg(process, 0), call.arg(process, 1)];
     if !interp.is_array(heap, olds) || !interp.is_array(heap, news) {
         return Ok(PrimResult::Fail);
@@ -806,6 +846,9 @@ pub fn basic_at_put<M: Mode>(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    if let Some(refused) = refuse_raw_store(interp, heap, process, call) {
+        return refused;
+    }
     match store_element::<M>(interp, heap, process, call) {
         Ok(value) => ret(value),
         Err(unmade) => signal_unmade(interp, heap, process, call, unmade),
@@ -995,12 +1038,16 @@ pub fn shallow_copy<M: Mode>(
     call: &PrimCall,
 ) -> Out {
     let receiver = call.receiver(process);
+    if !receiver.is_reference() {
+        return ret(receiver);
+    }
+    let class = heap.class_index(receiver);
+    if let Some(refused) = interp.refuse_raw(heap, process, call, class, RawOperation::Copy) {
+        return refused;
+    }
     // D190 (2): nil, true and false (completed values, tag 1, as every value) answer themselves;
     // the class test keeps it so whatever their tag says.
-    if !receiver.is_reference()
-        || heap.tag(receiver) == Tag::VALUE
-        || interp.is_singleton_class(heap.class_index(receiver))
-    {
+    if heap.tag(receiver) == Tag::VALUE || interp.is_singleton_class(class) {
         return ret(receiver);
     }
     let target = match process.copying.take() {
@@ -1275,14 +1322,16 @@ fn new_instance<M: Mode>(
     let Some(index) = interp.recorded_behavior_index(heap, class) else {
         return Ok(PrimResult::Fail);
     };
+    // §28.2; nil, true and false are the one instance of their class each (D190 (2)), so that is among
+    // those that are refused here.
+    if let Some(refused) = interp.refuse_raw(heap, process, call, index, RawOperation::Instance) {
+        return refused;
+    }
     let abstract_root = interp.well_known_class(well_known_classes::OBJECT) == Some(index);
     // ADR-T01 B.1, D.2 (slice tessera-hood-standin): the third root is abstract, and the stand-ins'
-    // protocol is never instantiated — a stand-in is `standInNew`'s alone. The administrator's
-    // decision D190 (2): nil, true and false are the one instance of their class each, so a second
-    // is refused as an abstract class's instance is.
+    // protocol is never instantiated — a stand-in is `standInNew`'s alone.
     if abstract_root
         || is_remote_root(interp, index)
-        || interp.is_singleton_class(index)
         || class_kind(heap, class)? == class_object::KIND_ABSTRACT
     {
         return Ok(PrimResult::Fail);
@@ -1654,7 +1703,7 @@ pub(crate) fn descends_from(interp: &Interpreter, heap: &Heap, class: Oop, ances
 
 /// A behavior's name for a refusal's text: a class's `NAME`, a metaclass's sole instance's with
 /// ` class` (its `NAME` is `nil`), `?` for anything else.
-fn behavior_text(interp: &Interpreter, heap: &Heap, behavior: Oop) -> String {
+pub(crate) fn behavior_text(interp: &Interpreter, heap: &Heap, behavior: Oop) -> String {
     let name = |b: Oop| {
         rt_slot(heap, b, class_object::NAME)
             .ok()
@@ -2758,15 +2807,19 @@ pub fn value_from_fields(
     call: &PrimCall,
 ) -> Out {
     let (class, fields) = (call.receiver(process), call.arg(process, 0));
-    if !interp.is_recorded_behavior(heap, class)
-        || class_kind(heap, class)? != class_object::KIND_VALUE
-        || !interp.is_array(heap, fields)
-    {
+    if !interp.is_recorded_behavior(heap, class) {
         return Ok(PrimResult::Fail);
     }
     let Ok(index) = interp.class_index_of_class(heap, class) else {
         return Ok(PrimResult::Fail);
     };
+    // §28.2: no instance is made from fields where the runtime alone completes them, or makes them.
+    if let Some(refused) = interp.refuse_raw(heap, process, call, index, RawOperation::Instance) {
+        return refused;
+    }
+    if class_kind(heap, class)? != class_object::KIND_VALUE || !interp.is_array(heap, fields) {
+        return Ok(PrimResult::Fail);
+    }
     // D190 (2): a completed `UndefinedObject`, `True` or `False` other than nil, true and false
     // would be identical to it by representation (§1.1) and yet another word.
     if interp.is_singleton_class(index) {

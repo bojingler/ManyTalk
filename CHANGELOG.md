@@ -427,6 +427,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     *With an error:* `Actor spawn: [ … ]` with an ordinary block signals `BoundaryViolation`; it was `InvalidArgument`. Convert the block,
     `Actor spawn: [ … ] asSafeCallable`.
 
+38. **A future, a block, a region and everything else that stands for something the runtime does is no longer copied, and not made with
+    `basicNew`** (§28.2). *With an error,* `ProtectedObjectError`, before anything has happened:
+
+    | | in 0.11.0 | now |
+    |---|---|---|
+    | `aBlock copy`, `anOwnedRegion copy`, `Processor copy`, and `shallowCopy` of them | a second object | `ProtectedObjectError` |
+    | `aFuture copy`, and that of a process, a lease, a class, a shared region, … | `OwnershipError`, or "This message is not appropriate for this object" | `ProtectedObjectError` |
+    | `deepCopy`, sent to one of them | the object itself, and of an `OwnedRegion` a second one | `ProtectedObjectError` |
+    | `Future basicNew`, and that of every such class and of a class below one | an object that is no future | `ProtectedObjectError` |
+    | `SmallInteger basicNew`, `Float basicNew`, `Character basicNew`, and `fromFields: #()` of them | something that never becomes a number or a character | `ProtectedObjectError` |
+    | `instVarAt:put:`, `instVarNamed:put:` and `basicAt:put:` into one of them | `OwnershipError`, `ImmutableError`, or done, for an `OwnedRegion` | `ProtectedObjectError` |
+
+    Hand on the object itself: a second one would be good for nothing. Where a method copies whatever it is given, say
+    `thing basicIsProtected ifTrue: [ thing ] ifFalse: [ thing copy ]`. A `deepCopy` of something that holds such an object keeps it, as before.
+    An `on: OwnershipError do:` around such a copy no longer takes the error; name `ProtectedObjectError`.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 

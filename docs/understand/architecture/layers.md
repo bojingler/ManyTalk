@@ -24,7 +24,8 @@ mt-facilities     futures, tasks, scopes, collections, reductions, actors
 mt-interp         interpreter loop, method cache, closures, primitives; run_jit (--jit on);
                   what a transferred unit consists of (`unit_members`, `unit_region` for
                   the look that spares most messages the walk, and `unit_members::everybody`
-                  where somebody else may hold something of it)
+                  where somebody else may hold something of it); which classes are
+                  protected, and the raw operations that ask for it (`protected`, §28.2)
 mt-jit            the JIT: arm64 and x86-64 templates on the interpreter's frames (ADR-036)
 mt-sched          workers, pools, waits, helping, schedule injection   (implements Quiescer)
 mt-process        Process, frames (#[repr(C)], ADR-036 B.10), cancellation, checkpoints

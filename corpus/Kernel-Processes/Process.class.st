@@ -67,16 +67,3 @@ Process >> printOn: aStream [
 	aStream nextPutAll: 'a Process'.
 	self name ifNotNil: [ :name | aStream nextPut: $(; nextPutAll: name; nextPut: $) ]
 ]
-
-{ #category : #copying }
-Process >> deepCopyInto: copies [
-	"A process is a protocol object: its own deep copy (D174 (3))."
-	^ self
-]
-
-{ #category : #copying }
-Process >> deepCopiesBySnapshot [
-	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
-	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
-	^ false
-]

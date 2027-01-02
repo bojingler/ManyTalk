@@ -130,7 +130,8 @@ have it (ADR-010), and never compare equal.
 
 Three primitives serve selectors the corpus cannot write alone (WS-L1a; D174;
 `docs/maintain/archive/library-audit.md`, L1a), a fourth is `copy`'s test for a shared receiver (WS-K72; D178;
-"Copies" under the shared regions), and a fifth rounds an exact number. They are appended at the
+"Copies" under the shared regions), a fifth rounds an exact number, and a sixth, `objectIsProtected`
+(`Object >> basicIsProtected`), tells a protected runtime object (§28.2; "Protected classes" under ownership). They are appended at the
 end of the table, so that no row's index moves.
 
 - **`objectIsInRegion`** (WS-K75; D180), `Object >> basicIsInRegion`, answers whether an object
@@ -271,7 +272,7 @@ to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so o
   runs, no freeze. The audit read the rows in the census's ranking (WS-GC3: the administrator's
   recorded MCP sequence and the image suite) and gave 77 rows `Safe` (78 with WS-Y3's
   `collectLocalGarbage`, 125 with WS-Y3b's reads of the suite's hottest freezes, 126 with WS-RG's
-  `allocationDomainAdmits`, 140 with fourteen of TESSERA's (ADR-T01, table F and B.4), 144 with the four accesses by name of WS-LY5, 147 with the three of letters and case, 148 with `actorSenderBinding`; `Handover` for
+  `allocationDomainAdmits`, 140 with fourteen of TESSERA's (ADR-T01, table F and B.4), 144 with the four accesses by name of WS-LY5, 147 with the three of letters and case, 148 with `actorSenderBinding`, 150 with the two of a collection's element, 151 with `objectIsProtected`; `Handover` for
   `childCreate`, `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate` and
   `regionCreate`)
   and 2 `EscapeArgs` (`actorSend`, `sharedAtPut`), each with the reason its code gives in

@@ -246,8 +246,9 @@ is a stranger to the others.
 - **Positive identity.** What a trusted primitive reads or writes *through* — a class's method
   dictionary, a control's registrations, a closure's block and outer context, a handle's record
   index — it takes by positive identity, never by class, shape or length. Any method may name any
-  primitive, and `basicNew:` makes an instance of any class with chosen slots (WS-K33, WS-K34;
-  §28.2, §28.3).
+  primitive (WS-K33, WS-K34; §28.3). Since the protected classes (next section) no program makes an
+  instance of such a class either, so this is the second line. `crates/manytalk/tests/forged_receivers.rs`
+  holds it: a debug build gives its tests the instances that a program can't make.
 
 What counts as positive identity:
 
@@ -355,15 +356,38 @@ frees the record; a second one is a no-op. Three explicit returns are refused be
 Signalling an exception that lies in storage the process writes under a lease leaves the signalling
 `Context` out of it (`signalContext` is nil), since no context enters another owner's graph.
 
+## Protected classes
+
+§28.2: of a protected runtime object no reflection makes a copy, none stores into it, and its class has no raw
+instantiation. `mt_interp::protected` lists the classes, and the heap's class table has the rule for each class
+(`RawRule`, two bits of a record's `meta` word). `ClassTable::define` and `set` give a class the rule of its
+superclass, and nothing loosens one, so a class that a program defines below `Future` is protected from its
+first moment. The session sets the rules when it begins; an image says nothing about them.
+
+- **Who asks.** The eight raw operations, `RAW_DOORS`: `basicNew`, `basicNewSize`, `valueFromFields`, `shallowCopy`, `instVarAtPut`,
+  `instVarNamedPut`, `basicAtPut` and `namedSlotsReplace`, each with `refuse_raw` before anything else. Before the
+  destination, since a copy and a new object could wait there for a loan (§4.14.5); before the tag, which would say
+  `OwnershipError`. The answer is `ProtectedObjectError`, whoever asks. The runtime makes its own objects through the
+  allocator, which asks nothing. `exceptionSignal`, which writes into its receiver, fails for a protected one.
+- **A new primitive is asked by itself.** Any method may name any primitive, so `crates/manytalk/tests/every_primitive.rs` sends every
+  one of the registry to each kind of protected object, and with each as an argument, and compares it before and after.
+- **Two rules.** `Protected` for these classes; `NoRawInstance` for the value classes whose instances the runtime alone
+  completes, `SmallInteger`, `Float`, `Character` and those of `nil`, `true` and `false`. The other value classes have
+  `basicNew` as the first step of their construction (§1.3), `String`, `Symbol` and `LargeInteger` among them.
+- **The same list decides** whose layout never changes (`refuse_kind`, §28.3).
+- **Not on it:** what holds a handle and is none itself, such as `SharedQueue`, `DynamicBinding` or `ActorCreation`, and the
+  runtime's reports, such as `Outcome`. A copy of one has what the fields have, and no more.
+- **In the corpus** `Object >> basicIsProtected` asks for it. `deepCopy` refuses a protected receiver, as `copy` does, and keeps
+  one that its walk reaches (`deepCopiesBySnapshot`).
+
 ## Closures and method installation
 
 The rule takes a closure's block and outer context each as the runtime's. What binds them as the
 pair the closure was made over is that **a closure's slots are written by the runtime alone**
 (WS-K40; §6.8.1, §6.8.4):
 
-- `createBlock` fills them, and `shallowCopy` copies the three as they are.
-- `instVarAt:put:` and `basicAt:put:` refuse a `BlockClosure` with `OwnershipError`, as for
-  runtime-protected storage. The string builder and `exceptionSignal` fail into their methods
+- `createBlock` fills them.
+- No reflection copies a `BlockClosure` or stores into it ("Protected classes"). The string builder and `exceptionSignal` fail into their methods
   (`Interpreter::is_closure`). A closure is its creator's own object, and the barrier alone
   admits those stores.
 - No receiver-variable store reaches a closure, without a check per store, because **a method is

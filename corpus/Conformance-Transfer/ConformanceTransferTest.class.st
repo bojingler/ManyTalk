@@ -262,7 +262,7 @@ ConformanceTransferTest >> testTransferUnitSealsAndDissolves [
 	self should: [ region registerRangeOf: (Array new: 2) from: 1 length: 1 ] raise: Error.
 	"The descriptor is a read-only identity object that passes a boundary (ADR-011 C.5)."
 	self assert: unit isReadOnly.
-	self should: [ unit instVarAt: 1 put: nil ] raise: ImmutableError.
+	self should: [ unit instVarAt: 1 put: nil ] raise: ProtectedObjectError.
 	shared := SharedStorage size: 1 initial: nil.
 	shared at: 1 put: unit.
 	self assert: (shared at: 1) == unit.

@@ -68,17 +68,3 @@ ProcessorScheduler >> unwatchAll [
 ProcessorScheduler >> printOn: aStream [
 	aStream nextPutAll: 'Processor'
 ]
-
-{ #category : #copying }
-ProcessorScheduler >> deepCopyInto: copies [
-	"The global Processor, a facility of the system whose identity is its meaning: my own deep copy
-	(D180), as the protocol objects and the Kernel-Shared facilities are."
-	^ self
-]
-
-{ #category : #copying }
-ProcessorScheduler >> deepCopiesBySnapshot [
-	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
-	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
-	^ false
-]

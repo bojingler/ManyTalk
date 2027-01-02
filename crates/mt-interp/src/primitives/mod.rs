@@ -2022,6 +2022,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     )
     .in_attempt(objects::replace_named_slots::<InAttempt>)
     .safe(),
+    // Whether the receiver is a protected runtime object (§28.2): `copy` and `deepCopy` ask.
+    entry(
+        "objectIsProtected",
+        E::ImmutableRead,
+        objects::object_is_protected,
+    )
+    .safe(),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -3030,7 +3037,9 @@ mod tests {
             // `unicodeVersion` (§1.11).
             + 4
             // The collections' `at:` and `at:put:` (WS-SP1).
-            + 2;
+            + 2
+            // `objectIsProtected` (§28.2).
+            + 1;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const RESIDENT_ROWS: usize = 1;

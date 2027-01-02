@@ -5236,6 +5236,10 @@ deep-copy part of the WS-K72 amendment above and the test of ADR-018's implement
 slice WS-K73 (`objectIsOwned`, `mt_authority::holds_as_own`, both removed, never released). `copy`
 is unchanged (J.5 as WS-K72 has it).
 
+*Since 2027-01-02 a protected runtime object that is itself the receiver of `deepCopy` is refused (§28.2; ADR-002's amendment on protected
+classes). As a referent it is kept as written here. `Processor` is such an object; the `deepCopiesBySnapshot` of those classes is gone, and
+the default asks `basicIsProtected`.*
+
 - **What is copied.** Every identity object of a region the walk reaches, once each, sharing and
   cycles kept: the caller's own, a lent region's (a write or a read-only lease), region 0's and the
   shared regions'. Answered as themselves, never read: values, the read-only and runtime-protected

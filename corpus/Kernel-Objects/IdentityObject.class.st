@@ -49,7 +49,8 @@ IdentityObject >> copy [
 	Transaction atomic: (atomicCopy; slice WS-K72, D178): one consistent view, never a count from
 	one commit and elements from another; it may then retry without bound, an exception escaping it
 	arrives reconstructed and not resumable, and postCopy's I/O is refused (atomicCopy). deepCopy
-	copies what I refer to as well, the whole graph read in one moment (Object >> deepCopy, D180)."
+	copies what I refer to as well, the whole graph read in one moment (Object >> deepCopy, D180).
+	ProtectedObjectError where I am a protected runtime object (basicIsProtected, §28.2)."
 	^ self basicIsShared ifTrue: [ self atomicCopy ] ifFalse: [ self shallowCopy postCopy ]
 ]
 
@@ -73,7 +74,9 @@ IdentityObject >> atomicCopy [
 	  caller's outside the copy does not receive it (D33);
 	- a postCopy's forbidden effect (I/O, a code change) is refused with TransactionEffectError;
 	- in a runtime without transaction hooks Transaction atomic: fails, and so does the copy of a
-	  region-0 object."
+	  region-0 object.
+	Of a protected object no copy is made, and no transaction begins for it."
+	self basicIsProtected ifTrue: [ ^ self shallowCopy ].
 	^ Transaction atomic: [ self shallowCopy postCopy ]
 ]
 
@@ -82,19 +85,21 @@ IdentityObject >> deepCopy [
 	"See Object >> deepCopy, which states the rule: the walk begins at me (DeepCopies >>
 	deepCopyOf:), so that I am copied, or answered as myself, as any object the walk reaches is
 	(deepCopyIn:). For TESSERA the walk's map is a LocalDeepCopies, DeepCopies' own but
-	for a graph that holds stand-ins of remote objects (ADR-T01 D.11)."
+	for a graph that holds stand-ins of remote objects (ADR-T01 D.11). A protected runtime object is
+	refused where it is itself asked (§28.2), as copy refuses it, and kept where the walk reaches it."
+	self basicIsProtected ifTrue: [ ^ self shallowCopy ].
 	^ LocalDeepCopies deepCopyOf: self
 ]
 
 { #category : #copying }
 IdentityObject >> deepCopiesBySnapshot [
 	"Whether deepCopy reads me and copies me, from the one moment's state it reads — inside its one
-	transaction when another execution may write me (D180): true. A class whose instances are their
-	own deep copies — a protocol object, a capability, runtime metadata, a Kernel-Shared facility or
-	a facility of the system (D174 (3), D180) — answers false itself, beside its deepCopyInto:
-	answering self, and deepCopyIn: then answers its instance as itself without reading it, so that
-	no transaction is entered for it."
-	^ true
+	transaction when another execution may write me (D180): true, unless I am a protected runtime
+	object (basicIsProtected, §28.2): such a one is kept. A class of ordinary objects whose
+	instances are their own deep copies — a Kernel-Shared facility or a facility of the system (D174
+	(3), D180) — answers false itself, beside its deepCopyInto: answering self. deepCopyIn: then
+	answers its instance as itself without reading it, so that no transaction is entered for it."
+	^ self basicIsProtected not
 ]
 
 { #category : #copying }
@@ -121,7 +126,7 @@ IdentityObject >> deepCopyInto: copies [
 	of what mine hold (deepCopySlotsIn:). Classes whose state is not their slots' sum override this —
 	the hashed collections, which add their members' copies afresh, each placed by its own hash
 	(Set, Dictionary, WeakIdentitySet, WeakIdentityKeyDictionary) — or answer themselves (the
-	protocol objects and the facilities, which then answer false to deepCopiesBySnapshot too). An
+	facilities, which then answer false to deepCopiesBySnapshot too). An
 	override must answer, and record in copies, a copy of its receiver, and write nothing but the
 	copies it makes: when the graph reaches an object another execution may write, it runs inside
 	the deep copy's one transaction (D180), where I/O, actor requests and the other effects of

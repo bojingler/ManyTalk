@@ -7,8 +7,8 @@ Spec: §33.6 item 7, §28.6. Executable form: `corpus/Examples-ProgrammingModel/
 
 `ExampleMoney` is a value class with the fields `amount` and `currency`. Values are completed and
 immutable, and their descriptor (fields, equality key, domain, constraints) is protected: it cannot
-be edited in place (§28.6.1), and reflective stores into a completed value fail with
-`ImmutableError` before any effect. So how does an application add a `scale` field to its money
+be edited in place (§28.6.1). A reflective store into the descriptor fails with `ProtectedObjectError`
+(§28.2), and one into a completed value with `ImmutableError`, both before any effect. So how does an application add a `scale` field to its money
 values?
 
 ## The workflow (§28.6.2)

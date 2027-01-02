@@ -1225,7 +1225,8 @@ impl Interpreter {
         // Slice WS-K40 (§6.8.1): never a closure, whose slots the runtime alone writes
         // (`Interpreter::is_closure`) — sent through a method naming the primitive in
         // `BlockClosure`, the store below made the signalling context the closure's outer one.
-        if self.is_closure(heap, exception) {
+        // Nor any other protected object (§28.2), whose second variable would be written.
+        if self.is_closure(heap, exception) || self.is_protected(heap, exception) {
             return PrimResult::Fail;
         }
         let records_context = exception.is_reference()

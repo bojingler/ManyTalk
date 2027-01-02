@@ -298,7 +298,8 @@ Object >> instVarAt: index [
 { #category : #reflection }
 Object >> instVarAt: index put: anObject [
 	"Write the index-th named instance variable through the access barrier. Completed values,
-	unfinished construction storage (§1.10) and read-only objects reject the write."
+	unfinished construction storage (§1.10) and read-only objects reject the write, and protected
+	runtime objects with ProtectedObjectError (§28.2)."
 	<primitive: #instVarAtPut>
 	^ SubscriptOutOfBounds signalFor: index
 ]
@@ -316,8 +317,8 @@ Object >> instVarNamed: aString [
 { #category : #reflection }
 Object >> instVarNamed: aString put: anObject [
 	"Store anObject into the named instance variable aString as instVarAt:put: does: a completed
-	value and a read-only object refuse with ImmutableError (compatibility row 7). Found and stored
-	in one step, as instVarNamed: reads."
+	value and a read-only object refuse with ImmutableError (compatibility row 7), a protected
+	runtime object with ProtectedObjectError. Found and stored in one step, as instVarNamed: reads."
 	^ self instVarNamed: aString at: 0 put: anObject
 ]
 
@@ -388,6 +389,16 @@ Object >> basicIsInRegion [
 	self primitiveFailed
 ]
 
+{ #category : #testing }
+Object >> basicIsProtected [
+	"Whether I am a protected runtime object (spec §28.2): one whose state or authority the runtime
+	establishes, such as a future, a region, a lease, a block or a class. Of such an object no copy
+	is made, no reflection stores into it, and its class has no basicNew (ProtectedObjectError).
+	My class decides it, mine or one above. Not to be overridden."
+	<primitive: #objectIsProtected>
+	^ self primitiveFailed
+]
+
 { #category : #reflection }
 Object >> basicIsShared [
 	"Whether another execution may write the receiver's slots: an identity object of region 0 or of
@@ -413,7 +424,8 @@ Object >> basicAt: index [
 { #category : #reflection }
 Object >> basicAt: index put: anObject [
 	"Write an indexed slot through the access barrier; a read-only receiver rejects the write
-	with ImmutableError, a byte slot rejects a non-byte with an error."
+	with ImmutableError, a protected runtime object with ProtectedObjectError (§28.2), a byte slot
+	rejects a non-byte with an error."
 	<primitive: #basicAtPut>
 	(index isInteger and: [ index between: 1 and: self basicSize ])
 		ifTrue: [ ^ self error: 'Improper store into indexable object' ].
@@ -480,7 +492,9 @@ Object >> shallowCopy [
 	§4.14.2): outside a transaction another execution's commit can land between two of them, so
 	the copy may mix two states; inside Transaction atomic: it is one consistent view, a conflict
 	running it again. copy makes such a receiver's copy inside one (slice WS-K72, D178), and a deep
-	copy that reaches one reads its graph inside one (D180); shallowCopy alone does not."
+	copy that reaches one reads its graph inside one (D180); shallowCopy alone does not.
+	ProtectedObjectError where I am a protected runtime object (basicIsProtected, §28.2), before
+	anything is looked at: the domain that the copy would go to, and me."
 	<primitive: #shallowCopy>
 	self primitiveFailed
 ]
@@ -503,11 +517,13 @@ Object >> deepCopy [
 	- The copies go where the result goes: they are allocated where the caller allocates
 	  (§4.12.2), allocateDuring: included, and are the caller's.
 	- Answered as themselves, and never read: values (a value is its own copy, even one that
-	  embeds an identity object), read-only objects, runtime-protected storage (classes, methods,
-	  contexts, processes, futures, task scopes), and the classes whose instances are their own
-	  deep copies (deepCopiesBySnapshot): blocks, safe callables, actor references, the variables
-	  whose identity is their meaning (DynamicBinding, ProcessLocal), the Kernel-Shared facilities
-	  and the system's facilities (Smalltalk, Transcript, Processor).
+	  embeds an identity object), read-only objects, protected runtime objects (basicIsProtected:
+	  classes, methods, blocks, processes, futures, regions, leases), and the classes whose
+	  instances are their own deep copies (deepCopiesBySnapshot): the variables whose identity is
+	  their meaning (DynamicBinding, ProcessLocal), the Kernel-Shared facilities and the system's
+	  facilities (Smalltalk, Transcript).
+	- Refused: a protected runtime object that is itself asked for its deep copy, with
+	  ProtectedObjectError as copy is (§28.2). Only what the walk reaches is kept.
 	- One moment: a graph of objects no other execution writes is walked outside any transaction;
 	  once the walk is about to read an object another execution may write (basicIsShared), it
 	  starts again inside one Transaction atomic:, and every read of the graph belongs to that

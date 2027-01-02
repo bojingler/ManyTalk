@@ -121,7 +121,7 @@ ObjectProtocolTest >> testDeepCopyAnswersValuesReadOnlyObjectsClassesAndBlocksAs
 	literal := #(1 2).
 	self assert: point deepCopy == point.
 	self assert: literal deepCopy == literal.
-	self assert: OrderedCollection deepCopy == OrderedCollection.
+	self should: [ OrderedCollection deepCopy ] raise: ProtectedObjectError.
 	self assert: 3 deepCopy == 3.
 	holder := Array with: Object with: literal with: [ 1 ] with: point.
 	copy := holder deepCopy.

@@ -128,16 +128,3 @@ Context >> printOn: aStream [
 	class := self home isNil ifTrue: [ self homeMethod methodClass ] ifFalse: [ self receiver class ].
 	aStream print: class; nextPutAll: '>>'; nextPutAll: self selector
 ]
-
-{ #category : #copying }
-Context >> deepCopyInto: copies [
-	"A context is an activation: its own deep copy (D174 (3))."
-	^ self
-]
-
-{ #category : #copying }
-Context >> deepCopiesBySnapshot [
-	"I am my own deep copy (deepCopyInto:), whoever may write me: deepCopy answers me as myself and
-	never reads me (IdentityObject >> deepCopiesBySnapshot; D174 (3), D180)."
-	^ false
-]

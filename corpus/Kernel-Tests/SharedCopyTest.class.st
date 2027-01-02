@@ -467,8 +467,9 @@ SharedCopyTest >> testASharedObjectWhoseClassAnswersItsDeepCopyKeepsIt [
 	explicitly: it defines deepCopiesBySnapshot to answer false itself. A SharedDictionary facade
 	made while a shared region is selected is the region's, and its class answers it as its own
 	deep copy (D174 (3)), with no transaction, as for a region-0 facade the boot made. So do the
-	system's facilities Smalltalk, Transcript and Processor, region-0 objects (D180), alone and as
-	the referents of an owned Array."
+	system's facilities Smalltalk and Transcript, region-0 objects (D180), alone and as the
+	referents of an owned Array. Processor is one of them, kept as a referent, and refused alone as a
+	protected runtime object (§28.2), with no transaction either."
 	| facade facilities copy |
 	facade := SharedRegion create allocateDuring: [ SharedDictionary new ].
 	self assert: facade basicIsShared.
@@ -476,7 +477,9 @@ SharedCopyTest >> testASharedObjectWhoseClassAnswersItsDeepCopyKeepsIt [
 	self assert: (SharedDictionary includesSelector: #deepCopiesBySnapshot).
 	self assert: facade deepCopy == facade.
 	facilities := Array with: Smalltalk with: Transcript with: Processor with: facade.
-	self assert: (facilities allSatisfy: [ :each | each deepCopy == each ]).
+	self assert: (facilities allSatisfy: [ :each | each basicIsProtected or: [ each deepCopy == each ] ]).
+	self should: [ Processor deepCopy ] raise: ProtectedObjectError.
+	self should: [ Processor copy ] raise: ProtectedObjectError.
 	copy := facilities deepCopy.
 	self deny: copy == facilities.
 	1 to: facilities size do: [ :index | self assert: (copy at: index) == (facilities at: index) ].
@@ -785,20 +788,17 @@ SharedCopyTest >> testASharedDictionarysCopyIsADictionarySnapshot [
 
 { #category : #'tests - Kernel-Shared' }
 SharedCopyTest >> testTheOtherSharedFacilitiesRefuseCopy [
-	"A cache, a queue of either kind, a reference, a storage's control, a region and a write-once
-	cell refuse copy, a copy having no meaning for them (their class comments say why): each class
-	of them defines or inherits a Kernel-Shared copy that signals shouldNotImplement's error, the
-	kernel having no class of its own for it. deepCopy answers each as itself (D174 (3)).
-	SharedStorage, whose instances no application reaches, defines the same refusal."
+	"A cache, a queue of either kind and a write-once cell refuse copy, a copy having no meaning for
+	them (their class comments say why): each class of them defines or inherits a Kernel-Shared
+	copy that signals shouldNotImplement's error, the kernel having no class of its own for it.
+	deepCopy answers each as itself (D174 (3)). A reference, a storage's control and a region are
+	protected runtime objects, which refuse both (§28.2)."
 	| facilities |
 	facilities := OrderedCollection new.
 	facilities
 		add: SharedCache new;
 		add: SharedQueue new;
 		add: (AtomicSharedQueue new: 4);
-		add: (SharedStorage size: 1 initial: nil);
-		add: (SharedStorage managedSize: 1 initial: nil);
-		add: SharedRegion create;
 		add: (WriteOnce rule: [ 3 ]).
 	facilities do: [ :each |
 		| name |
@@ -817,8 +817,11 @@ SharedCopyTest >> testTheOtherSharedFacilitiesRefuseCopy [
 		self
 			deny: each deepCopiesBySnapshot
 			description: name , ' does not opt out of deepCopy''s reading' ].
-	self assert: (SharedStorage includesSelector: #copy).
-	self assert: (SharedStorage includesSelector: #deepCopyInto:)
+	{ SharedStorage size: 1 initial: nil. SharedStorage managedSize: 1 initial: nil. SharedRegion create } do: [ :each |
+		self should: [ each copy ] raise: ProtectedObjectError.
+		self should: [ each deepCopy ] raise: ProtectedObjectError.
+		self assert: { each } deepCopy first == each.
+		self deny: each deepCopiesBySnapshot ]
 ]
 
 { #category : #support }

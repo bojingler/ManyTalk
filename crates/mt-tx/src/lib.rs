@@ -523,7 +523,8 @@ mod tests {
             .collect();
         // ADR-011's amendment "who else holds an object of a unit": `transferStopStats`, the stops that transfers
         // have taken, a diagnostic.
-        assert_eq!(entries.len(), 417);
+        // `objectIsProtected` (§28.2), an immutable read, is transactional.
+        assert_eq!(entries.len(), 418);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -533,7 +534,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 54),
                 ("forbidden", 138),
-                ("transactional", 225),
+                ("transactional", 226),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

@@ -40,6 +40,9 @@ with its domains, local allocation, escapes and local collections (WS-Y3;
   returned whole when the heap is dropped, so that a heap made after another pays the first touch
   of what it touches alone. The loader's from-space, which the image is decoded into and copied from
   once, is one too; the heap's other blocks (the class table among them) stay the allocator's.
+- **The class table** has for each class, besides its record, what a program may do to an instance without the class's
+  protocol: `RawRule`, two bits (§28.2). A class has the rule of the one above it from its definition on. An image doesn't say them; the session sets them
+  when it begins ([part 3](ownership-and-authority.md#protected-classes)).
 - **On Windows** the semispaces are the reservation [below](#the-heap-on-windows).
 - **Shared cells and region 0** (`var` class variables, class-side cells, region-0 objects) run the
   versioned protocol over their orecs, every access of it SeqCst (§3.3; ADR-019 D.2; WS-T2.2 for

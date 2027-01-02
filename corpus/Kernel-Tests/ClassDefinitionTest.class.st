@@ -2264,6 +2264,7 @@ ClassDefinitionTest >> testWhatTheRuntimeRefusesIsToldByTheDryRun [
 	package := self scratchPackage.
 	name := self freshName: 'LyProtected'.
 	class := self define: (self header: name keys: ', #superclass : #Process') in: package.
+	self should: [ class basicNew ] raise: ProtectedObjectError.
 	header := self header: name keys: ', #superclass : #Process, #instVars : [ ''more'' ]'.
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	classification := self classify: header against: class.

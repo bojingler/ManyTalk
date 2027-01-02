@@ -317,15 +317,14 @@ ConformanceTransferArgumentTest >> testATransferResultIsNoTransferArgument [
 
 { #category : #'tests - other boundaries' }
 ConformanceTransferArgumentTest >> testWhatIsNoArgument [
-	"An instance of the class that the runtime has not made."
+	"Neither what is no unit or no longer one, nor an instance of the class that the runtime has not made (§28.2)."
 	| parts |
 	parts := self parts.
 	self assert: #InvalidArgument equals: (self nameOf: [ TransferArgument root: 1 unit: 3 ]).
 	(parts at: 3) unseal.
 	self assert: #TransferStateError equals: (self nameOf: [ TransferArgument root: 1 unit: (parts at: 3) ]).
-	self assert: #OwnershipError equals: (self nameOf: [ TransferArgument basicNew root ]).
+	self assert: #ProtectedObjectError equals: (self nameOf: [ TransferArgument basicNew root ]).
 	"Another unit seals the region now: its owner learns that the first one has gone."
 	TransferUnit define: (parts at: 1).
-	self assert: #TransferStateError equals: (self nameOf: [ TransferArgument root: 1 unit: (parts at: 3) ]).
-	self assert: #BoundaryViolation equals: (self nameOf: [ self adopter send: #adopt: with: TransferArgument basicNew ])
+	self assert: #TransferStateError equals: (self nameOf: [ TransferArgument root: 1 unit: (parts at: 3) ])
 ]

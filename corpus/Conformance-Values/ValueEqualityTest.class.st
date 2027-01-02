@@ -206,7 +206,7 @@ ValueEqualityTest >> testDescriptorChangesRejected [
 	descriptor := ConformancePoint valueDescriptor.
 	"Completed values and descriptors are immutable through every reflective path (§1.10)."
 	self should: [ existing instVarAt: 1 put: 99 ] raise: ImmutableError.
-	self should: [ descriptor instVarAt: 2 put: #(x y z) ] raise: ImmutableError.
+	self should: [ descriptor instVarAt: 2 put: #(x y z) ] raise: ProtectedObjectError.
 	self should: [ descriptor equalityKey at: 1 put: #y ] raise: ImmutableError.
 	"A new declaration under the same name is a new class; the existing class and its values
 	are untouched and the global binding is not rebound implicitly (§1.10, §28.6)."

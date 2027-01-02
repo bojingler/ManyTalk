@@ -118,7 +118,7 @@ ClassSideStateTest >> testReflectiveStoresAreRefusedToo [
 	self should: [ ClassSideStateFixtureChild classVarNamed: #Limit put: 99 ] raise: ImmutableError.
 	self assert: (ClassSideStateFixture classVarNamed: 'Limit') equals: 10.
 	self should: [ ClassSideStateFixture classVarNamed: 'Missing' put: 1 ] raise: KeyNotFound.
-	self should: [ ClassSideStateFixture instVarAt: 1 put: nil ] raise: OwnershipError.
+	self should: [ ClassSideStateFixture instVarAt: 1 put: nil ] raise: ProtectedObjectError.
 	before := ClassSideStateFixture hits.
 	[ self assert: (ClassSideStateFixtureChild classVarNamed: 'Hits' put: 42) equals: 42.
 	  self assert: ClassSideStateFixture hits equals: 42.

@@ -583,10 +583,10 @@ copy, so the nested copy costs nothing more.
 **Deep copies** (slice WS-K75; D180, amending D174 (3); ADR-019's WS-K75 amendment). Reading
 suffices: `deepCopy` copies every object of a region it reaches — the caller's, a lent region's,
 region 0's, a shared region's — once each, keeping sharing and cycles, into the caller's allocation
-domain, and answers as themselves, unread, the values, the read-only and runtime-protected objects
-(classes, methods, contexts, processes, futures, task scopes) and the classes that answer false to
-`deepCopiesBySnapshot` (the protocol objects, the `Kernel-Shared` facilities, `Smalltalk`,
-`Transcript`, `Processor`, `DynamicBinding`, `ProcessLocal`). The walk is `DeepCopies`, an
+domain, and answers as themselves, unread, the values, the read-only objects, the protected runtime
+objects (§28.2, `basicIsProtected`) and the instances of the classes that answer false to
+`deepCopiesBySnapshot` (the `Kernel-Shared` facilities, `Smalltalk`, `Transcript`,
+`DynamicBinding`, `ProcessLocal`). A protected object that is itself asked refuses. The walk is `DeepCopies`, an
 `IdentityDictionary` from each original to its copy, and each referent classifies itself in
 `IdentityObject >> deepCopyIn:` with the header test `objectIsInRegion` (`Object >>
 basicIsInRegion`: an identity object whose tag names a region's subdivision) and `objectIsShared`.
@@ -611,7 +611,8 @@ exception it lets escape arrives reconstructed and not resumable (or as a `Trans
 without an escape schema), a `Notification` stays inside its transaction, and without transaction
 hooks the copy of a region-0 object fails. The `Kernel-Shared` facilities copy as their class
 comments say: `SharedDictionary` a `Dictionary` snapshot, the others refuse; `deepCopy` answers each
-as itself.
+as itself, but for the protected ones, `SharedRegion` and the storages and their references, which refuse
+both with `ProtectedObjectError` (§28.2).
 
 - **Inside an attempt** the region's allocations are tentative, owner-only to the attempt until it
   commits, and a write to another of its objects goes through TL2 (J.7).

@@ -91,6 +91,10 @@ impl Interpreter {
         name: &str,
         message: &str,
     ) -> Out {
+        // An image without the class: the primitive fails into its method, whose operands are still there.
+        if self.global_class(heap, name).is_none() {
+            return Ok(PrimResult::Fail);
+        }
         process.stack.truncate(call.base - 1);
         Ok(
             match self.signal_named(heap, process, name, message, FaultCompletion::PushValue) {

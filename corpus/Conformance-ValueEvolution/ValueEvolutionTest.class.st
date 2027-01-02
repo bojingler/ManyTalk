@@ -26,7 +26,7 @@ ValueEvolutionTest >> testDescriptorChangingEditsRejectedOrRoutedToNewVersion [
 	descriptor := ConformanceVersioned valueDescriptor.
 	existing := ConformanceVersioned a: 1 b: 2.
 	"Editing the established descriptor in place is rejected without effect (§28.6.1, §1.10)."
-	self should: [ descriptor instVarAt: 2 put: #(a b c) ] raise: ImmutableError.
+	self should: [ descriptor instVarAt: 2 put: #(a b c) ] raise: ProtectedObjectError.
 	self should: [ descriptor fieldNames at: 1 put: #z ] raise: ImmutableError.
 	self should: [ descriptor equalityKey at: 2 put: #a ] raise: ImmutableError.
 	self assert: ConformanceVersioned valueDescriptor == descriptor.

@@ -39,6 +39,22 @@ pub struct ClassRecord {
     pub descriptor: Option<Oop>,
 }
 
+/// What a program may do to the instances of a class beside the class's own protocol (§28.2): make one
+/// without a creation operation, copy one field for field, store into one by reflection. A class has
+/// the rule of its superclass or a stricter one ([`ClassTable::set_raw_rules`]), and no rule is ever
+/// loosened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RawRule {
+    /// All of them, as the instance's own state allows.
+    #[default]
+    Open,
+    /// No instance is made without a creation operation: the runtime alone completes the values of the
+    /// class, or has made all there are.
+    NoRawInstance,
+    /// None of them: the instances are protected runtime objects.
+    Protected,
+}
+
 /// Class indices of the immediate kinds, so that `class_index_of` can answer for any oop.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ImmediateClasses {
@@ -101,8 +117,9 @@ impl std::fmt::Display for ClassTableError {
 
 impl std::error::Error for ClassTableError {}
 
-/// One record as five atomic words: the three oops, `format | branch | superclass present`,
-/// and `instance_size | superclass << 32`.
+/// One record as five atomic words: the three oops, `format | branch | superclass present | raw rule`,
+/// and `instance_size | superclass << 32`. The raw rule is no part of the record: who stores a record
+/// keeps the rule.
 #[repr(C)]
 struct Slot {
     name_symbol: AtomicU64,
@@ -114,6 +131,9 @@ struct Slot {
 
 const META_BRANCH: u64 = 1 << 8;
 const META_SUPER_PRESENT: u64 = 1 << 9;
+const META_NO_RAW_INSTANCE: u64 = 1 << 10;
+const META_PROTECTED: u64 = 1 << 11;
+const META_RAW_RULE: u64 = META_NO_RAW_INSTANCE | META_PROTECTED;
 
 impl Slot {
     fn load(&self) -> ClassRecord {
@@ -137,8 +157,27 @@ impl Slot {
         }
     }
 
+    fn raw_rule(&self) -> RawRule {
+        match self.meta.load(Ordering::Relaxed) & META_RAW_RULE {
+            0 => RawRule::Open,
+            META_NO_RAW_INSTANCE => RawRule::NoRawInstance,
+            _ => RawRule::Protected,
+        }
+    }
+
+    /// Makes the rule `rule`, where that is stricter.
+    fn restrict(&self, rule: RawRule) {
+        let bits = match rule {
+            RawRule::Open => 0,
+            RawRule::NoRawInstance => META_NO_RAW_INSTANCE,
+            RawRule::Protected => META_RAW_RULE,
+        };
+        self.meta.fetch_or(bits, Ordering::Relaxed);
+    }
+
     fn store(&self, r: &ClassRecord) {
         let mut meta = u64::from(r.format as u8);
+        meta |= self.meta.load(Ordering::Relaxed) & META_RAW_RULE;
         if r.branch == Branch::Value {
             meta |= META_BRANCH;
         }
@@ -232,7 +271,44 @@ impl ClassTable {
         Some(self.slots[i].load())
     }
 
-    /// Appends a class and returns its index.
+    /// The raw rule of `index` (§28.2); [`RawRule::Open`] without a record.
+    #[inline]
+    pub fn raw_rule(&self, index: ClassIndex) -> RawRule {
+        let i = index.get() as usize;
+        if i >= self.len() {
+            return RawRule::Open;
+        }
+        self.slots[i].raw_rule()
+    }
+
+    /// Gives each of `classes` its rule, and every class below it: once, when the session knows its
+    /// kernel classes. An image says nothing about the rules. One walk of the table, and another as often
+    /// as a class stands before its superclass in it.
+    pub fn set_raw_rules(&self, classes: impl IntoIterator<Item = (ClassIndex, RawRule)>) {
+        let _guard = lock(&self.define);
+        for (index, rule) in classes {
+            if let Some(slot) = self.slots[..self.len()].get(index.get() as usize) {
+                slot.restrict(rule);
+            }
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for slot in &self.slots[..self.len()] {
+                let above = self.rule_above(slot.load().superclass);
+                if above > slot.raw_rule() {
+                    slot.restrict(above);
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    fn rule_above(&self, superclass: Option<ClassIndex>) -> RawRule {
+        superclass.map_or(RawRule::Open, |index| self.raw_rule(index))
+    }
+
+    /// Appends a class and returns its index. It has the raw rule of its superclass.
     pub fn define(&self, record: ClassRecord) -> Result<ClassIndex, ClassTableError> {
         let _guard = lock(&self.define);
         let i = self.len.load(Ordering::Acquire);
@@ -241,6 +317,7 @@ impl ClassTable {
         }
         let index = ClassIndex::new(i as u32).ok_or(ClassTableError::Full)?;
         self.slots[i].store(&record);
+        self.slots[i].restrict(self.rule_above(record.superclass));
         self.len.store(i + 1, Ordering::Release);
         Ok(index)
     }
@@ -253,6 +330,7 @@ impl ClassTable {
             return Err(ClassTableError::NoSuchClass(index));
         }
         self.slots[i].store(&record);
+        self.slots[i].restrict(self.rule_above(record.superclass));
         Ok(())
     }
 
@@ -347,6 +425,41 @@ mod tests {
         assert_eq!(t.define(record(0)), Err(ClassTableError::Full));
         assert_eq!(t.capacity(), 8);
         assert!(format!("{t:?}").contains("len: 8"));
+    }
+
+    /// §28.2: a class below a protected one is protected, whether it stood in the table before the rules
+    /// were given or came later, in whatever order, and no later record of it changes that.
+    #[test]
+    fn a_class_has_the_raw_rule_of_the_one_above_or_a_stricter_one() {
+        let below = |superclass: u32| ClassRecord {
+            superclass: ClassIndex::new(superclass),
+            ..record(0)
+        };
+        let t = ClassTable::with_capacity(16);
+        let root = t.define(record(0)).unwrap();
+        // Class 1 stands before its superclass 2, and 2 before 3.
+        let (low, middle) = (t.define(below(2)).unwrap(), t.define(below(3)).unwrap());
+        let high = t.define(below(0)).unwrap();
+        let (number, beside) = (t.define(below(0)).unwrap(), t.define(below(0)).unwrap());
+        t.set_raw_rules([(high, RawRule::Protected), (number, RawRule::NoRawInstance)]);
+        let later = t.define(below(low.get())).unwrap();
+        let special = t.define(below(number.get())).unwrap();
+        for class in [high, middle, low, later] {
+            assert_eq!(t.raw_rule(class), RawRule::Protected, "{class:?}");
+        }
+        for class in [number, special] {
+            assert_eq!(t.raw_rule(class), RawRule::NoRawInstance, "{class:?}");
+        }
+        for class in [root, beside, ClassIndex::new(15).unwrap()] {
+            assert_eq!(t.raw_rule(class), RawRule::Open, "{class:?}");
+        }
+        t.set(later, below(root.get())).unwrap();
+        assert_eq!(t.raw_rule(later), RawRule::Protected);
+        t.set(beside, below(low.get())).unwrap();
+        assert_eq!(t.raw_rule(beside), RawRule::Protected);
+        t.set_raw_rules([(high, RawRule::NoRawInstance), (high, RawRule::Open)]);
+        assert_eq!(t.raw_rule(high), RawRule::Protected);
+        assert_eq!(t.get(high), Some(below(0)), "the record says nothing of it");
     }
 
     #[test]

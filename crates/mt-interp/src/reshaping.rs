@@ -59,7 +59,7 @@ use mt_bytecode::layout::method;
 use mt_core::layout::{class_object, export_projection, well_known_classes};
 use mt_core::reshape::{LayoutChange, PlanError, ReshapePlan, SlotMap, To, Var};
 use mt_core::{Branch, ClassIndex, Format, Oop, Tag};
-use mt_heap::{AllocRequest, Heap, Roots, SharedHeap};
+use mt_heap::{AllocRequest, Heap, RawRule, Roots, SharedHeap};
 use mt_process::Process;
 
 use crate::placeholders::{footprint_descriptor_object as fd, global_names};
@@ -173,50 +173,6 @@ macro_rules! refuse {
         return Ok(Err(ReshapeRefusal::change(format!($($text)*))))
     };
 }
-
-/// The classes of protected runtime objects, of blocks and of contexts (§28.2; §28.3's table), by
-/// their places among the well-known classes. No layout of such a class, or of one below it,
-/// changes: the runtime reads and writes their instances by slot number. Those that are value
-/// classes, and the kernel's other classes, are refused for that.
-const PROTECTED: [usize; 28] = [
-    well_known_classes::BLOCK_CLOSURE,
-    well_known_classes::CONTEXT,
-    well_known_classes::COMPILED_METHOD,
-    well_known_classes::COMPILED_BLOCK,
-    well_known_classes::SAFE_CALLABLE,
-    well_known_classes::CAPTURE_MANIFEST,
-    well_known_classes::METACLASS,
-    well_known_classes::CLASS,
-    well_known_classes::VALUE_DESCRIPTOR,
-    well_known_classes::PROCESS,
-    well_known_classes::FUTURE,
-    well_known_classes::TASK,
-    well_known_classes::CANCELLATION_CAPABILITY,
-    well_known_classes::TASK_SCOPE,
-    well_known_classes::CHILD_AUTHORITY,
-    well_known_classes::OWNED_REGION,
-    well_known_classes::SHARED_REGION,
-    well_known_classes::SHARED_STORAGE,
-    well_known_classes::SHARED_STORAGE_CONTROL,
-    well_known_classes::SHARED_REFERENCE,
-    well_known_classes::BORROW_LEASE,
-    well_known_classes::ALLOCATION_LEASE,
-    well_known_classes::TRANSFER_UNIT,
-    well_known_classes::TRANSFER_RECEIVER,
-    well_known_classes::ACTOR_REFERENCE,
-    well_known_classes::ACTOR_CONTROL,
-    well_known_classes::ACTOR_MESSAGE,
-    well_known_classes::LIVE_OFFER,
-];
-
-/// The same, of the classes that the runtime knows by their names.
-const PROTECTED_BY_NAME: [&str; 5] = [
-    "Behavior",
-    global_names::FOOTPRINT_DESCRIPTOR,
-    global_names::REGION_CONTROL,
-    global_names::REGION_DESCRIPTOR,
-    global_names::ALLOCATION_DOMAIN,
-];
 
 /// The names that no variable can have.
 const RESERVED: [&str; 6] = ["self", "super", "thisContext", "nil", "true", "false"];
@@ -586,30 +542,26 @@ impl Interpreter {
                 refuse!("the instances of {name} have no named variables")
             }
         }
-        // Up the line, `class` itself included.
-        let protected = |class: ClassIndex| {
-            PROTECTED
-                .iter()
-                .any(|&known| self.well_known_class(known) == Some(class))
-                || PROTECTED_BY_NAME
-                    .iter()
-                    .any(|name| self.global_class(heap, name) == Some(class))
+        // Up the line, `class` itself included, and to the highest that §28.2 protects (`protected`).
+        let protected = |class| heap.classes().raw_rule(class) == RawRule::Protected;
+        let above = |class| {
+            heap.classes()
+                .get(class)
+                .and_then(|record| record.superclass)
         };
         let remote = self.well_known_class(well_known_classes::REMOTE_OBJECT);
         let mut at = Some(class);
-        while let Some(above) = at {
-            let what = if protected(above) {
+        while let Some(kind) = at {
+            let next = above(kind);
+            let what = if protected(kind) && !next.is_some_and(protected) {
                 "objects that the runtime protects"
-            } else if Some(above) == remote {
+            } else if Some(kind) == remote {
                 "remote objects, whose homes and replicas would hold different layouts"
             } else {
-                at = heap
-                    .classes()
-                    .get(above)
-                    .and_then(|record| record.superclass);
+                at = next;
                 continue;
             };
-            let above = self.name_of(heap, above);
+            let above = self.name_of(heap, kind);
             refuse!(
                 "the instances of {name}, a kind of {above}, are {what}: no variable of theirs is added or removed"
             );

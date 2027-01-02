@@ -47,7 +47,7 @@ Example07ValueVersions >> testValueVersionWorkflow [
 	identityHashBefore := account identityHash.
 	"Nothing edits an established descriptor or a completed value in place (§28.6.1, §1.10):
 	the attempts fail before any effect."
-	self should: [ oldDescriptor instVarAt: 2 put: #(amount currency scale) ] raise: ImmutableError.
+	self should: [ oldDescriptor instVarAt: 2 put: #(amount currency scale) ] raise: ProtectedObjectError.
 	self should: [ old instVarAt: 1 put: 200 ] raise: ImmutableError.
 	self assert: old amount = 100.
 	"Steps 1 and 2: a new version is a fresh concrete class with its own descriptor and domain;

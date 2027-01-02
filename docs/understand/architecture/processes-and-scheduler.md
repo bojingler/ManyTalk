@@ -383,6 +383,9 @@ interfaces of milestone M2; this document does not restate it:
 
 ### Where the interfaces live
 
+- **Futures, tasks, processes, scopes, actors' handles and contexts** are protected runtime objects (§28.2): nothing but the
+  primitives of this part makes one, and no reflection copies one or stores into it
+  ([part 3](ownership-and-authority.md#protected-classes)).
 - **The shared vocabulary** is in `mt-core`, `mt-process`, `mt-ledger`, `mt-conformance` and the
   corpus skeletons (runtime layout version 2; M2 slice 0).
 - **The reference executor** is in `mt-sched` and `mt_interp::executor`, with the ledger records,

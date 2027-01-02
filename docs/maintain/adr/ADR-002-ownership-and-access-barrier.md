@@ -843,6 +843,25 @@ construction, with its test — is written there before any slice ships one. An 
 read as the interpreter reads it (`rt_slot`'s check, no ownership check: a `Context` is the
 runtime's); its store stays the interpreter's in that slice.
 
+## Amendment (§28.2: protected classes and the raw operations, 2027-01-02)
+
+This record protects the runtime's own objects by their tag: whoever has no authority over them gets `OwnershipError`. That was less than §28.2
+asks. A block and an `OwnedRegion` are their creator's own objects, so the barrier let `shallowCopy` make a second one; a store into an `OwnedRegion`
+was carried out; `basicNew` answered an instance of any concrete class. None of these had a handle's authority, because the trusted primitives take
+what they read through by positive identity. But §28.2 rejects each of them before effect, with an error of its own.
+
+- **The rule belongs to the class.** Each class has a raw rule in the class table: open, no raw instance, or protected. It is inherited at the
+  definition and never loosened. So one load answers, and a class that a program adds needs no care. Considered and not taken: a test of the
+  object's tag, which the objects of the first kind above don't have; a method per class, which a class below could replace.
+- **It is asked first,** before the operation looks at its destination (a copy and a new object may wait there, ADR-019's amendment on waiting
+  allocations) and before the barrier. A refusal is the same whoever asks and wherever.
+- **Not stored in an image.** The rules are the running runtime's: an image that is older or was made elsewhere gets them when the session begins.
+- **Positive identity stays.** It is the second line. A debug build opens the first one for its tests alone (`MANYTALK_TEST_FORGERIES`).
+- **`deepCopy`** of a protected object is refused as `copy` is, and one that the walk reaches is kept (§28.2, "Protected objects"). That amends D174 (3)
+  and D180, by which each answered itself also as the receiver.
+- **Left as they are:** `basicResize:`, which refuses what its caller doesn't own with `OwnershipError`, and `OwnedRegion` as an ordinary object of its owner with
+  two variables, which its own methods assign.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):
