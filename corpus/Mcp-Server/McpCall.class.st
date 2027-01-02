@@ -4,7 +4,7 @@ Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140) also: the cl
 Class {
 	#name : #McpCall,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progress', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'awaitsEnd', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline', 'filesChanged', 'capabilities', 'requestState', 'inputResponses', 'readBase', 'approved', 'task', 'clientName' ],
+	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progress', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'awaitsEnd', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline', 'filesChanged', 'capabilities', 'requestState', 'inputResponses', 'readBase', 'approved', 'task', 'clientName', 'hasWritten' ],
 	#category : 'Mcp-Server'
 }
 
@@ -28,7 +28,8 @@ McpCall >> setId: anId scope: aScope exchange: anExchange era: anEra version: aV
 	progress := -1.
 	requestIds := OrderedCollection new.
 	replies := Dictionary new.
-	cancelHanded := false
+	cancelHanded := false.
+	hasWritten := false
 ]
 
 { #category : #accessing }
@@ -120,6 +121,17 @@ McpCall >> isEvaluation [
 McpCall >> writes [
 	"Whether the call changes code or files: no tool that only reads, and none that a workspace's session carries out."
 	^ ((row at: 4) includes: #readOnly) not and: [ (row at: 3) ~~ #workspace ]
+]
+
+{ #category : #accessing }
+McpCall >> hasWritten [
+	"Whether a work that changes code is done for the call: a cancel ends it nowhere any more, and it is told as completed (McpEndpoint >> noteCompleted:structured:)."
+	^ hasWritten
+]
+
+{ #category : #accessing }
+McpCall >> hasWritten: aBoolean [
+	hasWritten := aBoolean
 ]
 
 { #category : #accessing }

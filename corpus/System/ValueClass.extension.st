@@ -34,12 +34,12 @@ ValueClass class >> primNamed: aSymbol fields: fieldSymbols equalityKey: keySymb
 	evaluation is refused with CodeChangeConflict, before anything exists, when aSymbol names a
 	class or a global another writer changed last (SystemChangeNotifier
 	conflictOfEvaluationForName:methods:)."
-	| before class |
 	(SystemChangeNotifier conflictOfEvaluationForName: aSymbol methods: true) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
-	before := RuntimeDiagnostics codeModificationEpoch.
-	class := self privateNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil.
-	SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: class since: before advances: 1).
-	^ class
+	^ SystemChangeNotifier changing: 1 during: [ | before class |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		class := self privateNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil.
+		SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: class since: before advances: 1).
+		class ]
 ]
 
 { #category : #'*System' }
@@ -47,10 +47,10 @@ ValueClass class >> primNamed: aSymbol fields: fieldSymbols equalityKey: keySymb
 	"As primNamed:fields:equalityKey:constraints:, with the class's export projection (ValueClass
 	class >> privateNamed:fields:equalityKey:constraints:exportProjection:); announced as
 	#classDeclared (slice WS-MV1)."
-	| before class |
 	(SystemChangeNotifier conflictOfEvaluationForName: aSymbol methods: true) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
-	before := RuntimeDiagnostics codeModificationEpoch.
-	class := self privateNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil exportProjection: aProjectionOrNil.
-	SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: class since: before advances: 1).
-	^ class
+	^ SystemChangeNotifier changing: 1 during: [ | before class |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		class := self privateNamed: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil exportProjection: aProjectionOrNil.
+		SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: class since: before advances: 1).
+		class ]
 ]

@@ -93,11 +93,11 @@ SystemDictionary >> primAt: aSymbol put: anObject [
 	effect, when the name's latest change — or, for a name bound to a class, the latest change of
 	one of its methods — was another writer's (SystemChangeNotifier
 	conflictOfEvaluationForName:methods:)."
-	| before |
 	(SystemChangeNotifier conflictOfEvaluationForName: aSymbol methods: ((self includesKey: aSymbol) and: [ (Behavior isClass: (self primAt: aSymbol)) ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
-	before := RuntimeDiagnostics codeModificationEpoch.
-	self privateAt: aSymbol put: anObject.
-	SystemChangeNotifier notify: (SystemChange globalBound: aSymbol since: before).
+	SystemChangeNotifier changing: 1 during: [ | before |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		self privateAt: aSymbol put: anObject.
+		SystemChangeNotifier notify: (SystemChange globalBound: aSymbol since: before) ].
 	^ anObject
 ]
 
@@ -364,14 +364,14 @@ SystemDictionary >> primRemoveKey: aSymbol [
 	since slice WS-MV1 the primitive's own selector announces (ADR-035 K.2, J.9). Answers the
 	value that was bound. Since slice WS-MV3b a workspace's evaluation or test run is refused with
 	CodeChangeConflict, before any effect, as primAt:put: is."
-	| before value |
 	(SystemChangeNotifier conflictOfEvaluationForName: aSymbol methods: ((self includesKey: aSymbol) and: [ (Behavior isClass: (self primAt: aSymbol)) ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
-	before := RuntimeDiagnostics codeModificationEpoch.
-	value := self privateRemoveKey: aSymbol.
-	SystemChangeNotifier notify: ((Behavior isClass: value)
-		ifTrue: [ SystemChange kind: #classRemoved ofClass: value named: aSymbol since: before advances: 1 ]
-		ifFalse: [ SystemChange globalBound: aSymbol since: before ]).
-	^ value
+	^ SystemChangeNotifier changing: 1 during: [ | before value |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		value := self privateRemoveKey: aSymbol.
+		SystemChangeNotifier notify: ((Behavior isClass: value)
+			ifTrue: [ SystemChange kind: #classRemoved ofClass: value named: aSymbol since: before advances: 1 ]
+			ifFalse: [ SystemChange globalBound: aSymbol since: before ]).
+		value ]
 ]
 
 { #category : #private }

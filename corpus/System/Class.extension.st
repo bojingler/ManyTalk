@@ -56,14 +56,15 @@ Class >> primBind [
 	CodeChangeConflict, before any effect, when the name's latest change — or, over a class bound
 	to it, the latest change of one of that class's methods — was another writer's
 	(SystemChangeNotifier conflictOfEvaluationForName:methods:)."
-	| before bound |
+	| bound |
 	bound := Smalltalk at: (Behavior nameOf: self) asSymbol ifAbsent: [ nil ].
 	(SystemChangeNotifier conflictOfEvaluationForName: (Behavior nameOf: self) methods: (bound ~~ nil and: [ (Behavior isClass: bound) ])) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
-	before := RuntimeDiagnostics codeModificationEpoch.
-	self privateBind.
-	(bound ~~ nil and: [ (Behavior isClass: bound) and: [ bound ~~ self ] ])
-		ifTrue: [ SystemChangeNotifier notify: (SystemChange kind: #classVersioned ofClass: self replacing: bound since: before advances: 1) ]
-		ifFalse: [ SystemChangeNotifier notify: (SystemChange kind: #classDefined ofClass: self replacing: nil since: before advances: 1) ]
+	SystemChangeNotifier changing: 1 during: [ | before |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		self privateBind.
+		(bound ~~ nil and: [ (Behavior isClass: bound) and: [ bound ~~ self ] ])
+			ifTrue: [ SystemChangeNotifier notify: (SystemChange kind: #classVersioned ofClass: self replacing: bound since: before advances: 1) ]
+			ifFalse: [ SystemChangeNotifier notify: (SystemChange kind: #classDefined ofClass: self replacing: nil since: before advances: 1) ] ]
 ]
 
 { #category : #'*System' }
@@ -74,9 +75,9 @@ Class >> primUpdate: aClassUpdate [
 	privateUpdate: and announces its own record. Since slice WS-MV3b a workspace's evaluation or
 	test run is refused with CodeChangeConflict, before any effect, when another writer changed the
 	class last (SystemChangeNotifier conflictOfEvaluationForName:methods:)."
-	| before |
 	(SystemChangeNotifier conflictOfEvaluationForName: (Behavior nameOf: self) methods: false) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
-	before := RuntimeDiagnostics codeModificationEpoch.
-	self privateUpdate: aClassUpdate.
-	SystemChangeNotifier notify: (SystemChange kind: #classChanged ofClass: self since: before advances: 1)
+	SystemChangeNotifier changing: 1 during: [ | before |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		self privateUpdate: aClassUpdate.
+		SystemChangeNotifier notify: (SystemChange kind: #classChanged ofClass: self since: before advances: 1) ]
 ]

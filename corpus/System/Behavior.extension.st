@@ -35,17 +35,18 @@ Behavior class >> in: aBehavior addSelector: aSymbol withMethod: aCompiledMethod
 	instance-side primAddSelector:withMethod: and addSelector:withMethod:, and every read of
 	aBehavior goes through Behavior's readers (methodOf:at:), so that a class-side override of any
 	of them changes neither what is installed nor what is announced."
-	| previous before |
+	| previous |
 	(SystemChangeNotifier conflictOfEvaluationIn: aBehavior selector: aSymbol) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	previous := self methodOf: aBehavior at: aSymbol.
-	before := RuntimeDiagnostics codeModificationEpoch.
-	self privateIn: aBehavior addSelector: aSymbol withMethod: aCompiledMethod.
-	SystemChangeNotifier notify: (SystemChange
-		installed: aCompiledMethod
-		in: aBehavior
-		selector: aSymbol
-		replacing: previous
-		since: before)
+	SystemChangeNotifier changing: 1 during: [ | before |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		self privateIn: aBehavior addSelector: aSymbol withMethod: aCompiledMethod.
+		SystemChangeNotifier notify: (SystemChange
+			installed: aCompiledMethod
+			in: aBehavior
+			selector: aSymbol
+			replacing: previous
+			since: before) ]
 ]
 
 { #category : #'*System' }
@@ -71,12 +72,13 @@ Behavior class >> in: aBehavior removeSelector: aSymbol [
 	workspace's evaluation or test run is refused with CodeChangeConflict when another writer
 	changed the method last (the review of slice WS-MV3, M1). Since slice WS-K44 the body of the
 	instance-side primRemoveSelector: and removeSelector:."
-	| previous before |
+	| previous |
 	(SystemChangeNotifier conflictOfEvaluationIn: aBehavior selector: aSymbol) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	previous := self methodOf: aBehavior at: aSymbol.
-	before := RuntimeDiagnostics codeModificationEpoch.
-	self privateIn: aBehavior removeSelector: aSymbol.
-	SystemChangeNotifier notify: (SystemChange removed: previous from: aBehavior selector: aSymbol since: before)
+	SystemChangeNotifier changing: 1 during: [ | before |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		self privateIn: aBehavior removeSelector: aSymbol.
+		SystemChangeNotifier notify: (SystemChange removed: previous from: aBehavior selector: aSymbol since: before) ]
 ]
 
 { #category : #'*System' }
@@ -90,13 +92,13 @@ Behavior class >> primDefine: aClassDefinition [
 	when the definition's name is bound to a class another writer changed last, or one of whose
 	methods another writer changed last — the first step of a new version over theirs
 	(SystemChangeNotifier conflictOfEvaluationForName:methods:)."
-	| before class |
 	(self nameInDefinition: aClassDefinition) ifNotNil: [ :name |
 		(SystemChangeNotifier conflictOfEvaluationForName: name methods: true) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ] ].
-	before := RuntimeDiagnostics codeModificationEpoch.
-	class := self privateDefine: aClassDefinition.
-	SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: class since: before advances: 1).
-	^ class
+	^ SystemChangeNotifier changing: 1 during: [ | before class |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		class := self privateDefine: aClassDefinition.
+		SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: class since: before advances: 1).
+		class ]
 ]
 
 { #category : #'*System' }
@@ -111,31 +113,32 @@ Behavior class >> primReshape: aLayoutChange [
 	CodeChangeConflict, before any effect, when another writer changed one of the classes or of their
 	methods last (SystemChangeNotifier conflictOfEvaluationForName:methods:), and when it takes values
 	from objects (lossesOfEvaluationIn:)."
-	| methods headers before answer records |
+	| methods headers |
 	(self classesInLayoutChange: aLayoutChange) do: [ :each |
 		(SystemChangeNotifier conflictOfEvaluationForName: (self nameOf: each) methods: true) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ] ].
 	(self lossesOfEvaluationIn: aLayoutChange) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	"Nobody would hear of a change whose records fail. So what they say is read before the event, but for the new methods, which are made in it; and the event is refused where the heap would not keep room for them."
 	methods := self methodsInLayoutChange: aLayoutChange.
 	headers := self headersInLayoutChange: aLayoutChange.
-	before := RuntimeDiagnostics codeModificationEpoch.
-	answer := self privateReshape: aLayoutChange.
-	RuntimeDiagnostics codeModificationEpoch = before ifTrue: [ ^ answer ].
-	records := OrderedCollection new.
-	headers do: [ :each |
-		records add: [ :since :advances | SystemChange changeOfClass: (each at: 1) properties: (each at: 2) lists: #() since: since advances: advances ] ].
-	methods do: [ :each |
-		records add: [ :since :advances |
-			SystemChange
-				installed: (self methodOf: (each at: 1) at: (each at: 2))
-				in: (each at: 1)
-				selector: (each at: 2)
-				replacing: (each at: 3)
-				since: since
-				advances: advances ] ].
-	records doWithIndex: [ :each :index |
-		SystemChangeNotifier notify: (index = 1 ifTrue: [ each value: before value: 1 ] ifFalse: [ each value: before + 1 value: 0 ]) ].
-	^ answer
+	^ SystemChangeNotifier changing: 1 during: [ | before answer records |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		answer := self privateReshape: aLayoutChange.
+		RuntimeDiagnostics codeModificationEpoch = before ifTrue: [ ^ answer ].
+		records := OrderedCollection new.
+		headers do: [ :each |
+			records add: [ :since :advances | SystemChange changeOfClass: (each at: 1) properties: (each at: 2) lists: #() since: since advances: advances ] ].
+		methods do: [ :each |
+			records add: [ :since :advances |
+				SystemChange
+					installed: (self methodOf: (each at: 1) at: (each at: 2))
+					in: (each at: 1)
+					selector: (each at: 2)
+					replacing: (each at: 3)
+					since: since
+					advances: advances ] ].
+		records doWithIndex: [ :each :index |
+			SystemChangeNotifier notify: (index = 1 ifTrue: [ each value: before value: 1 ] ifFalse: [ each value: before + 1 value: 0 ]) ].
+		answer ]
 ]
 
 { #category : #'*System' }

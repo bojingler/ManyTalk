@@ -557,25 +557,120 @@ SystemChangeNotifierTest >> testAChangeNoRecordAnnouncesIsAGapAtTheFirstFlush [
 ]
 
 { #category : #'tests - primitives' }
+SystemChangeNotifierTest >> testAFlushInsideAChangeTellsNoGap [
+	"A flush while PackageManager's class sequence is half made, its advances there and its one record not, which the class's initialize holds there: no gap, then or later, and the record when it comes. A silent change beside it is a gap at the first flush after it."
+	| queue begun goes name package var items |
+	queue := SharedQueue new: 32.
+	begun := SharedQueue new: 1.
+	goes := SharedQueue new: 1.
+	name := self freshName: 'HalfMade'.
+	package := self freshName: 'HalfMadeIn'.
+	PackageManager apply: (PackageDefinition name: package requires: #(#'Kernel-Objects') comment: 'A test''s.').
+	Smalltalk at: #HalfMadeBegun put: begun reference; at: #HalfMadeGoes put: goes reference.
+	SystemChangeNotifier subscribeCountingGaps: queue reference.
+	SystemChangeNotifier flush.
+	self drain: queue.
+	[ | task |
+	  task := Task execute: [
+		PackageManager apply: (ClassSave package: package definition: 'Class { #name : #', name, ', #superclass : #IdentityObject, #category : ''', package, ''' }' comment: nil newVersion: false methods: {
+			{ #class. 'initialize (SharedQueue on: HalfMadeBegun) nextPut: #begun. (SharedQueue on: HalfMadeGoes) next'. nil }.
+			{ #instance. 'one ^ 1'. nil } }).
+		#applied ].
+	  begun next.
+	  SystemChangeNotifier flush.
+	  SystemChangeNotifier flush.
+	  self assert: (self drain: queue) isEmpty.
+	  self sneakInstall: #unannounced.
+	  SystemChangeNotifier flush.
+	  goes nextPut: #go.
+	  self assert: #applied equals: task value.
+	  SystemChangeNotifier flush.
+	  items := self drain: queue.
+	  self assert: #(1) asArray equals: (items select: [ :each | each isInteger ]) asArray.
+	  self assert: 1 equals: (items count: [ :each | (each isKindOf: SystemChange) and: [ each className == name and: [ each kind == #classDefined ] ] ]) ]
+		ensure: [
+			goes isEmpty ifTrue: [ goes nextPut: #go ].
+			SystemChangeNotifier unsubscribe: queue reference.
+			self removeSneak.
+			(Smalltalk includesKey: name) ifTrue: [ PackageManager apply: (ClassRemoval className: name) ].
+			PackageManager apply: (PackageRemoval name: package).
+			#(#HalfMadeBegun #HalfMadeGoes) do: [ :each | Smalltalk removeKey: each ].
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #'tests - primitives' }
+SystemChangeNotifierTest >> testAChangeThatEndsWithoutARecordIsAGap [
+	"changing:during: of a change whose record never comes: no gap while it is under way, one at the first flush after it, also where it ends by an error. Each later one is a gap too: nothing is netted away."
+	| queue var items |
+	queue := SharedQueue new: 32.
+	self sneakInstall: #unannounced.
+	SystemChangeNotifier subscribeCountingGaps: queue reference.
+	SystemChangeNotifier flush.
+	self drain: queue.
+	[ SystemChangeNotifier changing: 1 during: [
+		self sneakInstall: #unannounced.
+		SystemChangeNotifier flush.
+		self assert: (self drain: queue) isEmpty ].
+	  SystemChangeNotifier flush.
+	  self assert: #(1) asArray equals: (self drain: queue) asArray.
+	  [ SystemChangeNotifier changing: 3 during: [
+		self sneakInstall: #unannounced.
+		self error: 'ends here' ] ] on: Error do: [ :error | error return: nil ].
+	  self sneakInstall: #unannounced.
+	  SystemChangeNotifier flush.
+	  self assert: #(2) asArray equals: (self drain: queue) asArray ]
+		ensure: [
+			SystemChangeNotifier unsubscribe: queue reference.
+			self removeSneak.
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #'tests - primitives' }
+SystemChangeNotifierTest >> testAnEvaluationHidesNoSilentChange [
+	"An evaluation of a workspace says of no change that it is under way, neither through changing:during: nor by a message to the service: its silent change is a gap at the flush beside it."
+	| queue service |
+	queue := SharedQueue new: 32.
+	service := SystemChangeNotifier classVarNamed: 'Service'.
+	self sneakInstall: #unannounced.
+	SystemChangeNotifier subscribeCountingGaps: queue reference.
+	SystemChangeNotifier flush.
+	self drain: queue.
+	[ ChangeJournal writer: 'evaluation in workspace w00000000000000mv' during: [
+		SystemChangeNotifier changing: 5 during: [
+			service send: #underWay: with: 5.
+			self sneakInstall: #unannounced.
+			SystemChangeNotifier flush ] ].
+	  self assert: #(1) asArray equals: (self drain: queue) asArray ]
+		ensure: [
+			SystemChangeNotifier unsubscribe: queue reference.
+			self removeSneak.
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #'tests - primitives' }
 SystemChangeNotifierTest >> testALateRecordDoesNotHideALaterSilentChange [
-	"The re-check of slice WS-MV1's review: a flush inside a class sequence — three advances made, their one record still on its way, here on a notifier of the test's own — publishes them as a gap; when the record comes, the advances it made before that flush are taken off that gap, not counted again, so that a later change no record announces is still a gap at the gate's next flush."
-	| var notifier var queue var before var items |
+	"The re-check of slice WS-MV1's review: a flush inside a class sequence — three advances made, their one record still on its way, here on a notifier of the test's own — tells nothing of them, and once the record is there, a later change no record announces is a gap at the gate's next flush."
+	| var notifier var queue var before |
 	self sneakInstall: #unannounced.
 	[ notifier := SystemChangeNotifier new.
 	  queue := SharedQueue new: 16.
 	  notifier subscribeCountingGaps: queue reference.
 	  before := RuntimeDiagnostics codeModificationEpoch.
+	  notifier underWay: 3.
 	  self sneakInstall: #unannounced.
 	  self sneakInstall: #unannounced.
 	  self sneakInstall: #unannounced.
 	  notifier flush.
-	  self assert: #(3) asArray equals: (self drain: queue) asArray.
+	  self assert: (self drain: queue) isEmpty.
 	  notifier changed: (SystemChange kind: #classDefined className: #SystemChangeFixture side: nil selector: nil epoch: RuntimeDiagnostics codeModificationEpoch method: nil replacing: nil package: nil since: before advances: 3).
+	  notifier underWay: -3.
 	  self drain: queue.
 	  self sneakInstall: #unannounced.
 	  notifier flush.
 	  self assert: #(1) asArray equals: (self drain: queue) asArray ]
-		ensure: [ self removeSneak ]
+		ensure: [
+			self removeSneak.
+			SystemChangeNotifier flush ]
 ]
 
 { #category : #'tests - primitives' }

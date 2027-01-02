@@ -1905,7 +1905,7 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	refused with the classification and nothing changes. The update advances the epoch once and may
 	regenerate the class side's initializeDeclaredBindings (a class variable added with a form), so the
 	selector index enters the class's own selectors again."
-	| class definition epoch classification others update before |
+	| class definition epoch classification others update |
 	class := self boundClassNamed: aClassUpdate className.
 	class == nil ifTrue: [ ^ self noClassNamed: aClassUpdate className ].
 	definition := ClassDefinitionReader read: aClassUpdate definition.
@@ -1927,11 +1927,12 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	others isEmpty ifFalse: [
 		^ (self reshape: class by: aClassUpdate to: definition from: epoch) ifNil: [ self applyClassUpdate: aClassUpdate ] ].
 	update := self updateOf: class to: definition comment: aClassUpdate comment.
-	before := RuntimeDiagnostics codeModificationEpoch.
-	Behavior privateIn: class update: update.
-	self index: [ self enterClass: class ] retiring: nil afterAdvancing: 1 from: before.
-	applied := applied + 1.
-	^ self publishChangeOf: class properties: (self propertiesOfUpdate: update) lists: #() since: before warnings: #() changes: nil methods: #()
+	^ SystemChangeNotifier changing: 1 during: [ | before |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		Behavior privateIn: class update: update.
+		self index: [ self enterClass: class ] retiring: nil afterAdvancing: 1 from: before.
+		applied := applied + 1.
+		self publishChangeOf: class properties: (self propertiesOfUpdate: update) lists: #() since: before warnings: #() changes: nil methods: #() ]
 ]
 
 { #category : #applying }
@@ -1946,7 +1947,7 @@ PackageManager >> reshape: aClass by: aClassUpdate to: aDefinition from: aLayout
 	goes has to come along; one whose variable only gets another name gets it into its source, unless it
 	comes along itself. Answers nil where another change of a layout or of the class's variables came
 	between, for which the caller begins again."
-	| var renamed package installed named others methods update change before answer old users changes properties replaced |
+	| var renamed package installed named others methods update change old users changes properties replaced |
 	package := self packageOf: aDefinition explicit: nil for: aClass.
 	installed := self methods: aClassUpdate methods for: aClass to: aDefinition package: package.
 	(installed isKindOf: CodeChangeRefusal) ifTrue: [ ^ installed ].
@@ -1985,36 +1986,37 @@ PackageManager >> reshape: aClass by: aClassUpdate to: aDefinition from: aLayout
 	Checkpoint reach: #packageManagerCompiled.
 	replaced := installed collect: [ :each | { each at: 1. (each at: 2) selector. Behavior methodOf: (each at: 1) at: (each at: 2) selector. renamed includes: each } ].
 	named := (renamed collect: [ :each | self keyOfMethod: (each at: 2) selector in: (each at: 1) ]) asArray.
-	before := RuntimeDiagnostics codeModificationEpoch.
-	answer := [ Behavior privateReshape: change asArray ]
-		on: InvalidDeclaration, ResourceExhausted do: [ :error |
-			error return: (CodeChangeRefusal
-				tag: #refused
-				text: error messageText asString
-				reason: (Behavior nameOf: error class) asSymbol
-				properties: properties) ]
-		on: CodeChangeConflict do: [ :error | error return: nil ].
-	answer isNil ifTrue: [ ^ nil ].
-	(answer isKindOf: CodeChangeRefusal) ifTrue: [
-		"The event itself counts, so that nothing comes between the number and the change."
-		(answer reason == #InvalidDeclaration and: [ changes notNil and: [ aClassUpdate removed notNil and: [ changes removed notEmpty ] ] ]) ifFalse: [ ^ answer ].
-		^ (self refusalOf: aClassUpdate users: #() for: aClass to: aDefinition from: aLayoutEpoch) ifNil: [ answer ] ].
-	self
-		index: [
-			self enterClass: aClass.
-			(installed collect: [ :each | Behavior instanceSideOf: (each at: 1) ]) asIdentitySet do: [ :each | each == aClass ifFalse: [ self enterClass: each ] ] ]
-		retiring: nil
-		afterAdvancing: 1
-		from: before.
-	applied := applied + 1.
-	^ self
-		publishChangeOf: aClass
-		properties: properties
-		lists: (others collect: [ :each | CodeAspect referencesTo: (each at: 2) ]) asSet
-		since: before
-		warnings: (others collect: [ :each | each at: 3 ])
-		changes: (changes ifNotNil: [ :each | each objects: (self objectsIn: answer of: aClass) held: nil users: #() methods: named ])
-		methods: replaced
+	^ SystemChangeNotifier changing: 1 during: [ | before answer |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		answer := [ Behavior privateReshape: change asArray ]
+			on: InvalidDeclaration, ResourceExhausted do: [ :error |
+				error return: (CodeChangeRefusal
+					tag: #refused
+					text: error messageText asString
+					reason: (Behavior nameOf: error class) asSymbol
+					properties: properties) ]
+			on: CodeChangeConflict do: [ :error | error return: nil ].
+		answer isNil ifTrue: [ ^ nil ].
+		(answer isKindOf: CodeChangeRefusal) ifTrue: [
+			"The event itself counts, so that nothing comes between the number and the change."
+			(answer reason == #InvalidDeclaration and: [ changes notNil and: [ aClassUpdate removed notNil and: [ changes removed notEmpty ] ] ]) ifFalse: [ ^ answer ].
+			^ (self refusalOf: aClassUpdate users: #() for: aClass to: aDefinition from: aLayoutEpoch) ifNil: [ answer ] ].
+		self
+			index: [
+				self enterClass: aClass.
+				(installed collect: [ :each | Behavior instanceSideOf: (each at: 1) ]) asIdentitySet do: [ :each | each == aClass ifFalse: [ self enterClass: each ] ] ]
+			retiring: nil
+			afterAdvancing: 1
+			from: before.
+		applied := applied + 1.
+		self
+			publishChangeOf: aClass
+			properties: properties
+			lists: (others collect: [ :each | CodeAspect referencesTo: (each at: 2) ]) asSet
+			since: before
+			warnings: (others collect: [ :each | each at: 3 ])
+			changes: (changes ifNotNil: [ :each | each objects: (self objectsIn: answer of: aClass) held: nil users: #() methods: named ])
+			methods: replaced ]
 ]
 
 { #category : #applying }
@@ -2210,7 +2212,7 @@ PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 	"ADR-021 C.3's sequence for a class that does not exist: compile every method first — any
 	failure refuses before effect —, then privateDefine:, the methods, the class-side initialize,
 	privateSealDefined, privateBind, #classDefined."
-	| bound superclass problems triples models before class |
+	| bound superclass problems triples models |
 	bound := Smalltalk at: aDefinition name ifAbsent: [ nil ].
 	bound == nil ifFalse: [
 		^ (Behavior isClass: bound)
@@ -2233,9 +2235,10 @@ PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 	models := self compiled: triples for: aDefinition superclass: superclass package: aClassSave package.
 	(models isKindOf: CodeChangeRefusal) ifTrue: [ ^ models ].
 	Checkpoint reach: #packageManagerCompiled.
-	before := RuntimeDiagnostics codeModificationEpoch.
-	class := Behavior privateDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
-	^ self complete: class with: models sources: triples sent: triples size kind: #classDefined version: 1 from: before replacing: nil
+	^ SystemChangeNotifier changing: triples size + 2 during: [ | before class |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		class := Behavior privateDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
+		self complete: class with: models sources: triples sent: triples size kind: #classDefined version: 1 from: before replacing: nil ]
 ]
 
 { #category : #defining }
@@ -2247,7 +2250,7 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	before any effect; then classDefine under the bound name, the methods, the class-side
 	initialize, privateSealDefined, privateBind rebinding the name, #classVersioned; the old class
 	retired."
-	| old classification superclass triples models warnings before class |
+	| old classification superclass triples models warnings |
 	old := self boundClassNamed: aDefinition name.
 	old == nil ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: 'no class named ', aDefinition name printString, ' to make a new version of' ].
 	"The objects that exist keep the old class, so nobody has to say what becomes of their variables."
@@ -2263,9 +2266,10 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	(self class layoutAdviceOf: old) isNil ifFalse: [
 		warnings addFirst: (self textOfTwoClassesNamed: (Behavior nameOf: old) asString) ].
 	Checkpoint reach: #packageManagerCompiled.
-	before := RuntimeDiagnostics codeModificationEpoch.
-	class := Behavior privateDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
-	^ self warnings: warnings asArray of: (self complete: class with: models sources: triples sent: (self methodsOfSave: aClassSave) size kind: #classVersioned version: (self versionOf: old) + 1 from: before replacing: old)
+	^ SystemChangeNotifier changing: triples size + 2 during: [ | before class |
+		before := RuntimeDiagnostics codeModificationEpoch.
+		class := Behavior privateDefine: (self defineArgumentOf: aDefinition package: aClassSave package comment: (self commentOf: aClassSave definition: aDefinition)).
+		self warnings: warnings asArray of: (self complete: class with: models sources: triples sent: (self methodsOfSave: aClassSave) size kind: #classVersioned version: (self versionOf: old) + 1 from: before replacing: old) ]
 ]
 
 { #category : #defining }

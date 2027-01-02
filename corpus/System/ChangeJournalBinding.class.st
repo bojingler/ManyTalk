@@ -16,10 +16,10 @@ ChangeJournalBinding >> value: anObject during: aBlock [
 
 { #category : #accessing }
 ChangeJournalBinding >> trueDuring: aBlock [
-	"aBlock's value with me bound to true, which a workspace's evaluation may not do itself: SystemChangeNotifier notify:, in whichever process it runs, and nobody else. It has judged there who announces the change (ChangeJournal announcement)."
-	| notify |
-	notify := SystemChangeNotifier class compiledMethodAt: #notify: ifAbsent: [ nil ].
-	(notify notNil and: [ (self methodOfCaller: thisContext sender) == notify ]) ifFalse: [ ^ self refuse ].
+	"aBlock's value with me bound to true, which a workspace's evaluation may not do itself: SystemChangeNotifier notify: and changing:during:, in whichever process they run, and nobody else. They have judged there who announces the change (ChangeJournal announcement)."
+	| caller |
+	caller := self methodOfCaller: thisContext sender.
+	(caller notNil and: [ #(#notify: #changing:during:) anySatisfy: [ :each | (SystemChangeNotifier class compiledMethodAt: each ifAbsent: [ nil ]) == caller ] ]) ifFalse: [ ^ self refuse ].
 	^ super value: true during: aBlock
 ]
 

@@ -615,7 +615,7 @@ The boot phase spawns the `Transcript` service (`TranscriptService`) and the
   print it on standard error.
 
 **The notifier.** The code-modification methods announce immutable `SystemChange` values to the
-notifier after their primitive succeeded.
+notifier after their primitive succeeded, and tell it before the primitive that a change is under way.
 
 **The web listener.** The web server's `HttpServer` is the behaviour of a listener actor; each turn
 is one serving slice ending with a message to itself (§15.9.4), and the listener has a clean stop:

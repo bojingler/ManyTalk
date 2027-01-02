@@ -4341,7 +4341,7 @@ WS-MV3's. Begun 2026-11-24 11:10 on WS-RJ1's branch (merged again at 057abc2b); 
   (`build.rs`) installs through `privateAddSelector:withMethod:`: a built image's stream starts at
   `seq` 0 (`tests/project.rs`).
 - **The backstop.** The notifier counts the epoch's advances against what its records cover and
-  publishes a shortfall as a gap (`checkUnannounced`, at each flush), a gap mark to every counting
+  publishes a shortfall as a gap (`checkUnannouncedTo:`, at each flush), a gap mark to every counting
   queue and every dependent (`ServiceSubscribers >> addGap:`, `CodeRegistry >> addGap:`).
 - **The registry** (`CodeAspect`, `CodeDependent`, `CodeRegistry`, `CodeRegistryEntry`, in
   `System`). Aspects of twelve kinds; `anAspect addDependent: aDependent` (`…base:`,
@@ -4447,7 +4447,8 @@ primitives' count test; clippy and rustdoc for `manytalk`; `tools/docs_check.py`
   a primitive method a program compiles under a name of its own, or a method it installs into one
   of those classes, whose installation is itself announced — is the backstop's, which now publishes
   a shortfall as a gap at the first flush that sees it; a record that arrives after its change by
-  the time its process takes, past a flush, shows as a gap first and is counted when it comes.
+  the time its process takes, past a flush, shows as a gap first and is counted when it comes
+  (superseded by the note "a tool call that takes long": such a change is no gap any more).
 - *m1, gaps for tabs.* A counting queue keeps its last place for a gap mark, so the change it has
   no room for is marked at once (five records into a queue of three: two records and a mark, no
   flush), the registry's queues the same; and a tab's pump flushes the notifier at most every
@@ -4498,6 +4499,8 @@ Checks of the fixes: the image suite once under the reference executor, the chan
   (`gapped`), and a record whose epoch before is older than the last check takes the advances it
   made before that check off it instead of counting them again (`SystemChangeNotifier >>
   account:`; `SystemChangeNotifierTest >> testALateRecordDoesNotHideALaterSilentChange`).
+  Superseded by the note "a tool call that takes long": no gap is published for such a change, so
+  there is none to take it off.
 - *The exemption goes by identity.* `code_change_permitted` compares the sending method's class —
   a metaclass's instance side — by its class index with the kernel's own five classes, read from
   the globals at the run's first code-modification primitive, before anything could rebind one of
@@ -10841,7 +10844,18 @@ where they are. But any call may take minutes one day, and what is at work isn't
 **A cancel.** A read ends at once, its `Task` cancelled; the turn of a service that it waited for goes on to its end.
 A write goes on too, and an adoption from the moment on that it takes files in: half an adoption is worse than a wait.
 Its reply is dropped, as ever, and the next reply says that it was completed (`completedAfterCancel`), as the
-Transcript does. Before that moment nothing is taken in.
+Transcript does. Before that moment nothing is taken in. What a call reads after its write is done, such as the new base, it
+reads to the end too (`McpCall >> hasWritten`): a cancel there left the write unsaid.
+
+**A change that is half made.** A reply beside a work flushes the notifier, and a test run may be changing code at that
+moment. Its change had advanced the epoch and its record wasn't there, so the backstop (K.2) told a gap, and every
+workspace's next write was held for it. Such a flush was rare before, and is common beside a work. Now every kernel
+method that announces a change says before its first advance how many it may make, and after its record that it is done
+(`SystemChangeNotifier class >> changing:during:`). A flush leaves what is under way for the next one. It counts to the
+epoch that its sender read before it asked, since of each change up to there the service has heard by then. A change
+that ends without a record is a gap at the next flush. Two limits: while changes are under way, as many silent ones may be
+told a flush later. And an evaluation of a workspace can't say that a change is under way, for that would hide one.
+Rejected: a flush that waits for the change, since a class's `initialize` may take as long as it likes in the middle of one.
 
 **Progress.** With a progress token a call hears every five seconds how long it goes on, and an adoption how many of
 its changes are in.
@@ -10861,7 +10875,8 @@ sources writer or listener can't cross into another process; for those the work 
 Rejected: the watchdog's learning of progress alone, as for the host's work on files. It would have ended the
 restarts, but a person who waits two minutes also wants to cancel, and others to go on.
 
-Tests: `McpEndpointTest`, category *tests - work beside*; in `tests/supervisor.rs`
+Tests: `McpEndpointTest`, category *tests - work beside*; `SystemChangeNotifierTest >> testAFlushInsideAChangeTellsNoGap`,
+`testAChangeThatEndsWithoutARecordIsAGap`, `testAnEvaluationHidesNoSilentChange`; in `tests/supervisor.rs`
 `a_call_that_takes_long_is_no_hang_and_leaves_the_others_served`, the same over HTTP,
 `an_adoption_cancelled_before_it_begins_takes_nothing_in` and `a_call_whose_work_stands_still_is_found`. `McpWork
 class >> delay:millis:` makes the next work long, or lets it wait for ever.

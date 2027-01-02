@@ -505,7 +505,9 @@ code-modification primitive's own selector (`primAt:put:`, `primRemoveKey:`,
   load step or for the code-modifying classes' methods, and announce when anything else sends
   them.
 - A primitive method a program compiles under its own name is the notifier's backstop's, reported
-  as a gap, and recovery still lists an evaluation whose epochs no entry covers.
+  as a gap at the next flush. A change that is under way is none: the announcing methods tell the
+  notifier when one begins and ends (`SystemChangeNotifier changing:during:`). And recovery still
+  lists an evaluation whose epochs no entry covers.
 
 ### Recovery
 

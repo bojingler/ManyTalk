@@ -5,7 +5,7 @@ subscribeCountingGaps: (since slice WS-MC1a; ADR-035 J.9) subscribes a SharedQue
 Since slice WS-MV1 (ADR-035 K.2, K.3; the administrator's decision D140) I am the image's one ordered stream of code changes and the dependency registry:
 - seq: I number what I publish — my published count, in acceptance order (§15.3) — and hand subscribers and dependents a copy of each record carrying its seq and its package (SystemChange >> published:package:; an extension method's package from its category, CodeRegistry >> packageOfChange:). The record's origin, writer and package say who made it and what it concerns.
 - The ring: I keep the latest ringCapacity records (1 024) for replay. changesSince: aSeq answers { latest seq. the records after aSeq } — or { latest. nil. how many were missed } when aSeq is older than the ring —, and subscribeCountingGaps:since: subscribes a counting queue and replays onto it in one turn, the missed ones told by a gap mark, so that nothing published meanwhile is lost or repeated (the browser's changes.subscribe { since }). latestSeq answers the seq published last. Since the review of slice WS-MV1 (n3) the stream has a life, the run of the image it belongs to (life), which subscribeCountingGaps:since:life: compares with a page's: seq goes on from the saved image's in every run, so a since of another life is replayed as a gap and the whole ring. A counting queue keeps its last place for a gap mark (m1).
-- The backstop: every change announces itself — the code-modification primitives' own selectors announce since WS-MV1, and their private methods do too when anything but the build's load step or the code-modifying classes sends them (Behavior isCodeModifyingCaller:, the primitives' own check) —, and I count the code-modification epoch's advances the records cover (SystemChange >> advances) against the epoch itself, from the moment something listens (base: a subscriber or a registration after none, or a new life of the image, whose epoch starts again at 0). The advances no record covers when a flush looks — a primitive method a program compiled under another name, which announces nothing — are published at that flush as a gap, a gap mark to every counting queue and every dependent (ServiceSubscribers >> addGap:, CodeRegistry >> addGap:), so that they read again. A record that arrives after its change by the time its process takes, past a flush — PackageManager's class sequence makes its advances before its one record —, shows as a gap first; when it comes, the advances it made before that flush are taken off the gap published rather than counted again (account:), so that a later change no record announces still shows at the next flush: more notices, never fewer, and never a silent change netted away.
+- The backstop: every change announces itself — the code-modification primitives' own selectors announce since WS-MV1, and their private methods do too when anything but the build's load step or the code-modifying classes sends them (Behavior isCodeModifyingCaller:, the primitives' own check) —, and I count the code-modification epoch's advances the records cover (SystemChange >> advances) against the epoch itself, from the moment something listens (base: a subscriber or a registration after none, or a new life of the image, whose epoch starts again at 0). The advances no record covers when a flush looks — a primitive method a program compiled under another name, which announces nothing — are published at that flush as a gap, a gap mark to every counting queue and every dependent (ServiceSubscribers >> addGap:, CodeRegistry >> addGap:), so that they read again. A record arrives after its change, and PackageManager's class sequence makes all its advances before its one record. So every kernel method that announces says before its first advance how many it may make (changing:during:), and a flush in between leaves that many for the next one (underWay). One that ends without a record is a gap then. While a change is under way, a silent one may be told a flush later; it is never netted away.
 - The registry (CodeRegistry; ADR-035 K.2, K5 (a)): register:for:base:implicit:, unregister:for:, releaseDependent:, registrationsOf: and, since slice WS-MV2, aspectsWithOwnersBeginning: (the browser's marks on what the MCP workspaces depend on) reach my turns, which keep the table of CodeAspect dependents (CodeAspect >> addDependent:), match every record I publish against it and deliver it as update:with:from: — after my subscribers, who stay dependents of every aspect.
 
 Since slice WS-C8.1 I also remember, for every method change I publish, the epoch of the method's last change under { className. side. selector } — and since slice WS-MV2, for every record that replaces all the methods of a class (replacesMethods:: a new version, a removal, a definition under the name), its epoch under { className. nil. nil }, which counts as a change of each of them —: lastChangeEpochOf:side:selector: is a request that answers it (or nil) once every change notified before it has been handled — so it reflects every change announced before the request, whoever made it, through PackageManager or the direct path. PackageManager's staleness check of a save is that question (ADR-021 C.2: the method changed since the epoch the requester read it at).
@@ -19,7 +19,7 @@ Since slice WS-MV6 (the audit of WS-MV3b's second review; the administrator's de
 Class {
 	#name : #SystemChangeNotifier,
 	#superclass : #IdentityObject,
-	#instVars : [ 'subscribers', 'published', 'methodChanges', 'methodWriters', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'life', 'checkEpoch', 'lastEpoch', 'gapped', 'applicationPackages', 'writerClients', 'applicationNamed', 'absentKeys', 'replacedNames' ],
+	#instVars : [ 'subscribers', 'published', 'methodChanges', 'methodWriters', 'ring', 'ringCapacity', 'registry', 'base', 'covered', 'life', 'lastEpoch', 'underWay', 'applicationPackages', 'writerClients', 'applicationNamed', 'absentKeys', 'replacedNames' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -56,7 +56,7 @@ SystemChangeNotifier class >> writerClientLimit [
 { #category : #constants }
 SystemChangeNotifier class >> serviceProtocol [
 	"The selectors my service takes a turn of (acceptsActorMessage:; slice WS-MV6): those my class side sends it. Every other — a private method of mine, instVarAt:put:, perform:with: — is refused before it runs, whoever holds the reference."
-	^ #(#changed: #subscribe: #subscribeCountingGaps: #unsubscribe: #flush #latestSeq #changesSince: #subscribeCountingGaps:since: #subscribeCountingGaps:since:life: #life #register:for:base:implicit: #unregister:for: #releaseDependent: #registrationsOf: #registrationOf:for: #aspectsWithOwnersBeginning: #lastWriterOf:side:selector: #keysOf:writtenBy: #isImageMethod:side:selector: #isImageName: #applicationPackages: #lastWritersOfName:methods: #isSameWriter:as: #client:ofSession: #restoreWriters: #writerNameOf: #lastChangeOf:side:selector:)
+	^ #(#changed: #underWay: #subscribe: #subscribeCountingGaps: #unsubscribe: #flushTo: #latestSeq #changesSince: #subscribeCountingGaps:since: #subscribeCountingGaps:since:life: #life #register:for:base:implicit: #unregister:for: #releaseDependent: #registrationsOf: #registrationOf:for: #aspectsWithOwnersBeginning: #lastWriterOf:side:selector: #keysOf:writtenBy: #isImageMethod:side:selector: #isImageName: #applicationPackages: #lastWritersOfName:methods: #isSameWriter:as: #client:ofSession: #restoreWriters: #writerNameOf: #lastChangeOf:side:selector:)
 ]
 
 { #category : #constants }
@@ -67,7 +67,7 @@ SystemChangeNotifier class >> hostProtocol [
 
 { #category : #constants }
 SystemChangeNotifier class >> announcingMethods [
-	"The kernel's methods that build a change record and hand it to notify: from the process that made the change — { class. selector } pairs, a class side named by its metaclass, a class of a later package by its name (slice WS-MV6): the code-modification primitives' own selectors (System's extensions; since slice WS-K44 a method's install and removal announce from Behavior class's in:addSelector:withMethod: and in:removeSelector:, which the instance side's primAddSelector:withMethod: and primRemoveSelector: call), PackageManager's records and the sources writer's records of files on disk (its review's n2: a writer a workspace's test run makes announces from that run). notify: takes a record from a workspace's evaluation only from one of them, compared by identity with the method installed there (isAnnouncingCaller:)."
+	"The kernel's methods that build a change record and hand it to notify: from the process that made the change — { class. selector } pairs, a class side named by its metaclass, a class of a later package by its name (slice WS-MV6): the code-modification primitives' own selectors (System's extensions; since slice WS-K44 a method's install and removal announce from Behavior class's in:addSelector:withMethod: and in:removeSelector:, which the instance side's primAddSelector:withMethod: and primRemoveSelector: call), PackageManager's records and the sources writer's records of files on disk (its review's n2: a writer a workspace's test run makes announces from that run). notify: takes a record from a workspace's evaluation only from one of them, compared by identity with the method installed there (isAnnouncingCaller:), and changing:during: a change that begins."
 	^ {
 		{ Behavior class. #in:addSelector:withMethod: }.
 		{ Behavior class. #in:removeSelector: }.
@@ -79,6 +79,10 @@ SystemChangeNotifier class >> announcingMethods [
 		{ ValueClass class. #primNamed:fields:equalityKey:constraints:exportProjection: }.
 		{ SystemDictionary. #primAt:put: }.
 		{ SystemDictionary. #primRemoveKey: }.
+		{ PackageManager. #applyClassUpdate: }.
+		{ PackageManager. #applyNewClass:definition: }.
+		{ PackageManager. #applyNewVersion:definition: }.
+		{ PackageManager. #reshape:by:to:from: }.
 		{ PackageManager. #abandoned:by:since:advances: }.
 		{ PackageManager. #publish:for: }.
 		{ PackageManager. #publishClass:of:replacing:since:advances:newMethods: }.
@@ -158,6 +162,22 @@ SystemChangeNotifier class >> notify: aSystemChange [
 	^ aSystemChange
 ]
 
+{ #category : #notifying }
+SystemChangeNotifier class >> changing: anInteger during: aBlock [
+	"aBlock's value. aBlock changes code, by at most anInteger advances of the code-modification epoch, and hands the record to notify: before it ends. My service knows of the change from before its first advance until after its record, so that a flush in between tells no gap for it. Every sender of notify: for a change of its own goes through here. Where code can't be changed, in a transaction or where no message may be sent, the service hears nothing, and the primitive refuses."
+	| tell var told |
+	(self isActive not or: [ Transaction isActive or: [ ChangeJournal isWorkspaceEvaluation and: [ (self isAnnouncingCaller: thisContext sender) not ] ] ]) ifTrue: [ ^ aBlock value ].
+	tell := [ :count |
+		ChangeJournal announcement isNil
+			ifTrue: [ Service send: #underWay: with: count ]
+			ifFalse: [ ChangeJournal announcement trueDuring: [ Service send: #underWay: with: count ] ] ].
+	told := false.
+	^ [
+		[ tell value: anInteger.
+		told := true ] on: Error do: [ :error | error return: nil ].
+		aBlock value ] ensure: [ told ifTrue: [ tell value: anInteger negated ] ]
+]
+
 { #category : #subscribing }
 SystemChangeNotifier class >> subscribe: aSubscriber [
 	"Offer every later change to aSubscriber, an ActorReference (systemChanged: aSystemChange) or
@@ -190,9 +210,10 @@ SystemChangeNotifier class >> unsubscribe: aSubscriber [
 SystemChangeNotifier class >> flush [
 	"A request answering how many changes the service has published, once every message
 	accepted before it has been handled — and a counting queue's pending gap mark put where it
-	has room (slice WS-MC1a); 0 while the service is not active."
+	has room (slice WS-MC1a); 0 while the service is not active. The epoch is read before the request: of
+	every change up to it the service knows by then that it began (changing:during:)."
 	self isActive ifFalse: [ ^ 0 ].
-	^ (Service request: #flush) value
+	^ (Service request: #flushTo: with: RuntimeDiagnostics codeModificationEpoch) value
 ]
 
 { #category : #stream }
@@ -452,6 +473,7 @@ SystemChangeNotifier >> initialize [
 	writerClients := Dictionary new.
 	absentKeys := OrderedCollection new.
 	replacedNames := Set new.
+	underWay := 0.
 	self rebase
 ]
 
@@ -672,8 +694,7 @@ SystemChangeNotifier >> epochNow [
 	(lastEpoch notNil and: [ now < lastEpoch ]) ifTrue: [
 		base := 0.
 		covered := 0.
-		gapped := 0.
-		checkEpoch := 0 ].
+		underWay := 0 ].
 	lastEpoch := now.
 	^ now
 ]
@@ -683,9 +704,7 @@ SystemChangeNotifier >> rebase [
 	"Count the epoch's advances from now on (something listens again after nothing did)."
 	base := RuntimeDiagnostics codeModificationEpoch.
 	lastEpoch := base.
-	covered := 0.
-	gapped := 0.
-	checkEpoch := base
+	covered := 0
 ]
 
 { #category : #stream }
@@ -710,31 +729,32 @@ SystemChangeNotifier >> isListened [
 
 { #category : #backstop }
 SystemChangeNotifier >> account: aSystemChange [
-	"Count the advances aSystemChange covers — less those a gap already published counted, when the record comes late: its epoch before older than the last check's, at most the advances it made before that check (the re-check of slice WS-MV1's review: a flush inside PackageManager's class sequence, whose advances come before its one record, published them as a gap, and counting them again would let a later change no record announces net to nothing at the gate's flush)."
-	| since var take |
+	"Count the advances aSystemChange covers."
 	self epochNow.
-	since := aSystemChange since ifNil: [ aSystemChange epoch - aSystemChange advances ].
-	take := 0.
-	((gapped ifNil: [ 0 ]) > 0 and: [ since < checkEpoch ]) ifTrue: [
-		take := (aSystemChange advances min: gapped) min: checkEpoch - since.
-		gapped := gapped - take ].
-	covered := covered + aSystemChange advances - take
+	covered := covered + aSystemChange advances
 ]
 
 { #category : #backstop }
-SystemChangeNotifier >> checkUnannounced [
-	"At a flush: the epoch's advances since the base that no record covers are changes that announced nothing — published as a gap at once, at the first flush that sees them (the review of slice WS-MV1, M1: a gate's one flush must see them) —; a record that arrives later, its process held between its primitive and its record, is counted then, the count clamped, never subtracted. Answers the gap published, 0 when none."
+SystemChangeNotifier >> underWay: anInteger [
+	"A turn of the service: a change that advances the epoch at most anInteger times has begun, or, for a negative number, one has ended, its record here or never to come (the class side's changing:during:). What an evaluation of a workspace sends me itself is passed over: it could hide a silent change."
+	(anInteger ~~ nil and: [ self isPlainInteger: anInteger ]) ifFalse: [ ^ self ].
+	(ChangeJournal isSentByWorkspaceEvaluation and: [ ChangeJournal announcement valueOfSender ~~ true ]) ifTrue: [ ^ self ].
+	self epochNow.
+	underWay := underWay + anInteger max: 0
+]
+
+{ #category : #backstop }
+SystemChangeNotifier >> checkUnannouncedTo: anEpoch [
+	"At a flush: the epoch's advances from the base to anEpoch that no record covers and no change under way explains are changes that announced nothing — published as a gap at once, at the first flush that sees them (the review of slice WS-MV1, M1: a gate's one flush must see them). anEpoch is the one that the flush's sender read, since of a later change I may have the advance and not yet heard that it began. Answers the gap published, 0 when none."
 	| now shortfall |
 	now := self epochNow.
-	shortfall := now - base - covered.
-	shortfall > 0 ifTrue: [
-		covered := covered + shortfall.
-		gapped := (gapped ifNil: [ 0 ]) + shortfall.
-		subscribers addGap: shortfall.
-		registry addGap: shortfall ].
-	shortfall < 0 ifTrue: [ covered := now - base ].
-	checkEpoch := now.
-	^ shortfall max: 0
+	covered > (now - base) ifTrue: [ covered := now - base ].
+	shortfall := (anEpoch min: now) - base - covered - underWay.
+	shortfall > 0 ifFalse: [ ^ 0 ].
+	covered := covered + shortfall.
+	subscribers addGap: shortfall.
+	registry addGap: shortfall.
+	^ shortfall
 ]
 
 { #category : #stream }
@@ -945,8 +965,14 @@ SystemChangeNotifier >> lastChangeOf: aClassName side: aSide selector: aSelector
 
 { #category : #notifying }
 SystemChangeNotifier >> flush [
-	"A request: how many changes have been published so far — the seq published last —; the backstop's check first (checkUnannounced), then the counting subscribers' and the dependents' pending gap marks are put."
-	self checkUnannounced.
+	"flushTo: the epoch now."
+	^ self flushTo: RuntimeDiagnostics codeModificationEpoch
+]
+
+{ #category : #notifying }
+SystemChangeNotifier >> flushTo: anEpoch [
+	"A request: how many changes have been published so far — the seq published last —; the backstop's check first (checkUnannouncedTo:), then the counting subscribers' and the dependents' pending gap marks are put."
+	(anEpoch ~~ nil and: [ self isPlainInteger: anEpoch ]) ifTrue: [ self checkUnannouncedTo: anEpoch ].
 	subscribers flushGaps.
 	registry flushGaps.
 	^ published

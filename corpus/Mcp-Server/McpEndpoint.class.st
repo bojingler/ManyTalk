@@ -1156,7 +1156,7 @@ Since slice WS-MV3 (ADR-035 K.4 item 1, the administrator's decision D140): a su
 	| tail head structured result delivered |
 	(calls includes: aCall) ifFalse: [ ^ self ].
 	aCall cancelling == #client ifTrue: [
-		(aBoolean not and: [ aCall writes and: [ (self class gatedTools includes: aCall toolName) or: [ aCall toolName beginsWith: 'replay_' ] ] ]) ifTrue: [ self noteCompleted: aCall structured: aDictionary ].
+		(aCall hasWritten or: [ aBoolean not and: [ aCall writes and: [ (self class gatedTools includes: aCall toolName) or: [ aCall toolName beginsWith: 'replay_' ] ] ] ]) ifTrue: [ self noteCompleted: aCall structured: aDictionary ].
 		^ self forget: aCall ].
 	serving ifTrue: [ ^ self answerBeside: aCall structured: aDictionary text: aString isError: aBoolean ].
 	self settleFor: aCall.
@@ -2658,7 +2658,7 @@ McpEndpoint >> expecting: someExpectations ask: anOperation args: someArguments 
 { #category : #session }
 McpEndpoint >> ask: anOperation args: someArguments origin: aHandleOrNil [
 	"The reply of my own session to one request of the tool protocol, its code changes made for aHandleOrNil: a session like mine answers it in a Task of its own, for which I wait and serve meanwhile (beside:; it evaluates nothing). In this process where the sources writer or the listener is an object of the tests."
-	| request text |
+	| request text reply |
 	self start.
 	lastRequestId := lastRequestId + 1.
 	request := Json render: (Dictionary new
@@ -2684,7 +2684,9 @@ McpEndpoint >> ask: anOperation args: someArguments origin: aHandleOrNil [
 				steps: steps
 				mayEnd: (self changesCode: anOperation args: someArguments) not ].
 	text isNil ifTrue: [ ^ Dictionary new at: 'error' put: (Dictionary new at: 'tag' put: 'unavailable'; at: 'text' put: anOperation, ' answered nothing'; yourself); yourself ].
-	^ Json parse: text
+	reply := Json parse: text.
+	(working notNil and: [ (reply includesKey: 'result') and: [ self changesCode: anOperation args: someArguments ] ]) ifTrue: [ working hasWritten: true ].
+	^ reply
 ]
 
 { #category : #'work beside' }
@@ -2762,9 +2764,11 @@ McpEndpoint >> changesCode: anOperation args: someArguments [
 { #category : #'work beside' }
 McpEndpoint >> await: aFuture ending: aCancellationOrNil steps: aStorageOrNil mayEnd: aBoolean [
 	"aFuture's value. Nothing that the image does for a call may keep me from answering a ping, a cancel and the workspaces (ADR-035's amendment (a tool call that takes long)): a work that lasts longer than graceMillis I serve beside (serveBeside), in this call, so that the handler that asked for it goes on where it was. What I do meanwhile asks for no code and waits for nobody (serving)."
-	| deadline var cancelled |
+	| deadline mayEnd var cancelled |
 	(serving or: [ started not ]) ifTrue: [ ^ aFuture value ].
 	aFuture watchSettlement ifTrue: [ ^ aFuture value ].
+	"What a call reads after its write, it reads to the end: the rest of it notes what was written."
+	mayEnd := aBoolean and: [ working isNil or: [ working hasWritten not ] ].
 	deadline := SystemClock monotonicMillis + self class graceMillis.
 	[ | epoch left |
 	epoch := Processor eventCount.
@@ -2779,7 +2783,7 @@ McpEndpoint >> await: aFuture ending: aCancellationOrNil steps: aStorageOrNil ma
 	[ [ | epoch |
 	epoch := Processor eventCount.
 	aFuture isPending and: [
-		(aBoolean and: [ work isCancelled ])
+		(mayEnd and: [ work isCancelled ])
 			ifTrue: [
 				cancelled := true.
 				false ]
@@ -2873,7 +2877,7 @@ McpEndpoint >> holdsPing: aText item: anItemOrNil [
 
 { #category : #'work beside' }
 McpEndpoint >> breathe [
-	"Serve once, as beside a work, if graceMillis have passed since the last time: called in the loops of a handler that go over many files in my own process. Only where nothing is written yet, since a cancel ends the call here."
+	"Serve once, as beside a work, if graceMillis have passed since the last time: called in the loops of a handler that go over many files in my own process. A cancel ends the call here if nothing is written yet."
 	| now cancelled |
 	(serving or: [ working isNil ]) ifTrue: [ ^ self ].
 	now := SystemClock monotonicMillis.
@@ -2886,7 +2890,7 @@ McpEndpoint >> breathe [
 			serving := false.
 			work := nil ].
 	breathed := SystemClock monotonicMillis.
-	cancelled ifTrue: [ McpCallCancelled signal ]
+	(cancelled and: [ working hasWritten not ]) ifTrue: [ McpCallCancelled signal ]
 ]
 
 { #category : #'work beside' }
@@ -3044,7 +3048,7 @@ McpEndpoint >> answerBeside: aCall structured: aDictionary text: aString isError
 McpEndpoint >> noteCompleted: aCall structured: aDictionary [
 	"aCall wrote, and was done although its client had cancelled it: kept for the next reply (reportCompletedInto:text:), and said on the Transcript."
 	| text |
-	text := aCall toolName, ' had begun to write when it was cancelled, and was completed: ', (aCall targetWordsIn: aDictionary).
+	text := aCall toolName, ' had begun to write when it was cancelled, and was completed: ', ((self classNameOfDefinition: (aCall argument: 'definition')) ifNil: [ aCall targetWordsIn: aDictionary ]).
 	completed addLast: text.
 	Transcript show: 'mcp endpoint: ', text; cr
 ]

@@ -6668,6 +6668,41 @@ McpEndpointTest >> testAWriteGoesToItsEndInSpiteOfItsCancel [
 ]
 
 { #category : #'tests - work beside' }
+McpEndpointTest >> testACancelAfterTheWriteIsToldAsCompleted [
+	"define_class is cancelled when the class is there and the call reads its base: it goes to its end, without a reply, and the next reply names the class. The class's initialize lets the work after the write wait."
+	| handle name inbox |
+	handle := self open: 'defines'.
+	name := (self freshName: 'McpCancelled') asString.
+	inbox := McpScriptedInbox new.
+	inbox
+		line: (self lineOfCancel: 'define') when: [ McpWork isWaiting ];
+		line: (self lineOfPing: 'ping') when: [
+			McpWork goOn.
+			true ].
+	endpoint inbox: inbox.
+	[ | reply |
+	  self
+		callAsync: 'define_class'
+		arguments: (Dictionary new
+			at: 'workspace' put: handle;
+			at: 'package' put: 'Mcp-Server';
+			at: 'base' put: 'absent';
+			at: 'definition' put: 'Class { #name : #', name, ', #superclass : #IdentityObject, #category : ''Mcp-Server'' }';
+			at: 'methods' put: { Dictionary new at: 'side' put: 'class'; at: 'source' put: 'initialize McpWork delay: #waits millis: 0'; yourself };
+			yourself)
+		id: 'define'.
+	  self assert: (transport responseTo: 'define') isNil description: (transport responseTo: 'define') printString.
+	  self assert: 0 equals: endpoint callsInFlight.
+	  self assert: (Smalltalk includesKey: name asSymbol).
+	  reply := self call: 'image_info' arguments: Dictionary new.
+	  self assert: { 'define_class had begun to write when it was cancelled, and was completed: ', name } equals: ((self structured: reply) at: 'completedAfterCancel') asArray ]
+		ensure: [
+			McpWork delay: nil millis: 0.
+			(Smalltalk includesKey: name asSymbol) ifTrue: [ PackageManager apply: (ClassRemoval className: name asSymbol) ].
+			SystemChangeNotifier flush ]
+]
+
+{ #category : #'tests - work beside' }
 McpEndpointTest >> testAPingWaitsWhileTheWorkStandsStill [
 	"A work that waits for what never comes: pings are answered until it has stood still for the limit, and not from then on. The supervisor restarts the image for that. Lists and cancels are still heard; the ping is answered where the work ends after all."
 	| inbox stands |
