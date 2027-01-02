@@ -53,7 +53,8 @@ ClassFileUpdate >> isClassFile [
 
 { #category : #accessing }
 ClassFileUpdate >> keys: someKeys [
-	keys := someKeys
+	"A set, for they are asked one by one for each key that may move."
+	keys := someKeys asSet
 ]
 
 { #category : #testing }
