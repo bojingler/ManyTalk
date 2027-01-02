@@ -1027,6 +1027,8 @@ them now: rename yours.
   - A method whose star named a package that somebody defined or removed later. In 0.11 the next save wrote it twice. Here a new package takes
     what another one's files have under its star; where it can't, because a file is read-only or has what an evaluation changed, the package
     waits, and the answer says for what.
+- **A method that you remove while its file can't be written is gone from it later.** If another method of the same file was waiting to move, the removal was forgotten: the
+  file had the method still when it could be written again, and the next start brought it back.
 - **Where two files define a method, the build says which one stays:** the one whose folder is that of the package that its category names,
   and of a class's own file and an extension file beside it the one where the tools write such a method. And where a file `Order.class.st` has the class ORDER, the build
   says what has happened there, and how to get Order back.

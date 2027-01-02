@@ -4,13 +4,18 @@ The class side has the table, by what changes. A row is { the way. packages ther
 Class {
 	#name : #SourcesWriterWaysTest,
 	#superclass : #TestCase,
-	#instVars : [ 'files', 'writer', 'said' ],
+	#instVars : [ 'files', 'writer', 'said', 'byTools' ],
 	#category : 'Web-Tools'
 }
 
 { #category : #constants }
 SourcesWriterWaysTest class >> randomMethods [
 	^ #('WayItem>>a' 'WayItem>>b' 'WayItem class>>a' 'WayOrder>>a' 'WayOrder>>b' 'WayOrder class>>b')
+]
+
+{ #category : #constants }
+SourcesWriterWaysTest class >> folders [
+	^ #('WayShop' 'WayShop-Core' 'WayShop-Core-Web' 'WayMore')
 ]
 
 { #category : #constants }
@@ -150,6 +155,18 @@ SourcesWriterWaysTest class >> waysOfOtherFiles [
 			(('WayItem>>a' '*WayShop-Core-x' 'WayShop.extension'))
 			((evaluatedRemove: 'WayItem>>a') (define: 'WayShop-Core') (save:in: 'WayItem>>a' '*WayShop-Core-x'))
 			(('WayItem>>a' 'WayShop-Core.extension')) 'WayItem >> a went with this save')
+		('a method removed while its file waits for another one' ('WayMore')
+			(('WayOrder>>a' '*WayMore-x' 'WayMore.extension') ('WayOrder>>b' '*WayMore-x' 'WayMore.extension'))
+			((protect: 'WayMore') (save:in: 'WayOrder>>b' 'x') (remove: 'WayOrder>>a') (open: 'WayMore') (saveClass: 'WayItem'))
+			(('WayOrder>>a') ('WayOrder>>b' 'WayShop.class')) 'WayOrder >> b stays in WayMore/WayOrder.extension.st as it was')
+		('the same with the class''s last method there' ('WayMore')
+			(('WayOrder>>a' '*WayMore-x' 'WayMore.extension'))
+			((protect: 'WayMore') (save:in: 'WayOrder>>a' 'x') (remove: 'WayOrder>>a') (open: 'WayMore') (saveClass: 'WayItem'))
+			(('WayOrder>>a')) 'WayOrder >> a stays in WayMore/WayOrder.extension.st as it was')
+		('a category changed twice while the file waits' ('WayMore')
+			(('WayOrder>>a' '*WayMore-x' 'WayMore.extension'))
+			((protect: 'WayMore') (save:in: 'WayOrder>>a' 'x') (save:in: 'WayOrder>>a' '*WayShop-x') (open: 'WayMore') (saveClass: 'WayItem'))
+			(('WayOrder>>a' 'WayShop.extension')) 'WayOrder >> a stays in WayMore/WayOrder.extension.st as it was')
 		('a package with a longer name, another class saved into it' ()
 			(('WayItem>>a' '*WayShop-Core-x' 'WayShop.extension'))
 			((evaluatedDefine: 'WayShop-Core') (save:in: 'WayOrder>>b' '*WayShop-Core-x'))
@@ -256,6 +273,7 @@ SourcesWriterWaysTest class >> waysOfCapitals [
 { #category : #running }
 SourcesWriterWaysTest >> setUp [
 	said := OrderedCollection new.
+	byTools := Dictionary new.
 	files := RecordingFiles new.
 	writer := SourcesWriter on: '/sources' files: files
 ]
@@ -351,6 +369,8 @@ SourcesWriterWaysTest >> stepsAtRandom: count seed: seed [
 			{ #remove:. method }. { #evaluatedRemove:. method }.
 			{ #define:. pick value: packages }. { #evaluatedDefine:. pick value: packages }. { #removePackage:. pick value: packages }.
 			{ #saveClass:. 'WayOrder' }.
+			{ #protect:. pick value: packages, #('WayShop') }.
+			{ #open:. pick value: packages, #('WayShop') }.
 			{ #lies:in:into:. method. '*WayMore-x'. 'WayMore.extension' }.
 			{ #lies:in:into:. method. '*WayShop-Core-x'. 'WayShop-Core.extension' }.
 			{ #refuse:of:. pick value: refusable. pick value: #('WayItem' 'WayOrder') }.
@@ -366,7 +386,10 @@ SourcesWriterWaysTest >> wrongAfter: someSteps [
 		twice := self methodsThatNoBuildTakes.
 		twice isEmpty ifFalse: [ ^ { index. twice } ] ].
 	self class refusableFiles do: [ :file | #('WayItem' 'WayOrder') do: [ :class | self accept: file of: class ] ].
-	files removeWhatLay.
+	self class folders do: [ :each | self open: each ].
+	self removeWhatLay.
+	writer writeOwed.
+	self forgotten isEmpty ifFalse: [ ^ { #forgotten. self forgotten } ].
 	"Also what an evaluation has removed and a file still has: a new package waits for it."
 	self class randomMethods do: [ :each | ((self methodOf: each) notNil or: [ (self filesWith: each) notEmpty ]) ifTrue: [ self save: each in: '*WayShop-x' ] ].
 	writer writeOwed.
@@ -401,12 +424,14 @@ SourcesWriterWaysTest >> save: aMethod in: aCategory [
 	method := self methodOf: aMethod.
 	before := method isNil ifTrue: [ #() ] ifFalse: [ { method category } ].
 	(self evaluated: aMethod in: aCategory) ifFalse: [ ^ self ].
+	byTools at: aMethod put: #saved.
 	self note: (writer syncMethod: (self selectorOf: aMethod) side: (self sideOf: aMethod) className: (self classNameOf: aMethod) categories: before)
 ]
 
 { #category : #steps }
 SourcesWriterWaysTest >> evaluated: aMethod in: aCategory [
 	"An evaluation, or a program, changes the image and no file."
+	byTools removeKey: aMethod ifAbsent: [ nil ].
 	^ self change: (MethodSave className: (self classNameOf: aMethod) asSymbol side: (self sideOf: aMethod) source: (self sourceOf: aMethod) category: aCategory asSymbol epoch: nil)
 ]
 
@@ -416,11 +441,13 @@ SourcesWriterWaysTest >> remove: aMethod [
 	before := self methodOf: aMethod.
 	before isNil ifTrue: [ ^ self ].
 	self evaluatedRemove: aMethod.
+	byTools at: aMethod put: #removed.
 	self note: (writer syncMethod: (self selectorOf: aMethod) side: (self sideOf: aMethod) className: (self classNameOf: aMethod) categories: { before category })
 ]
 
 { #category : #steps }
 SourcesWriterWaysTest >> evaluatedRemove: aMethod [
+	byTools removeKey: aMethod ifAbsent: [ nil ].
 	(self methodOf: aMethod) isNil ifFalse: [
 		PackageManager apply: (MethodRemoval className: (self classNameOf: aMethod) asSymbol side: (self sideOf: aMethod) selector: (self selectorOf: aMethod)) ifRefused: [ :refusal | self fail: refusal text ] ]
 ]
@@ -510,6 +537,44 @@ SourcesWriterWaysTest >> lies: aMethod in: aCategory into: aFile [
 	((files textAt: folder, 'package.st') notNil or: [ (files textAt: '/sources/', (self pathOf: aFile of: (self classNameOf: aMethod))) notNil ]) ifTrue: [ ^ self ].
 	files passOver: folder.
 	self put: aMethod in: aCategory into: aFile
+]
+
+{ #category : #steps }
+SourcesWriterWaysTest >> protect: aPackageName [
+	"The folder is write-protected, with its files."
+	self pathsIn: aPackageName do: [ :path | files refuse: path ]
+]
+
+{ #category : #steps }
+SourcesWriterWaysTest >> open: aPackageName [
+	self pathsIn: aPackageName do: [ :path | files accept: path ]
+]
+
+{ #category : #support }
+SourcesWriterWaysTest >> pathsIn: aPackageName do: aBlock [
+	#('package' 'WayItem.class' 'WayItem.extension' 'WayOrder.class' 'WayOrder.extension') do: [ :each | aBlock value: '/sources/', aPackageName, '/', each, '.st' ]
+]
+
+{ #category : #support }
+SourcesWriterWaysTest >> removeWhatLay [
+	"Somebody deletes the files that lay in a folder and that nobody took in. What they had is not the tools' to keep."
+	| before |
+	before := self class randomMethods collect: [ :each | self filesWith: each ].
+	files removeWhatLay.
+	self class randomMethods with: before do: [ :each :paths | (self filesWith: each) = paths ifFalse: [ byTools removeKey: each ifAbsent: [ nil ] ] ]
+]
+
+{ #category : #support }
+SourcesWriterWaysTest >> forgotten [
+	"What the tools saved or removed last, and no evaluation changed after, and the files do not have so, though every file can be written again and owedTargets does not name it. Nor what is in the folder of a package that was removed, which is deleted by hand."
+	| owed |
+	owed := writer owedTargets.
+	^ (byTools keys asArray sorted reject: [ :each | | there |
+		there := self filesWith: each.
+		(there size = ((byTools at: each) == #removed ifTrue: [ 0 ] ifFalse: [ 1 ])
+			or: [ there anySatisfy: [ :file | (PackageManager includesPackage: (file copyUpTo: $.) asSymbol) not ] ])
+			or: [ (owed includes: (each copyReplaceAll: '>>' with: ' >> ')) or: [ owed includes: 'the class ', (self classNameOf: each) asString ] ] ])
+				collect: [ :each | { each. byTools at: each. self filesWith: each } ]
 ]
 
 { #category : #steps }

@@ -503,7 +503,7 @@ SourcesWriter >> filesOfAll: someClassNames [
 { #category : #syncing }
 SourcesWriter >> hold: places for: formerFiles of: aClass only: someKeysOrNil in: warnings [
 	"Those of places that are not written now: those that a folder keeps back (holdWhatAFolderNames:of:only:in:), and more. A file that loses a method (formerFilesOf:for:only:from:) has to take a write first, of what it has: where it can't, read-only or edited by hand meanwhile, the file that gets the method waits, for else the method would be in two files and no build would take the project. And what waits loses nothing, so that the files wait which get a method from it. What they lack is owed, and warnings says which file it is that could not be written."
-	| held var found wanted gets |
+	| held var found wanted gets removed |
 	held := (self holdWhatAFolderNames: places of: aClass only: someKeysOrNil in: warnings) asOrderedCollection.
 	wanted := self setOf: someKeysOrNil.
 	(formerFiles reject: [ :former | held includes: (former at: 1) ]) do: [ :former | | old bytes |
@@ -519,13 +519,16 @@ SourcesWriter >> hold: places for: formerFiles of: aClass only: someKeysOrNil in
 		found := false.
 		formerFiles do: [ :former | (held includes: (former at: 1)) ifTrue: [
 			places do: [ :place | ((held includes: place) not and: [ gets value: place value: former ]) ifTrue: [ held add: place. found := true ] ] ] ] ].
-	held do: [ :place | place missed: (wanted isNil ifTrue: [ nil ] ifFalse: [ wanted asArray select: [ :key | place owns: key ] ]) ].
+	"One that was removed belongs to no file, and a file that waits has it still: it is owed there."
+	removed := wanted isNil ifTrue: [ #() ] ifFalse: [ wanted asArray select: [ :key | (self methodNamed: key in: aClass) isNil ] ].
+	held do: [ :place | | there |
+		there := removed isEmpty ifTrue: [ #() ] ifFalse: [ self keysOfChunks: (self bytesOf: place) ].
+		place missed: (wanted isNil ifTrue: [ nil ] ifFalse: [ (wanted asArray select: [ :key | place owns: key ]), (removed select: [ :key | there includes: key ]) ]) ].
 	formerFiles do: [ :former | | old |
 		old := former at: 1.
 		(held includes: old) ifTrue: [
 			old staying: ((former at: 2) select: [ :key | places anySatisfy: [ :place | place ~~ old and: [ place owns: key ] ] ]).
-			"One that was removed goes nowhere, and is still there."
-			old missed isNil ifFalse: [ old missed: old missed, ((former at: 2) reject: [ :key | old staying includes: key ]) ] ] ].
+			old missed isNil ifFalse: [ old missed: (old missed, ((former at: 2) reject: [ :key | old staying includes: key ])) asSet asArray ] ] ].
 	^ held
 ]
 
