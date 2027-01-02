@@ -33,7 +33,9 @@
 //! whether a collection is under way and whether the host does work of its own ([`host_work`]).
 //! The parent takes the child for hung ([`Watch::verdict`]) when no line came for
 //! [`Limits::silence`]; while it serves, when no slice ended for [`Limits::slice`] with nothing
-//! under way ([`Limits::round`] with something); and ([`Tracker::check`]) when a request passed its
+//! under way ([`Limits::round`] with something). The host's own work counts its steps, a source file each
+//! ([`host_step`]), and the line says how many: while they go on it is at work, however large the project,
+//! and `round` counts from the last one, up to [`Limits::work`] in all. And ([`Tracker::check`]) when a request passed its
 //! own deadline — [`Limits::call`] for a browsing call, `evaluate`'s `timeoutSeconds` and
 //! [`Limits::margin`], `run_tests`' cap and the margin, a call naming a workspace counted from the
 //! moment the workspace begins it (C.4), every deadline held while the child builds or loads,
@@ -112,7 +114,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::io::{BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, ExitCode, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -142,7 +144,7 @@ const EVALUATE_DEFAULT: Duration = Duration::from_secs(60);
 const SERVER_REQUEST_HOLD: Duration = Duration::from_secs(600 + 60);
 
 /// The watchdog's limits (J.6, J.11: judgements, each default with its reason), set by
-/// [`LIMITS_ENV`] as `name=seconds` pairs separated by commas — `silence`, `slice`, `round`,
+/// [`LIMITS_ENV`] as `name=seconds` pairs separated by commas — `silence`, `slice`, `round`, `work`,
 /// `call`, `margin`, `probe`, `accept`, `stop`, `progress`, `window`, `hold` (for the tests), and
 /// `restarts` a count —, the defaults otherwise; a debug build, which the tests run under load and
 /// Claude Code does not, triples every default time but `hold`'s, never a time the variable sets.
@@ -156,8 +158,13 @@ pub(crate) struct Limits {
     pub slice: Duration,
     /// As `slice` while a collection or the host's own work — a unit's snapshot, the rewind's
     /// comparison, the poll of the sources root — runs inside the slice (120 s: a full collection
-    /// of a large heap; hashing a large sources root).
+    /// of a large heap; hashing a large sources root). Host work that counts steps ([`host_step`]) has
+    /// this long for each step.
     pub round: Duration,
+    /// How long one stretch of the host's own work may take in all, while it counts steps (1,800 s). Work
+    /// that goes round in circles counts them too, and is to be found one day; a source file takes well
+    /// below a millisecond, so that a million of them end far before.
+    pub work: Duration,
     /// A browsing call's deadline before the parent asks the endpoint whether it is alive (30 s,
     /// J.6).
     pub call: Duration,
@@ -168,7 +175,8 @@ pub(crate) struct Limits {
     pub probe: Duration,
     /// How long a connection waits for the image to accept it, while no other connection is
     /// accepted either, before the server is hung (30 s). A collection or the host's own work inside
-    /// a slice does not count, up to `round`: the start's snapshot of a large project takes longer.
+    /// a slice does not count, up to `round`, or up to `work` while it counts steps: the start's snapshot
+    /// of a large project takes longer.
     pub accept: Duration,
     /// After the end of the client's input (or its gone output), how long an idle child — serving,
     /// every line of the client's it was sent answered, no host work or collection under way — may
@@ -207,6 +215,7 @@ impl Default for Limits {
             silence: seconds(5),
             slice: seconds(10),
             round: seconds(120),
+            work: seconds(1800),
             call: seconds(30),
             margin: seconds(30),
             probe: seconds(30),
@@ -251,6 +260,7 @@ impl Limits {
                 "silence" => limits.silence = time,
                 "slice" => limits.slice = time,
                 "round" => limits.round = time,
+                "work" => limits.work = time,
                 "call" => limits.call = time,
                 "margin" => limits.margin = time,
                 "probe" => limits.probe = time,
@@ -271,6 +281,15 @@ impl Limits {
 /// sources root (and WS-MV5's poll) —, which the child's reporter tells its parent, so that a
 /// slice spent hashing a large sources root is not taken for a stuck host loop ([`host_work`]).
 static HOST_WORK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The steps of that work, a source file each, since the process began ([`host_step`]).
+static HOST_STEPS: AtomicU64 = AtomicU64::new(0);
+
+/// One step of the host's own work is done: what goes over all source files calls it for each, so that the
+/// parent sees work that gets on and not only that there is some.
+pub(crate) fn host_step() {
+    HOST_STEPS.fetch_add(1, Ordering::Relaxed);
+}
 
 /// A debug build's test knob (never read by a shipped binary): it names a file, and while the file
 /// is there the host's work goes on, two minutes at most, which standard error says once. So a test
@@ -698,6 +717,10 @@ pub(crate) fn report_health(
                     ),
                     ("round", Value::Bool(round)),
                     ("hostWork", Value::Bool(host)),
+                    (
+                        "hostSteps",
+                        Value::count(HOST_STEPS.load(Ordering::Relaxed)),
+                    ),
                 ]);
                 if out.health(&line).is_err() || reading.phase == Phase::Stopped {
                     return;
@@ -1041,6 +1064,11 @@ pub(crate) struct Watch {
     busy_at: Option<Instant>,
     /// Since when every line has said so; `None` after one that did not.
     busy_since: Option<Instant>,
+    /// How many steps of the host's work the last line told, and when a line last told of more.
+    steps: Option<i64>,
+    stepped_at: Option<Instant>,
+    /// When the last stretch ended that took longer than a connection waits ([`Limits::accept`]).
+    long_until: Option<Instant>,
 }
 
 impl Watch {
@@ -1054,6 +1082,9 @@ impl Watch {
             host_work: false,
             busy_at: None,
             busy_since: None,
+            steps: None,
+            stepped_at: None,
+            long_until: None,
         }
     }
 
@@ -1073,12 +1104,25 @@ impl Watch {
             .map(Duration::from_millis);
         self.round = matches!(line.get("round"), Some(Value::Bool(true)));
         self.host_work = matches!(line.get("hostWork"), Some(Value::Bool(true)));
+        let steps = line.get("hostSteps").and_then(Value::as_int);
+        if self.host_work && self.steps.is_some() && steps != self.steps {
+            self.stepped_at = Some(now);
+        }
+        self.steps = steps;
         if self.busy() {
             self.busy_at = Some(now);
             self.busy_since.get_or_insert(now);
-        } else {
-            self.busy_since = None;
+        } else if let Some(since) = self.busy_since.take()
+            && now.saturating_duration_since(since) > self.limits.accept
+        {
+            self.long_until = Some(now);
         }
+    }
+
+    /// How long what is under way has got no further: since it began, or since its last step.
+    fn stuck(&self, since: Instant, now: Instant) -> Duration {
+        let from = self.stepped_at.map_or(since, |at| at.max(since));
+        now.saturating_duration_since(from)
     }
 
     /// Whether a collection or the host's own work is under way, which may hold a slice up.
@@ -1093,12 +1137,14 @@ impl Watch {
 
     /// Whether the child can answer now, so that the deadlines of requests and of a ping run: it
     /// serves, and neither a collection nor the host's own work holds its slice up. One stretch of
-    /// such work holds the deadlines for [`Limits::round`] at most, as it may hold a slice.
+    /// such work holds the deadlines for [`Limits::round`] at most, and for [`Limits::work`] while it
+    /// counts steps, as it may hold a slice.
     fn answers(&self, now: Instant) -> bool {
         self.serving()
-            && self
-                .busy_since
-                .is_none_or(|since| now.saturating_duration_since(since) > self.limits.round)
+            && self.busy_since.is_none_or(|since| {
+                self.stuck(since, now) > self.limits.round
+                    || now.saturating_duration_since(since) > self.limits.work
+            })
     }
 
     /// Why the child is hung, if it is (the module documentation).
@@ -1113,12 +1159,13 @@ impl Watch {
         if self.phase == Phase::Serving
             && let Some(since) = self.since_slice
         {
-            let limit = if self.busy() {
-                self.limits.round
+            let is_hung = if let Some(busy) = self.busy_since {
+                since > self.limits.work
+                    || since > self.limits.round && self.stuck(busy, now) > self.limits.round
             } else {
-                self.limits.slice
+                since > self.limits.slice
             };
-            if since > limit {
+            if is_hung {
                 return Some(format!(
                     "no slice of its host loop ended for {} s{}",
                     since.as_secs(),
@@ -1141,7 +1188,9 @@ impl Watch {
     /// Inside a slice that a collection or the host's own work holds up the image accepts nothing,
     /// so [`Limits::accept`] counts from the last line that named such work — not from its end,
     /// which the next line tells before the image has taken the connections that wait. All of it
-    /// together is bounded by [`Limits::round`], as a slice is.
+    /// together is bounded by [`Limits::round`], as a slice is. Of a stretch that counts steps only
+    /// the time since the last one goes into that bound, and afterwards none of a long one's; then
+    /// [`Limits::work`] is the bound. Short stretches again and again go into it, steps or not.
     fn refusal(
         &self,
         oldest: Option<Instant>,
@@ -1157,7 +1206,14 @@ impl Watch {
         let passed = |since: Instant, limit: Duration| {
             (now.saturating_duration_since(since) > limit).then_some(limit)
         };
-        let limit = passed(waits, longest).or_else(|| passed(idle, self.limits.accept))?;
+        let counted = self.long_until.map_or(waits, |at| at.max(waits));
+        let in_all = match self.busy_since.map(|since| since.max(counted).min(now)) {
+            Some(since) => since.saturating_duration_since(counted) + self.stuck(since, now),
+            None => now.saturating_duration_since(counted),
+        };
+        let limit = passed(waits, self.limits.work.max(longest))
+            .or_else(|| (in_all > longest).then_some(longest))
+            .or_else(|| passed(idle, self.limits.accept))?;
         Some(format!(
             "it accepted no connection for {} s while one waited",
             limit.as_secs()
@@ -4181,6 +4237,74 @@ mod tests {
             t0,
         );
         assert_eq!(watch.verdict(t0), None, "no slice deadline while it builds");
+    }
+
+    /// Work that gets on is no hang, however long it takes, up to the one limit that is far above; work that
+    /// says it is under way and counts no step is one, as before.
+    #[test]
+    fn the_hosts_work_has_its_limit_for_each_step_and_one_far_above_for_all() {
+        let limits =
+            Limits::parse("silence=5,slice=10,round=120,call=30,accept=30,work=1800").unwrap();
+        let t0 = Instant::now();
+        let at = |seconds: u64| t0 + Duration::from_secs(seconds);
+        // `last` is the second from which the work counts no more steps.
+        let found = |last: u64| {
+            let mut watch = Watch::new(limits, t0);
+            for second in 0..4000 {
+                let now = at(second);
+                watch.health(
+                    &Value::object([
+                        ("phase", Value::str("serving")),
+                        ("sinceSlice", Value::count(second * 1000)),
+                        ("round", Value::Bool(false)),
+                        ("hostWork", Value::Bool(true)),
+                        ("hostSteps", Value::count(second.min(last))),
+                    ]),
+                    now,
+                );
+                let hung = watch.verdict(now).is_some();
+                // The three that can end an image say the same, within a second.
+                assert_eq!(watch.answers(now), hung, "{second}");
+                assert_eq!(
+                    watch.refusal(Some(t0), None, now).is_some(),
+                    hung,
+                    "{second}"
+                );
+                if hung {
+                    return second;
+                }
+            }
+            0
+        };
+        assert_eq!(found(0), 121, "no step at all");
+        assert_eq!(found(500), 621, "the last step, and then none");
+        assert_eq!(found(4000), 1801, "a step every second, without an end");
+
+        // Who waited through long work has the usual time after it.
+        let line = |watch: &mut Watch, host: bool, steps: u64, now: Instant| {
+            watch.health(
+                &Value::object([
+                    ("phase", Value::str("serving")),
+                    ("hostWork", Value::Bool(host)),
+                    ("hostSteps", Value::count(steps)),
+                ]),
+                now,
+            );
+        };
+        let mut watch = Watch::new(limits, t0);
+        for second in 0..=300 {
+            line(&mut watch, true, second, at(second));
+        }
+        line(&mut watch, false, 300, at(301));
+        assert_eq!(watch.refusal(Some(t0), None, at(301)), None);
+        line(&mut watch, false, 300, at(332));
+        assert!(watch.refusal(Some(t0), None, at(332)).is_some());
+        // A short work every other second, as the poll of the files, excuses nothing for longer than before.
+        let mut watch = Watch::new(limits, t0);
+        for second in 0..=121 {
+            line(&mut watch, second % 2 == 1, second, at(second));
+        }
+        assert!(watch.refusal(Some(t0), None, at(121)).is_some());
     }
 
     #[test]

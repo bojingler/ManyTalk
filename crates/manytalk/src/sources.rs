@@ -547,6 +547,7 @@ impl Sources {
                 let mut present = BTreeSet::new();
                 let mut all = Vec::new();
                 for file in &listed {
+                    crate::supervisor::host_step();
                     let key = self.key(&state, &file.rel);
                     // Slice WS-W2: the stamp stands for the base's bytes only when it was read
                     // long enough after the file's last write (`settled_at`).
@@ -575,6 +576,7 @@ impl Sources {
         let mut files = Vec::new();
         let (mut budget, mut handed, mut more) = (POLL_TEXT_LIMIT, 0usize, 0usize);
         for key in candidates {
+            crate::supervisor::host_step();
             let now = match self.now(&key) {
                 Ok(now) => now,
                 Err(_) => {

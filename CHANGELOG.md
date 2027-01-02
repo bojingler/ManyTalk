@@ -13,6 +13,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   where all of them define the same selectors more than five minutes. Now it takes 1.4 s in both. The names were copied for each class that came.
 - **A save into a class with many methods no longer takes the longer by the square of their number.** Under a project it took 1.5 s in a class of 1,000
   methods and 5.3 s in one of 2,000, and takes 0.2 and 0.4 now. What is written is the same.
+- **A start that takes long is not taken for hung** (ADR-035's amendment). `mcp --project` and `serve --project --mcp` watch their image and
+  start it again when it hangs. The work on the files of a large project had 120 s for all of it, and now has them for each file, with 1,800 s
+  in all (`work` in [the limits](docs/cli.md#mcp)).
 
 ## [0.11.2] - 2027-01-01
 
