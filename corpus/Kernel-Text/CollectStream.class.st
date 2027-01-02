@@ -15,7 +15,7 @@ Class {
 
 { #category : #'instance creation' }
 CollectStream class >> on: aStream collect: aBlock [
-	^ self basicNew setSource: aStream block: aBlock
+	^ (self newHolding: aBlock) setSource: aStream block: aBlock
 ]
 
 { #category : #initialization }

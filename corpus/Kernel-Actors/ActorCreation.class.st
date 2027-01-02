@@ -6,7 +6,8 @@
   cancelled if the actor is terminated before. For an actor that starts from a unit it is complete at once. A later termination doesn't
   change it.
 
-I am an ordinary object of the creator's. Whoever shall send to the actor needs the reference alone."
+I am an object of the creator's own storage, whatever allocation domain it has selected: control belongs to it and lies in no shared region.
+Whoever shall send to the actor needs the reference alone."
 Class {
 	#name : #ActorCreation,
 	#superclass : #IdentityObject,
@@ -17,6 +18,12 @@ Class {
 { #category : #'instance creation' }
 ActorCreation class >> new [
 	^ self shouldNotImplement
+]
+
+{ #category : #'instance creation' }
+ActorCreation class >> forTheCreator [
+	"One that can take its parts whatever is selected. It is made before the actor: nothing that can be refused comes after that."
+	^ AllocationDomain workingDuring: [ self basicNew ]
 ]
 
 { #category : #'actor behaviour' }

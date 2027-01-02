@@ -22,6 +22,15 @@ Class {
 	#category : 'Kernel-Text'
 }
 
+{ #category : #private }
+Stream class >> newHolding: aBlock [
+	"A new one of me, which keeps aBlock. An ordinary block belongs to its process and lies in no shared region, so what holds one
+	doesn't either, whatever is selected: it goes to the process's working domain (§4.14.5)."
+	^ (Behavior classOf: aBlock) == SafeCallable
+		ifTrue: [ self basicNew ]
+		ifFalse: [ AllocationDomain workingDuring: [ self basicNew ] ]
+]
+
 { #category : #reading }
 Stream >> next [
 	"The next element, consumed, or nil at the end. Required."

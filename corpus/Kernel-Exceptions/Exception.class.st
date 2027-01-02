@@ -418,7 +418,7 @@ Exception >> description [
 Exception >> tag [
 	"ANSI's tag (§5.5.1): the object tag: gave the receiver, else its messageText. Subclasses that
 	carry a tag of their own answer it (TransactionFailure, IndependentFailure, CodeChangeRefused)."
-	^ Tags at: self ifAbsent: [ self messageText ]
+	^ (AllocationDomain workingDuring: [ Tags at: self ifAbsent: [ nil ] ]) ifNil: [ self messageText ]
 ]
 
 { #category : #accessing }
@@ -433,7 +433,8 @@ Exception >> tag: anObject [
 	answer."
 	(self class whichClassIncludesSelector: #tag) == Exception ifFalse: [
 		^ InvalidArgument signal: self class name , ' answers a tag of its own: tag: cannot set it' ].
-	Tags at: self put: anObject
+	"The table is the process's, and so is what it grows into, whatever is selected."
+	AllocationDomain workingDuring: [ Tags at: self put: anObject ]
 ]
 
 { #category : #copying }

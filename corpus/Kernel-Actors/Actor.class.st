@@ -126,7 +126,7 @@ Actor class >> createFrom: aTransferArgument spec: anActorSpec [
 	TransferResult, which is what a producer answers. anActorSpec describes the actor as for spawn:with:, without arguments; nil for an
 	ordinary one. In a transaction it signals TransactionEffectError."
 	| creation spec |
-	creation := ActorCreation basicNew.
+	creation := ActorCreation forTheCreator.
 	spec := self withDefaultReporter: (self specWithoutArguments: anActorSpec).
 	^ creation setParts: (self
 		privateCreateFrom: aTransferArgument
@@ -158,7 +158,7 @@ Actor class >> createWith: aSafeCallable arguments: anArray spec: anActorSpec [
 			aSafeCallable numArgs = anArray size
 				ifFalse: [ ^ InvalidArgument signal: 'the initializer takes ', aSafeCallable numArgs printString, ' arguments and is given ', anArray size printString ] ]
 		ifFalse: [ (Behavior classOf: aSafeCallable) == BlockClosure ifFalse: [ ^ InvalidArgument signal: 'an initializer is a safe callable' ] ].
-	creation := ActorCreation basicNew.
+	creation := ActorCreation forTheCreator.
 	isDefault := (self specWithoutArguments: anActorSpec) isNil or: [ anActorSpec reporter isNil ].
 	spec := ((self withDefaultReporter: anActorSpec) ifNil: [ ActorSpec named: nil ])
 		withArguments: { aSafeCallable. anArray asReadOnlyCopy } asReadOnlyCopy.

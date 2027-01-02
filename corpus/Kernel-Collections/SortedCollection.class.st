@@ -17,7 +17,8 @@ shuffled — answers an OrderedCollection, which the block may not order (ANSI's
 asSortedCollection answers a copy with my sort block (ANSI's refinement).
 
 I am an owned identity collection (D168, compatibility row 19; slice WS-L1c) and my block an
-ordinary block, evaluated by add: in the adding process. Every update is a store into my own
+ordinary block, evaluated by add: in the adding process. In ascending order I hold no block, so that I
+can lie in a shared region; with an ordinary block I can't, and with a safe callable I can. Every update is a store into my own
 storage: inside a transaction it is the attempt's, rolled back when the attempt aborts (§17.4).
 Nothing in the kernel sorts in place: sorted: answers a new sequence, and in-place sort: stays
 the compatibility parcel's."
@@ -31,7 +32,7 @@ Class {
 { #category : #'instance creation' }
 SortedCollection class >> new: capacity [
 	"An empty SortedCollection in ascending order of <= (ANSI)."
-	^ self new: capacity sortBlock: [ :a :b | a <= b ]
+	^ self new: capacity sortBlock: nil
 ]
 
 { #category : #'instance creation' }
@@ -42,19 +43,20 @@ SortedCollection class >> sortBlock: aBlock [
 ]
 
 { #category : #private }
-SortedCollection class >> new: capacity sortBlock: aBlock [
-	^ (self basicNew setCapacity: (capacity max: 4)) setSortBlock: aBlock; yourself
+SortedCollection class >> new: capacity sortBlock: aBlockOrNil [
+	^ (self basicNew setCapacity: (capacity max: 4)) setSortBlock: aBlockOrNil; yourself
 ]
 
 { #category : #initialization }
-SortedCollection >> setSortBlock: aBlock [
-	sortBlock := aBlock
+SortedCollection >> setSortBlock: aBlockOrNil [
+	"nil for the ascending order: a block belongs to its process, and one in me would keep me out of a shared region."
+	sortBlock := aBlockOrNil
 ]
 
 { #category : #accessing }
 SortedCollection >> sortBlock [
 	"The block that orders me (ANSI)."
-	^ sortBlock
+	^ sortBlock ifNil: [ [ :a :b | a <= b ] ]
 ]
 
 { #category : #accessing }
@@ -83,7 +85,7 @@ SortedCollection >> addAll: aCollection [
 	incoming size <= 4 ifTrue: [
 		incoming do: [ :each | self add: each ].
 		^ aCollection ].
-	self refillWith: (self asArray , incoming sorted: sortBlock).
+	self refillWith: (self asArray , incoming sorted: self sortBlock).
 	^ aCollection
 ]
 
@@ -203,13 +205,14 @@ SortedCollection >> appendInOrder: anObject [
 { #category : #private }
 SortedCollection >> indexForInserting: newObject [
 	"The index before which newObject goes: after every element my sort block lets precede it."
-	| var low var high |
+	| var low var high precedes |
+	precedes := self sortBlock.
 	low := 1.
 	high := self size.
 	[ low <= high ] whileTrue: [
 		| middle |
 		middle := low + high // 2.
-		(sortBlock value: (array at: firstIndex + middle - 1) value: newObject)
+		(precedes value: (array at: firstIndex + middle - 1) value: newObject)
 			ifTrue: [ low := middle + 1 ]
 			ifFalse: [ high := middle - 1 ] ].
 	^ low

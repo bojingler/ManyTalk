@@ -310,6 +310,51 @@ ConformanceDirectAllocationTest >> testWhatTheKernelMakesForTheChildLiesInItsWor
 	self assert: told isCompleted
 ]
 
+{ #category : #support }
+ConformanceDirectAllocationTest class >> whatTheProcessKeeps [
+	"What the kernel makes here that holds something of the process's own: the two ways to create an actor, whose handle has the control; a collection in
+	its own order; streams that hold a block; an exception's tag, whose table this process may not have yet."
+	| own argument first second lazy |
+	first := Actor createWith: [ :x | OrderedCollection with: x ] asSafeCallable arguments: { 3 }.
+	own := OwnedRegion create.
+	argument := TransferArgument root: (own allocateDuring: [ OrderedCollection with: 4 with: 5 ]) unit: (TransferUnit define: own).
+	second := Actor createFrom: argument.
+	lazy := (ReadStream on: #(1 2 3 4)) reject: [ :each | each odd ].
+	^ {
+		(first reference request: #size) value.
+		first control isNil.
+		(second reference request: #size) value.
+		#(3 1 2) asSortedCollection asArray asLiteralArray.
+		(#(3 1 2) asSortedCollection add: 0; yourself) first.
+		lazy upToEnd asArray asLiteralArray.
+		((ReadStream on: #(1 2)) collect: [ :each | each * 2 ]) next.
+		(Error new tag: 7; yourself) tag.
+		(Error new messageText: 'without'; yourself) tag }
+]
+
+{ #category : #tests }
+ConformanceDirectAllocationTest >> testWhatHoldsSomethingOfTheProcessIsMadeForIt [
+	"In a child that allocates in the region, and for its invoker while it has selected one: nothing of it is refused, and above all nothing after an
+	actor has come to exist and has got its unit. What is data lies in the region."
+	| expected region told |
+	expected := { 1. false. 2. #(1 2 3). 0. #(2 4). 2. 7. 'without' }.
+	self assert: expected equals: self class whatTheProcessKeeps.
+	region := SharedRegion create.
+	told := self class childIn: region doing: [ ConformanceDirectAllocationTest whatTheProcessKeeps asReadOnlyCopy ].
+	self assert: expected equals: told asArray.
+	self assert: expected equals: (region allocateDuring: [ self class whatTheProcessKeeps ]) asArray.
+	self assert: (region allocateDuring: [ #(3 1 2) asSortedCollection ]) basicIsShared.
+	self deny: (region allocateDuring: [ (ReadStream on: #(1 2)) collect: [ :each | each ] ]) basicIsShared.
+	self assert: (region allocateDuring: [ (ReadStream on: #(1 2)) collect: [ :each | each ] asSafeCallable ]) basicIsShared.
+	"A process that has only asked for a tag there, before it had any, can give one afterwards."
+	self assert: 5 equals: [
+		SharedRegion create allocateDuring: [ Error new tag ].
+		(Error new tag: 5; yourself) tag ] future value.
+	"The table is there now, and takes the exceptions of the process with no region selected, and with another."
+	self assert: 8 equals: (Error new tag: 8; yourself) tag.
+	self assert: 9 equals: (SharedRegion create allocateDuring: [ (Error new tag: 9; yourself) tag ])
+]
+
 { #category : #tests }
 ConformanceDirectAllocationTest >> testTheChildPassesItsLeaseOn [
 	"§4.22: a child that allocates in the region by default holds a lease of its invoker's own region besides, and passes it on. The request names the lease,

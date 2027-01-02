@@ -856,6 +856,12 @@ them now: rename yours.
 - **A save into a class with many methods no longer takes the longer by the square of their number.** In a class of 1,000 methods it took 1.4 s
   and takes 0.4 now, in one of 5,000 it took 37 s and takes 2. A change of the variables of such a class, which ended as hung after a minute
   over MCP, takes 2 s too.
+- **While a shared region is selected, an actor can be created with its handle, and what the kernel makes for the process itself is no longer refused**
+  (§4.14.5). `Actor createWith:arguments:` and `createFrom:` signalled `BoundaryViolation` after the actor had begun to exist, so that its handle was
+  lost, and a unit with it. `asSortedCollection` and `SortedCollection new` were refused for their own order, and so was `aStream reject:`, and
+  `collect:` or `select:` with an ordinary block: such a stream belongs to the process now. And `anException tag:` was refused for as long as the process
+  lived, if it had used a tag for the first time while the region was selected. A `SortedCollection` with an ordinary block of yours is still refused
+  there; give it `aBlock asSafeCallable`.
 - **`shallowCopy` into a selected region asks for the region first, and again when it has read** (§28.2). Into a sealed or lent region it signals
   `RegionSealed` or `AccessSuspended`, whatever becomes of the object it would read. And a shared region that is lent while a copy is being made
   gets no new object any more.
