@@ -29,6 +29,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **A hand edit after a crash no longer tears a change apart.** A method that is saved in another category goes from one file to another. If the process
   was killed and you edited one of the two before the next start, your file stayed and the other one was put back: the method was in both, and the project did not
   start, or it was in none. The files of one change stay together now, and the start says which change that was.
+- **Packages whose names begin alike no longer take each other's methods.** With Shop and Shop-Core, a method in `*Shop-Core-accessing` went into the files of both, in an
+  export and when the browser saved, and the next build found it twice and did not start. The longest name of a package that is there counts now, everywhere.
+- **An export has all methods of a class that was moved into the package that had added methods to it.** Those stand under that package's star, in its extension file,
+  which the export left out.
+- **The removal of a package names the methods that go with its folder:** those on classes of other packages, which stay in the image until it ends.
 
 ## [0.11.2] - 2027-01-01
 

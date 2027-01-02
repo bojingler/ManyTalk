@@ -338,17 +338,8 @@ CodeRegistry >> notePackagesOf: aSystemChange [
 
 { #category : #packages }
 CodeRegistry >> packageOfCategory: aCategoryOrNil [
-	"The package an extension category names — *Package or *Package-protocol, the longest name I know that fits —, or nil. Since slice WS-K46 found by a lookup of its candidates alone, longest first — the text after the star, then each prefix of it that ends before a hyphen (knowsPackageNamed:) —, as many as the category has hyphens and one more, never a walk over every name I know."
-	| text |
-	aCategoryOrNil == nil ifTrue: [ ^ nil ].
-	text := aCategoryOrNil asString.
-	(text notEmpty and: [ text first = $* ]) ifFalse: [ ^ nil ].
-	text size to: 2 by: -1 do: [ :end |
-		(end = text size or: [ (text at: end + 1) = $- ]) ifTrue: [
-			| candidate |
-			candidate := text copyFrom: 2 to: end.
-			(self knowsPackageNamed: candidate) ifTrue: [ ^ candidate asSymbol ] ] ].
-	^ nil
+	"The package an extension category names — *Package or *Package-protocol, the longest name I know that fits —, or nil (Package class >> nameInCategory:known:, which looks its candidates up alone, never walks over every name I know: slice WS-K46)."
+	^ Package nameInCategory: aCategoryOrNil known: [ :name | self knowsPackageNamed: name ]
 ]
 
 { #category : #packages }

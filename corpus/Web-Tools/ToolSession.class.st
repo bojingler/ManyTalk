@@ -51,7 +51,7 @@ Low space (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). A 
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues', 'lowSpacePushed', 'lowSpaceStub', 'cancelGrace', 'lingering', 'cancelledThrough' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues', 'lowSpacePushed', 'lowSpaceStub', 'cancelGrace', 'lingering', 'cancelledThrough', 'builtPackages' ],
 	#category : 'Web-Tools'
 }
 
@@ -2055,7 +2055,7 @@ ToolSession >> packages [
 			rows add: (Array
 				with: ((each at: 1) == nil ifTrue: [ self unpackagedName ] ifFalse: [ (each at: 1) asString ])
 				with: count) ] ].
-	application := self applicationPackages.
+	application := self applicationPackages ifNotNil: [ :names | names asSet ].
 	^ (rows asArray sorted: [ :a :b | (a at: 1) <= (b at: 1) ])
 		collect: [ :row | | entry |
 			entry := Dictionary new at: 'name' put: (row at: 1); at: 'classes' put: (row at: 2); yourself.
@@ -4028,21 +4028,21 @@ ToolSession >> isKernelPackage: aPackageName among: someApplicationPackages [
 	| name |
 	aPackageName isNil ifTrue: [ ^ false ].
 	name := aPackageName asSymbol.
-	(someApplicationPackages includes: name) ifTrue: [ ^ false ].
-	^ Smalltalk packages anySatisfy: [ :each | each name asSymbol == name ]
+	^ (self isBuiltPackage: name) and: [ (someApplicationPackages includes: name) not ]
+]
+
+{ #category : #'operations - project' }
+ToolSession >> isBuiltPackage: aSymbol [
+	"Whether the image was built with a package of this name (Smalltalk packages, which never changes while the image runs: read once)."
+	builtPackages isNil ifTrue: [ builtPackages := (Smalltalk packages collect: [ :each | each name asSymbol ]) asSet ].
+	^ builtPackages includes: aSymbol
 ]
 
 { #category : #'operations - project' }
 ToolSession >> extensionPackageOf: aCategoryOrNil [
 	"The package an extension category names — *Package, or *Package-protocol: the longest package name PackageManager knows that fits —, or nil for a category that is not one, or names no package."
-	| var best |
 	(self isExtensionCategory: aCategoryOrNil) ifFalse: [ ^ nil ].
-	best := nil.
-	PackageManager packageNames do: [ :each | | name |
-		name := each asString.
-		((self isExtensionCategory: aCategoryOrNil ofPackage: name) and: [ best isNil or: [ name size > best size ] ])
-			ifTrue: [ best := name ] ].
-	^ best
+	^ (PackageManager packageOfCategory: aCategoryOrNil) ifNotNil: [ :package | package asString ]
 ]
 
 { #category : #'operations - project' }
@@ -4814,7 +4814,7 @@ ToolSession >> replyPackageStale: id name: aName record: aPackageOrNil [
 
 { #category : #'operations - class editing' }
 ToolSession >> removePackage: args id: id [
-	"code.removePackage { name } → { name, epoch } (ADR-021 D.1, C.6; slice WS-E8.2): one PackageManager apply: of a PackageRemoval — the record leaves the registry, #packageRemoved published; the package's retired classes, still linked, no longer list it (code.packages). Refused before effect: a package with classes bound to their names (remove them first), one another package requires; notFound for a name the registry does not hold; refused inside a transaction; badRequest without a name. Under manytalk serve --sources-dir the reply gains the warning naming the directory to delete by hand (packageRemoved:)."
+	"code.removePackage { name } → { name, epoch } (ADR-021 D.1, C.6; slice WS-E8.2): one PackageManager apply: of a PackageRemoval — the record leaves the registry, #packageRemoved published; the package's retired classes, still linked, no longer list it (code.packages). Refused before effect: a package with classes bound to their names (remove them first), one another package requires; notFound for a name the registry does not hold; refused inside a transaction; badRequest without a name. Under manytalk serve --sources-dir the reply gains the warning naming the directory to delete by hand (packageRemoved:), and before it the methods on other packages' classes that go with it."
 	| name outcome result |
 	name := self stringArgument: 'name' of: args.
 	(name isNil or: [ name isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removePackage needs a name string' ].
@@ -4828,6 +4828,7 @@ ToolSession >> removePackage: args id: id [
 		at: 'name' put: outcome className asString;
 		at: 'epoch' put: outcome epoch;
 		yourself.
+	(sourcesWriter notNil and: [ outcome warnings notEmpty ]) ifTrue: [ result at: 'warnings' put: outcome warnings asArray ].
 	self askSourcesWriter: #packageRemoved: with: { outcome className asString } into: result.
 	self journalFilesOfResult: result change: outcome.
 	self reply: id result: result
@@ -5058,7 +5059,7 @@ ToolSession >> methodsOf: aBehavior [
 
 { #category : #'operations - export' }
 ToolSession >> ownMethodsOf: aBehavior [
-	"aBehavior's own methods that are not extensions of another package (isExtensionCategory:), sorted by selector, without the generated initializeDeclaredBindings (isGeneratedMethod:): the class header generates it, and the boot refuses it in a source (WS-B7.1's Duplicate, ADR-021 F.1), so code.export and the sources writer leave it out (slice WS-E8.4)."
+	"aBehavior's own methods in categories without a star (isExtensionCategory:), sorted by selector, without the generated initializeDeclaredBindings (isGeneratedMethod:): the class header generates it, and the boot refuses it in a source (WS-B7.1's Duplicate, ADR-021 F.1), so code.export and the sources writer leave it out (slice WS-E8.4)."
 	^ (self methodsOf: aBehavior)
 		reject: [ :method | (self isExtensionCategory: method category) or: [ self isGeneratedMethod: method ] ]
 ]
@@ -5092,19 +5093,22 @@ ToolSession >> isExtensionCategory: aCategoryOrNil [
 
 { #category : #'operations - export' }
 ToolSession >> isExtensionCategory: aCategoryOrNil ofPackage: aPackageName [
-	"Whether a method category marks an extension method of aPackageName: *Package or *Package-protocol."
-	| text |
+	"Whether a method category marks an extension method of aPackageName: *Package or *Package-protocol, and no package with a longer name that fits (Package class >> nameInCategory:known:): *Shop-Core-accessing is of Shop-Core, and not of Shop. It is asked for only where the category begins so."
+	| text named |
 	(self isExtensionCategory: aCategoryOrNil) ifFalse: [ ^ false ].
 	text := aCategoryOrNil asString.
-	^ text = ('*', aPackageName) or: [ text beginsWith: '*', aPackageName, '-' ]
+	text = ('*', aPackageName) ifTrue: [ ^ true ].
+	(text beginsWith: '*', aPackageName, '-') ifFalse: [ ^ false ].
+	named := PackageManager packageOfCategory: text.
+	^ named isNil or: [ named asString size <= aPackageName size ]
 ]
 
 { #category : #'operations - export' }
 ToolSession >> extensionFilesOfPackage: aPackageName [
-	"The <Class>.extension.st files of aPackageName as [{ path, tonel }]: one for every class of another package with methods filed under *aPackageName, sorted by class name."
+	"The <Class>.extension.st files of aPackageName as [{ path, tonel }]: one for every class with methods filed under *aPackageName, sorted by class name. A class of aPackageName itself has such methods where it was moved into the package that had extended it; the sources' writer keeps them in this file too."
 	| files |
 	files := OrderedCollection new.
-	((Smalltalk allClasses reject: [ :each | (self packageNameOf: each) = aPackageName ]) sorted: [ :a :b | (Behavior nameOf: a) asString <= (Behavior nameOf: b) asString ])
+	(Smalltalk allClasses sorted: [ :a :b | (Behavior nameOf: a) asString <= (Behavior nameOf: b) asString ])
 		do: [ :class | | text |
 			text := self tonelOfExtensionsOf: class inPackage: aPackageName.
 			text isNil ifFalse: [
