@@ -325,6 +325,20 @@ impl Group {
         (longest_gap(from, &commits, to), commits.len())
     }
 
+    /// Why the group stood still from `from` until now, or `None`: `bare` without a commit, and more where
+    /// it elected a leader ([`standstill`]). Elections count where the machine was short of processors
+    /// before, a commit in half a second or more (`without`): a voter that gets none for two seconds loses
+    /// the lead, whatever else goes on. Where the machine has time, an election is no excuse.
+    fn stood_still(&self, from: Instant, without: Duration, bare: Duration) -> Option<String> {
+        let to = Instant::now();
+        let commits = self.run.caller("commit ", from, to);
+        let elections = match without < Duration::from_millis(500) {
+            true => Vec::new(),
+            false => self.run.elections(),
+        };
+        standstill((from, to), &commits, &elections, bare)
+    }
+
     /// What the operator's machine reads of `machine`'s state at the authority. It is a look and
     /// changes nothing.
     fn state_of(&self, machine: &str) -> String {
@@ -839,10 +853,11 @@ fn silent_connections_at_both_doors_stop_nothing() {
             "the honest peer, cut off after 2 s, is on its channel after {after:?}, at its attempt \
              {attempt}"
         );
-        assert!(
-            with < Duration::from_secs(10),
-            "the group stood still: {with:?}"
-        );
+        if let Some(why) = group.stood_still(began, without, Duration::from_secs(10)) {
+            group.fail(&format!(
+                "the group stood still: {why}, {without:?} without them"
+            ));
+        }
         group.commits(5);
         group.finish();
     });
@@ -1049,10 +1064,11 @@ fn a_caller_that_does_not_read_delays_nobody() {
             true => Duration::from_secs(3),
             false => (OPENING * 9 / 10).max(without * 4),
         };
-        assert!(
-            with < limit,
-            "the group stood still: {with:?}, {without:?} without it"
-        );
+        if let Some(why) = group.stood_still(asked, without, limit) {
+            group.fail(&format!(
+                "the group stood still: {why}, {without:?} without it"
+            ));
+        }
         // A node names the machine at the other end of a channel that ends. One without a name never was a
         // channel: whoever connected, and left again or said nothing, did not open it.
         let ended = |(at, _, line): &&(Instant, usize, String)| {

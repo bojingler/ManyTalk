@@ -1285,6 +1285,16 @@ impl Timed {
         told
     }
 
+    /// When the group's nodes told of a leader that was elected.
+    pub fn elections(&self) -> Vec<Instant> {
+        let elected = |(_, _, line): &&(Instant, usize, String)| line.contains(" ms: leader ");
+        self.lines
+            .iter()
+            .filter(elected)
+            .map(|(at, ..)| *at)
+            .collect()
+    }
+
     /// Waits for the caller's next commit: when.
     pub fn next_commit(&mut self, limit: Duration) -> Option<Instant> {
         self.wait_for(limit, |tag, line| tag == 0 && line.starts_with("commit "))
@@ -1301,6 +1311,32 @@ pub fn longest_gap(from: Instant, moments: &[Instant], to: Instant) -> Duration 
         .map(|pair| pair[1].saturating_duration_since(pair[0]))
         .max()
         .unwrap_or_default()
+}
+
+/// Why a group did not go on from `from` to `to`, where it committed at `commits` and elected a leader at
+/// `elections`, or `None`: `bare` without a commit is a standstill, and ten seconds more for each election
+/// within it or up to five seconds before, three at the most (four until somebody stands, and the caller's
+/// own wait for the one that led); and the lead changes once in ten seconds at most, and once more.
+pub fn standstill(
+    (from, to): (Instant, Instant),
+    commits: &[Instant],
+    elections: &[Instant],
+    bare: Duration,
+) -> Option<String> {
+    let moments = [&[from], commits, &[to]].concat();
+    for two in moments.windows(2) {
+        let near = |at: &&Instant| **at + Duration::from_secs(5) >= two[0] && **at <= two[1];
+        let within = u32::try_from(elections.iter().filter(near).count()).expect("a few elections");
+        let gap = two[1] - two[0];
+        if gap >= bare + Duration::from_secs(10) * within.min(3) {
+            return Some(format!(
+                "{gap:?} without a commit, {within} elections about it"
+            ));
+        }
+    }
+    let later = elections.iter().filter(|at| **at >= from).count();
+    let allowed = (to - from).as_secs() / 10 + 1;
+    (later as u64 > allowed).then(|| format!("{later} elections in {:?}", to - from))
 }
 
 /// One process of `machine` under `dir`, granted the authority's port, that evaluates `eval`: what

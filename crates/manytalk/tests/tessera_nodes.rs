@@ -910,37 +910,10 @@ fn a_key_retires_across_processes() {
     });
 }
 
-/// Why a group did not go on from `from` to `to`, where it committed at `commits` and elected a leader at
-/// `elections`, or `None`: thirty seconds without a commit are a standstill, and ten more for each election
-/// within them or up to five seconds before, three at the most (four until somebody stands, and the
-/// caller's own wait for the one that led); and the lead changes once in ten seconds at most, and once more. Less than thirty would
-/// judge the machine: where it had no processor to spare for some of the time, a group went 14 s without a
-/// commit and without an election, and needed 0.15 s for one before and after.
-fn standstill(
-    from: Instant,
-    commits: &[Instant],
-    to: Instant,
-    elections: &[Instant],
-) -> Option<String> {
-    let moments = [&[from], commits, &[to]].concat();
-    for two in moments.windows(2) {
-        let near = |at: &&Instant| **at + Duration::from_secs(5) >= two[0] && **at <= two[1];
-        let within = u32::try_from(elections.iter().filter(near).count()).expect("a few elections");
-        let gap = two[1] - two[0];
-        if gap >= Duration::from_secs(30) + Duration::from_secs(10) * within.min(3) {
-            return Some(format!(
-                "{gap:?} without a commit, {within} elections about it"
-            ));
-        }
-    }
-    let later = elections.iter().filter(|at| **at >= from).count();
-    let allowed = (to - from).as_secs() / 10 + 1;
-    (later as u64 > allowed).then(|| format!("{later} elections in {:?}", to - from))
-}
-
 /// [`standstill`]: what it finds and what it lets pass.
 #[test]
 fn a_standstill_is_told_from_an_election() {
+    const BARE: Duration = Duration::from_secs(30);
     let from = Instant::now();
     let at = |seconds: &[u64]| -> Vec<Instant> {
         let each = seconds.iter();
@@ -948,7 +921,7 @@ fn a_standstill_is_told_from_an_election() {
     };
     let judge = |commits: &[u64], to: u64, elections: &[u64]| {
         let to = from + Duration::from_secs(to);
-        standstill(from, &at(commits), to, &at(elections)).is_some()
+        standstill((from, to), &at(commits), &at(elections), BARE).is_some()
     };
     let found = [
         // Between two commits, before the first, and after the last.
@@ -976,7 +949,11 @@ fn a_standstill_is_told_from_an_election() {
     let before = from.checked_sub(Duration::from_secs(1));
     let elections = [before.expect("a second ago")];
     let to = from + Duration::from_secs(36);
-    assert_eq!(standstill(from, &at(&[35]), to, &elections), None);
+    assert_eq!(standstill((from, to), &at(&[35]), &elections, BARE), None);
+    // Another bound, and what a whole check met: 10.9 s, in which the group elected its leader.
+    let (to, bare) = (from + Duration::from_secs(13), Duration::from_secs(10));
+    let eleven = |elections: &[u64]| standstill((from, to), &at(&[11]), &at(elections), bare);
+    assert_eq!((eleven(&[6]), eleven(&[]).is_some()), (None, true));
 }
 
 /// TM9's slice 9g2: every node of a group makes backups of it while it works (§6.4.3, step 3;
@@ -1054,13 +1031,7 @@ fn nodes_back_their_group_up_while_it_works() {
         // From when the caller is ready on: a slow machine has the first backup before it.
         let from = first.max(run.caller("caller ready", began, now)[0]);
         let gap = longest_gap(from, &commits, now);
-        let elected = |(_, _, line): &&(Instant, usize, String)| line.contains(" ms: leader ");
-        let elections: Vec<Instant> = run
-            .lines
-            .iter()
-            .filter(elected)
-            .map(|(at, _, _)| *at)
-            .collect();
+        let elections = run.elections();
         let later = elections.iter().filter(|at| **at >= from).count();
         println!(
             "{:?} backups at the three nodes in {:?}, {} commits meanwhile, {later} elections, \
@@ -1073,7 +1044,11 @@ fn nodes_back_their_group_up_while_it_works() {
         // 6 with five such groups to a processor. Whoever gets no processor for two seconds loses the lead,
         // with a backup beside the loop or without one (each in one of eight groups that made 3 and 4 commits
         // in 30 s). So the lead may change; that the group goes on is asked all the same.
-        if let Some(why) = standstill(from, &commits, now, &elections) {
+        // Less than thirty seconds would judge the machine: where it had no processor to spare for some of
+        // the time, a group went 14 s without a commit and without an election, and needed 0.15 s before
+        // and after.
+        let bare = Duration::from_secs(30);
+        if let Some(why) = standstill((from, now), &commits, &elections, bare) {
             panic!("{why}, {} commits:\n{}", commits.len(), run.tail());
         }
         // Node 1 is ended while it writes a backup, if it can be met at that: a few milliseconds. The
