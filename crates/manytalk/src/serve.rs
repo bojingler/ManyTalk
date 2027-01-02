@@ -1336,6 +1336,9 @@ fn serve_with(
             crate::sources::Sources::take(root, read_only.map(str::to_string)).map(Arc::new)
         })
         .transpose()?;
+    for warning in sources.iter().flat_map(|sources| sources.warnings()) {
+        errln!("manytalk serve: warning: {warning}");
+    }
     let image = match (project, read_only) {
         (Some(project), None) => crate::project::build_for(project, "serve")?,
         (Some(project), Some(_)) => crate::project::build_for_at(

@@ -2516,18 +2516,19 @@ pub fn package_names(root: &Path) -> Result<Vec<String>> {
         .collect()
 }
 
-/// The first package directory under `root` that has another name than its package, with the package's:
+/// The package directories under `root` that have another name than their package, each with the package's:
 /// the tools of a running image write a package's files into the directory of its name. Only packages
 /// whose names `is_written` takes are asked, those that the tools write: what they refuse goes into no
 /// directory. A manifest that doesn't read is the build's to report.
-pub fn misnamed_package_dir(
+pub fn misnamed_package_dirs(
     root: &Path,
     is_written: impl Fn(&str) -> bool,
-) -> Result<Option<(PathBuf, String)>> {
-    Ok(package_dirs(root)?.into_iter().find_map(|dir| {
+) -> Result<Vec<(PathBuf, String)>> {
+    let named = package_dirs(root)?.into_iter().filter_map(|dir| {
         let name = package_name(&dir).ok().filter(|name| is_written(name))?;
         (dir.file_name() != Some(name.as_ref())).then_some((dir, name))
-    }))
+    });
+    Ok(named.collect())
 }
 
 /// The directories under `root` that hold a `package.st`, by their names.

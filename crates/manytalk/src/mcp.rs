@@ -1704,6 +1704,9 @@ fn serve_body(
         .as_deref()
         .map(|root| crate::sources::Sources::take(root, config.read_only.clone()).map(Arc::new))
         .transpose()?;
+    for warning in sources.iter().flat_map(|sources| sources.warnings()) {
+        errln!("manytalk mcp: warning: {warning}");
+    }
     // The floor's word may change while the image serves (slice WS-MV10): the host's bases kept.
     let floor_sources = sources.clone();
     let image = match (&config.project, &config.read_only) {

@@ -22,6 +22,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `test`, `serve`, `mcp` and `lint` warn of each such method with the category to write, and go on as before.
 - **A method that two files define with the same text says so.** The message names both lines, both categories, and what to delete.
 - **`manytalk test --project` chooses the tests of the right package** where one's name begins as another's.
+- **The start says when a package's folder has another name than the package.** What you save in the browser or what Claude saves goes into the folder of the
+  package's name. Where the `package.st` lies in another one, no build read it, and it was missing after the next start without a word. `mcp --project`, `serve
+  --project` and `serve --sources-dir` name the folder to rename as they start, and what was saved before is still in the other one. A second `package.st` for such
+  a package is not written any more, since no build takes two packages of one name.
 
 ## [0.11.2] - 2027-01-01
 

@@ -174,6 +174,8 @@ struct State {
 /// A granted sources root's bases (the module documentation), shared by the hosts of every worker
 /// ([`crate::host::HostSettings::sources`]).
 pub struct Sources {
+    /// The directories of packages that have another name, as the start found them.
+    misnamed: Vec<(PathBuf, String)>,
     root: PathBuf,
     floor: Mutex<FloorState>,
     case_insensitive: bool,
@@ -281,13 +283,75 @@ fn ignores_case(root: &Path) -> bool {
     }
 }
 
+/// A test knob of the debug builds (`serve`'s and `mcp`'s own tests): with `MANYTALK_TEST_STOP_AT_WRITE=n` the process ends at once at
+/// the n-th point that a write of a source file passes, three for each: before the temporary file, before its rename
+/// and after it. What is on disk then is what a crash leaves there. It says so, so that a value inherited from
+/// the environment is never silent.
+fn stop_at_write(point: &str, file: &str) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    static PASSED: AtomicU64 = AtomicU64::new(0);
+    let Some(at) = std::env::var("MANYTALK_TEST_STOP_AT_WRITE")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+    else {
+        return;
+    };
+    if PASSED.fetch_add(1, Ordering::Relaxed) + 1 == at {
+        // Straight to the stream: under `mcp` another thread writes what `errln!` is given, and the exit
+        // does not wait for it.
+        let _ = writeln!(
+            std::io::stderr(),
+            "MANYTALK_TEST_STOP_AT_WRITE={at}: the process ends {point} {file} (a test knob)"
+        );
+        std::process::exit(86);
+    }
+}
+
+/// What becomes of saves where the directory `dir` holds the package `name`, and what to do.
+fn misnamed(dir: &Path, name: &str) -> String {
+    let folder = dir.file_name().unwrap_or_default().to_string_lossy();
+    let right = dir.with_file_name(name);
+    // On a file system that ignores case the directory itself is found under the package's name.
+    let other = right.is_dir() && !right.join("package.st").is_file();
+    let what_to_do = if other {
+        format!(
+            "The folder {name} is there already, without a package.st: it has what was saved there and is missing after each start. Take that over into the files of {folder}, remove the folder {name}, then rename {folder} to {name}, and start again"
+        )
+    } else {
+        format!("Rename the folder {folder} to {name}, and start again")
+    };
+    format!(
+        "{}/package.st names the package {name}, and what is saved in the browser or by Claude goes into the folder of that name, {}, which no build reads. {what_to_do}",
+        dir.display(),
+        right.display(),
+    )
+}
+
 impl Sources {
+    /// What a writer has to know of the root at its start: where saves go that no build reads.
+    pub fn warnings(&self) -> Vec<String> {
+        (self.misnamed.iter())
+            .map(|(dir, name)| misnamed(dir, name))
+            .collect()
+    }
+
     /// The bases of the root at `root` — every Tonel file read now (the grant, before the image's
     /// build) —, read-only when `read_only` names the process that writes the project.
+    ///
+    /// A writer warns where a package's directory has another name than the package ([`warnings`](Self::warnings)):
+    /// the image writes `<package>/<class>.class.st`, which lies in a directory without a `package.st` then,
+    /// and the next build passes over it. A name that the image can't write (`is_package_name`), `Läden`
+    /// or `Shop X`, is no reason: nothing of such a package is written, and each save says so. So a name that
+    /// a file system spells in another way, with its marks apart from their letters, is none either.
     pub fn take(root: &Path, read_only: Option<String>) -> Result<Sources, String> {
         let root = root
             .canonicalize()
             .map_err(|error| format!("cannot use the sources root: {error}"))?;
+        let misnamed =
+            mt_syntax::tonel::misnamed_package_dirs(&root, mt_net::sources::is_package_name)
+                .unwrap_or_default();
         let mut bases = BTreeMap::new();
         let checked = SystemTime::now();
         for file in list_stamped(&root)? {
@@ -304,6 +368,7 @@ impl Sources {
             );
         }
         Ok(Sources {
+            misnamed,
             case_insensitive: ignores_case(&root),
             root,
             floor: Mutex::new(FloorState {
@@ -422,6 +487,16 @@ impl Sources {
         let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
             return Err("fileWrite needs the path of a file".to_string());
         };
+        // A second one for a package that is in another directory would be two packages of one name, and
+        // no start any more. A class's file goes there as it always did, and the image says what that means.
+        if name == "package.st"
+            && !target.exists()
+            && let Some((dir, package)) = (self.misnamed.iter()).find(|(dir, package)| {
+                parent.file_name() == Some(package.as_ref()) && dir.join("package.st").is_file()
+            })
+        {
+            return Err(misnamed(dir, package));
+        }
         if !parent.is_dir() {
             match fs::create_dir(parent) {
                 Ok(()) => {}
@@ -431,7 +506,9 @@ impl Sources {
         }
         let hash = hex(&sha256(bytes));
         lock(&self.state).writing.insert(key.clone(), hash.clone());
+        stop_at_write("before it writes", &key);
         let written = self.write_and_rename(&key, &target, parent, name, bytes);
+        stop_at_write("once it has written", &key);
         let mut state = lock(&self.state);
         state.writing.remove(&key);
         let (stamp, checked) = written?;
@@ -491,6 +568,7 @@ impl Sources {
         };
         self.conflict(key, before.as_ref().map(|seen| hex(&sha256(seen))).as_ref())
             .map_err(removed)?;
+        stop_at_write("with the new text beside", key);
         fs::rename(&temporary, target).map_err(|error| removed(error.to_string()))?;
         let checked = SystemTime::now();
         let stamp = file
@@ -771,6 +849,7 @@ mod tests {
                 .join(format!("manytalk-sources-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(dir.join("Shapes")).unwrap();
+            fs::write(dir.join("Shapes/package.st"), "Package { #name : #Shapes }").unwrap();
             Scratch(dir)
         }
 
@@ -787,6 +866,97 @@ mod tests {
 
     fn write(sources: &Sources, path: &Path, text: &str) -> Result<usize, String> {
         sources.write_checked(path, text.as_bytes())
+    }
+
+    /// What the image writes goes into the directory of the package's name, so a start warns where that isn't
+    /// the one with the `package.st`.
+    #[test]
+    fn a_writer_is_warned_where_a_directory_has_not_its_packages_name() {
+        let scratch = Scratch::new("names");
+        let said = || {
+            Sources::take(&scratch.0, None)
+                .unwrap()
+                .warnings()
+                .join("\n")
+        };
+        let record = |folder: &str, name: &str, requires: &str| {
+            fs::create_dir_all(scratch.0.join(folder)).unwrap();
+            let text = format!("Package {{ #name : #'{name}', #requires : [ {requires} ] }}");
+            fs::write(scratch.0.join(folder).join("package.st"), text).unwrap();
+        };
+        // A package of another root, which this one requires, is none of its directories.
+        record("Shapes", "Shapes", "#'Elsewhere-Core'");
+        // No package, and one whose record the build will refuse.
+        fs::create_dir_all(scratch.0.join("drafts")).unwrap();
+        fs::create_dir_all(scratch.0.join("Broken")).unwrap();
+        fs::write(scratch.0.join("Broken/package.st"), "Package {").unwrap();
+        assert_eq!(said(), "");
+        record("Laden", "Shop", "");
+        let error = said();
+        assert!(
+            error.contains("Laden/package.st names the package Shop, and"),
+            "{error}"
+        );
+        assert!(
+            error.ends_with("Rename the folder Laden to Shop, and start again"),
+            "{error}"
+        );
+        // What was saved there before is still there.
+        fs::create_dir_all(scratch.0.join("Shop")).unwrap();
+        let error = said();
+        assert!(
+            error.contains("The folder Shop is there already, without a package.st"),
+            "{error}"
+        );
+        fs::remove_dir_all(scratch.0.join("Shop")).unwrap();
+        fs::rename(scratch.0.join("Laden"), scratch.0.join("Shop")).unwrap();
+        assert_eq!(said(), "");
+        // A name that is not written at all, its mark in one piece with the letter or apart; and a folder
+        // that differs from a written one in the mark alone.
+        record("La\u{308}den", "L\u{e4}den", "");
+        record("Shop X", "Shop X", "");
+        assert_eq!(said(), "");
+        record("Laden", "Laden", "");
+        assert_eq!(said(), "");
+        fs::remove_dir_all(scratch.0.join("Laden")).unwrap();
+        record("La\u{308}den", "Laden", "");
+        let error = said();
+        assert!(error.ends_with("den to Laden, and start again"), "{error}");
+        fs::remove_dir_all(scratch.0.join("La\u{308}den")).unwrap();
+        // Capitals alone, on a file system that ignores them too.
+        record("circles", "Circles", "");
+        let error = said();
+        assert!(
+            error.ends_with("Rename the folder circles to Circles, and start again"),
+            "{error}"
+        );
+    }
+
+    /// A class's file is written as it always was, and a second `package.st` for a package that is in another
+    /// directory is not: no build would take the project.
+    #[test]
+    fn no_second_package_file_is_written_for_a_package_in_another_directory() {
+        let scratch = Scratch::new("record");
+        fs::create_dir_all(scratch.0.join("Laden")).unwrap();
+        let record = "Package { #name : #Shop }";
+        fs::write(scratch.0.join("Laden/package.st"), record).unwrap();
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        write(&sources, &scratch.file("Shop/Order.class.st"), "x").unwrap();
+        let error = write(&sources, &scratch.file("Shop/package.st"), record).unwrap_err();
+        assert!(
+            error.contains("The folder Shop is there already"),
+            "{error}"
+        );
+        assert!(!scratch.file("Shop/package.st").exists());
+        // Any other package's is, and this one's once its directory has gone.
+        write(
+            &sources,
+            &scratch.file("New/package.st"),
+            "Package { #name : #New }",
+        )
+        .unwrap();
+        fs::remove_dir_all(scratch.0.join("Laden")).unwrap();
+        write(&sources, &scratch.file("Shop/package.st"), record).unwrap();
     }
 
     fn parse(text: &str) -> Value {
@@ -821,7 +991,8 @@ mod tests {
         )
         .unwrap();
         assert!(fs::read_to_string(&shape).unwrap().contains("^ 2"));
-        assert_eq!(fs::read_dir(scratch.file("Shapes")).unwrap().count(), 1);
+        // The class's file and package.st.
+        assert_eq!(fs::read_dir(scratch.file("Shapes")).unwrap().count(), 2);
         // A hand edit: the next write is refused, the file kept.
         fs::write(&shape, "Class { #name : #Shape }\n\nShape >> a [ ^ 3 ]\n").unwrap();
         let error = write(&sources, &shape, "x").unwrap_err();
@@ -846,6 +1017,8 @@ mod tests {
             .parent()
             .unwrap()
             .join("Other/Thing.class.st");
+        let record = other.with_file_name("package.st");
+        write(&sources, &record, "Package { #name : #Other }\n").unwrap();
         write(&sources, &other, "Class { #name : #Thing }\n").unwrap();
         assert!(other.is_file());
     }
