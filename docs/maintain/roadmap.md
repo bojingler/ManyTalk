@@ -159,7 +159,7 @@ alone, and after it the debugger.
   - open: a review of the memory, the compiler and the transactions by somebody from outside: it needs a person whom we don't have yet;
 - the record of a region that a process has released goes while the process lives on: today it stays until the process
   has ended, 1.2 KB each;
-- **the known deviations of stage 10** ([the statement](conformance.md#the-known-deviations-stage-10) has their 27 rows), what
+- **the known deviations of stage 10** ([the statement](conformance.md#the-known-deviations-stage-10) has their 6 rows), what
   is left of the ten cases that D221 put off, in this order (D265), each part with an estimate of its cost before it begins.
   The first, a changed class layout that reaches the instances that exist (§28.3), is complete (D274): its 8 rows pass. What is left
   of it is no row: a change where the live objects fill more than about half of a `--heap-limit` that the user has set. Today it is refused
@@ -167,10 +167,10 @@ alone, and after it the debugger.
   1. transfers, each step built on the one before, are complete: the judgment of a transfer by its whole unit (§4.17), a message
      that carries a unit (§15.11.2), the control of its region for the new owner (§4.17.5), and an actor that starts with one
      (§15.12);
-  2. contexts that live and die with their activation (§28.1; 6) and protected runtime objects that no reflection
-     makes a second time (§28.2; 4), before the debugger, which needs both;
-  3. shared regions: a structured child that allocates there itself (§4.21.2; 8), and an extent in which accesses wait
-     for a grant (§4.14.5). In that, reads and writes of slots wait already; an allocation is missing (9);
+  2. protected runtime objects that no reflection makes a second time (§28.2, D285) are complete; contexts that live and die
+     with their activation (§28.1; 6) are what is left, before the debugger, which needs both;
+  3. shared regions are complete: a structured child that allocates there itself (§4.21.2, D284), and an extent in which
+     accesses, allocations and copies wait for a grant (§4.14.5);
 - **the documents in four layers** (D264, D268), so that each page either describes the present or is history:
   - *Learn*, short tutorials that build on each other; *Use*, the references of the language, the library, the command line
     and the tools; *Understand*, the architecture and, in its own directory, the specification; *Maintain*, the design
@@ -191,12 +191,13 @@ alone, and after it the debugger.
   `self`; `#bytes` with `#instVars`; subclasses of `String`. Unknown keys are ignored without a word. Both should apply one rule.
   Beside them: an exception's `messageText` still crosses where `#omitting` names it (§19.11.8), a value made by `#globals` gets
   no `initialize`, and an object from `basicNew` can be used without `complete` (§1.3);
-- **the first start of a large project:** the snapshot of its sources leaves the slice of the image, which answers
-  nobody meanwhile, and which the supervisor still ends after 120 s;
+- **a large program** (20,000 classes), after a survey of everything that a person or Claude does in one: its first start, saves,
+  classes with thousands of methods, and the first search for senders are quick; what follows: long work of Claude's that is
+  not taken for hung, thousands of changed files adopted in one go, and lists that fit into a reply;
 - **a stop of the world with many processes:** `flush_parked_caches` costs about 400 instructions for every live
   process, 4 million at 10,000;
-- **TESSERA after its merge:** a loop that turns without a rest while something stands unread on a connection, a bound on what
-  one request allocates, and a group brought back from its backup;
+- **TESSERA after its merge:** a loop that turns without a rest while something stands unread on a connection, and a group
+  brought back from its backup;
 - a faster multiplication of large Integers, quadratic today, and one long product or quotient in short steps, as their
   reading and printing have them: until then it holds its worker;
 - **text is written byte by byte,** each through the barrier: some 6 ns a byte, so that an append of 200 bytes takes
