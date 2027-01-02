@@ -504,7 +504,9 @@ def server_facts(binary: Binary, kernel: Path, scratch: Path) -> ServerFacts:
     for line in done.stdout.splitlines():
         if line.strip():
             message = json.loads(line)
-            if "id" in message:
+            # A message with a method is the server's own question, such as its `ping` on Windows to
+            # learn whether anybody still reads (ADR-035 C.3), and no reply.
+            if "id" in message and "method" not in message:
                 replies[message["id"]] = message
     if done.returncode != 0 or set(replies) != {1, 2, 3}:
         raise RuntimeError(f"manytalk mcp --project answered {sorted(replies)} with exit status "
