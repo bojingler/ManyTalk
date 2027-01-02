@@ -50,6 +50,20 @@ lists first
 "=> an OrderedCollection(1 5)"
 ```
 
+But not an object that a child has made in a region of its own. Answered directly it is refused at once. Inside an Array it comes through, and nobody can use it:
+
+```smalltalk
+| direct wrapped |
+direct := [ #(1) parallelCollect: [ :i | OwnedRegion create allocateDuring: [ Array with: i ] ] ] on: Error do: [ :error | error class ].
+wrapped := #(1) parallelCollect: [ :i | { OwnedRegion create allocateDuring: [ Array with: i ] } ].
+{ direct. [ wrapped first first at: 1 ] on: Error do: [ :error | error class ] }
+"=> #(CollectionFailure OwnershipError)"
+```
+
+The region ended with its child, so this error stays, and it comes where the object is used first, perhaps far from here. Leave the region out, and the object is
+yours. Or hand the object over with its region, by `parallelCollectTransfer:` ([below](#objects-that-change-hands)). It is the same with a reduction and with the
+result of a task in a [scope](task-scope.md).
+
 ## Errors
 
 If a child fails, the others are cancelled, and the operation signals a `CollectionFailure` (`ReductionFailure` for a
