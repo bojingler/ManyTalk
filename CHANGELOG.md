@@ -678,6 +678,9 @@ them now: rename yours.
   are copied into one file. *If you go back to an earlier version, stop the server cleanly before.* After a crash it can't read that file and puts back only
   a part of what it should: a method that you had just moved to another category may then be in no file, and only be offered to Claude again. If it has crashed,
   start this version once more and stop it.
+- **The browser and Claude answer in a large project.** Who implements a selector took minutes where thousands of classes have it, and `mcp` started
+  the image again meanwhile: with 20,000 classes it takes 1.4 s the first time. A save there takes about a quarter less, and no longer
+  looks through a list of all packages for each of them.
 - **A start that takes long is not taken for hung** (ADR-035's amendment). `mcp --project` and `serve --project --mcp` watch their image and
   start it again when it hangs. The work on the files of a large project had 120 s for all of it, and now has them for each file, with 1,800 s
   in all (`work` in [the limits](docs/use/cli.md#mcp)).

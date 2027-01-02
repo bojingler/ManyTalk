@@ -1154,7 +1154,7 @@ SourcesWriterTest >> lostIn: packages classes: classes selectors: selectors [
 				((method isNil
 					ifTrue: [ found isEmpty ]
 					ifFalse: [ found size = 1 and: [
-						(found first at: 3) = ((writer packageOfCategory: method category among: packages) ifNotNil: [ :each | each asSymbol ]) and: [
+						(found first at: 3) = (PackageManager packageOfCategory: method category) and: [
 						writer chunk: (found first at: 4) of: (found first at: 5) holds: method ] ] ])
 					or: [ owed includes: (Behavior nameOf: behavior) asString, ' >> ', selector ]) ifFalse: [ lost add: { name. side. selector. found size. method ifNotNil: [ :each | each category ] } ] ] ] ] ].
 	^ lost asArray

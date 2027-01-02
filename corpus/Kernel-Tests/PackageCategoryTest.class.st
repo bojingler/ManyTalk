@@ -157,3 +157,21 @@ PackageCategoryTest >> testAPackageIsDefinedUnderANameThatItsFolderCanHave [
 	#('Shop' 'Shop-Core' 'x_1' '1x' 'Kernel-Objects') do: [ :each | self assert: (Package isFolderName: each) ].
 	self deny: (Package isFolderName: '')
 ]
+
+{ #category : #tests }
+PackageCategoryTest >> testAPackageIsJudgedFromTheIndex [
+	"Whether a new package would take methods from another one is asked of the index of extension categories, which each save keeps: no walk over the image's methods for each definition, and no answer of yesterday."
+	| define save var builds |
+	define := [ :name | PackageManager apply: (PackageDefinition name: name requires: #(#'Kernel-Objects') comment: 'A probe.') ifRefused: [ :refusal | refusal ] ].
+	save := [ :category | PackageManager apply: (MethodSave className: #SystemChangeFixture side: #instance source: 'categoryProbe ^ 1' category: category epoch: nil) ifRefused: [ :refusal | self fail: refusal text ] ].
+	[ self deny: (define value: #'Kernel-Tests-ProbeA') isRefusal.
+	builds := PackageManager selectorIndexBuilds.
+	save value: #'*Web-Tools-ProbeB-x'.
+	self deny: (define value: #'Kernel-Tests-ProbeB') isRefusal.
+	self assert: (define value: #'Web-Tools-ProbeB') isRefusal.
+	self assert: ((define value: #'Web-Tools-ProbeB') text includesSubstring: 'SystemChangeFixture >> categoryProbe').
+	save value: #'*Web-Tools-other'.
+	self deny: (define value: #'Web-Tools-ProbeB') isRefusal.
+	self assert: builds equals: PackageManager selectorIndexBuilds ]
+		ensure: [ #(#'Kernel-Tests-ProbeA' #'Kernel-Tests-ProbeB' #'Web-Tools-ProbeB') do: [ :each | PackageManager apply: (PackageRemoval name: each) ifRefused: [ :refusal | nil ] ] ]
+]

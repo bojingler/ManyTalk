@@ -10769,3 +10769,17 @@ session. Nothing of one is kept now.
 The collection walks the store once, and not once for each pack that it drops. What a large project costs in memory is noted and left: with 1.6 GB of sources the process had held 1.7 GB, of which it used 130 MB afterwards.
 
 The tests count forced writes and files read (`a_snapshot_forces_a_few_writes_however_many_files_there_are`), and cut and change a pack at every byte.
+
+## Note (2027-01-02): what a save costs in a large project
+
+*(K.7, K.8; ADR-022 J row 7.)* With 20,000 classes in 200 packages a save took 245 ms, and 30 to 85 ms of that had come with the longest name of a package. What went over all packages or all classes for each save, or for each element
+of something, and how it is asked now:
+
+- The names of all packages, sorted for every request, 10 ms, and several times a save: kept sorted until a package comes or goes. Which package a category names is a request of its own
+  (`PackageManager packageOfCategory:`, `packagesOfCategories:`), and not a look through the names.
+- Whether a new package takes methods from another one: an index of the extension categories of each class (`starred`), which is kept with the index of selectors. Before, a walk over all methods, 0.6 s.
+- The index of selectors itself: a copy of the selector's list for each class that has it, which is the square of them. 20,000 classes with the same five selectors took more than 150 s. The lists grow now, and are
+  copied once at the end.
+- The paths of a class in each package's directory, looked through as a list for each of them; and on a file system that ignores case, all bases looked through for each path that has none: a set, and the paths by their lower case.
+
+`tests/scale.rs` counts the steps of the first four in a small project and in one four times as large. What stays is the walk over the files before each call (K.8, J.7).

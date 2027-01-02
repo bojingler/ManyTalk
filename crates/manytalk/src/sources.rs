@@ -164,9 +164,45 @@ struct FloorState {
     set_aside: Option<String>,
 }
 
+/// The bases by their paths, and the paths by what they are whatever the case of their letters.
+///
+/// Where a file system ignores case, a path that no base has is asked for so, and nearly every save asks for
+/// hundreds: a class's file and its extension's in each package's directory. Looking through all bases for
+/// each took 30 ms of a save with 20,000 files.
+#[derive(Debug, Default)]
+struct Bases {
+    paths: BTreeMap<String, Base>,
+    folded: BTreeMap<String, String>,
+}
+
+impl Bases {
+    fn insert(&mut self, path: String, base: Base) {
+        self.folded.insert(path.to_ascii_lowercase(), path.clone());
+        self.paths.insert(path, base);
+    }
+
+    fn remove(&mut self, path: &str) {
+        self.folded.remove(&path.to_ascii_lowercase());
+        self.paths.remove(path);
+    }
+
+    /// The path that is `path`, or that differs from it in case alone.
+    fn whatever_case(&self, path: &str) -> Option<&String> {
+        self.folded.get(&path.to_ascii_lowercase())
+    }
+}
+
+impl std::ops::Deref for Bases {
+    type Target = BTreeMap<String, Base>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.paths
+    }
+}
+
 #[derive(Default)]
 struct State {
-    bases: BTreeMap<String, Base>,
+    bases: Bases,
     /// The writes in progress: a path and the hash of the bytes being written there.
     writing: BTreeMap<String, String>,
 }
@@ -347,7 +383,7 @@ impl Sources {
         {
             return Err(misnamed(&dir, &name));
         }
-        let mut bases = BTreeMap::new();
+        let mut bases = Bases::default();
         let checked = SystemTime::now();
         for file in list_stamped(&root)? {
             let path = path_under(&root, &file.rel);
@@ -393,12 +429,7 @@ impl Sources {
         if !self.case_insensitive || state.bases.contains_key(rel) {
             return rel.to_string();
         }
-        state
-            .bases
-            .keys()
-            .find(|key| key.eq_ignore_ascii_case(rel))
-            .cloned()
-            .unwrap_or_else(|| rel.to_string())
+        (state.bases.whatever_case(rel)).map_or_else(|| rel.to_string(), String::clone)
     }
 
     /// The file `rel` as it is now.
@@ -671,7 +702,7 @@ impl Sources {
             if base.as_ref().map(|base| &base.hash) == now.hash.as_ref() {
                 // The same bytes, under a new stamp or one not yet settled: the fast path's stamp
                 // and the time it was read are renewed (slice WS-W2).
-                if let (Some(base), Some(stamp)) = (state.bases.get_mut(&key), now.stamp) {
+                if let (Some(base), Some(stamp)) = (state.bases.paths.get_mut(&key), now.stamp) {
                     base.stamp = stamp;
                     base.checked = now.checked;
                 }
@@ -1045,7 +1076,7 @@ mod tests {
         let key = "Shapes/Shape.class.st";
         {
             let mut state = lock(&sources.state);
-            let base = state.bases.get_mut(key).unwrap();
+            let base = state.bases.paths.get_mut(key).unwrap();
             base.stamp = stamp.clone();
             base.checked = written + Duration::from_millis(1);
         }
@@ -1066,7 +1097,7 @@ mod tests {
         assert!(files_of(&parse(&sources.diverged(None, false).unwrap())).is_empty());
         {
             let mut state = lock(&sources.state);
-            let base = state.bases.get_mut(key).unwrap();
+            let base = state.bases.paths.get_mut(key).unwrap();
             assert!(settled_at(base.stamp.modified, base.checked));
             base.bytes = Arc::new(b"tres\n".to_vec());
             base.hash = hex(&sha256(b"tres\n"));

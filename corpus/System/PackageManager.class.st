@@ -246,7 +246,7 @@ recorder installed — until WS-RJ1 — the seam records nothing and the prior s
 Class {
 	#name : #PackageManager,
 	#superclass : #IdentityObject,
-	#instVars : [ 'packages', 'applied', 'versions', 'instanceImplementors', 'classImplementors', 'indexEpoch', 'indexBuilds', 'journalSequence', 'retired', 'retiredEpoch', 'retiredBuilds', 'retiredReads' ],
+	#instVars : [ 'packages', 'applied', 'versions', 'instanceImplementors', 'classImplementors', 'indexEpoch', 'indexBuilds', 'journalSequence', 'retired', 'retiredEpoch', 'retiredBuilds', 'retiredReads', 'names', 'starred' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -265,7 +265,7 @@ PackageManager class >> initialize [
 { #category : #constants }
 PackageManager class >> serviceProtocol [
 	"The selectors my service takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6): those my class side sends it. Every other — a private method of mine, instVarAt:put:, perform:with: — is refused before it runs, whoever holds the reference (classVarNamed: 'Service')."
-	^ #(#applied #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:throughTools:expecting: #classesOfPackage: #classify:package:renamed:against: #classNamesInPackage: #classStateOf: #expectationOf: #implementorsOf: #includesPackage: #objectsOfPackages: #packageCensus #packageNamed: #packageNames #retiredIndexBuilds #retiredRowsRead #selectorIndexBuilds #sendersOf: #stateTextOf: #versionOf:)
+	^ #(#applied #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:throughTools:expecting: #classesOfPackage: #classify:package:renamed:against: #classNamesInPackage: #classStateOf: #expectationOf: #implementorsOf: #includesPackage: #objectsOfPackages: #packageCensus #packageNamed: #packageNames #packageOfCategory: #packagesOfCategories: #retiredIndexBuilds #retiredRowsRead #selectorIndexBuilds #sendersOf: #stateTextOf: #versionOf:)
 ]
 
 { #category : #constants }
@@ -653,6 +653,18 @@ PackageManager class >> retiredRowsRead [
 PackageManager class >> packageNames [
 	"The names of the packages the registry holds, sorted, as a read-only Array of Symbols (a request)."
 	^ self request: #packageNames
+]
+
+{ #category : #'accessing packages' }
+PackageManager class >> packageOfCategory: aCategoryOrNil [
+	"The package that an extension category names, a Symbol, the longest of the registry that fits, or nil (a request; Package class >> nameInCategory:known:). For one category; for those of a class ask once for all, packagesOfCategories:."
+	^ self request: #packageOfCategory: with: aCategoryOrNil
+]
+
+{ #category : #'accessing packages' }
+PackageManager class >> packagesOfCategories: someCategories [
+	"packageOfCategory: for each of someCategories, a read-only Array in their order (one request)."
+	^ self request: #packagesOfCategories: with: someCategories asArray asReadOnlyCopy
 ]
 
 { #category : #'accessing packages' }
@@ -1691,7 +1703,7 @@ PackageManager >> applyMethodSave: aMethodSave [
 		do: [ :e | ^ self refusalFor: e concerning: selector ].
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	self
-		index: [ self enter: aMethodSave className under: selector in: (self indexOfSide: aMethodSave side) ]
+		index: [ self enter: aMethodSave className under: selector in: (self indexOfSide: aMethodSave side); star: aMethodSave className category: method category ]
 		retiring: nil
 		afterAdvancing: 1
 		from: before.
@@ -1755,6 +1767,7 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 		(packages includesKey: each)
 			ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' requires the unknown package ', each printString ] ].
 	(self refusalOfTakingMethods: name) ifNotNil: [ :refusal | ^ refusal ].
+	names := nil.
 	packages at: name put: (Package
 		name: name
 		requires: aPackageDefinition requires
@@ -1848,6 +1861,7 @@ PackageManager >> applyPackageRemoval: aPackageRemoval [
 		ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' is required by ', (dependants collect: [ :each | each name ]) asArray sorted printString ].
 	(self refusalOfLeavingMethods: name) ifNotNil: [ :refusal | ^ refusal ].
 	packages removeKey: name.
+	names := nil.
 	applied := applied + 1.
 	^ self publish: #packageRemoved for: name
 ]
@@ -2967,8 +2981,9 @@ PackageManager >> classNamesInPackage: aSymbol [
 
 { #category : #'accessing packages' }
 PackageManager >> packageNames [
-	"A request: the registry's names, sorted, as a read-only Array of Symbols."
-	^ packages keys asArray sorted asReadOnlyCopy
+	"A request: the registry's names, sorted, as a read-only Array of Symbols. Sorted once until a package comes or goes: with 245 of them it takes 10 ms, and a save asks several times."
+	names isNil ifTrue: [ names := packages keys asArray sorted asReadOnlyCopy ].
+	^ names
 ]
 
 { #category : #'accessing packages' }
@@ -3152,9 +3167,15 @@ PackageManager >> publishChangeOf: aClass properties: someSymbols lists: someAsp
 		changes: aVariableChangesOrNil
 ]
 
-{ #category : #private }
+{ #category : #'accessing packages' }
+PackageManager >> packagesOfCategories: someCategories [
+	"A request: packageOfCategory: for each."
+	^ (someCategories collect: [ :each | self packageOfCategory: each ]) asArray asReadOnlyCopy
+]
+
+{ #category : #'accessing packages' }
 PackageManager >> packageOfCategory: aCategoryOrNil [
-	"The package that an extension category names, *Package or *Package-protocol, the longest of my registry that fits, or nil (Package class >> nameInCategory:known:)."
+	"A request: the package that an extension category names, *Package or *Package-protocol, the longest of my registry that fits, or nil (Package class >> nameInCategory:known:)."
 	^ Package nameInCategory: aCategoryOrNil known: [ :name | packages includesKey: name asSymbol ]
 ]
 
@@ -3202,11 +3223,15 @@ PackageManager >> wordsInsteadOf: aCategory in: aPackageNameOrNil [
 
 { #category : #private }
 PackageManager >> methodsUnderStarOf: aPackageName where: aBlock [
-	"{ 'Object >> early'. category } of every method of a class bound to its name whose category begins with the star and aPackageName and for whose category aBlock answers true, by the methods' names. One walk over the image's methods, in the definition or the removal of a package alone."
-	| star found |
+	"{ 'Object >> early'. category } of every method of a class bound to its name whose category begins with the star and aPackageName and for whose category aBlock answers true, by the methods' names. A walk over the methods of the classes that the index says have such categories (starred), and not over the image's: 250,000 methods took 0.6 s."
+	| star found classes |
 	star := '*' , aPackageName asString.
 	found := OrderedCollection new.
-	Smalltalk boundClasses do: [ :class |
+	self validIndex.
+	classes := OrderedCollection new.
+	starred keysAndValuesDo: [ :name :categories |
+		(categories anySatisfy: [ :each | each asString beginsWith: star ]) ifTrue: [ (self boundClassNamed: name) ifNotNil: [ :class | classes add: class ] ] ].
+	classes do: [ :class |
 		{ class. Behavior classOf: class } do: [ :behavior |
 			(Behavior methodDictionaryOf: behavior) keysAndValuesDo: [ :selector :method |
 				| category |
@@ -3348,16 +3373,36 @@ PackageManager >> buildIndex [
 	walkAttempts times, and the last leaves the index without an epoch, to be built again by the next
 	query. Since slice WS-K76 (the size audit's F7) the classes come from Smalltalk boundClasses,
 	one pass over the table, where a walk of Smalltalk keys looked each name up: the build is linear
-	in the classes and their selectors."
+	in the classes and their selectors. So are the lists of a selector's classes: each is gathered in a
+	collection that grows, and made the Array that the index keeps at the end. With a copy for each class
+	that was entered, a selector of 20,000 classes took minutes."
 	1 to: self class walkAttempts do: [ :attempt |
 		| before |
 		before := RuntimeDiagnostics codeModificationEpoch.
 		instanceImplementors := IdentityDictionary new.
 		classImplementors := IdentityDictionary new.
-		Smalltalk boundClasses do: [ :each | self enterClass: each ].
+		starred := IdentityDictionary new.
+		Smalltalk boundClasses do: [ :each | self gatherClass: each ].
+		{ instanceImplementors. classImplementors } do: [ :index |
+			index keys do: [ :selector | index at: selector put: (index at: selector) asArray ] ].
 		indexBuilds := indexBuilds + 1.
 		before = RuntimeDiagnostics codeModificationEpoch ifTrue: [ ^ indexEpoch := before ] ].
 	indexEpoch := nil
+]
+
+{ #category : #'selector index' }
+PackageManager >> gatherClass: aClass [
+	"enterClass: while the index is built, when each class comes once and no list has to be looked through."
+	| name |
+	name := (Behavior nameOf: aClass) asSymbol.
+	{ { aClass. instanceImplementors }. { Behavior classOf: aClass. classImplementors } } do: [ :side |
+		| index |
+		index := side at: 2.
+		(Behavior methodDictionaryOf: (side at: 1)) keysAndValuesDo: [ :selector :method |
+			| names |
+			names := index at: selector ifAbsent: [ nil ].
+			names isNil ifTrue: [ index at: selector put: (OrderedCollection with: name) ] ifFalse: [ names add: name ].
+			self star: name category: method category ] ]
 ]
 
 { #category : #'selector index' }
@@ -3404,8 +3449,20 @@ PackageManager >> enterClass: aClass [
 	dictionaries' snapshots, Behavior >> methodDictionary)."
 	| name |
 	name := (Behavior nameOf: aClass) asSymbol.
-	(Behavior methodDictionaryOf: aClass) keysDo: [ :each | self enter: name under: each in: instanceImplementors ].
-	(Behavior methodDictionaryOf: (Behavior classOf: aClass)) keysDo: [ :each | self enter: name under: each in: classImplementors ]
+	(Behavior methodDictionaryOf: aClass) keysAndValuesDo: [ :each :method | self enter: name under: each in: instanceImplementors; star: name category: method category ].
+	(Behavior methodDictionaryOf: (Behavior classOf: aClass)) keysAndValuesDo: [ :each :method | self enter: name under: each in: classImplementors; star: name category: method category ]
+]
+
+{ #category : #'selector index' }
+PackageManager >> star: aName category: aCategoryOrNil [
+	"Note that the class aName has a method in aCategoryOrNil, if that is an extension category: the index of them, class name -> its extension categories. One that its last method has left stays noted until the class is withdrawn or the index built again; whoever asks reads the methods of the classes that it finds here."
+	| text noted |
+	aCategoryOrNil == nil ifTrue: [ ^ self ].
+	text := aCategoryOrNil asString.
+	(text notEmpty and: [ text first = $* ]) ifFalse: [ ^ self ].
+	noted := starred at: aName ifAbsent: [ nil ].
+	noted isNil ifTrue: [ ^ starred at: aName put: { aCategoryOrNil } ].
+	(noted includes: aCategoryOrNil) ifFalse: [ starred at: aName put: (noted copyWith: aCategoryOrNil) ]
 ]
 
 { #category : #'selector index' }
@@ -3415,7 +3472,8 @@ PackageManager >> withdrawClass: aClass [
 	| name |
 	name := (Behavior nameOf: aClass) asSymbol.
 	(Behavior methodDictionaryOf: aClass) keysDo: [ :each | self withdraw: name under: each in: instanceImplementors ].
-	(Behavior methodDictionaryOf: (Behavior classOf: aClass)) keysDo: [ :each | self withdraw: name under: each in: classImplementors ]
+	(Behavior methodDictionaryOf: (Behavior classOf: aClass)) keysDo: [ :each | self withdraw: name under: each in: classImplementors ].
+	starred removeKey: name ifAbsent: [ nil ]
 ]
 
 { #category : #'selector index' }

@@ -4314,11 +4314,8 @@ ToolSession >> isKernelPackage: aPackageName among: someApplicationPackages [
 { #category : #'operations - project' }
 ToolSession >> extensionPackageOf: aCategoryOrNil [
 	"The package an extension category names — *Package, or *Package-protocol: the longest package name PackageManager knows that fits —, or nil for a category that is not one, or names no package."
-	| names |
 	(self isExtensionCategory: aCategoryOrNil) ifFalse: [ ^ nil ].
-	names := PackageManager packageNames.
-	^ (Package nameInCategory: aCategoryOrNil known: [ :name | names anySatisfy: [ :each | each asString = name ] ])
-		ifNotNil: [ :package | package asString ]
+	^ (PackageManager packageOfCategory: aCategoryOrNil) ifNotNil: [ :package | package asString ]
 ]
 
 { #category : #'operations - project' }
@@ -5553,14 +5550,14 @@ ToolSession >> isExtensionCategory: aCategoryOrNil [
 
 { #category : #'operations - export' }
 ToolSession >> isExtensionCategory: aCategoryOrNil ofPackage: aPackageName [
-	"Whether a method category marks an extension method of aPackageName: *Package or *Package-protocol, and no package with a longer name that fits (Package class >> nameInCategory:known:): *Shop-Core-accessing is of Shop-Core, and not of Shop. The names are asked for only where the category begins so."
-	| text names |
+	"Whether a method category marks an extension method of aPackageName: *Package or *Package-protocol, and no package with a longer name that fits (Package class >> nameInCategory:known:): *Shop-Core-accessing is of Shop-Core, and not of Shop. It is asked for only where the category begins so."
+	| text named |
 	(self isExtensionCategory: aCategoryOrNil) ifFalse: [ ^ false ].
 	text := aCategoryOrNil asString.
 	text = ('*', aPackageName) ifTrue: [ ^ true ].
 	(text beginsWith: '*', aPackageName, '-') ifFalse: [ ^ false ].
-	names := PackageManager packageNames.
-	^ (Package nameInCategory: text known: [ :name | name = aPackageName asString or: [ names anySatisfy: [ :each | each asString = name ] ] ]) asString = aPackageName asString
+	named := PackageManager packageOfCategory: text.
+	^ named isNil or: [ named asString size <= aPackageName size ]
 ]
 
 { #category : #'operations - export' }

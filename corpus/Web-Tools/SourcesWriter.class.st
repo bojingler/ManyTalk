@@ -276,11 +276,7 @@ SourcesWriter >> packageRemoved: aPackageName [
 { #category : #syncing }
 SourcesWriter >> sync: aClassName categories: someCategories only: aKeyOrNil header: aBoolean [
 	"sync:packages:only:header: for the chunk aKeyOrNil ({ side. selector }) names, or every one, and the files of the packages that someCategories name."
-	| known packages |
-	known := PackageManager packageNames.
-	packages := Set new.
-	someCategories do: [ :category | (self packageOfCategory: category among: known) ifNotNil: [ :package | packages add: package asString ] ].
-	^ self sync: aClassName packages: packages only: (aKeyOrNil isNil ifTrue: [ nil ] ifFalse: [ { aKeyOrNil } ]) header: aBoolean
+	^ self sync: aClassName packages: (self packagesOfCategories: someCategories) only: (aKeyOrNil isNil ifTrue: [ nil ] ifFalse: [ { aKeyOrNil } ]) header: aBoolean
 ]
 
 { #category : #syncing }
@@ -288,7 +284,7 @@ SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil hea
 	"Update every file of aClassName — its class file and the extension files of morePackages and of those its methods name now —, only the chunks that moreKeysOrNil ({ side. selector } each) name or every chunk, the header too when aHeaderToo; and with them whatever these files lack from before (owed). Answers a read-only { written. warnings }.
 
 	A method that changes its file is written into the new one first, and only once it is there taken out of the old one: if the new one can't be written, or the process ends between the two, the method is in a file all the same. What can't be written is owed: the next save of whatever class writes it, or says it again. All of it is owed from the start, until every file has been seen to have it."
-	| class known written warnings own places unwritten debt somePackages someKeysOrNil aBoolean gone |
+	| class written warnings own places unwritten debt somePackages someKeysOrNil aBoolean gone |
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
 	class := self boundClassNamed: aClassName.
@@ -299,17 +295,16 @@ SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil hea
 	someKeysOrNil := debt at: 1.
 	somePackages := debt at: 2.
 	aBoolean := aHeaderToo or: [ someKeysOrNil isNil ].
-	known := PackageManager packageNames.
 	own := Behavior packageOf: class.
 	places := OrderedCollection new.
-	(own notNil and: [ known includes: own ])
+	(own notNil and: [ PackageManager includesPackage: own ])
 		ifTrue: [
 			"Under a project a kernel class's own file is never written (ADR-035 B.5): the session refused every change of it, so only an extension of the application's brought me here."
 			(self mayWrite: own) ifTrue: [ places add: (ClassFileUpdate of: class kind: #class package: own asString) ] ]
 		ifFalse: [ warnings add: (Behavior nameOf: class) asString, ' belongs to no package PackageManager knows: no source file was written for it' ].
 	"own among them: a class moved into the package that had extended it has methods under that star, in its extension file."
-	(((somePackages asArray, ((self extensionCategoriesOf: class) collect: [ :category | self packageOfCategory: category among: known ]) asArray) reject: [ :each | each isNil ]) asSet asArray
-		select: [ :each | (known includes: each asSymbol) and: [ self mayWrite: each ] ])
+	((somePackages asArray, (self packagesOfCategories: (self extensionCategoriesOf: class))) asSet asArray
+		select: [ :each | (self mayWrite: each) and: [ PackageManager includesPackage: each asSymbol ] ])
 		sorted do: [ :package | places add: (ClassFileUpdate of: class kind: #extension package: package) ].
 	places do: [ :each | self write: each only: someKeysOrNil header: (aBoolean and: [ each isClassFile ]) moving: nil written: written warnings: warnings ].
 	"The second time over all that the file lacks, and not only what leaves it: what it says then that it lacks is all."
@@ -321,7 +316,7 @@ SourcesWriter >> sync: aClassName packages: morePackages only: moreKeysOrNil hea
 			self say: (self nameOf: key in: class), ' stays in ', each path, ' as it was, ', ((places anySatisfy: [ :other | other owns: key ])
 				ifTrue: [ 'until its new file is written' ]
 				ifFalse: [ 'for no file of its new category is written' ]) in: warnings ] ].
-	self warnOfMethodsInNoFile: class only: someKeysOrNil but: (places inject: #() into: [ :all :each | all, each staying ]) among: known in: warnings.
+	self warnOfMethodsInNoFile: class only: someKeysOrNil but: (places inject: #() into: [ :all :each | all, each staying ]) in: warnings.
 	unwritten := places select: [ :each | each isUnfinished ].
 	unwritten isEmpty ifTrue: [ owed removeKey: aClassName asSymbol ] ifFalse: [
 		owed at: aClassName asSymbol put: {
@@ -440,15 +435,16 @@ SourcesWriter >> answerOf: aBlock for: aText [
 ]
 
 { #category : #syncing }
-SourcesWriter >> warnOfMethodsInNoFile: aClass only: someKeysOrNil but: stayingKeys among: somePackageNames in: warnings [
+SourcesWriter >> warnOfMethodsInNoFile: aClass only: someKeysOrNil but: stayingKeys in: warnings [
 	"The last net: whatever brought a method into the image, one that the files just written do not hold since its category names no package, or one whose files I do not write, is said, never lost in silence. Of the methods that someKeysOrNil name, or of every method of aClass, but for stayingKeys, which are in a file in their older form. A class of the kernel has methods of other packages of the kernel, which are in the kernel's files."
-	| ofKernel |
+	| ofKernel packages |
+	packages := Dictionary new.
 	ofKernel := (Behavior packageOf: aClass) notNil and: [ (self mayWrite: (Behavior packageOf: aClass)) not ].
 	{ aClass. Behavior classOf: aClass } do: [ :behavior |
 		(renderer methodsOf: behavior) do: [ :method |
 			((renderer isExtensionCategory: method category) and: [ (stayingKeys includes: (self keyOf: method)) not and: [ someKeysOrNil isNil or: [ someKeysOrNil includes: (self keyOf: method) ] ] ]) ifTrue: [
 				| package |
-				package := self packageOfCategory: method category among: somePackageNames.
+				package := packages at: method category ifAbsentPut: [ (PackageManager packageOfCategory: method category) ifNotNil: [ :name | name asString ] ].
 				(package notNil and: [ (self mayWrite: package) or: [ ofKernel and: [ someKeysOrNil isNil ] ] ]) ifFalse: [
 					warnings add: (Behavior nameOf: behavior) asString, ' >> ', method selector asString, ' is in no file and would be gone after a restart: its category `', method category asString, '` names '
 						, (package isNil ifTrue: [ 'no package that the image has (capitals count)' ] ifFalse: [ package, ', a package of the kernel, whose files a project never writes' ])
@@ -739,10 +735,10 @@ SourcesWriter >> extensionCategoriesOf: aClass [
 ]
 
 { #category : #methods }
-SourcesWriter >> packageOfCategory: aCategory among: somePackageNames [
-	"The package an extension category names — *Package, or *Package-protocol, the longest name of somePackageNames that fits —, or nil."
-	^ (Package nameInCategory: aCategory known: [ :name | somePackageNames anySatisfy: [ :each | each asString = name ] ])
-		ifNotNil: [ :package | package asString ]
+SourcesWriter >> packagesOfCategories: someCategories [
+	"The packages that the extension categories someCategories name, each once, as Strings (PackageManager packagesOfCategories:, one request)."
+	someCategories isEmpty ifTrue: [ ^ #() ].
+	^ (((PackageManager packagesOfCategories: someCategories) reject: [ :each | each isNil ]) collect: [ :each | each asString ]) asSet asArray
 ]
 
 { #category : #files }
@@ -1218,12 +1214,14 @@ SourcesWriter >> diskChangesOf: somePathsOrNil [
 { #category : #requests }
 SourcesWriter >> refusalForTargets: someTargets [
 	"The check a session makes before a code change (ADR-035 K.7, K.8; slice WS-MV5): nil when the change may go on; { #readOnly. text } in a process that serves the project read-only (K6 (b)); { #conflict. paths. text } when a file of someTargets — { #class. name }: its class file and every extension file of it; { #package. name }: its package.st — changed on disk since the image read or wrote it, polled now: a write of such a target waits until the file is taken in (Load from disk…, adopt_changes) or is the image's again."
-	| paths changed |
+	| paths seen changed |
 	(self isPlain: someTargets) ifFalse: [ ^ { #readOnly. 'the sources writer takes plain data alone: nothing was changed' } asReadOnlyCopy ].
 	self readOnly ifNotNil: [ :writer |
 		^ { #readOnly. 'this process serves the project read-only: ', writer, ' writes it; nothing was changed' } asReadOnlyCopy ].
 	paths := OrderedCollection new.
-	someTargets do: [ :target | (self pathsOfTarget: target) do: [ :path | (paths includes: path) ifFalse: [ paths add: path ] ] ].
+	"Two for each package: looked through as a list for each of them, 245 packages took 20 ms of every save."
+	seen := Set new.
+	someTargets do: [ :target | (self pathsOfTarget: target) do: [ :path | (seen includes: path) ifFalse: [ seen add: path. paths add: path ] ] ].
 	paths isEmpty ifTrue: [ ^ nil ].
 	self pollPaths: paths asArray.
 	changed := (paths select: [ :path | diverged includesKey: path ]) asArray.
@@ -1244,13 +1242,15 @@ SourcesWriter >> pathsOfTarget: aTarget [
 { #category : #'disk changes' }
 SourcesWriter >> packageDirectories [
 	"The package directories a class's files may be in: every package PackageManager knows, the application's (ADR-035 B.4), and those of the files a poll found differing, in order."
-	| names |
+	| known names |
+	"Sorted already, and nearly always all of them: with 245 packages sorting takes longer than all else before a save."
+	known := PackageManager packageNames collect: [ :each | each asString ].
 	names := Set new.
-	PackageManager packageNames do: [ :each | names add: each asString ].
 	application isNil ifFalse: [ application do: [ :each | names add: each asString ] ].
 	diverged keysDo: [ :path | names add: (self packageOfPath: path) ].
 	names addAll: directories.
-	^ names asArray sorted: [ :a :b | a <= b ]
+	known do: [ :each | names remove: each ifAbsent: [ nil ] ].
+	^ names isEmpty ifTrue: [ known asArray ] ifFalse: [ (known asArray, names asArray) sorted: [ :a :b | a <= b ] ]
 ]
 
 { #category : #'disk changes' }
