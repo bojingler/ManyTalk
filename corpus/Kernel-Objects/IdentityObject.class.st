@@ -42,7 +42,8 @@ IdentityObject >> isValue [
 IdentityObject >> copy [
 	"A shallow copy of me, then postCopy, which copies what my state owns (a collection's array):
 	a new object of my class, allocated where the caller allocates (§4.12.2), whose slots refer to
-	the objects mine refer to. Reading me suffices. Owned by the caller, or read-only, I cannot
+	the objects mine refer to. Reading me suffices, and the copy can be written also where I am
+	read-only (§28.2). Owned by the caller, or read-only, I cannot
 	change while I am copied, and the copy is made as it is. When another execution may write me —
 	I am an object of region 0 or of a shared region (basicIsShared) — each of my slots, and then my
 	array's, is one shared access on its own (§3.2, §4.14.2), so the copy is made inside

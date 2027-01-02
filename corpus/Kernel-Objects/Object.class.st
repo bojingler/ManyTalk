@@ -487,7 +487,8 @@ Object >> copy [
 { #category : #copying }
 Object >> shallowCopy [
 	"A new object of the receiver's class whose slots refer to the same objects, allocated in
-	the current allocation domain. A value answers itself. The slots of a receiver in region 0 or
+	the current allocation domain. A value answers itself. The copy of a read-only object
+	(isReadOnly) is a writable one. The slots of a receiver in region 0 or
 	a shared region (basicIsShared) are read one at a time, each read atomic on its own (§3.2,
 	§4.14.2): outside a transaction another execution's commit can land between two of them, so
 	the copy may mix two states; inside Transaction atomic: it is one consistent view, a conflict

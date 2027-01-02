@@ -91,16 +91,28 @@ ParallelSortTest >> testElementsMustBeShareable [
 ParallelSortTest >> testAReadOnlyCopy [
 	"Array >> asReadOnlyCopy (ADR-018 F.7): a fresh read-only Array with the receiver's
 	elements — ImmutableError on a store —, crossing into a future with its
-	elements validated one by one: values pass, a process-owned element is refused. A read-only
-	object is its own copy; Array withAll: makes a writable one."
-	| source copy owned |
+	elements validated one by one: values pass, a process-owned element is refused. A copy of it is a
+	new Array of this process, which can be written and doesn't cross (§28.2); its deep copy is
+	itself (D174 (3))."
+	| source copy writable owned |
 	source := Array with: 3 with: #four with: 'five'.
 	copy := source asReadOnlyCopy.
 	self assert: copy isReadOnly.
 	self deny: copy == source.
 	self assert: source equals: copy.
 	self should: [ copy at: 1 put: 0 ] raise: ImmutableError.
-	self assert: copy copy == copy.
+	{ copy copy. copy shallowCopy } do: [ :each |
+		self deny: each == copy.
+		self assert: Array equals: each class.
+		self assert: copy equals: each.
+		self deny: each isReadOnly ].
+	writable := copy copy.
+	writable at: 1 put: 0.
+	self assert: { 0. #four. 'five' } equals: writable.
+	self assert: source equals: copy.
+	self should: [ [ writable ] future value ] raise: BoundaryViolation.
+	self assert: #four equals: [ copy at: 2 ] future value.
+	self assert: copy deepCopy == copy.
 	self deny: (Array withAll: copy) isReadOnly.
 	self deny: source isReadOnly.
 	self assert: 3 equals: [ copy size ] future value.

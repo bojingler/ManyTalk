@@ -377,6 +377,8 @@ first moment. The session sets the rules when it begins; an image says nothing a
 - **The same list decides** whose layout never changes (`refuse_kind`, §28.3).
 - **Not on it:** what holds a handle and is none itself, such as `SharedQueue`, `DynamicBinding` or `ActorCreation`, and the
   runtime's reports, such as `Outcome`. A copy of one has what the fields have, and no more.
+- **What a copy is** of everything else (§28.2): a completed value is its own, and so is a stand-in; an identity object has a new one, which its
+  process can write, also where the original is read-only and has the tag of a completed value. So `shallowCopy` asks for the value, not for the tag.
 - **In the corpus** `Object >> basicIsProtected` asks for it. `deepCopy` refuses a protected receiver, as `copy` does, and keeps
   one that its walk reaches (`deepCopiesBySnapshot`).
 

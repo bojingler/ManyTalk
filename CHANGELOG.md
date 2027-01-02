@@ -458,6 +458,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     `thing basicIsProtected ifTrue: [ thing ] ifFalse: [ thing copy ]`. A `deepCopy` of something that holds such an object keeps it, as before.
     An `on: OwnershipError do:` around such a copy no longer takes the error; name `ProtectedObjectError`.
 
+39. **A copy of a read-only Array can be written** (§28.2). `(list asArray asReadOnlyCopy) copy` was the same Array, and the first `at:put:` signalled
+    `ImmutableError`. Now it is a new Array of yours, as `copy` of every other object is, and so is that of other read-only objects, an `Outcome` for
+    example. *With an error,* `BoundaryViolation`, where a program hands such a copy to another process: hand over the read-only Array itself, or
+    `aCopy asReadOnlyCopy`. *Without an error* where one compares them with `==`. A literal Array and every other value is its own copy as before.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 

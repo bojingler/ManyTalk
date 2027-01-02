@@ -3,8 +3,8 @@ allocation domain of my creator. An array literal #(1 2 3) is no instance of min
 LiteralArray, a completed value (spec §1.11; ADR-042), and equals none of my instances: write
 #(1 2 3) asArray, or { 1. 2. 3 }, where an Array is wanted, and asLiteralArray for the way back.
 Brace arrays { a. b } compile to Array with:... sends and are writable; asReadOnlyCopy answers a
-fresh read-only Array with the same elements (ADR-018 F.7), an identity object that is its own copy
-and crosses boundaries, its elements validated one by one."
+fresh read-only Array with the same elements (ADR-018 F.7), an identity object that
+crosses boundaries, its elements validated one by one. Its copy is a writable Array again (§28.2)."
 Class {
 	#name : #Array,
 	#superclass : #ArrayedCollection,
@@ -46,8 +46,8 @@ Array >> printOn: aStream [
 { #category : #copying }
 Array >> asReadOnlyCopy [
 	"A fresh read-only identity Array (tag 1) holding the receiver's
-	elements (ADR-018 F.7): isReadOnly answers true, at:put: fails with ImmutableError, copy
-	answers it itself (Array withAll: makes a writable Array again), and every process may read
+	elements (ADR-018 F.7): isReadOnly answers true, at:put: fails with ImmutableError, its
+	copy is a writable Array of the process that copies, and every process may read
 	it. It belongs to no ownership domain, so it crosses boundaries with its elements validated
 	one by one: an Array of values and shareable objects becomes data a structured child, a
 	future or a shared cell may hold — a parallelSort: slice, a value's field, a CapturePlan's

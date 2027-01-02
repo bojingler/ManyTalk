@@ -1045,9 +1045,13 @@ pub fn shallow_copy<M: Mode>(
     if let Some(refused) = interp.refuse_raw(heap, process, call, class, RawOperation::Copy) {
         return refused;
     }
-    // D190 (2): nil, true and false (completed values, tag 1, as every value) answer themselves;
-    // the class test keeps it so whatever their tag says.
-    if heap.tag(receiver) == Tag::VALUE || interp.is_singleton_class(class) {
+    // A value and a copy of it are one (§28.2), nil, true and false among them (D190 (2)), whatever their tag says in
+    // a hand-built image; and a stand-in is its remote object's. A read-only identity object has the tag of a
+    // completed value and is none: its copy is a new, writable object.
+    if is_completed_value(heap, receiver)
+        || heap.is_remote(receiver)
+        || interp.is_singleton_class(class)
+    {
         return ret(receiver);
     }
     let target = match process.copying.take() {

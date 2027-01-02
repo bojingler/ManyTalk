@@ -142,7 +142,8 @@ end of the table, so that no row's index moves.
   `objectIsOwned` (WS-L1a, WS-K73's `mt_authority::holds_as_own`), never released, which asked
   whether the caller held the object as its own. `deepCopy` keeps sharing and cycles through
   `DeepCopies` ("Deep copies" under the shared regions). The hashed collections, the weak ones
-  included, rebuild from their members' copies, whose hashes are their own.
+  included, rebuild from their members' copies, whose hashes are their own. A read-only object is its own deep copy, and its
+  `copy` is a new, writable one (§28.2).
 - **`objectIsShared`** (WS-K72; D178), `Object >> basicIsShared`, answers whether an object is
   region 0's or a live shared region's (`mt_authority::shares`): `copy` takes such an object's
   copy inside `Transaction atomic:`, and `deepCopy` walks its whole graph inside one.
