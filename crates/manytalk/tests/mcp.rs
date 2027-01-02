@@ -2220,7 +2220,11 @@ fn a_file_that_no_build_takes_is_told_and_waits() {
         let of_a_build = mt_syntax::tonel::read_package(&src.join(folder))
             .expect_err(path)
             .to_string();
-        assert!(of_a_build.ends_with(&error), "{of_a_build}\n{error}");
+        // A build names the file with the system's separators, the image with `/`.
+        assert!(
+            of_a_build.replace('\\', "/").ends_with(&error),
+            "{of_a_build}\n{error}"
+        );
         let error = error.replace('"', "\\\"");
         let id = 10 + 2 * u32::try_from(k).unwrap();
         let alone = mcp.ask(id, &call_with(id, "adopt_changes", &arguments, ASKING, ""));
