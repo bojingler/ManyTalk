@@ -2,11 +2,12 @@
 
 - keys — the keys, { side. selector } each, of the image's methods that belong to the file.
 - missed — those of the methods that the file still lacks or has in an older form since it could not be written; nil for every one and the header; empty once it is written.
-- staying — the keys of the methods that the file still has and that belong to another one."
+- staying — the keys of the methods that the file still has and that belong to another one.
+- bytes — the file's bytes as read, until it is written; nil before, and for none."
 Class {
 	#name : #ClassFileUpdate,
 	#superclass : #IdentityObject,
-	#instVars : [ 'subject', 'kind', 'package', 'keys', 'missed', 'staying' ],
+	#instVars : [ 'subject', 'kind', 'package', 'keys', 'missed', 'staying', 'bytes' ],
 	#category : 'Web-Tools'
 }
 
@@ -103,4 +104,14 @@ ClassFileUpdate >> misses: aKey [
 { #category : #testing }
 ClassFileUpdate >> isUnfinished [
 	^ missed isNil or: [ missed notEmpty or: [ staying notEmpty ] ]
+]
+
+{ #category : #accessing }
+ClassFileUpdate >> bytes [
+	^ bytes
+]
+
+{ #category : #accessing }
+ClassFileUpdate >> bytes: aByteArrayOrNil [
+	bytes := aByteArrayOrNil
 ]

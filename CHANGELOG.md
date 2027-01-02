@@ -13,6 +13,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   where all of them define the same selectors more than five minutes. Now it takes 1.4 s in both. The names were copied for each class that came.
 - **A save into a class with many methods no longer takes the longer by the square of their number.** Under a project it took 1.5 s in a class of 1,000
   methods and 5.3 s in one of 2,000, and takes 0.2 and 0.4 now. What is written is the same.
+- **An extension of a class that 2,000 packages extend, `Object` for instance, is saved in a second.** It took more than a minute, so that the image was taken for hung and started anew.
 - **A start that takes long is not taken for hung** (ADR-035's amendment). `mcp --project` and `serve --project --mcp` watch their image and
   start it again when it hangs. The work on the files of a large project had 120 s for all of it, and now has them for each file, with 1,800 s
   in all (`work` in [the limits](docs/cli.md#mcp)).
@@ -60,9 +61,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   were cleared away, and with them the way back to a unit.
 - **Starts that end at once no longer use up the kept sessions.** Five of them, killed before they had served anything, replaced the four earlier sessions in the
   project's record.
-- **No save writes a method into a second file.** A category names the longest name of a package that there is. When Shop has a method in `*Shop-Core-accessing` and somebody defines Shop-Core, the
-  method belongs to that one, and is still in Shop's file. The next save into the category wrote it into Shop-Core's file as well, and the project did not start. It goes over with the save now, as if
-  you had moved it: into the new file first, then out of the old one. The answer says which methods went.
+- **No save writes a method into a second file.** The tools write a method into the file that its category names. But a category can come to name another file without a save: an evaluation changes it, or
+  somebody defines the package that it names, or one with a longer name, for with a package Shop-Core `*Shop-Core-accessing` is that one's and not Shop's. The next save there wrote the method into the new file as
+  well, and the project did not start. So it was with a class that was removed and made again, with a package that was removed and whose folder stayed, and with files that were written by hand. Now a save looks
+  where a method is before it goes into another file. The method goes over, into the new file first and then out of the old one, and the answer says which ones went. If the old file can't be written, the new one waits.
+- **A method that you remove does not come back.** If it was in another file than its category said, it stayed there, and after the next start it was in the image again.
 - **A program may define its package again.** A script that defines a package at each start of `mcp` or `serve` finds it there once a class was saved into it, for it gets a `package.st` now. The same
   definition again is no refusal for a program, nor is that of a class that is there with the same methods.
 - **`image_info`, `checkpoint` and a clean stop name what no start would find:** the methods whose category names no package, or one of the kernel, and what is in a folder without a

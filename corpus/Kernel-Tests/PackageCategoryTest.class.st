@@ -13,20 +13,6 @@ PackageCategoryTest >> tearDown [
 ]
 
 { #category : #tests }
-PackageCategoryTest >> testTheKernelExtendsUnderAPackagesNameAlone [
-	"No package that somebody defines takes a method of the kernel's: none stands in a category with more than a package's name behind the star, as *Shop-accessing has. SourcesWriter formerFilesOf:for:only: counts on it, for the kernel's files are not its to write."
-	| found |
-	found := OrderedCollection new.
-	Smalltalk allClasses do: [ :class | { class. Behavior classOf: class } do: [ :behavior |
-		(Behavior methodDictionaryOf: behavior) valuesDo: [ :method | | category |
-			category := (method category ifNil: [ '' ]) asString.
-			((category beginsWith: '*') and: [ (PackageManager includesPackage: (category copyFrom: 2 to: category size) asSymbol) not and: [
-				(SystemChangeNotifier lastWriterOf: (Behavior nameOf: class) side: (behavior == class ifTrue: [ #instance ] ifFalse: [ #class ]) selector: method selector) isNil ] ]) ifTrue: [
-					found add: (Behavior nameOf: behavior) asString, ' >> ', method selector asString, ' in ', category ] ] ] ].
-	self assert: #() asArray equals: found asArray
-]
-
-{ #category : #tests }
 PackageCategoryTest >> testACategoryNamesTheLongestPackageThereIs [
 	| packages |
 	packages := #('Shop' 'Shop-Core' 'Shop-Core-Tests' 'Kernel-Objects').

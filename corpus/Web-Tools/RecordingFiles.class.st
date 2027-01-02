@@ -4,7 +4,7 @@ Since slice WS-MV5 (ADR-035 K.7, K.8) I stand in for the host's bases too, once 
 Class {
 	#name : #RecordingFiles,
 	#superclass : #IdentityObject,
-	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside', 'pathsAtOnce', 'unanswered', 'afterWrite' ],
+	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside', 'pathsAtOnce', 'unanswered', 'afterWrite', 'reads' ],
 	#category : 'Web-Tools'
 }
 
@@ -17,7 +17,8 @@ RecordingFiles class >> new [
 RecordingFiles >> initialize [
 	contents := Dictionary new.
 	writes := OrderedCollection new.
-	refused := Set new
+	refused := Set new.
+	reads := OrderedCollection new
 ]
 
 { #category : #files }
@@ -53,7 +54,26 @@ RecordingFiles >> accept: aPath [
 { #category : #files }
 RecordingFiles >> read: aPath [
 	"The file's bytes, as SystemFile read: answers them; an Error for a missing file."
+	reads add: aPath.
 	^ contents at: aPath ifAbsent: [ self error: 'cannot read the file ', aPath ]
+]
+
+{ #category : #files }
+RecordingFiles >> reads [
+	"The paths read, in order."
+	^ reads asArray
+]
+
+{ #category : #files }
+RecordingFiles >> paths [
+	"The files there are, in order."
+	^ contents keys asArray sorted
+]
+
+{ #category : #bases }
+RecordingFiles >> hashOf: aRelativePath [
+	"The token of the file's bytes as they are now."
+	^ self tokenOf: (contents at: (self absolutePathOf: aRelativePath) ifAbsent: [ nil ])
 ]
 
 { #category : #files }
@@ -179,7 +199,7 @@ RecordingFiles >> diverged: somePathsOrNil texts: aBoolean [
 		ifTrue: [
 			contents keysDo: [ :path | candidates add: (self relativePathOf: path) ].
 			bases keysDo: [ :path | candidates add: (self relativePathOf: path) ] ]
-		ifFalse: [ somePathsOrNil do: [ :each | candidates add: each ] ].
+		ifFalse: [ somePathsOrNil do: [ :each | (each beginsWith: '*/') ifFalse: [ candidates add: each ] ] ].
 	files := OrderedCollection new.
 	handed := 0.
 	(candidates asArray sorted: [ :a :b | a <= b ]) do: [ :rel | | now base |
@@ -200,7 +220,16 @@ RecordingFiles >> diverged: somePathsOrNil texts: aBoolean [
 							at: 'base' put: (base ifNotNil: [ :bytes | bytes utf8Decoded ]);
 							at: 'disk' put: (now ifNotNil: [ :bytes | bytes utf8Decoded ]) ] ].
 			files add: file ] ].
-	^ Json render: (Dictionary new at: 'readOnly' put: writer; at: 'takingOver' put: takingOver == true; at: 'setAside' put: setAside; at: 'files' put: files asArray; at: 'more' put: 0; yourself)
+	^ Json render: (Dictionary new at: 'readOnly' put: writer; at: 'takingOver' put: takingOver == true; at: 'setAside' put: setAside; at: 'files' put: files asArray; at: 'there' put: (self thereAmong: somePathsOrNil); at: 'more' put: 0; yourself)
+]
+
+{ #category : #bases }
+RecordingFiles >> thereAmong: somePathsOrNil [
+	"As the host's answer: the bases' files of the names that somePathsOrNil give with the folder *, in whatever folder, and whatever their capitals."
+	| names |
+	names := ((somePathsOrNil ifNil: [ #() ]) select: [ :each | each beginsWith: '*/' ]) collect: [ :each | each copyFrom: 3 to: each size ].
+	^ ((bases keys asArray collect: [ :each | self relativePathOf: each ]) select: [ :each |
+		names anySatisfy: [ :name | name sameAs: (each copyFrom: (each indexOf: $/) + 1 to: each size) ] ]) asArray sorted
 ]
 
 { #category : #bases }

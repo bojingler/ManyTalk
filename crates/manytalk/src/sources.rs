@@ -609,13 +609,33 @@ impl Sources {
     /// and [`POLL_TEXT_LIMIT`] bytes beyond the first file — the others `deferred` true, counted
     /// in `more` —, and `unread` true for a file that is no UTF-8 text or cannot be read. A write
     /// in progress whose bytes the file holds already is no difference.
+    ///
+    /// A path of `paths` whose directory is `*` asks another question, which touches no disk: `there`
+    /// names the files of that name in whatever directory, as the image last read or wrote them, so that
+    /// a class's files are found without a look into each of 2,000 packages. Capitals don't count: what
+    /// differs in them alone is one file on some systems.
     pub fn diverged(&self, paths: Option<&[String]>, texts: bool) -> Result<String, String> {
+        let names: Vec<&str> = (paths.unwrap_or_default().iter())
+            .filter_map(|path| path.strip_prefix("*/"))
+            .collect();
+        let there: Vec<Value> = if names.is_empty() {
+            Vec::new()
+        } else {
+            (lock(&self.state).bases.keys())
+                .filter(|key| {
+                    key.split_once('/').is_some_and(|(_, file)| {
+                        names.iter().any(|name| name.eq_ignore_ascii_case(file))
+                    })
+                })
+                .map(Value::str)
+                .collect()
+        };
         let mut candidates: Vec<String> = match paths {
             Some(paths) => {
                 let state = lock(&self.state);
                 paths
                     .iter()
-                    .filter(|rel| is_listed_path(rel))
+                    .filter(|rel| is_listed_path(rel) && !rel.starts_with("*/"))
                     .map(|rel| self.key(&state, rel))
                     .collect()
             }
@@ -739,6 +759,7 @@ impl Sources {
                 floor.set_aside.as_deref().map_or(Value::Null, Value::str),
             ),
             ("files", Value::Array(files)),
+            ("there", Value::Array(there)),
             ("more", Value::count(more)),
         ])))
     }
@@ -1214,6 +1235,37 @@ mod tests {
         if cfg!(unix) {
             assert_eq!(files.len(), 1, "the change time tells it (the review's n2)");
         }
+    }
+
+    /// A class's files, wherever they are, without a look at the disk.
+    #[test]
+    fn the_files_of_a_name_are_answered_from_what_was_read() {
+        let scratch = Scratch::new("there");
+        for file in [
+            "More/Order.extension.st",
+            "More/Ordering.extension.st",
+            "Shop/Order.class.st",
+            "Shop/Order.extension.st",
+        ] {
+            let file = scratch.file(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "one\n").unwrap();
+        }
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        write(&sources, &scratch.file("Extra/ORDER.extension.st"), "two\n").unwrap();
+        fs::remove_dir_all(scratch.0.join("Shop")).unwrap();
+        let there = |names: &[&str]| {
+            let names: Vec<_> = names.iter().map(|name| name.to_string()).collect();
+            let answer = parse(&sources.diverged(Some(&names), false).unwrap());
+            assert!(files_of(&answer).is_empty(), "no file is compared");
+            json::render(answer.get("there").unwrap())
+        };
+        assert_eq!(
+            there(&["*/Order.class.st", "*/Order.extension.st"]),
+            r#"["Extra/ORDER.extension.st","More/Order.extension.st","Shop/Order.class.st","Shop/Order.extension.st"]"#
+        );
+        assert_eq!(there(&["*/None.class.st"]), "[]");
+        assert_eq!(there(&["Shop/None.class.st"]), "[]");
     }
 
     #[test]
