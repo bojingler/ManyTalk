@@ -6528,7 +6528,7 @@ McpEndpoint >> adoptChanges: aCall [
 	workspace isNil ifTrue: [ ^ self ].
 	sourcesWriter isNil ifTrue: [ ^ self fail: aCall tag: 'unavailable' text: 'no sources root is granted to this image: there are no files to take in (manytalk mcp --project, manytalk serve --project --mcp)' ].
 	reply := self ask: 'code.diskChanges' args: (Dictionary new at: 'paths' put: (aCall argument: 'paths'); yourself) for: aCall.
-	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
+	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (self shortenQuestions: (reply at: 'error')) ].
 	files := (reply at: 'result') at: 'files'.
 	"The review of slice WS-K45b (1): a file the poll could not read — no Tonel, too large — is never offered for the user's approval, since nothing takes it in; it is named apart (unread)."
 	unread := (files select: [ :file | self isUnreadFile: file ]) collect: [ :file | file at: 'path' ].
@@ -6567,7 +6567,7 @@ McpEndpoint >> adoptChanges: aCall [
 		request at: 'removed' put: (aCall argument: 'removed') ].
 	(reply isNil or: [ self hasQuestions: reply ]) ifTrue: [
 		reply := self ask: 'code.loadFromDisk' args: (request copy at: 'check' put: true; yourself) for: aCall.
-		(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
+		(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (self shortenQuestions: (reply at: 'error')) ].
 		losses := ((reply at: 'result') at: 'plans') inject: #() into: [ :all :plan |
 			all, ((plan at: 'removed') collect: [ :each | { plan at: 'class'. each at: 'name'. each at: 'objects' } ]) asArray ].
 		out := self outOf: files keep: keep check: (reply at: 'result').
@@ -6598,7 +6598,7 @@ Correct the files, and call adopt_changes again', (unread isEmpty ifTrue: [ '' ]
 				theirs: nil)
 			for: aCall.
 		^ self ].
-	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
+	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (self shortenQuestions: (reply at: 'error')) ].
 	"The adoption's change records — the writer disk — head this reply, which delivers them."
 	self settleNoticesOf: workspace.
 	"The files were compared before the call, as before every call; the reply says how they stand after it."
@@ -6692,6 +6692,26 @@ McpEndpoint >> hasQuestions: aReply [
 	| error |
 	error := aReply at: 'error' ifAbsent: [ nil ].
 	^ (error isKindOf: Dictionary) and: [ error includesKey: 'questions' ]
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> shortenQuestions: anErrorDictionary [
+	"The refusal of a load that leaves something to be said (ToolSession >> replyQuestions:id:), with as many of its questions as the model gets of an error's text, one at least, and how many more there are (questionsMore). The next call, with the answers to these, gets the next ones."
+	| questions var room var shown |
+	questions := (anErrorDictionary isKindOf: Dictionary) ifTrue: [ anErrorDictionary at: 'questions' ifAbsent: [ #() ] ] ifFalse: [ #() ].
+	room := self class errorTextLimit - 1000.
+	shown := questions copyFrom: 1 to: ((1 to: questions size)
+		detect: [ :at |
+			room := room - ((questions at: at) at: 'text') size - 2.
+			room < 0 ]
+		ifNone: [ questions size + 1 ]) - 1.
+	shown isEmpty ifTrue: [ shown := questions first: (questions size min: 1) ].
+	shown size = questions size ifTrue: [ ^ anErrorDictionary ].
+	anErrorDictionary
+		at: 'questions' put: shown asArray;
+		at: 'questionsMore' put: questions size - shown size;
+		at: 'text' put: (shown inject: '' into: [ :all :each | all, (each at: 'text'), '. ' ]), 'There is a question of this kind about ', (self count: questions size - shown size of: ' more class' or: ' more classes'), ', which you get when you call again with the answers to these. Send all answers each time. Nothing was taken in'.
+	^ anErrorDictionary
 ]
 
 { #category : #'disk changes' }

@@ -7510,3 +7510,64 @@ McpEndpointFixture >> mcpOfThePage [
 	self assert: (message includesSubstring: 'Answer here: the image''s browser page does not have the question (') description: message.
 	self deny: (message includesSubstring: 'You can answer here or in')
 ]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testManyQuestionsAboutVariablesAreAskedInPortions [
+	"Sixty classes whose files leave out a variable in which an object has a value: the refusal has as many of the questions as the model gets of an error's text, and says how many more there are. With the answers so far the next call brings the next ones. Sixty-six of them were 63,000 characters, of which the middle was lost."
+	| names files |
+	names := (1 to: 60) collect: [ :each | 'AsksAbout', each printString ].
+	files := RecordingFiles new.
+	[ | held w var removed var asked var calls |
+	held := OrderedCollection new.
+	names do: [ :name | | path |
+		PackageManager apply: (ClassSave package: #'Mcp-Server' definition: 'Class { #name : #', name, ', #superclass : #IdentityObject, #instVars : [ ''kept'', ''gone'' ], #category : ''Mcp-Server'' }' comment: nil newVersion: false methods: #()) ifRefused: [ :refusal | self fail: refusal text ].
+		held add: ((Smalltalk at: name asSymbol) new instVarNamed: #gone put: 1; yourself).
+		path := '/sources/Mcp-Server/', name, '.class.st'.
+		files at: path put: ((ToolSession on: nil) tonelOfClass: (Smalltalk at: name asSymbol)) ].
+	files takeBases.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); start; yourself.
+	w := self open: 'asks'.
+	names do: [ :name | | path |
+		path := '/sources/Mcp-Server/', name, '.class.st'.
+		files at: path put: (self replace: '''kept'', ''gone''' with: '''kept''' in: (files textAt: path)) ].
+	removed := Dictionary new.
+	asked := 0.
+	calls := 0.
+	[ asked < 60 ] whileTrue: [ | reply error |
+		calls := calls + 1.
+		reply := self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; at: 'removed' put: removed; yourself).
+		self assert: 'refused' equals: (self tagOf: reply).
+		self assert: (self text: reply) size <= McpEndpoint errorTextLimit description: (self text: reply) size printString.
+		error := (self structured: reply) at: 'error'.
+		(error at: 'questions') do: [ :each | removed at: (each at: 'class') put: (Dictionary new at: 'gone' put: 1; yourself) ].
+		self assert: removed size equals: asked + (error at: 'questions') size.
+		asked := removed size.
+		self assert: 60 - asked equals: (error at: 'questionsMore' ifAbsent: [ 0 ]).
+		self assert: ((self text: reply) endsWith: 'Nothing was taken in') description: (self text: reply) ].
+	self assert: (calls between: 2 and: 15) description: calls printString.
+	self assert: 60 equals: held size ]
+		ensure: [ names do: [ :name | PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ] ] ]
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testALateCancelSaysHowManyFilesCameIn [
+	"What is told of an adoption that was completed in spite of its cancel counts the files that its result has as a number: it said 0 files of 200."
+	| call result |
+	call := McpCall
+		id: 'late'
+		scope: #stdio
+		exchange: nil
+		era: #modern
+		version: '2026-07-28'
+		row: (McpTools rows detect: [ :each | (each at: 1) = 'adopt_changes' ])
+		arguments: Dictionary new
+		progressToken: nil.
+	result := Dictionary new
+		at: 'files' put: ((1 to: 200) collect: [ :each | Dictionary new at: 'path' put: 'Many/M', each printString, '.class.st'; at: 'state' put: (each <= 130 ifTrue: [ 'adopted' ] ifFalse: [ 'remaining' ]); yourself ]) asArray;
+		yourself.
+	self assert: '200 files' equals: (call targetWordsIn: result).
+	endpoint shortenAdoption: result.
+	self assert: { 130. 50. 20 } equals: { result at: 'adopted'. (result at: 'files') size. result at: 'filesMore' }.
+	self assert: '200 files' equals: (call targetWordsIn: result)
+]

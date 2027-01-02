@@ -136,10 +136,11 @@ McpCall >> hasWritten: aBoolean [
 
 { #category : #accessing }
 McpCall >> targetWordsIn: aDictionary [
-	"What the call wrote, for a sentence: the class with its selector or protocol, or the package, that it names, or the files that its result aDictionary has."
+	"What the call wrote, for a sentence: the class with its selector or protocol, or the package, that it names, or the files that its result aDictionary has, those among them that came in as a number alone (McpEndpoint >> shortenAdoption:)."
 	| words |
 	words := #('class' 'selector' 'protocol' 'name' 'package') select: [ :each | (self argument: each) isKindOf: String ].
-	words isEmpty ifTrue: [ ^ (aDictionary at: 'files' ifAbsent: [ #() ]) size printString, ' files' ].
+	words isEmpty ifTrue: [
+		^ ((aDictionary at: 'files' ifAbsent: [ #() ]) size + (aDictionary at: 'filesMore' ifAbsent: [ 0 ]) + (aDictionary at: 'adopted' ifAbsent: [ 0 ])) printString, ' files' ].
 	^ words inject: '' into: [ :all :each | all isEmpty ifTrue: [ self argument: each ] ifFalse: [ all, ' ', (self argument: each) ] ]
 ]
 

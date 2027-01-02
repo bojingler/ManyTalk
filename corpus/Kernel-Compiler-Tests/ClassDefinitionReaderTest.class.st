@@ -558,3 +558,31 @@ Class { #category : #Shapes, #constraints : { #x : #number }, #fields : [ #x, #y
 		'"Said." Class { #name : #HeaderProbe, #superclass : #Object, #instVars : [ ''a'' ] }') do: [ :each |
 			self deny: (says value: 'Class { #name : #HeaderProbe, #superclass : #Object, #instVars : [ ''a'' ] }' value: each) description: each ]
 ]
+
+{ #category : #tests }
+ClassDefinitionReaderTest >> testTheOrderOfPairsSaysNothing [
+	"saysTheSameAs: takes the pairs of #constraints, #escapeSchema, #exportProjection and of keys that the reader doesn't interpret in any order, and the elements of a list in theirs. Each pair counts."
+	| says |
+	says := [ :one :other |
+		[ :read | (read value: one) saysTheSameAs: (read value: other) ] value: [ :keys | ClassDefinitionReader read: 'Class { #name : #HeaderProbe, #superclass : #ValueObject, #kind : #value, #fields : [ #x, #y ], ', keys, ' }' ] ].
+	self pairs: #('#constraints : { #x : #number, #y : #text }' '#constraints : { #y : #text, #x : #number }'
+		'#escapeSchema : { #tag : #T, #delivery : #typed, #fields : { #x : #immutableText, #y : #projection } }' '#escapeSchema : { #fields : { #y : #projection, #x : #immutableText }, #delivery : #typed, #tag : #T }'
+		'#exportProjection : { #fields : { #x : #immutableText }, #limits : { #depth : 3, #nodes : 20 } }' '#exportProjection : { #limits : { #nodes : 20, #depth : 3 }, #fields : { #x : #immutableText } }'
+		'#one : { #a : 1, #b : [ 1, 2 ] }, #two : ''x''' '#two : ''x'', #one : { #b : [ 1, 2 ], #a : 1 }') do: [ :one :other |
+			self assert: (says value: one value: other) description: one.
+			self assert: (says value: one value: one) description: one ].
+	self pairs: #('#constraints : { #x : #number, #y : #text }' '#constraints : { #x : #text, #y : #number }'
+		'#constraints : { #x : #number }' '#constraints : { #x : #number, #y : #text }'
+		'#escapeSchema : { #tag : #T, #delivery : #typed, #fields : { #x : #immutableText } }' '#escapeSchema : { #tag : #T, #delivery : #typed, #fields : { #x : #projection } }'
+		'#escapeSchema : { #tag : #T, #delivery : #typed }' '#category : ''Shapes'''
+		'#exportProjection : { #fields : { #x : #immutableText }, #limits : { #depth : 3 } }' '#exportProjection : { #fields : { #x : #immutableText }, #limits : { #depth : 4 } }'
+		'#one : { #b : [ 1, 2 ] }' '#one : { #b : [ 2, 1 ] }'
+		'#one : 1' '#other : 1') do: [ :one :other |
+			self deny: (says value: one value: other) description: one.
+			self deny: (says value: other value: one) description: other ]
+]
+
+{ #category : #support }
+ClassDefinitionReaderTest >> pairs: anArray do: aBlock [
+	1 to: anArray size by: 2 do: [ :at | aBlock value: (anArray at: at) value: (anArray at: at + 1) ]
+]

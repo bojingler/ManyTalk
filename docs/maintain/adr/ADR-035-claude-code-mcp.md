@@ -10955,3 +10955,10 @@ the log, one until the answer is there again.
 | the browser page, for a question to the user | the dialog said that it could be answered there | the dialog says that it can't, and why |
 
 The others cost no more than the line in the log: the page's lists of workspaces and grants, the clients' names in the journal. A text that can't be read as JSON or Smalltalk is none of these: that is an answer.
+
+**Headers, questions, cancels.** Three small ones of the same review.
+
+- Two headers say the same whatever the order of the pairs in `#constraints`, `#escapeSchema` and `#exportProjection` (`ClassDefinition >> saysTheSameAs:`). `#tag` and `#package`, which other Smalltalks write and the image doesn't keep, are no difference, if `#package` names the one that the class is in. A key that nobody knows stays one, since it may be misspelled.
+- A method whose category the file has in quotes, as a Symbol or a String, is the image's (`SourcesWriter >> metadata:says:`).
+- A load with many questions about variables gets as many of them as the model sees of an error's text, and `questionsMore`. The next call, with these answered, gets the next ones. 66 of them were 63,000 characters, of which Claude Code keeps the first and the last 5,000.
+- What is told of an adoption that was completed in spite of its cancel counts the files that its result has as a number.

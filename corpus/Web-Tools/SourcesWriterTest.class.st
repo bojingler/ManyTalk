@@ -1412,8 +1412,26 @@ Class {
 	#name : #ToolSessionEditFixture,
 	#superclass : #IdentityObject,
 	#category : ''Web-Tools''
-}').
+}' in: nil).
 		self deny: (writer header: (header value: '') says: (header value: '	#instVars : [ ''more'' ],
-')).
-		self deny: (writer header: (header value: '') says: 'Class {') ]
+') in: nil).
+		#(#('	#package : #''Web-Tools'',
+	#tag : ''a'',
+' true) #('	#package : #''Mcp-Server'',
+' false) #('	#instVar : [ ''a'' ],
+' false)) do: [ :each |
+			self assert: (writer header: (header value: '') says: (header value: each first) in: #'Web-Tools') = each last description: each first ].
+		self deny: (writer header: (header value: '') says: 'Class {' in: nil) ]
+]
+
+{ #category : #'tests - disk changes' }
+SourcesWriterTest >> testACategoryInQuotesIsNoChange [
+	"A method whose category the file has in quotes, as a Symbol or a String: it doesn't differ from the image's. It counted as changed for ever once it was taken in, and saves of its class were refused. Another category does differ."
+	| method |
+	method := ToolSessionEditFixture >> #original.
+	#('#%' '#''%''' '''%''') do: [ :form | | line |
+		line := [ :category | '{ #category : ', (form copyReplaceAll: '%' with: category), ' }' ].
+		self assert: (writer metadata: (line value: method category asString) says: method) description: form.
+		self deny: (writer metadata: (line value: 'another') says: method) description: form ].
+	self deny: (writer metadata: nil says: method)
 ]

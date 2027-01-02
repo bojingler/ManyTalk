@@ -151,6 +151,9 @@ step is held once. Read it again before you build on it.
 `adopt_changes` of more than 50 files answers how many came in, `adopted` and `adoptedByPackage`, and under `files` only the
 others, with their `state`. `refused`, `remaining` and `warnings` end after 50; `refusedMore` and so on count the rest.
 
+A refusal with `questions` about variables: ask the user, and call again with `renamed` and `removed` for these classes.
+`questionsMore` counts those that come then. Send all answers each time.
+
 The heap's low-space level heads a reply too, at most one notice of the present state however
 many changes came between two calls (`kind: "lowSpace"`, with `state`, `since`, `episodes`,
 `criticals`, `liveWords`, `boundWords`, `lowestRoomWords`; ADR-032 E.11.10). It holds no call:

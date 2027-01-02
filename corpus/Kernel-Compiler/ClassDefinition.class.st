@@ -294,7 +294,34 @@ ClassDefinition >> printOn: aStream [
 { #category : #testing }
 ClassDefinition >> saysTheSameAs: aClassDefinition [
 	"Whether a header that reads as aClassDefinition defines what I do, however the two are written. = asks more: a value compares
-	the Arrays in its fields by identity."
-	^ #(#headerKind #name #superclassName #kind #type #instanceVariables #classVariables #classInstanceVariables #category #comment #fields #equalityKey #constraints #domain #escapeSchema #exportProjection #extra)
-		allSatisfy: [ :each | (self perform: each) = (aClassDefinition perform: each) ]
+	the Arrays in its fields by identity, and the order of two keys counts there."
+	^ self saysTheSameAs: aClassDefinition leavingOut: #()
+]
+
+{ #category : #testing }
+ClassDefinition >> saysTheSameAs: aClassDefinition leavingOut: someKeys [
+	"saysTheSameAs: without the header keys someKeys among those that the reader doesn't interpret (extra)."
+	^ (#(#headerKind #name #superclassName #kind #type #instanceVariables #classVariables #classInstanceVariables #category #comment #fields #equalityKey #constraints #domain #escapeSchema #exportProjection)
+		allSatisfy: [ :each | self datum: (self perform: each) saysTheSameAs: (aClassDefinition perform: each) ])
+		and: [ self
+			datum: ((extra ifNil: [ #() ]) reject: [ :each | someKeys includes: each key ])
+			saysTheSameAs: ((aClassDefinition extra ifNil: [ #() ]) reject: [ :each | someKeys includes: each key ]) ]
+]
+
+{ #category : #private }
+ClassDefinition >> datum: aDatum saysTheSameAs: anotherDatum [
+	"Whether two things that a header gives are the same: the pairs of a dictionary in any order, the elements of an Array in theirs."
+	| schema |
+	aDatum == anotherDatum ifTrue: [ ^ true ].
+	schema := (aDatum isKindOf: EscapeSchemaDefinition)
+		ifTrue: [ #(#tag #delivery #fields #omitting #causalLimit #resumption #summary #extra) ]
+		ifFalse: [ (aDatum isKindOf: ExportProjectionDefinition) ifTrue: [ #(#fields #limits #extra) ] ifFalse: [ nil ] ].
+	schema isNil ifFalse: [
+		^ aDatum class == anotherDatum class and: [ schema allSatisfy: [ :each | self datum: (aDatum perform: each) saysTheSameAs: (anotherDatum perform: each) ] ] ].
+	(aDatum isArray and: [ anotherDatum isArray ]) ifFalse: [ ^ aDatum = anotherDatum ].
+	aDatum size = anotherDatum size ifFalse: [ ^ false ].
+	(aDatum notEmpty and: [ { aDatum. anotherDatum } allSatisfy: [ :each | each allSatisfy: [ :pair | pair isKindOf: Association ] ] ]) ifTrue: [
+		^ aDatum allSatisfy: [ :pair |
+			anotherDatum anySatisfy: [ :other | pair key = other key and: [ self datum: pair value saysTheSameAs: other value ] ] ] ].
+	^ (1 to: aDatum size) allSatisfy: [ :at | self datum: (aDatum at: at) saysTheSameAs: (anotherDatum at: at) ]
 ]

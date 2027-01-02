@@ -662,13 +662,13 @@ SourcesWriter >> edit: bytes class: aClass methods: someMethods only: someKeysOr
 
 { #category : #syncing }
 SourcesWriter >> chunk: aChunk of: bytes holds: aMethod [
-	"Whether the chunk is aMethod as it stands: its source — the pattern, a space and the body, as the Tonel reader keeps it — and its category the method's, or its text the method's rendering."
+	"Whether the chunk is aMethod as it stands: its source — the pattern, a space and the body, as the Tonel reader keeps it — and its category the method's (metadata:says:), or its text the method's rendering."
 	| source metadata |
 	source := self sourceOfChunk: aChunk of: bytes.
 	metadata := (aChunk at: 8) isNil
 		ifTrue: [ nil ]
 		ifFalse: [ bytes decodeUtf8From: (aChunk at: 1) to: (aChunk at: 8) ].
-	(source = aMethod sourceCode and: [ metadata = (self metadataOf: aMethod) ]) ifTrue: [ ^ true ].
+	(source = aMethod sourceCode and: [ self metadata: metadata says: aMethod ]) ifTrue: [ ^ true ].
 	^ (bytes decodeUtf8From: (aChunk at: 1) to: (aChunk at: 3)) = (self renderingOf: aMethod)
 ]
 
@@ -681,6 +681,18 @@ SourcesWriter >> renderingOf: aMethod [
 	^ (bytes notEmpty and: [ bytes last = 10 ])
 		ifTrue: [ bytes decodeUtf8From: 1 to: bytes size - 1 ]
 		ifFalse: [ text ]
+]
+
+{ #category : #rendering }
+SourcesWriter >> metadata: aStringOrNil says: aMethod [
+	"Whether the line above a method in a file names aMethod's category: as the image writes it, or with the category in quotes, a Symbol or a String, as other Tonel writers have it. Such a method counted as changed on disk for ever once it was taken in."
+	| category quoted |
+	aStringOrNil isNil ifTrue: [ ^ false ].
+	aStringOrNil = (self metadataOf: aMethod) ifTrue: [ ^ true ].
+	category := aMethod category.
+	category isNil ifTrue: [ ^ false ].
+	quoted := '''', (category asString copyReplaceAll: '''' with: ''''''), ''''.
+	^ aStringOrNil = ('{ #category : ', quoted, ' }') or: [ aStringOrNil = ('{ #category : #', quoted, ' }') ]
 ]
 
 { #category : #rendering }
@@ -1664,26 +1676,33 @@ SourcesWriter >> wordOfKey: aKey [
 ]
 
 { #category : #'disk changes' }
-SourcesWriter >> header: aString says: anotherString [
-	"Whether two class headers, each with its comment, define the same class: by their text, or else as the reader has them (ClassDefinition >> saysTheSameAs:). Compared by the text alone, a header that somebody had written in another form than the image's never counted as taken in."
+SourcesWriter >> header: aString says: anotherString in: aPackageNameOrNil [
+	"Whether the image's header aString, of a class in the package aPackageNameOrNil, and a file's anotherString, each with its comment, define the same class: by their text, or else as the reader has them (ClassDefinition >> saysTheSameAs:). Compared by the text alone, a header that somebody had written in another form than the image's never counted as
+	taken in. So it was with #tag and #package, which other Smalltalks write and the image doesn't keep; #package has to name the one the class is in. A key that nobody knows stays a difference, since it may be one misspelled."
+	| mine theirs package |
 	aString trimmed = anotherString trimmed ifTrue: [ ^ true ].
-	^ [ (ClassDefinitionReader read: aString) saysTheSameAs: (ClassDefinitionReader read: anotherString) ] on: Error do: [ :error | error return: false ]
+	mine := [ ClassDefinitionReader read: aString ] on: Error do: [ :error | ^ false ].
+	theirs := [ ClassDefinitionReader read: anotherString ] on: Error do: [ :error | ^ false ].
+	package := theirs extraAt: #package.
+	(package isNil or: [ aPackageNameOrNil isNil or: [ package asString = aPackageNameOrNil asString ] ]) ifFalse: [ ^ false ].
+	^ mine saysTheSameAs: theirs leavingOut: #(#package #tag)
 ]
 
 { #category : #'disk changes' }
 SourcesWriter >> headerTargetOf: aClassOrNil named: aClassName base: baseBytes split: baseSplit disk: diskBytes split: diskSplit [
-	"The class file's header — its comment and definition — as a target when it differs on disk (targetsOfFile:base:disk:), or nil. The image's version is its rendering (headerOf:replacing:); and two headers are the same where they say the same (header:says:): another order, or a category written as a Symbol, is no change."
-	| baseHeader diskHeader image changed |
+	"The class file's header — its comment and definition — as a target when it differs on disk (targetsOfFile:base:disk:), or nil. The image's version is its rendering (headerOf:replacing:); and two headers are the same where they say the same (header:says:in:): another order, or a category written as a Symbol, is no change."
+	| baseHeader diskHeader image changed package |
+	package := aClassOrNil == nil ifTrue: [ nil ] ifFalse: [ Behavior packageOf: aClassOrNil ].
 	baseHeader := baseSplit ifNotNil: [ :split | baseBytes decodeUtf8From: 1 to: (split at: 1) ].
 	diskHeader := diskSplit ifNotNil: [ :split | diskBytes decodeUtf8From: 1 to: (split at: 1) ].
 	baseHeader = diskHeader ifTrue: [ ^ nil ].
 	image := aClassOrNil == nil ifTrue: [ nil ] ifFalse: [ self headerOf: aClassOrNil replacing: (diskHeader ifNil: [ baseHeader ifNil: [ '' ] ]) ].
 	(diskHeader isNil
 		ifTrue: [ image isNil ]
-		ifFalse: [ image notNil and: [ self header: image says: diskHeader ] ]) ifTrue: [ ^ nil ].
+		ifFalse: [ image notNil and: [ self header: image says: diskHeader in: package ] ]) ifTrue: [ ^ nil ].
 	changed := baseHeader isNil
 		ifTrue: [ image notNil ]
-		ifFalse: [ aClassOrNil == nil or: [ (self header: (self headerOf: aClassOrNil replacing: baseHeader) says: baseHeader) not ] ].
+		ifFalse: [ aClassOrNil == nil or: [ (self header: (self headerOf: aClassOrNil replacing: baseHeader) says: baseHeader in: package) not ] ].
 	^ { 'class ', aClassName. #class. aClassName. nil. nil. (changed ifTrue: [ #both ] ifFalse: [ #disk ]). diskHeader. nil. image. baseHeader } asReadOnlyCopy
 ]
 

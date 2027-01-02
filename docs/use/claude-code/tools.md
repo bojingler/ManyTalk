@@ -651,6 +651,9 @@ You can read all of it before you answer: in the browser under **Load from diskâ
 the objects of a class. Of more than 50 files it counts those that came in, `adopted`, for each package in `adoptedByPackage`, and `files` has only the
 others. Each list ends after 50, and `filesMore`, `refusedMore` and so on say how many more there are.
 
+Where something has to be said about the variables of many classes, the refusal has the first of these `questions`, and `questionsMore` counts the
+rest. Claude gets the next ones when it calls again with the answers.
+
 ### `notices`
 
 For the plugin, which calls it before each of your questions: how many changes wait for which workspace. It tells nobody what
