@@ -1416,8 +1416,10 @@ fn a_listener_listens_on_its_one_address() {
                 .port();
             let place = SocketAddr::new(address, port);
             let eval = format!(
-                "| l | l := NetListener onAddress: '{address}' port: {port}. \
-                 (l acceptTimeout: 60000) close. (l acceptTimeout: 60000) isNil"
+                "| l first | l := NetListener onAddress: '{address}' port: {port}. \
+                 first := l acceptTimeout: 30000. \
+                 first isNil ifTrue: [ #nobody ] ifFalse: [ first close. \
+                 (l acceptTimeout: 30000) isNil ifTrue: [ #nobody ] ifFalse: [ #both ] ]"
             );
             let child = started(&image, &[], "--listen", place, &eval);
             drop(arrive(place));
@@ -1425,14 +1427,17 @@ fn a_listener_listens_on_its_one_address() {
             drop(arrive(place));
             let output = child.wait_with_output().expect("the image's end");
             // Somebody else may take the port before the image listens on it, another test of this
-            // binary for one (a full check of 2026-12-31): then it was theirs that was reached.
-            if attempt < 5 && stderr(&output).contains("cannot listen on") {
+            // binary for one (a full check of 2026-12-31): then it was theirs that was reached. They may
+            // have left again when the image comes, which then waits for nobody (2027-01-02).
+            let theirs =
+                stderr(&output).contains("cannot listen on") || stdout(&output) == "#nobody\n";
+            if attempt < 5 && theirs {
                 println!(
                     "port {port} was taken before the image listened on it: again with another"
                 );
                 continue;
             }
-            assert_eq!(stdout(&output), "false\n", "{address}: {}", stderr(&output));
+            assert_eq!(stdout(&output), "#both\n", "{address}: {}", stderr(&output));
             let refused = refused.expect_err("nobody listens there");
             assert_eq!(refused.kind(), ErrorKind::ConnectionRefused, "{address}");
             break;
