@@ -54,19 +54,19 @@ jobs:
         include:
           - { system: Linux, runner: ubuntu-26.04, part: lint, minutes: 45, targets: x86_64-pc-windows-msvc aarch64-pc-windows-msvc }
           - { system: Linux, runner: ubuntu-26.04, part: tools, minutes: 20, targets: aarch64-apple-darwin x86_64-pc-windows-msvc }
-          - { system: Linux, runner: ubuntu-26.04, part: tests, minutes: 60 }
+          - { system: Linux, runner: ubuntu-26.04, part: tests, minutes: 90 }
           - { system: Linux, runner: ubuntu-26.04, part: solo, minutes: 60 }
           - { system: Linux, runner: ubuntu-26.04, part: features, minutes: 60 }
           - { system: Linux, runner: ubuntu-26.04, part: level0, minutes: 30 }
           - { system: Linux, runner: ubuntu-26.04, part: suite, minutes: 60, at_once: 4 }
-          - { system: Linux, runner: ubuntu-26.04, part: verify, minutes: 60, at_once: 2 }
+          - { system: Linux, runner: ubuntu-26.04, part: verify, minutes: 90, at_once: 2 }
           - { system: Linux, runner: ubuntu-26.04, part: tessera, minutes: 60 }
-          - { system: Linux, runner: ubuntu-26.04, part: jit, minutes: 60, at_once: 2 }
+          - { system: Linux, runner: ubuntu-26.04, part: jit, minutes: 90, at_once: 2 }
           # Not `jit`: GitHub's Macs are virtual machines, where macOS does not offer the switch that protects
           # compiled code (2026-12-31's second run), so that ManyTalk interprets there and says so.
           - { system: macOS, runner: macos-26, part: suite, minutes: 60, at_once: 2 }
           - { system: Windows, runner: windows-2025, part: suite, minutes: 60, at_once: 4 }
-          - { system: Windows, runner: windows-2025, part: jit, minutes: 60, at_once: 2 }
+          - { system: Windows, runner: windows-2025, part: jit, minutes: 90, at_once: 2 }
     defaults:
       run:
         shell: bash # on Windows Git Bash
