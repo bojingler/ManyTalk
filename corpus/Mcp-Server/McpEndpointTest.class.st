@@ -4,7 +4,7 @@ Covered: server/discover — every revision served, the capabilities, the identi
 Class {
 	#name : #McpEndpointTest,
 	#superclass : #TestCase,
-	#instVars : [ 'transport', 'endpoint', 'lastId', 'recorder', 'capabilities', 'clientName', 'listener' ],
+	#instVars : [ 'transport', 'endpoint', 'lastId', 'recorder', 'capabilities', 'clientName', 'listener', 'begun' ],
 	#category : 'Mcp-Server'
 }
 
@@ -5467,8 +5467,9 @@ McpEndpointTest >> testAWriteWithoutItsBaseIsToldTheStringAbsent [
 
 { #category : #'support - waiting' }
 McpEndpointTest >> waitingInbox [
-	"A queue of the host's lines for the endpoint's own loop (slice WS-K89), watched by this process — the endpoint's —, the endpoint's backstop an hour and ending its wait: on the reference executor's virtual clock a wait ends at a signal or, once nothing else can run, at a deadline or the backstop, which loopOver:until: refuses."
+	"A queue of the host's lines for the endpoint's own loop (slice WS-K89), watched by this process — the endpoint's —, the endpoint's backstop an hour and ending its wait: on the reference executor's virtual clock a wait ends at a signal or, once nothing else can run, at a deadline or the backstop, which loopOver:until: refuses. With it the queue begun, on which the loop says that it is about to wait."
 	| inbox |
+	begun := SharedQueue new: 4.
 	inbox := SharedQueue new: 16.
 	inbox watchPuts.
 	endpoint backstopMillis: 3600000.
@@ -5478,7 +5479,7 @@ McpEndpointTest >> waitingInbox [
 
 { #category : #'support - waiting' }
 McpEndpointTest >> loopOver: anInbox until: aBlock [
-	"The endpoint's own loop over anInbox — serveFrom:'s round (serveRoundOf:) and, when it found nothing to do, its wait (awaitEventAfter:over:) — until aBlock answers true after a round: every wait ended at a signal, none at a deadline or the backstop, and no wake was missed (slice WS-K89), so the input the test started signalled the endpoint. Answers how many waits there were."
+	"The endpoint's own loop over anInbox — serveFrom:'s round (serveRoundOf:) and, when it found nothing to do, its wait (awaitEventAfter:over:) — until aBlock answers true after a round: every wait ended at a signal, none at a deadline or the backstop, and no wake was missed (slice WS-K89), so the input the test started signalled the endpoint. Answers how many waits there were. Before the first wait it says so on begun: what a test starts from outside waits for that and for no time, so that it finds the loop waiting, or about to, however late the loop began. Its signal is counted from before the round that found nothing, and ends the wait also where it comes first."
 	| var waits |
 	waits := 0.
 	1 to: 2000 do: [ :round | | epoch outcome |
@@ -5490,6 +5491,7 @@ McpEndpointTest >> loopOver: anInbox until: aBlock [
 			^ waits ].
 		outcome == #idle ifTrue: [ | before after |
 			before := endpoint wakeCounts.
+			waits = 0 ifTrue: [ begun nextPut: #waits ].
 			endpoint awaitEventAfter: epoch over: anInbox.
 			after := endpoint wakeCounts.
 			waits := waits + 1.
@@ -5500,12 +5502,13 @@ McpEndpointTest >> loopOver: anInbox until: aBlock [
 
 { #category : #'tests - waiting' }
 McpEndpointTest >> testTheLoopWaitsForTheHostsLine [
-	"M0 (slice WS-K89; D189): the loop finds nothing to do and waits; a line the host puts 50 ms later signals it, and it answers."
-	| inbox reference line |
+	"M0 (slice WS-K89; D189): the loop finds nothing to do and waits; a line the host puts then signals it, and it answers."
+	| inbox reference line waiting |
 	inbox := self waitingInbox.
 	reference := inbox reference.
 	line := Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: 4711; at: 'method' put: 'server/discover'; at: 'params' put: (Dictionary new at: '_meta' put: self meta; yourself); yourself).
-	[ Task execute: [ SystemClock sleepMillis: 50. (SharedQueue on: reference) nextPut: line ].
+	waiting := begun reference.
+	[ Task execute: [ (SharedQueue on: waiting) next. (SharedQueue on: reference) nextPut: line ].
 	self assert: (self loopOver: inbox until: [ (transport responseTo: 4711) notNil ]) >= 1 ]
 		ensure: [ inbox unwatchPuts ]
 ]
@@ -5513,11 +5516,16 @@ McpEndpointTest >> testTheLoopWaitsForTheHostsLine [
 { #category : #'tests - waiting' }
 McpEndpointTest >> testTheLoopEndsAtTheInputsEnd [
 	"Slice WS-K89: the end of the input, put while the loop waits, signals it, and the round answers false."
-	| inbox reference var ended |
+	| inbox reference waiting var epoch var ended |
 	inbox := self waitingInbox.
 	reference := inbox reference.
 	ended := false.
-	[ Task execute: [ SystemClock sleepMillis: 50. (SharedQueue on: reference) nextPut: McpWorkspace endMark ].
+	waiting := begun reference.
+	[ Task execute: [ (SharedQueue on: waiting) next. (SharedQueue on: reference) nextPut: McpWorkspace endMark ].
+	epoch := Processor eventCount.
+	self assert: #idle equals: (endpoint serveRoundOf: inbox).
+	begun nextPut: #waits.
+	endpoint awaitEventAfter: epoch over: inbox.
 	1 to: 100 do: [ :round | ended ifFalse: [ ended := (endpoint serveFrom: inbox) not ] ].
 	"The round that took the end mark answered false: one wait before it, ended by the signal."
 	self assert: ended.
@@ -5529,9 +5537,10 @@ McpEndpointTest >> testTheLoopEndsAtTheInputsEnd [
 { #category : #'tests - waiting' }
 McpEndpointTest >> testTheLoopWaitsForTheTranscript [
 	"Slice WS-K89: what another process writes to the Transcript reaches the endpoint's buffer by a signal, not by a look every 20 ms."
-	| inbox |
+	| inbox waiting |
 	inbox := self waitingInbox.
-	[ Task execute: [ SystemClock sleepMillis: 50. Transcript show: 'mcp wake k89' ].
+	waiting := begun reference.
+	[ Task execute: [ (SharedQueue on: waiting) next. Transcript show: 'mcp wake k89' ].
 	self assert: (self loopOver: inbox until: [ (endpoint transcriptBuffer textSince: 0) includesSubstring: 'mcp wake k89' ]) >= 1 ]
 		ensure: [ inbox unwatchPuts ]
 ]
@@ -5540,13 +5549,14 @@ McpEndpointTest >> testTheLoopWaitsForTheTranscript [
 McpEndpointTest >> testTheLoopWaitsForAChangeRecordAndANotice [
 	"Slice WS-K89: another writer's change of a method a workspace read comes as a change record and as the workspace's notice, each a put that signals the endpoint."
 	self removeFixtureSelector: #mcpWakeNotice.
-	[ | handle inbox |
+	[ | handle inbox waiting |
 	self browserChange: 'mcpWakeNotice ^ 1'.
 	handle := self open: 'wake'.
 	self sourceOf: #mcpWakeNotice in: handle.
 	inbox := self waitingInbox.
+	waiting := begun reference.
 	[ Task execute: [
-		SystemClock sleepMillis: 50.
+		(SharedQueue on: waiting) next.
 		ChangeJournal writer: 'browser session 99' during: [
 			McpEndpointFixture addSelector: #mcpWakeNotice withMethod: (Compiler compile: 'mcpWakeNotice ^ 2' in: McpEndpointFixture classified: nil) ] ].
 	self assert: (self loopOver: inbox until: [ (endpoint workspaceAt: handle) hasPendingNotices ]) >= 1 ]
@@ -5598,14 +5608,15 @@ McpEndpointTest >> testTheLoopTakesThePagesAnswerBySignal [
 	a := self open: 'theirs'.
 	b := self open: 'mine'.
 	self removeFixtureSelector: #mcpWakePage.
-	[ | first number listenerReference inbox |
+	[ | first number listenerReference inbox waiting |
 	self browserChange: 'mcpWakePage ^ 1'.
 	first := self call: 'save_method' arguments: (self saveArguments: 'mcpWakePage ^ 2' in: b base: (self baseOf: #mcpWakePage in: b)).
 	number := ((self structured: first) at: 'error') at: 'approval'.
 	inbox := self waitingInbox.
 	listenerReference := listener reference.
+	waiting := begun reference.
 	[ Task execute: [
-		SystemClock sleepMillis: 50.
+		(SharedQueue on: waiting) next.
 		(listenerReference request: #answerApproval:decision:presenting: withArguments: { number. #yes. ToolSessionListenerFixture liveTabId }) value ].
 	self assert: (self loopOver: inbox until: [ (endpoint approvalNumbered: number) decision == #yes ]) >= 1 ]
 		ensure: [ inbox unwatchPuts ] ]
