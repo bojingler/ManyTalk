@@ -265,7 +265,7 @@ PackageManager class >> initialize [
 { #category : #constants }
 PackageManager class >> serviceProtocol [
 	"The selectors my service takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6): those my class side sends it. Every other — a private method of mine, instVarAt:put:, perform:with: — is refused before it runs, whoever holds the reference (classVarNamed: 'Service')."
-	^ #(#applied #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:throughTools:expecting: #classesOfPackage: #classify:package:renamed:against: #classNamesInPackage: #classStateOf: #expectationOf: #implementorsOf: #includesPackage: #objectsOfPackages: #packageCensus #packageNamed: #packageNames #packageOfCategory: #packagesOfCategories: #retiredIndexBuilds #retiredRowsRead #selectorIndexBuilds #sendersOf: #stateTextOf: #versionOf:)
+	^ #(#applied #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:throughTools:expecting: #classesOfPackage: #classesExtendedBy: #classify:package:renamed:against: #classNamesInPackage: #classStateOf: #expectationOf: #implementorsOf: #includesPackage: #objectsOfPackages: #packageCensus #packageNamed: #packageNames #packageOfCategory: #packagesOfCategories: #retiredIndexBuilds #retiredRowsRead #selectorIndexBuilds #sendersOf: #stateTextOf: #versionOf:)
 ]
 
 { #category : #constants }
@@ -659,6 +659,13 @@ PackageManager class >> packageNames [
 PackageManager class >> packageOfCategory: aCategoryOrNil [
 	"The package that an extension category names, a Symbol, the longest of the registry that fits, or nil (a request; Package class >> nameInCategory:known:). For one category; for those of a class ask once for all, packagesOfCategories:."
 	^ self request: #packageOfCategory: with: aCategoryOrNil
+]
+
+{ #category : #'accessing packages' }
+PackageManager class >> classesExtendedBy: aPackageName [
+	"The names of the classes, bound to them, that have a method in a category beginning with the star and aPackageName, sorted, a read-only Array of Symbols (a request): those that the package's export has
+	to look at, among them some whose category names a package with a longer name, or has lost its last method."
+	^ self request: #classesExtendedBy: with: aPackageName
 ]
 
 { #category : #'accessing packages' }
@@ -3165,6 +3172,16 @@ PackageManager >> publishChangeOf: aClass properties: someSymbols lists: someAsp
 		epoch: change epoch
 		warnings: someStrings
 		changes: aVariableChangesOrNil
+]
+
+{ #category : #'accessing packages' }
+PackageManager >> classesExtendedBy: aPackageName [
+	"A request (the class side's comment), answered from the index (starred), not by a walk over the classes."
+	| star |
+	(aPackageName ~~ nil and: [ SystemChange isPlainText: aPackageName ]) ifFalse: [ ^ (Array new: 0) asReadOnlyCopy ].
+	star := '*' , aPackageName asString.
+	self validIndex.
+	^ (starred keys select: [ :name | (starred at: name) anySatisfy: [ :each | each asString beginsWith: star ] ]) asArray sorted asReadOnlyCopy
 ]
 
 { #category : #'accessing packages' }

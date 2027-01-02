@@ -2240,7 +2240,8 @@ McpEndpoint >> describeClass: aCall [
 			text nextPutAll: '
 '; nextPutAll: label; nextPutAll: ':'.
 			list do: [ :each | text nextPutAll: '
-  '; nextPutAll: (each at: 'name') asString; nextPutAll: ': '; nextPutAll: ((each at: 'selectors') inject: '' into: [ :all :selector | all isEmpty ifTrue: [ selector ] ifFalse: [ all, ' ', selector ] ]) ] ] ].
+  '; nextPutAll: (each at: 'name') asString; nextPutAll: ': '.
+				(each at: 'selectors') do: [ :selector | text nextPutAll: selector ] separatedBy: [ text nextPutAll: ' ' ] ] ] ].
 	self finish: aCall structured: structured text: text contents
 ]
 

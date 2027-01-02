@@ -8,7 +8,8 @@ mod common;
 
 use std::path::Path;
 
-/// A project of `packages` packages of ten classes each, all of which have the same three selectors.
+/// A project of `packages` packages of ten classes each, all of which have the same three selectors, and of a
+/// class with a method in a protocol of its own for each package.
 fn project(dir: &Path, packages: usize) {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(dir.join("project.st"), "Project { #name : 'Big' }").unwrap();
@@ -31,12 +32,22 @@ fn project(dir: &Path, packages: usize) {
             std::fs::write(folder.join(format!("{class}.class.st")), text).unwrap();
         }
     }
+    let mut wide = String::from(
+        "\"Generated.\"\nClass { #name : #BigWide, #superclass : #IdentityObject, #category : #'Big-P0' }\n",
+    );
+    for method in 0..packages {
+        wide.push_str(&format!(
+            "\n{{ #category : #p{method} }}\nBigWide >> wide{method} [\n\t^ {method}\n]\n"
+        ));
+    }
+    std::fs::write(dir.join("src/Big-P0/BigWide.class.st"), wide).unwrap();
 }
 
 /// The steps that each of these takes in the project in `dir`: the index of selectors, the check of a class's
 /// files before a save, the files of a saved method, the packages' names asked for a second time, the
-/// application's names after one package more, which each change asks for, and the list of packages.
-fn steps_in(dir: &Path) -> [i64; 6] {
+/// application's names after one package more, which each change asks for, the list of packages, the export
+/// of one package, and the protocols of a class.
+fn steps_in(dir: &Path) -> [i64; 8] {
     const ASK: &str = "| steps used writer manager session |
 steps := [ (RuntimeDiagnostics processes detect: [ :each | (each at: 4) == #running ]) at: 6 ].
 used := [ :block | | before | before := steps value. block value. steps value - before ].
@@ -52,7 +63,9 @@ session sourcesWriter: writer.
   used value: [ writer syncMethod: #value1 side: #instance className: 'BigP0C0' categories: #() ].
   used value: [ manager packageNames ].
   used value: [ writer applicationPackages ].
-  used value: [ session packages ] }";
+  used value: [ session packages ].
+  used value: [ (ToolSession on: RecordingConnection new) export: (Dictionary new at: 'package' put: 'Big-P1'; yourself) id: 1 ].
+  used value: [ (ToolSession on: RecordingConnection new) protocols: (Dictionary new at: 'class' put: 'BigWide'; yourself) id: 1 ] }";
     let output = common::manytalk_command()
         .args(["run", "--project"])
         .arg(dir)
@@ -114,5 +127,17 @@ fn what_a_save_costs_does_not_grow_with_the_square_of_the_project() {
     assert!(
         list < 5_000,
         "the list of packages: {list} steps for each package more"
+    );
+    // Nothing; 6,900 steps with a walk over all classes for the methods that the package adds to others.
+    let export = more(6, 900);
+    assert!(
+        export < 100,
+        "the export of a package: {export} steps for each class of another one more"
+    );
+    // 7,000 steps a method, each in a protocol of its own; 35,000 with a walk over all methods for each protocol.
+    let protocols = more(7, 90);
+    assert!(
+        protocols < 12_000,
+        "a class's protocols: {protocols} steps for each method more"
     );
 }

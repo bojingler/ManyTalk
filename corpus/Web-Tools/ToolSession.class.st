@@ -2697,12 +2697,13 @@ ToolSession >> editableBehaviorFor: args id: id [
 
 { #category : #'operations - browsing' }
 ToolSession >> protocols: args id: id [
-	"code.protocols: the protocols of one side of a class with their selectors, both sorted."
-	| behavior |
+	"code.protocols: the protocols of one side of a class with their selectors, both sorted. One walk over the methods, not one for each protocol."
+	| behavior protocols |
 	behavior := self behaviorFor: args id: id.
 	behavior == nil ifTrue: [ ^ self ].
-	self reply: id result: ((Behavior protocolsOf: behavior) collect: [ :name |
-		Dictionary new at: 'name' put: name; at: 'selectors' put: (Behavior selectorsIn: behavior protocol: name); yourself ])
+	protocols := Behavior selectorsByProtocolOf: behavior.
+	self reply: id result: (protocols keys sorted collect: [ :name |
+		Dictionary new at: 'name' put: name; at: 'selectors' put: (protocols at: name); yourself ])
 ]
 
 { #category : #'operations - browsing' }
@@ -5216,7 +5217,7 @@ ToolSession >> packageRecord: args id: id [
 		at: 'requires' put: (record requires collect: [ :each | each asString ]) asArray;
 		at: 'comment' put: record comment;
 		at: 'temporaries' put: record temporaries asString;
-		at: 'classes' put: (self linkedClasses count: [ :each | (Behavior packageOf: each) == record name asSymbol and: [ (self isRetiredClass: each) not ] ]);
+		at: 'classes' put: ((self classesOfPackageNamed: record name asString) at: 2) size;
 		at: 'classVariables' put: record classVariables asString;
 		at: 'kernel' put: kernel;
 		at: 'state' put: state;
@@ -5447,8 +5448,9 @@ ToolSession >> export: args id: id [
 		class := self classNamed: name.
 		class == nil ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no class named ', name ].
 		^ self replyExport: id files: { self tonelFileOf: class } ].
-	classes := (Smalltalk allClasses select: [ :each |
-			(self packageNameOf: each) = package and: [ package = self unpackagedName or: [ (self isRetiredClass: each) not ] ] ])
+	classes := (package = self unpackagedName
+		ifTrue: [ Smalltalk allClasses select: [ :each | (Behavior packageOf: each) == nil ] ]
+		ifFalse: [ ((self classesOfPackageNamed: package) at: 2) collect: [ :each | each at: 1 ] ])
 		sorted: [ :a :b | (Behavior nameOf: a) asString <= (Behavior nameOf: b) asString ].
 	classes isEmpty ifTrue: [ ^ self replyError: id tag: 'notFound' text: 'no package named ', package, (package = self unpackagedName ifTrue: [ '' ] ifFalse: [ ' with a class bound to its name' ]) ].
 	self replyExport: id files: (classes collect: [ :each | self tonelFileOf: each ]) asArray, (self extensionFilesOfPackage: package)
@@ -5568,10 +5570,11 @@ ToolSession >> isExtensionCategory: aCategoryOrNil ofPackage: aPackageName [
 
 { #category : #'operations - export' }
 ToolSession >> extensionFilesOfPackage: aPackageName [
-	"The <Class>.extension.st files of aPackageName as [{ path, tonel }]: one for every class with methods filed under *aPackageName, sorted by class name. A class of aPackageName itself has such methods where it was moved into the package that had extended it; the sources' writer keeps them in this file too."
-	| files |
+	"The <Class>.extension.st files of aPackageName as [{ path, tonel }]: one for every class with methods filed under *aPackageName, sorted by class name: the classes bound to their names, as the index of extension categories has them (PackageManager classesExtendedBy:; by a walk where that can't be asked). A retired version has no file, and had one under the path of the class that has its name. A class of aPackageName itself has such methods where it was moved into the package that had extended it; the sources' writer keeps them in this file too."
+	| files names |
 	files := OrderedCollection new.
-	(Smalltalk allClasses sorted: [ :a :b | (Behavior nameOf: a) asString <= (Behavior nameOf: b) asString ])
+	names := [ PackageManager classesExtendedBy: aPackageName ] on: Error do: [ :error | error return: (self linkedClasses collect: [ :each | Behavior nameOf: each ]) asSet sorted ].
+	((names collect: [ :each | self boundClassNamed: each ]) reject: [ :each | each == nil ])
 		do: [ :class | | text |
 			text := self tonelOfExtensionsOf: class inPackage: aPackageName.
 			text isNil ifFalse: [

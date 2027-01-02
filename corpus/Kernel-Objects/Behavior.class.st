@@ -436,6 +436,18 @@ Behavior class >> protocolsOf: aBehavior [
 ]
 
 { #category : #'reading a class' }
+Behavior class >> selectorsByProtocolOf: aBehavior [
+	"A Dictionary from each protocol of aBehavior's own methods to its selectors, sorted: what protocolsOf: and
+	selectorsIn:protocol: answer, all at once and from one snapshot."
+	| protocols |
+	protocols := Dictionary new.
+	(self methodDictionaryOf: aBehavior) keysAndValuesDo: [ :selector :method |
+		(protocols at: (self protocolOfMethod: method) ifAbsentPut: [ OrderedCollection new ]) add: selector ].
+	protocols keys do: [ :each | protocols at: each put: (protocols at: each) sorted ].
+	^ protocols
+]
+
+{ #category : #'reading a class' }
 Behavior class >> selectorsIn: aBehavior protocol: aString [
 	"aBehavior's own selectors filed under the protocol aString, sorted — what Behavior >>
 	selectorsInProtocol: answers — from one snapshot (methodDictionaryOf:; slice WS-K44)."

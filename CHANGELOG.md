@@ -682,6 +682,8 @@ them now: rename yours.
   the image again meanwhile: with 20,000 classes it takes 1.4 s the first time. Each call goes over the files
   once, where it went twice, and a save there takes a third of the time. It no longer looks through a list of all packages for each of them
   either: where a project has 2,000 packages a save took 0.6 s over MCP and takes 0.16 now, and the list of the packages takes half the time.
+  The export of a package finds the methods that it adds to other packages' classes in an index and not in all classes, and what Claude reads
+  of a class with 5,000 methods comes after 0.6 s, and not after 4.
 - **A start that takes long is not taken for hung** (ADR-035's amendment). `mcp --project` and `serve --project --mcp` watch their image and
   start it again when it hangs. The work on the files of a large project had 120 s for all of it, and now has them for each file, with 1,800 s
   in all (`work` in [the limits](docs/use/cli.md#mcp)).
@@ -832,6 +834,9 @@ them now: rename yours.
 - **An actor whose receiver is a stand-in for a remote object sends its home one message a turn, and no longer two.** Before each turn the
   runtime asks the receiver whether it takes the message (`acceptsActorMessage:`), and that question went to the home as well. The stand-in
   answers it now, unless the object's class has a method of its own for it.
+- **The export of a package has no file of a class's old version any more.** Where a class has methods that another package adds to it, and got a new version
+  while objects of the old one lived, `export_tonel` and the browser's export gave two files of the same path, the second with the old methods. It still gave one
+  after the class had been removed.
 - **A save into a class with many methods no longer takes the longer by the square of their number.** In a class of 1,000 methods it took 1.4 s
   and takes 0.4 now, in one of 5,000 it took 37 s and takes 2. A change of the variables of such a class, which ended as hung after a minute
   over MCP, takes 2 s too.

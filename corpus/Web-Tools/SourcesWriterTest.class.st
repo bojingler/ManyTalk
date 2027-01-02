@@ -859,6 +859,23 @@ SourcesWriterTest >> testAMethodWhoseStarNamesTheClasssOwnPackageIsInItsExtensio
 ]
 
 { #category : #tests }
+SourcesWriterTest >> testTheExportHasNoFileOfAnOldVersion [
+	"A class with another package's method gets a new version: the package's export has one file for it, with what the class has now, and none once the class is gone."
+	self owing: [ :packages :classes |
+		| name files save |
+		name := classes last.
+		files := [ ((ToolSession on: nil) extensionFilesOfPackage: packages last asString) collect: [ :each | each at: 'path' ] ].
+		save := [ :change | PackageManager apply: change ifRefused: [ :refusal | self fail: refusal text ] ].
+		self assert: #() asArray equals: files value.
+		save value: (MethodSave className: name side: #instance source: 'added ^ 1' category: '*', packages last asString, '-x' epoch: nil).
+		self assert: { packages last asString, '/', name asString, '.extension.st' } equals: files value.
+		save value: (ClassSave package: packages first definition: (self oweHeaderOf: name) comment: 'c1' newVersion: true methods: #()).
+		self assert: { packages last asString, '/', name asString, '.extension.st' } equals: files value.
+		save value: (MethodRemoval className: name side: #instance selector: #added).
+		self assert: #() asArray equals: files value ]
+]
+
+{ #category : #tests }
 SourcesWriterTest >> testAMethodThatNoFileHoldsIsSaid [
 	"The last net: by whatever way a method came into the image, a file that is written says of the class's methods which are in none. Here one that was installed without PackageManager."
 	| confined |
