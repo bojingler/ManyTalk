@@ -656,6 +656,50 @@ X >> c [ ^ 3 ]
 ]
 
 { #category : #support }
+SourcesWriterTest >> stepsOfWriting: aNumber [
+	"The steps of three writes for a class of aNumber methods: its file made, one method saved, and the header with every method."
+	| steps name package path var text var count |
+	steps := OrderedCollection new.
+	package := #'Writer-Steps'.
+	name := 'SourcesWriterSteps'.
+	path := '/sources/', package asString, '/', name, '.class.st'.
+	[ PackageManager apply: (PackageDefinition name: package requires: #(#'Kernel-Objects') comment: 'A probe.') ifRefused: [ :refusal | self fail: refusal text ].
+	PackageManager apply: (ClassSave package: package definition: 'Class { #name : #', name, ', #superclass : #IdentityObject, #category : ''', package asString, ''' }' comment: 'c') ifRefused: [ :refusal | self fail: refusal text ].
+	1 to: aNumber do: [ :index | self install: 'm', index printString, ' ^ ', index printString in: (Smalltalk at: name asSymbol) classified: #probe ].
+	count := [ :block | | before answer |
+		before := writer compareSteps.
+		answer := block value.
+		self assert: #() asArray equals: (answer at: 2) asArray.
+		steps add: writer compareSteps - before ].
+	count value: [ writer syncClass: name categories: #() ].
+	text := files textAt: path.
+	self assert: (text includesSubstring: 'm', aNumber printString, ' [').
+	self install: 'm1 ^ 100' in: (Smalltalk at: name asSymbol) classified: #probe.
+	count value: [ writer syncMethod: #m1 side: #instance className: name categories: #() ].
+	self assert: ((files textAt: path) includesSubstring: '100').
+	files at: path put: text.
+	count value: [ writer syncClass: name categories: #() ].
+	self assert: ((files textAt: path) includesSubstring: '100') ]
+		ensure: [
+			PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ].
+			files remove: path ].
+	^ steps asArray
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAWriteIsLinearInTheMethodsOfTheClass [
+	"A save into a class of 5,000 methods took 37 s, as all methods were gone through for each of its chunks. Twice the methods, a little more than twice
+	the steps at most, by counts and not by time."
+	| few many |
+	few := self stepsOfWriting: 20.
+	many := self stepsOfWriting: 40.
+	few with: many do: [ :one :two |
+		self assert: one >= 20.
+		self assert: two <= (one * 2 + 10) description: one printString, ' and ', two printString ]
+]
+
+{ #category : #support }
 SourcesWriterTest >> probeClassFile: aName methods: anInteger changing: anIndexOrNil [
 	"A class file of aName, a class the image does not hold, with anInteger methods m1, m2, … — the one at anIndexOrNil answering otherwise."
 	| out |

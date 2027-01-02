@@ -11,6 +11,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 - **The first question for the senders or implementors of a selector no longer takes minutes in a large program.** With 20,000 classes it took 17 s, and
   where all of them define the same selectors more than five minutes. Now it takes 1.4 s in both. The names were copied for each class that came.
+- **A save into a class with many methods no longer takes the longer by the square of their number.** Under a project it took 1.5 s in a class of 1,000
+  methods and 5.3 s in one of 2,000, and takes 0.2 and 0.4 now. What is written is the same.
 
 ## [0.11.2] - 2027-01-01
 

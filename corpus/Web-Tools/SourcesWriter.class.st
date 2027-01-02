@@ -322,9 +322,10 @@ SourcesWriter >> bomSizeOf: bytes [
 { #category : #syncing }
 SourcesWriter >> edit: bytes class: aClass methods: someMethods only: aKeyOrNil header: aBoolean [
 	"The text of the Tonel file bytes with the chunks aKeyOrNil names (all, when nil) made the image's: a chunk whose method someMethods holds is kept when its source and category are the method's or its text is the method's rendering, and replaced by the rendering otherwise; a chunk whose method someMethods does not hold is removed with the blank lines before it; a method of someMethods no chunk holds is added after the last method. The header is kept, or rendered from the image when aBoolean. nil when bytes do not read as a Tonel class or extension file."
-	| split headerEnd out var next seen tail |
+	| split headerEnd out var next seen tail methods |
 	split := self chunksOf: bytes.
 	split isNil ifTrue: [ ^ nil ].
+	methods := self methodsByKeyOf: someMethods.
 	headerEnd := split at: 1.
 	out := StringBuilder new.
 	aBoolean
@@ -338,7 +339,7 @@ SourcesWriter >> edit: bytes class: aClass methods: someMethods only: aKeyOrNil 
 	(split at: 2) do: [ :chunk |
 		| key method |
 		key := { chunk at: 4. chunk at: 5 }.
-		method := self method: key in: someMethods.
+		method := methods at: (self wordOfKey: key) ifAbsent: [ nil ].
 		((aKeyOrNil isNil or: [ key = aKeyOrNil ]) and: [ method isNil ])
 			ifTrue: [ "Removed: drop the blank lines before it and the chunk." next := (chunk at: 3) + 1 ]
 			ifFalse: [
@@ -440,8 +441,18 @@ SourcesWriter >> methodsOf: aClass kind: aKind package: aPackageName [
 
 { #category : #methods }
 SourcesWriter >> keyOf: aMethod [
-	"{ side. selector } of a method: #class for a metaclass's, #instance otherwise."
+	"{ side. selector } of a method: #class for a metaclass's, #instance otherwise. One step of compareSteps."
+	compareSteps := compareSteps + 1.
 	^ { (Behavior isMeta: aMethod methodClass) ifTrue: [ #class ] ifFalse: [ #instance ]. aMethod selector }
+]
+
+{ #category : #methods }
+SourcesWriter >> methodsByKeyOf: someMethods [
+	"someMethods by their keys' words (wordOfKey:), made once for a file: a look through all methods for each of its chunks makes a save grow with the square of the class."
+	| methods |
+	methods := Dictionary new.
+	someMethods do: [ :each | methods at: (self wordOfKey: (self keyOf: each)) put: each ].
+	^ methods
 ]
 
 { #category : #methods }
@@ -1151,11 +1162,7 @@ SourcesWriter >> classTargetsOf: aClassName kind: aKind package: aPackageName ba
 	((baseBytes notNil and: [ baseSplit isNil ]) or: [ diskBytes notNil and: [ diskSplit isNil ] ])
 		ifTrue: [ ^ { self unreadTargetOf: aPath hash: nil } ].
 	class := Smalltalk classNamed: aClassName asSymbol.
-	methods := Dictionary new.
-	class == nil ifFalse: [
-		(self methodsOf: class kind: aKind package: aPackageName) do: [ :method |
-			compareSteps := compareSteps + 1.
-			methods at: (self wordOfKey: (self keyOf: method)) put: method ] ].
+	methods := self methodsByKeyOf: (class == nil ifTrue: [ #() ] ifFalse: [ self methodsOf: class kind: aKind package: aPackageName ]).
 	targets := OrderedCollection new.
 	aKind == #class ifTrue: [
 		(self headerTargetOf: class named: aClassName base: baseBytes split: baseSplit disk: diskBytes split: diskSplit)
