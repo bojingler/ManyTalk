@@ -57,7 +57,7 @@ An evaluation that waits at its error (the administrator's decisions D243 and D2
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues', 'lowSpacePushed', 'lowSpaceStub', 'cancelGrace', 'lingering', 'cancelledThrough', 'wait', 'lastWaitKey', 'builtPackages' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues', 'lowSpacePushed', 'lowSpaceStub', 'cancelGrace', 'lingering', 'cancelledThrough', 'wait', 'lastWaitKey', 'builtPackages', 'steps' ],
 	#category : 'Web-Tools'
 }
 
@@ -1835,6 +1835,31 @@ ToolSession >> writing: aWriterOrNil during: aBlock [
 	previous := writing.
 	writing := aWriterOrNil.
 	^ aBlock ensure: [ writing := previous ]
+]
+
+{ #category : #'change journal' }
+ToolSession >> writingAs [
+	"The writer that writing:during: has set, or nil: what the MCP endpoint hands on to a session that works for this one."
+	^ writing
+]
+
+{ #category : #'change journal' }
+ToolSession >> expected [
+	"The same of expecting:during:."
+	^ expecting isArray ifTrue: [ expecting asReadOnlyCopy ] ifFalse: [ expecting ]
+]
+
+{ #category : #accessing }
+ToolSession >> steps: aStorage [
+	"Where I tell the steps of an operation that takes many, { how many are done. of how many. what they are }, for who waits for me (Mcp-Server's McpWork)."
+	steps := aStorage
+]
+
+{ #category : #accessing }
+ToolSession >> noteStep: anInteger of: aTotal what: aString [
+	"Step anInteger of aTotal begins; told to who waits for me, if anybody does (steps:)."
+	steps isNil ifTrue: [ ^ self ].
+	steps at: 3 put: aString; at: 2 put: aTotal; at: 1 put: anInteger - 1
 ]
 
 { #category : #'change journal' }
@@ -6663,7 +6688,7 @@ ToolSession >> loadRequestsOf: args id: id [
 { #category : #'operations - disk' }
 ToolSession >> loadFromDisk: args id: id [
 	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — since slice WS-K45 a package's record first (adoptPackage:path:application:: its package.st's requirements and comment, a redefinition), then classes defined or changed, then the methods saved, then those removed (not one this load saves in another file), then the classes removed — a class file moved to another package directory one change, its class and the methods its file holds where it went kept (movesIn:) —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining — since slice WS-K45b returned for a file back at its base on its own since it differed (SourcesWriter >> returnedOf:), inSync then one that differs no more otherwise. In a process that serves the project read-only nothing can be written, so keep is refused there."
-	| requested headers check readOnly entries states insync toApply questions ordered take refused saved moved taken written warnings remaining |
+	| requested headers check readOnly entries states insync toApply questions ordered take refused saved moved taken written warnings remaining var step |
 	sourcesWriter isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'code.loadFromDisk takes files in from a sources root (manytalk serve --project or --sources-dir, manytalk mcp --project)' ].
 	requested := self loadRequestsOf: args id: id.
 	requested isNil ifTrue: [ ^ self ].
@@ -6713,8 +6738,11 @@ ToolSession >> loadFromDisk: args id: id [
 			at: 'refused' put: ((judged at: 1) collect: [ :each | Dictionary new at: 'path' put: (each at: 1); at: 'target' put: (each at: 2); at: 'text' put: (each at: 3); yourself ]) asArray;
 			at: 'open' put: ((judged at: 2) collect: [ :each | Dictionary new at: 'path' put: (each at: 1); at: 'target' put: (each at: 2); yourself ]) asArray;
 			yourself) ].
+	step := 0.
 	take := [ :pair | | target var text |
 		target := pair at: 2.
+		step := step + 1.
+		self noteStep: step of: toApply size what: 'changes'.
 		(self isRemovalKeptBy: moved of: target in: (pair at: 1)) ifTrue: [
 			(taken at: (pair at: 1) ifAbsentPut: [ OrderedCollection new ]) add: (target at: 1) ].
 		((self isRemovalKeptBy: moved of: target in: (pair at: 1))
@@ -6732,7 +6760,10 @@ ToolSession >> loadFromDisk: args id: id [
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
 	remaining := OrderedCollection new.
+	step := 0.
 	requested do: [ :each |
+		step := step + 1.
+		self noteStep: step of: requested size what: 'files'.
 		(states includesKey: (each at: 1)) ifFalse: [ | report |
 			report := self askSourcesWriter: #adopted:hash:keep:taken: with: {
 				each at: 1.

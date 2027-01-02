@@ -2470,6 +2470,206 @@ fn a_queued_call_and_a_slow_one_are_no_hang_over_http() {
     assert!(!errors.contains("the image hung"), "{errors}");
 }
 
+/// The next work that the endpoint waits for begins with `how` (`McpWork class >> delay:millis:`), set by an
+/// evaluation in `workspace`.
+fn delay_evaluation(workspace: &str, how: &str, millis: u64) -> String {
+    format!(r#"{{"workspace":"{workspace}","source":"McpWork delay: #{how} millis: {millis}. 1"}}"#)
+}
+
+/// J.6 as amended (a tool call that takes long): a call that takes longer than a browsing call's limit and
+/// the ping's together is at work and not hung, whatever it does. Meanwhile pings are answered. Beside one
+/// that reads, another workspace evaluates, and its cancel ends it; beside one that writes nothing begins
+/// that evaluates, and its cancel leaves it to its end, which the next reply says.
+#[test]
+fn a_call_that_takes_long_is_no_hang_and_leaves_the_others_served() {
+    const LONG: Duration = Duration::from_secs(20);
+    let run = |name: &str, tool: &'static str, arguments: &str, writes: bool| {
+        let project = shapes(name)?;
+        let mut command = manytalk();
+        command.env("MANYTALK_SUPERVISOR_LIMITS", "call=2,margin=2,probe=10");
+        let mut options = project_args(&project);
+        if name == "long-list" {
+            options.extend(["--parallel", "--workers", "3"].map(str::to_string));
+        }
+        let mut mcp = Mcp::spawn_with(command, &options);
+        mcp.initialize();
+        let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+        let first = json_string(&opened, "workspace").expect("a handle");
+        let opened = mcp.ask(2, &call(2, "open_workspace", "{}"));
+        let other = json_string(&opened, "workspace").expect("a handle");
+        let delayed = mcp.ask(
+            3,
+            &call(
+                3,
+                "evaluate",
+                &delay_evaluation(&other, "computes", LONG.as_millis() as u64),
+            ),
+        );
+        assert!(delayed.contains("\"isError\":false"), "{delayed}");
+        let began = Instant::now();
+        mcp.send(&call(4, tool, &arguments.replace("FIRST", &first)));
+        // Long enough for the work to have begun, and for a deadline that asks by ping.
+        std::thread::sleep(Duration::from_secs(4));
+        let pong = mcp.ask(5, r#"{"jsonrpc":"2.0","id":5,"method":"ping"}"#);
+        assert!(pong.contains("\"result\""), "{pong}");
+        mcp.send(&call(
+            6,
+            "evaluate",
+            &format!(r#"{{"workspace":"{other}","source":"3 + 4"}}"#),
+        ));
+        if !writes {
+            let seven = mcp.response(6);
+            assert!(seven.contains("7"), "{seven}");
+        }
+        assert!(
+            began.elapsed() < LONG,
+            "{tool}: answered only after the work"
+        );
+        mcp.send(
+            r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":4}}"#,
+        );
+        let info = mcp.ask(7, &call(7, "image_info", "{}"));
+        let took = began.elapsed();
+        if writes {
+            assert!(took >= LONG, "{tool}: {took:?}");
+            let seven = mcp.response(6);
+            assert!(seven.contains("7"), "{seven}");
+        } else {
+            assert!(took < LONG, "{tool}: its cancel was not heard: {took:?}");
+        }
+        assert!(info.contains("\"isError\":false"), "{info}");
+        mcp.close();
+        let (status, lines, errors) = mcp.exit_within(Duration::from_secs(60));
+        assert!(status.success(), "{status:?}\n{errors}");
+        assert!(!errors.contains("hung"), "{tool}: {errors}");
+        assert!(
+            errors.contains("asking the endpoint whether it is alive"),
+            "{tool}: no deadline passed: {errors}"
+        );
+        assert!(
+            !lines.iter().any(|line| is_response_to(line, 4)),
+            "{tool}: a cancelled call is answered: {lines:?}"
+        );
+        let all = info + &lines.concat();
+        assert_eq!(all.contains("was completed"), writes, "{tool}: {all}");
+        Some(())
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| run("long-read", "senders", r#"{"selector":"area"}"#, false));
+        scope.spawn(|| {
+            run(
+                "long-list",
+                "list_packages",
+                r#"{"workspace":"FIRST"}"#,
+                false,
+            )
+        });
+        scope.spawn(|| {
+            run(
+                "long-write",
+                "save_method",
+                r#"{"workspace":"FIRST","class":"Square","side":"instance","source":"long ^ 1","base":"absent"}"#,
+                true,
+            )
+        });
+    });
+}
+
+/// The same of adopt_changes, which waits for the user first: its cancel before anything is taken in leaves
+/// the image and the file as they were.
+#[test]
+fn an_adoption_cancelled_before_it_begins_takes_nothing_in() {
+    let Some(project) = shapes("long-adopt") else {
+        return;
+    };
+    let mut command = manytalk();
+    command.env("MANYTALK_SUPERVISOR_LIMITS", "call=2,margin=2,probe=10");
+    let mut mcp = Mcp::spawn_with(command, &project_args(&project));
+    initialize_with_elicitation(&mut mcp);
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let first = json_string(&opened, "workspace").expect("a handle");
+    let opened = mcp.ask(2, &call(2, "open_workspace", "{}"));
+    let other = json_string(&opened, "workspace").expect("a handle");
+    let file = project.join("src/Shapes/Square.class.st");
+    let text = std::fs::read_to_string(&file).expect("the class's file");
+    let edited = text + "\n{ #category : #late }\nSquare >> late [\n\t^ 1\n]\n";
+    std::fs::write(&file, &edited).unwrap();
+    let workspace = format!(r#"{{"workspace":"{first}"}}"#);
+    mcp.send(&call(3, "adopt_changes", &workspace));
+    let asked = mcp.line_with("elicitation/create");
+    let question = json_string(&asked, "id").expect("the question's id");
+    let delayed = mcp.ask(
+        4,
+        &call(4, "evaluate", &delay_evaluation(&other, "computes", 20_000)),
+    );
+    assert!(delayed.contains("\"isError\":false"), "{delayed}");
+    let began = Instant::now();
+    mcp.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":"{question}","result":{{"action":"accept","content":{{"decision":"adopt"}}}}}}"#
+    ));
+    std::thread::sleep(Duration::from_secs(4));
+    let pong = mcp.ask(5, r#"{"jsonrpc":"2.0","id":5,"method":"ping"}"#);
+    assert!(pong.contains("\"result\""), "{pong}");
+    mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}"#);
+    let info = mcp.ask(6, &call(6, "image_info", "{}"));
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "its cancel was not heard"
+    );
+    assert!(info.contains("Square >> late"), "{info}");
+    assert!(!info.contains("was completed"), "{info}");
+    let there = mcp.ask(
+        7,
+        &call(
+            7,
+            "evaluate",
+            &format!(r#"{{"workspace":"{other}","source":"Square includesSelector: #late"}}"#),
+        ),
+    );
+    assert!(there.contains("false"), "{there}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert!(!errors.contains("hung"), "{errors}");
+}
+
+/// J.6 as amended: a call whose work waits for what never comes is found, though pings are answered beside a
+/// work: not before it has stood still for `still`, and then as a hang of the endpoint's is.
+#[test]
+fn a_call_whose_work_stands_still_is_found() {
+    let Some(project) = shapes("stands") else {
+        return;
+    };
+    let mut command = manytalk();
+    command.env(
+        "MANYTALK_SUPERVISOR_LIMITS",
+        "call=2,margin=2,probe=4,still=6",
+    );
+    let mut mcp = Mcp::spawn_with(command, &project_args(&project));
+    mcp.initialize();
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let handle = json_string(&opened, "workspace").expect("a handle");
+    let delayed = mcp.ask(
+        2,
+        &call(2, "evaluate", &delay_evaluation(&handle, "stands", 0)),
+    );
+    assert!(delayed.contains("\"isError\":false"), "{delayed}");
+    let began = Instant::now();
+    let answer = mcp.ask(3, &call(3, "senders", r#"{"selector":"area"}"#));
+    let took = began.elapsed();
+    assert!(
+        answer.contains("\"tag\":\"restarted\"") && answer.contains("answered no ping"),
+        "{answer}"
+    );
+    assert!(took >= Duration::from_secs(6), "{took:?}");
+    let info = mcp.ask(4, &call(4, "image_info", "{}"));
+    assert!(info.contains("\"isError\":false"), "{info}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+}
+
 /// m5: an evaluation answered as an event stream (its request carried a `progressToken`) whose
 /// child dies after its first progress gets the restart as the stream's last event.
 #[test]
@@ -2513,6 +2713,68 @@ fn an_event_stream_a_dead_child_left_ends_with_the_restart() {
     );
     let (status, errors) = served.stop();
     assert!(status.success(), "{errors}");
+}
+
+/// J.6 as amended, over HTTP: beside a call that takes long another connection's evaluation is answered, its
+/// own stream has its progress meanwhile, and closing that stream ends it.
+#[test]
+fn a_call_that_takes_long_leaves_the_others_served_over_http() {
+    use std::net::{Ipv4Addr, TcpStream};
+    let Some(project) = shapes("long-http") else {
+        return;
+    };
+    let served = Served::start(&project, Some("call=2,margin=2,probe=10"));
+    let (_, opened) = served.call(1, "open_workspace", "{}");
+    let handle = json_string(&opened, "workspace").expect("a handle");
+    let (_, delayed) = served.call(
+        2,
+        "evaluate",
+        &delay_evaluation(&handle, "computes", 40_000),
+    );
+    assert!(delayed.contains("\"isError\":false"), "{delayed}");
+    let began = Instant::now();
+    let body = format!(
+        r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"senders","arguments":{{"selector":"area"}},"_meta":{{"progressToken":"p-1",{}}}}}}}"#,
+        &MODERN_META[9..MODERN_META.len() - 1]
+    );
+    let port = served.port;
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: senders\r\nContent-Length: {}\r\n\r\n{body}",
+        served.token,
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut seen = String::new();
+    while !seen.contains("notifications/progress") {
+        let mut line = String::new();
+        assert!(reader.read_line(&mut line).unwrap() > 0, "{seen}");
+        seen.push_str(&line);
+    }
+    assert!(seen.contains("senders: "), "{seen}");
+    let (status, seven) = served.call(
+        4,
+        "evaluate",
+        &format!(r#"{{"workspace":"{handle}","source":"3 + 4"}}"#),
+    );
+    assert_eq!(status, 200, "{seven}");
+    assert!(seven.contains('7'), "{seven}");
+    std::thread::sleep(Duration::from_secs(3));
+    drop(reader);
+    let (status, info) = served.call(5, "image_info", "{}");
+    assert_eq!(status, 200, "{info}");
+    assert!(
+        began.elapsed() < Duration::from_secs(40),
+        "the closed stream didn't end its call"
+    );
+    let (status, errors) = served.stop();
+    assert!(status.success(), "{errors}");
+    assert!(
+        !errors.contains("hung") && errors.contains("asking the endpoint"),
+        "{errors}"
+    );
 }
 
 /// m8: many connections at once on the held port all reach the image through the hop, none

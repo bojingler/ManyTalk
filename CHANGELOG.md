@@ -863,6 +863,11 @@ them now: rename yours.
 
 ### Fixed
 
+- **A tool call that takes minutes no longer ends the image.** Under `manytalk mcp` and `serve --project --mcp` a call that took longer than
+  a minute, such as `adopt_changes` after a branch with 2,000 changed files was checked out, counted as hung: the image was restarted, and every workspace with its objects
+  was gone. Now such a call is at work. Meanwhile pings are answered, other workspaces go on, a cancel is heard, and
+  progress is reported to a client that asks for it. Beside a call that writes code no new evaluation begins, and its cancel leaves it to its end, which the
+  next reply says. What really stands still is found within about two minutes ([a call that takes long](docs/use/cli.md#a-call-that-takes-long)).
 - **An actor whose receiver is a stand-in for a remote object sends its home one message a turn, and no longer two.** Before each turn the
   runtime asks the receiver whether it takes the message (`acceptsActorMessage:`), and that question went to the home as well. The stand-in
   answers it now, unless the object's class has a method of its own for it.

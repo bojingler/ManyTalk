@@ -426,6 +426,12 @@ McpWorkspace >> hasGatingNotices [
 ]
 
 { #category : #notices }
+McpWorkspace >> hasUntoldNotices [
+	"Whether the gate would have something to look at: a notice that I keep, or one in my queue that nobody has read yet."
+	^ noticeQueue looksEmpty not or: [ self hasGatingNotices ]
+]
+
+{ #category : #notices }
 McpWorkspace >> lowSpaceTold [
 	"The low-space state I was last delivered (ADR-032 E.11.10; slice WS-LS4): normal until a notice of another reached me."
 	^ lowSpaceTold ifNil: [ 'normal' ]

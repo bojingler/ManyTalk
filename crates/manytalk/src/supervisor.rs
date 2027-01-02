@@ -144,7 +144,7 @@ const EVALUATE_DEFAULT: Duration = Duration::from_secs(60);
 const SERVER_REQUEST_HOLD: Duration = Duration::from_secs(600 + 60);
 
 /// The watchdog's limits (J.6, J.11: judgements, each default with its reason), set by
-/// [`LIMITS_ENV`] as `name=seconds` pairs separated by commas — `silence`, `slice`, `round`, `work`,
+/// [`LIMITS_ENV`] as `name=seconds` pairs separated by commas — `silence`, `slice`, `round`, `work`, `still`,
 /// `call`, `margin`, `probe`, `accept`, `stop`, `progress`, `window`, `hold` (for the tests), and
 /// `restarts` a count —, the defaults otherwise; a debug build, which the tests run under load and
 /// Claude Code does not, triples every default time but `hold`'s, never a time the variable sets.
@@ -165,6 +165,10 @@ pub(crate) struct Limits {
     /// that goes round in circles counts them too, and is to be found one day; a source file takes well
     /// below a millisecond, so that a million of them end far before.
     pub work: Duration,
+    /// How long a work that the endpoint waits for may stand still before the endpoint answers no ping
+    /// (60 s): nothing of the image runs but the endpoint. The image counts it, and [`Limits::work`] for
+    /// such a work in all ([`Limits::host_pair`]).
+    pub still: Duration,
     /// A browsing call's deadline before the parent asks the endpoint whether it is alive (30 s,
     /// J.6).
     pub call: Duration,
@@ -217,6 +221,7 @@ impl Default for Limits {
             slice: seconds(10),
             round: seconds(120),
             work: seconds(1800),
+            still: seconds(60),
             call: seconds(30),
             margin: seconds(30),
             probe: seconds(30),
@@ -243,6 +248,15 @@ impl Limits {
         }
     }
 
+    /// The limits that the endpoint itself counts, in milliseconds, as a word of the host's:
+    /// `still` and `work` (`McpEndpoint >> start`).
+    pub(crate) fn host_pair(&self) -> (&'static str, String) {
+        (
+            "workLimits",
+            format!("{} {}", self.still.as_millis(), self.work.as_millis()),
+        )
+    }
+
     /// Reads `name=seconds,…` over the defaults.
     pub(crate) fn parse(text: &str) -> Result<Limits, String> {
         let mut limits = Limits::default();
@@ -262,6 +276,7 @@ impl Limits {
                 "slice" => limits.slice = time,
                 "round" => limits.round = time,
                 "work" => limits.work = time,
+                "still" => limits.still = time,
                 "call" => limits.call = time,
                 "margin" => limits.margin = time,
                 "probe" => limits.probe = time,

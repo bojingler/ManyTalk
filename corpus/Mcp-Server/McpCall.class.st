@@ -116,6 +116,21 @@ McpCall >> isEvaluation [
 	^ kind == #evaluate or: [ kind == #choose ]
 ]
 
+{ #category : #testing }
+McpCall >> writes [
+	"Whether the call changes code or files: no tool that only reads, and none that a workspace's session carries out."
+	^ ((row at: 4) includes: #readOnly) not and: [ (row at: 3) ~~ #workspace ]
+]
+
+{ #category : #accessing }
+McpCall >> targetWordsIn: aDictionary [
+	"What the call wrote, for a sentence: the class with its selector or protocol, or the package, that it names, or the files that its result aDictionary has."
+	| words |
+	words := #('class' 'selector' 'protocol' 'name' 'package') select: [ :each | (self argument: each) isKindOf: String ].
+	words isEmpty ifTrue: [ ^ (aDictionary at: 'files' ifAbsent: [ #() ]) size printString, ' files' ].
+	^ words inject: '' into: [ :all :each | all isEmpty ifTrue: [ self argument: each ] ifFalse: [ all, ' ', (self argument: each) ] ]
+]
+
 { #category : #accessing }
 McpCall >> progressToken [
 	^ progressToken

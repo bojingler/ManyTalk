@@ -105,9 +105,9 @@ McpHttp >> serveRound [
 	| var any epoch |
 	epoch := Processor eventCount.
 	any := false.
-	[ inbox isEmpty ] whileFalse: [ | item |
+	[ endpoint hasDeferred not and: [ inbox isEmpty ] ] whileFalse: [ | item |
 		any := true.
-		item := inbox next.
+		item := endpoint hasDeferred ifTrue: [ endpoint takeDeferred ] ifFalse: [ inbox next ].
 		endpoint serveBrowserAnswers.
 		(self take: item) ifFalse: [ ^ false ] ].
 	(endpoint serveSlice or: [ any ]) ifTrue: [
@@ -139,6 +139,26 @@ McpHttp >> take: anItem [
 ]
 
 { #category : #serving }
+McpHttp >> takeBeside [
+	"While the endpoint waits for a work (McpEndpoint >> takeBeside): my inbox's items taken, each served now or put aside. Answers whether there was one."
+	| var any |
+	any := false.
+	[ inbox isEmpty ] whileFalse: [ | item kind var key |
+		item := inbox next.
+		any := true.
+		key := nil.
+		kind := item kind.
+		(kind == #cancel or: [ kind == #gone or: [ kind == #delete ] ])
+			ifTrue: [ self take: item ]
+			ifFalse: [
+				kind == #end ifFalse: [ key := item isModern ifTrue: [ item exchange ] ifFalse: [ item session ] ].
+				(kind ~~ #end and: [ endpoint isTextServedBeside: item text ])
+					ifTrue: [ (endpoint holdsPing: item text item: item) ifFalse: [ self deliver: item ] ]
+					ifFalse: [ endpoint defer: item text: (kind == #end ifTrue: [ '{}' ] ifFalse: [ item text ]) exchange: item exchange session: key ] ] ].
+	^ any
+]
+
+{ #category : #serving }
 McpHttp >> answerDelete: anItem [
 	"DELETE of a legacy session: ended when the endpoint holds it (#deleted), else #unknownSession."
 	| queue |
@@ -153,7 +173,7 @@ McpHttp >> answerDelete: anItem [
 { #category : #serving }
 McpHttp >> deliver: anItem [
 	"A message (#request, #initialize, #notification): handed to the endpoint under its scope — an initialize under a session key minted now, a legacy message under its session (#unknownSession when the endpoint holds none), a modern one under its exchange —, what the endpoint sends meanwhile held, so that an initialize's session id goes before its response, and a notification answered #accepted."
-	| queue key failed held |
+	| queue key failed var held |
 	queue := SharedQueue on: anItem reply.
 	key := anItem isModern
 		ifTrue: [ anItem exchange ]
@@ -161,14 +181,19 @@ McpHttp >> deliver: anItem [
 	(anItem isModern not and: [ anItem kind ~~ #initialize and: [ (endpoint hasLegacySession: key) not ] ]) ifTrue: [
 		^ self put: (McpHttpItem kind: #unknownSession) on: queue ].
 	anItem kind == #notification ifFalse: [ exchanges at: anItem exchange put: queue ].
-	holding := OrderedCollection new.
-	holdingFor := anItem exchange.
+	"A request's messages go at once: it may take long, and report its progress. The opening of a session and a notification never do."
+	anItem kind == #request ifFalse: [
+		holding := OrderedCollection new.
+		holdingFor := anItem exchange ].
 	failed := [ endpoint receive: anItem text exchange: anItem exchange session: key. false ] on: Error do: [ :error | error return: true ].
-	held := holding.
-	holding := nil.
-	holdingFor := nil.
+	held := #().
+	anItem kind == #request ifFalse: [
+		held := holding.
+		holding := nil.
+		holdingFor := nil ].
 	failed ifTrue: [
 		"A failure of the endpoint itself ends this exchange alone, as a connection's failure ends its task alone."
+		(anItem kind == #request and: [ (exchanges includesKey: anItem exchange) not ]) ifTrue: [ ^ self ].
 		exchanges removeKey: anItem exchange ifAbsent: [ nil ].
 		^ self put: (McpHttpItem kind: #failed) on: queue ].
 	(anItem kind == #initialize and: [ endpoint hasLegacySession: key ]) ifTrue: [ self put: (McpHttpItem kind: #session text: key) on: queue ].

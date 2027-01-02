@@ -6526,3 +6526,270 @@ McpEndpointFixture >> mcpIn [
 		do: [ :each | self assert: (message includesSubstring: each) description: message ] ]
 		ensure: [ capabilities := nil ]
 ]
+
+{ #category : #'support - work beside' }
+McpEndpointTest >> lineOf: aMethod params: someParams id: anIdOrNil [
+	"The text of a modern request, or of a notification for nil, as a carrier's inbox has it."
+	| message |
+	someParams at: '_meta' put: self meta.
+	message := Dictionary new at: 'jsonrpc' put: '2.0'; at: 'method' put: aMethod; at: 'params' put: someParams; yourself.
+	anIdOrNil isNil ifFalse: [ message at: 'id' put: anIdOrNil ].
+	^ Json render: message
+]
+
+{ #category : #'support - work beside' }
+McpEndpointTest >> lineOfCall: aTool arguments: someArguments id: anId [
+	^ self lineOf: 'tools/call' params: (Dictionary new at: 'name' put: aTool; at: 'arguments' put: someArguments; yourself) id: anId
+]
+
+{ #category : #'support - work beside' }
+McpEndpointTest >> lineOfPing: anId [
+	"A ping of the supervisor's: no version, so it is a legacy one before any initialize."
+	^ Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: anId; at: 'method' put: 'ping'; yourself)
+]
+
+{ #category : #'support - work beside' }
+McpEndpointTest >> lineOfCancel: anId [
+	^ self lineOf: 'notifications/cancelled' params: (Dictionary new at: 'requestId' put: anId; yourself) id: nil
+]
+
+{ #category : #'support - work beside' }
+McpEndpointTest >> delayed: aSymbol with: someLines do: aBlock [
+	"Evaluate aBlock, which calls a tool, while every work is delayed as aSymbol says (McpWork class >> delay:millis:), and someLines wait at the endpoint's inbox from the beginning. Answers the inbox."
+	| inbox |
+	inbox := SharedQueue new: 64.
+	someLines do: [ :each | inbox nextPut: each ].
+	endpoint inbox: inbox.
+	McpWork delay: aSymbol millis: 0.
+	[ aBlock value: inbox ] ensure: [ McpWork delay: nil millis: 0 ].
+	^ inbox
+]
+
+{ #category : #'support - work beside' }
+McpEndpointTest >> passMillis: anInteger [
+	"Let anInteger milliseconds of the monotonic clock pass, which the reference executor's sleeps don't wait for."
+	| until |
+	until := SystemClock monotonicMillis + anInteger.
+	[ SystemClock monotonicMillis < until ] whileTrue: [ SystemClock sleepMillis: 1 ]
+]
+
+{ #category : #'support - work beside' }
+McpEndpointTest >> serveDeferred [
+	"What the serving loop does with the messages put aside, before it takes another."
+	[ endpoint hasDeferred ] whileTrue: [ endpoint receive: endpoint takeDeferred ]
+]
+
+{ #category : #'support - work beside' }
+McpEndpointTest >> orderOf: someIds [
+	"someIds in the order in which they were answered, those that were."
+	^ ((transport sentObjects select: [ :each | (each includesKey: 'id') and: [ someIds includes: (each at: 'id') ] ]) collect: [ :each | each at: 'id' ]) asArray
+]
+
+{ #category : #'tests - work beside' }
+McpEndpointTest >> testWhileAWorkReadsTheOthersAreServed [
+	"A read that takes long: a ping, a list and another workspace's evaluation are answered before it, and it is the evaluation that lets it go on. What asks for code waits, and comes after it in its order."
+	| handle other |
+	handle := self open: 'reads'.
+	other := self open: 'goes on'.
+	self
+		delayed: #waits
+		with: {
+			self lineOfPing: 'ping'.
+			self lineOfCall: 'find_class' arguments: (Dictionary new at: 'pattern' put: 'McpWork'; yourself) id: 'find'.
+			self lineOfCall: 'evaluate' arguments: (Dictionary new at: 'workspace' put: other; at: 'source' put: 'McpWork goOn. 3 + 4'; yourself) id: 'evaluate'.
+			self lineOf: 'tools/list' params: Dictionary new id: 'list' }
+		do: [ :inbox |
+			self callAsync: 'senders' arguments: (Dictionary new at: 'workspace' put: handle; at: 'selector' put: 'goOn'; yourself) id: 'senders' ].
+	self serveUntil: [ (transport responseTo: 'evaluate') notNil ].
+	self assert: (transport responseTo: 'find') isNil.
+	self serveDeferred.
+	self assert: #('ping' 'list') asArray equals: ((self orderOf: #('ping' 'list' 'evaluate' 'senders' 'find')) copyFrom: 1 to: 2).
+	self assert: 'find' equals: (self orderOf: #('ping' 'list' 'evaluate' 'senders' 'find')) last.
+	self assert: '7' equals: ((self structured: ((transport responseTo: 'evaluate') at: 'result')) at: 'printString').
+	self assert: (((transport responseTo: 'senders') at: 'result') at: 'isError') equals: false
+]
+
+{ #category : #'tests - work beside' }
+McpEndpointTest >> testWhileAWorkWritesNoEvaluationBegins [
+	"A write that takes long: an evaluation that runs already is answered meanwhile, as a ping is; one that is asked for now begins after the write, which goes on once the first is answered."
+	| handle other inbox answered |
+	handle := self open: 'writes'.
+	other := self open: 'runs'.
+	self removeFixtureSelector: #besideAWrite.
+	answered := [ (transport responseTo: 'running') notNil and: [
+		McpWork goOn.
+		true ] ].
+	inbox := McpScriptedInbox new.
+	inbox
+		line: (self lineOfCall: 'evaluate' arguments: (Dictionary new at: 'workspace' put: other; at: 'source' put: 'McpEndpointFixture includesSelector: #besideAWrite'; yourself) id: 'new') when: [ true ];
+		line: (self lineOfPing: 'ping') when: answered.
+	endpoint inbox: inbox.
+	[ self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: other; at: 'source' put: '[ McpWork isWaiting ] whileFalse: [ SystemClock sleepMillis: 1 ]. 5'; yourself) id: 'running'.
+	  McpWork delay: #waits millis: 0.
+	  self callAsync: 'save_method' arguments: (self saveArguments: 'besideAWrite ^ 1' in: handle base: 'absent') id: 'save'.
+	  self serveDeferred.
+	  self awaitResponse: 'new'.
+	  self assert: #('running' 'ping' 'save' 'new') asArray equals: (self orderOf: #('ping' 'running' 'save' 'new')).
+	  self assert: 'true' equals: ((self structured: ((transport responseTo: 'new') at: 'result')) at: 'printString') ]
+		ensure: [ self removeFixtureSelector: #besideAWrite ]
+]
+
+{ #category : #'tests - work beside' }
+McpEndpointTest >> testACancelEndsAReadThatWouldNeverEnd [
+	"The client's cancel of a read that waits for what never comes: no reply, and the next call is served."
+	self
+		delayed: #stands
+		with: { self lineOfCancel: 'senders' }
+		do: [ :inbox | self callAsync: 'senders' arguments: (Dictionary new at: 'selector' put: 'goOn'; yourself) id: 'senders' ].
+	self assert: (transport responseTo: 'senders') isNil.
+	self assert: 0 equals: endpoint callsInFlight.
+	self assert: ((self structured: (self call: 'find_class' arguments: (Dictionary new at: 'pattern' put: 'McpWork'; yourself))) at: 'classes') notEmpty
+]
+
+{ #category : #'tests - work beside' }
+McpEndpointTest >> testAWriteGoesToItsEndInSpiteOfItsCancel [
+	"The client's cancel of a write that has begun: no reply, the method is there, and the next reply says so, once."
+	| handle other var reply |
+	handle := self open: 'writes'.
+	other := self open: 'lets go on'.
+	self removeFixtureSelector: #besideAWrite.
+	[ self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: other; at: 'source' put: '| until | [ McpWork isWaiting ] whileFalse: [ SystemClock sleepMillis: 1 ]. until := SystemClock monotonicMillis + 500. [ SystemClock monotonicMillis < until ] whileTrue: [ SystemClock sleepMillis: 1 ]. McpWork goOn'; yourself) id: 'running'.
+	  self
+		delayed: #waits
+		with: { self lineOfCancel: 'save' }
+		do: [ :inbox | self callAsync: 'save_method' arguments: (self saveArguments: 'besideAWrite ^ 1' in: handle base: 'absent') id: 'save' ].
+	  self assert: (transport responseTo: 'save') isNil.
+	  self assert: (McpEndpointFixture includesSelector: #besideAWrite).
+	  reply := self call: 'image_info' arguments: Dictionary new.
+	  self assert: 1 equals: ((self structured: reply) at: 'completedAfterCancel') size.
+	  self assert: ((self text: reply) includesSubstring: 'save_method had begun to write when it was cancelled, and was completed: McpEndpointFixture').
+	  self deny: ((self structured: (self call: 'image_info' arguments: Dictionary new)) includesKey: 'completedAfterCancel') ]
+		ensure: [ self removeFixtureSelector: #besideAWrite ]
+]
+
+{ #category : #'tests - work beside' }
+McpEndpointTest >> testAPingWaitsWhileTheWorkStandsStill [
+	"A work that waits for what never comes: pings are answered until it has stood still for the limit, and not from then on. The supervisor restarts the image for that. Lists and cancels are still heard; the ping is answered where the work ends after all."
+	| inbox stands |
+	endpoint stillMillis: 200 workMillis: 3600000.
+	stands := [ endpoint workStands ].
+	inbox := McpScriptedInbox new.
+	inbox
+		line: (self lineOfPing: 'early') when: [ true ];
+		line: (self lineOfPing: 'late') when: stands;
+		line: (self lineOf: 'tools/list' params: Dictionary new id: 'list') when: stands;
+		line: (self lineOfCancel: 'senders') when: stands.
+	endpoint inbox: inbox.
+	McpWork delay: #stands millis: 0.
+	self callAsync: 'senders' arguments: (Dictionary new at: 'selector' put: 'goOn'; yourself) id: 'senders'.
+	self assert: #('early' 'list' 'late') asArray equals: (self orderOf: #('early' 'late' 'list'))
+]
+
+{ #category : #'tests - work beside' }
+McpEndpointTest >> testAWorkThatGoesOnForEverIsFoundInTheEnd [
+	"A work that computes stands never still, and is no work any more after the limit for all of it."
+	| work |
+	work := McpWork call: nil steps: nil.
+	self passMillis: 20.
+	work lookWithin: 3600000 inAll: 0.
+	self deny: work stands description: 'too early for a look'.
+	work lookWithin: 4 inAll: 1.
+	self assert: work stands
+]
+
+{ #category : #'tests - work beside' }
+McpEndpointTest >> testACallThatWaitsForTheWorkCanBeCancelledAndKeepsItsPlace [
+	"A call put aside is dropped by its cancel, and a workspace's later call isn't served before its earlier one."
+	| handle other |
+	handle := self open: 'in order'.
+	other := self open: 'goes on'.
+	self
+		delayed: #waits
+		with: {
+			self lineOfCall: 'method_source' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpWork'; at: 'side' put: 'class'; at: 'selector' put: 'goOn'; yourself) id: 'first'.
+			self lineOfCall: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: '1'; yourself) id: 'second'.
+			self lineOfCall: 'find_class' arguments: (Dictionary new at: 'pattern' put: 'McpWork'; yourself) id: 'dropped'.
+			self lineOfCancel: 'dropped'.
+			self lineOfCall: 'evaluate' arguments: (Dictionary new at: 'workspace' put: other; at: 'source' put: 'McpWork goOn'; yourself) id: 'other' }
+		do: [ :inbox | self callAsync: 'senders' arguments: (Dictionary new at: 'selector' put: 'goOn'; yourself) id: 'senders' ].
+	self serveDeferred.
+	self awaitResponse: 'second'.
+	self assert: #('senders' 'first' 'second') asArray equals: (self orderOf: #('senders' 'first' 'second' 'dropped'))
+]
+
+{ #category : #'tests - work beside' }
+McpEndpointTest >> testALongWorkReportsItsProgress [
+	"A call with a progress token hears how long its work goes on, each time more, and how many steps are done where the work tells them."
+	| handle reports params work |
+	handle := self open: 'goes on'.
+	endpoint progressIntervalMillis: 1.
+	self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: '| until | [ McpWork isWaiting ] whileFalse: [ SystemClock sleepMillis: 1 ]. until := SystemClock monotonicMillis + 700. [ SystemClock monotonicMillis < until ] whileTrue: [ SystemClock sleepMillis: 1 ]. McpWork goOn'; yourself) id: 'running'.
+	params := Dictionary new at: 'name' put: 'senders'; at: 'arguments' put: (Dictionary new at: 'selector' put: 'goOn'; yourself); yourself.
+	self
+		delayed: #waits
+		with: #()
+		do: [ :inbox | | meta |
+			meta := self meta.
+			meta at: 'progressToken' put: 'token'.
+			params at: '_meta' put: meta.
+			self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: 'senders'; at: 'method' put: 'tools/call'; at: 'params' put: params; yourself) ].
+	reports := ((transport notifications: 'notifications/progress') select: [ :each | ((each at: 'params') at: 'progressToken') = 'token' ]) collect: [ :each | each at: 'params' ].
+	self assert: reports notEmpty.
+	self assert: (reports allSatisfy: [ :each | (each at: 'message') beginsWith: 'senders: ' ]).
+	2 to: reports size do: [ :index | self assert: ((reports at: index) at: 'progress') > ((reports at: index - 1) at: 'progress') ].
+	work := McpWork newSteps.
+	(ToolSession on: McpReplyCapture new) steps: work; noteStep: 3 of: 10 what: 'changes'.
+	self assert: 2 equals: (McpWork call: nil steps: work) done.
+	self assert: 10 equals: (McpWork call: nil steps: work) total
+]
+
+{ #category : #'tests - work beside' }
+McpEndpointTest >> testOnlyWhatNeedsItsWorkspaceIsServedBesideAWork [
+	"The calls that are served while the endpoint waits for a work, by name, over the whole tool table: a tool added is not one of them until somebody has looked whether it asks for code."
+	| handle reading writing |
+	handle := self open: 'asks'.
+	reading := OrderedCollection new.
+	writing := OrderedCollection new.
+	(McpTools rowsFor: #all) do: [ :row | | params |
+		params := Dictionary new at: 'name' put: (row at: 1); at: 'arguments' put: (Dictionary new at: 'workspace' put: handle; yourself); yourself.
+		(endpoint serves: params besideACallOf: 'senders') ifTrue: [ reading add: (row at: 1) ].
+		(endpoint serves: params besideACallOf: 'adopt_changes') ifTrue: [ writing add: (row at: 1) ] ].
+	self assert: #('answer_evaluation' 'evaluate' 'inspect' 'release' 'run_tests') asArray equals: reading asArray sorted.
+	self assert: #('answer_evaluation') asArray equals: writing asArray
+]
+
+{ #category : #'tests - work beside' }
+McpEndpointTest >> testAHandlerThatGoesOverManyFilesBreathes [
+	"A loop in the endpoint's own process: a ping is answered in it, and a cancel ends the call there. Without a call in hand nothing is served."
+	| inbox call var rounds var goneOn |
+	inbox := McpScriptedInbox new.
+	inbox
+		line: (self lineOfPing: 'ping') when: [ true ];
+		line: (self lineOfCancel: 'long') when: [ (transport responseTo: 'ping') notNil ].
+	endpoint inbox: inbox.
+	self passMillis: 300.
+	endpoint breathe.
+	self assert: (transport responseTo: 'ping') isNil.
+	call := McpCall
+		id: 'long'
+		scope: #stdio
+		exchange: nil
+		era: #modern
+		version: '2026-07-28'
+		row: (McpTools rows detect: [ :each | (each at: 1) = 'adopt_changes' ])
+		arguments: Dictionary new
+		progressToken: nil.
+	rounds := 0.
+	goneOn := false.
+	endpoint calls add: call.
+	endpoint working: call do: [
+		[ rounds < 100 ] whileTrue: [
+			rounds := rounds + 1.
+			self passMillis: 50.
+			endpoint breathe ].
+		goneOn := true ].
+	self deny: goneOn.
+	self assert: (rounds between: 5 and: 90).
+	self assert: (transport responseTo: 'ping') notNil.
+	self assert: 0 equals: endpoint callsInFlight
+]

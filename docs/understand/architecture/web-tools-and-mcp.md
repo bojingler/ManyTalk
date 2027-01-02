@@ -377,6 +377,17 @@ The endpoint's loop (`serveFrom:`, `McpHttp >> serveRound`) and each workspace's
 
 A browser tab's session and an HTTP exchange's connection task still poll their sockets.
 
+### Work beside the loop
+
+What the endpoint's own session does for a call, and what the endpoint asks the package manager or the sources writer, may take
+minutes. So it runs in a `Task` (`McpWork`) or is a request already, and the handler waits for it in
+`McpEndpoint >> await:ending:steps:mayEnd:` (ADR-035's note "a tool call that takes long"). From a quarter of a second on
+that wait is a small loop of its own, `serveBeside`. It answers pings, hears cancels and serves the workspaces' calls that ask for no code; while
+the call writes code, only the evaluations that run already. Every other message is put aside and taken, in its order, before the carrier's
+next. Nothing served there may ask for code or wait, since the handler is still on the stack. Every five seconds the loop looks whether
+the work moves. If nothing but the endpoint has run for a minute, or the work takes longer than half an hour, pings are kept, and
+the supervisor restarts the image.
+
 ### The stdio host
 
 `manytalk mcp` is a front and a body (ADR-035 C.3, J.9; D127; WS-MC1b):
@@ -414,7 +425,7 @@ and both tokens. The child runs the body over a framed pipe pair:
 
 - **The watchdog.** The child's reporter thread writes the health lines. The parent's watchdog
   takes a child for hung on silence, on a host loop whose slices stopped ending, or on a request
-  past its own deadline (a `Tracker` of the requests in flight, per workspace). An evaluation that waits at its
+  past its own deadline (a `Tracker` of the requests in flight, per workspace) whose endpoint then answers no ping. An evaluation that waits at its
   error is no request in flight.
 - **Restarts.** A crash or a hang is a kill and a new child, whose journal recovers the session
   ([below](#recovery)); the parent answers the requests in flight. Three restarts within ten

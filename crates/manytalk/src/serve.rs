@@ -1446,6 +1446,7 @@ fn serve_with(
             ("imageFormat", mt_heap::FORMAT_VERSION.to_string()),
             ("bytecode", mt_bytecode::BYTECODE_VERSION.to_string()),
             ("transport", "http".to_string()),
+            crate::supervisor::Limits::from_env().host_pair(),
         ];
         if let Some(project) = project {
             host.push(("project", project.project.name().to_string()));

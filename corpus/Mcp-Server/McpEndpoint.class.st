@@ -38,7 +38,7 @@ My four queues are quick ones, for one producer and one consumer. I run in one p
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'journalSetAside', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits', 'approvalsDue', 'backstop', 'wakes', 'missedWakes', 'suspect', 'backstopEnds', 'lowSpaceSeen', 'lowSpaceStub', 'cancelGrace' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'journalSetAside', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits', 'approvalsDue', 'backstop', 'wakes', 'missedWakes', 'suspect', 'backstopEnds', 'lowSpaceSeen', 'lowSpaceStub', 'cancelGrace', 'inbox', 'inputEnded', 'working', 'work', 'serving', 'deferred', 'undrained', 'quietMissed', 'completed', 'stillMillis', 'workMillis', 'breathed' ],
 	#category : 'Mcp-Server'
 }
 
@@ -252,6 +252,14 @@ McpEndpoint >> setTransport: aTransport [
 	backstop := self class backstopMillis.
 	wakes := Array new: 3 withAll: 0.
 	missedWakes := 0.
+	inputEnded := false.
+	serving := false.
+	deferred := OrderedCollection new.
+	undrained := OrderedCollection new.
+	quietMissed := false.
+	completed := OrderedCollection new.
+	stillMillis := self class stillMillis.
+	workMillis := self class workMillis.
 	started := false
 ]
 
@@ -418,6 +426,9 @@ McpEndpoint >> start [
 	"Make my own session and subscribe the transcript and the change records. Answers the receiver."
 	started ifTrue: [ ^ self ].
 	started := true.
+	(host at: 'workLimits' ifAbsent: [ nil ]) ifNotNil: [ :words | | limits |
+		limits := words substrings: ' '.
+		self stillMillis: (self integerOf: (limits at: 1)) workMillis: (self integerOf: (limits at: 2)) ].
 	capture := McpReplyCapture new.
 	session := ToolSession on: capture.
 	session sourcesWriter: sourcesWriter; listener: listener.
@@ -465,6 +476,7 @@ McpEndpoint >> serve: anInboxReference [
 { #category : #serving }
 McpEndpoint >> serveInbox: anInbox [
 	"The loop over anInbox, anything that answers isEmpty and next — a SharedQueue of the host's lines (serve:), or the stdio carrier itself (McpStdio, WS-MC1b): its messages taken, a slice served between them, a wait for an event when there was nothing to do (slice WS-K89: anInbox watchPuts — a queue watched, the stdio carrier's host signalling by itself), a clean stop at the end of the input."
+	inbox := anInbox.
 	anInbox watchPuts.
 	"ADR-032 E.11.10 (slice WS-LS4): every low-space level change signals me (watchLowSpace), as a put does."
 	RuntimeDiagnostics watchLowSpace.
@@ -491,14 +503,18 @@ McpEndpoint >> serveRoundOf: anInbox [
 	"serveFrom:'s round without its wait (slice WS-K89; the tests wait apart, McpEndpointTest >> loopOver:until:): the messages taken, a slice served; #ended at the end of the input or a restart, #busy when there was something to do, #idle when there was nothing — when serveFrom: waits."
 	| var any |
 	any := false.
-	[ anInbox isEmpty ] whileFalse: [ | item |
-		item := anInbox next.
+	[ deferred isEmpty and: [ anInbox isEmpty ] ] whileFalse: [ | item |
+		item := deferred isEmpty ifTrue: [ anInbox next ] ifFalse: [ deferred removeFirst at: 1 ].
 		(item isKindOf: String) ifFalse: [ ^ #ended ].
 		any := true.
 		self serveBrowserAnswers.
 		self receive: item.
-		"A rewind_image ends this image's serving (slice WS-RJ1): the lines not taken stay with the host for the next image."
-		restartRequest isNil ifFalse: [ ^ #ended ] ].
+		"A rewind_image ends this image's serving (slice WS-RJ1): the lines not taken stay with the host for the next image. Those taken while a work went on are answered here (callTool: refuses them)."
+		restartRequest isNil ifFalse: [
+			[ deferred isEmpty ] whileFalse: [ | late |
+				late := deferred removeFirst at: 1.
+				(late isKindOf: String) ifTrue: [ self receive: late ] ].
+			^ #ended ] ].
 	any := self serveSlice or: [ any ].
 	any := self serveLowSpace or: [ any ].
 	self judgeBackstop.
@@ -623,6 +639,9 @@ McpEndpoint >> missedWakes [
 McpEndpoint >> serveSlice [
 	"My work between messages: the transcript and the change records drained, every workspace's notices taken from its queue (slice WS-MV3), the tasks served — a watch task completed, an approval past its time ended — every workspace's replies taken, its cancels handed, its deadlines and progress served and its next call sent, a workspace whose session ended or that was idle too long closed. Answers whether there was anything to do."
 	| var busy |
+	quietMissed ifTrue: [
+		quietMissed := false.
+		calls isEmpty ifTrue: [ self closeUnitIfDue ] ].
 	self drainTranscript.
 	self drainChanges.
 	self checkFloorIfDue.
@@ -689,14 +708,14 @@ McpEndpoint >> changesNotWritten [
 McpEndpoint >> writesOwed [
 	"What the tools saved and no file has, since it could not be written (SourcesWriter >> owedTargets), as image_info lists it."
 	(sourcesWriter isNil or: [ floorWords notNil ]) ifTrue: [ ^ #() ].
-	^ [ session askSourcesWriter: #owedTargets with: #() ] on: Error do: [ :error | error return: { self textOfUnasked: error } ]
+	^ [ self askSourcesWriter: #owedTargets with: #() ] on: Error do: [ :error | error return: { self textOfUnasked: error } ]
 ]
 
 { #category : #accessing }
 McpEndpoint >> writeOwed: aSelector [
 	"Ask the sources writer to write what it could not before (aSelector, #writeOwed or #writeOwedAtTheEnd); the sentences for what is still missing."
 	(sourcesWriter isNil or: [ floorWords notNil ]) ifTrue: [ ^ #() ].
-	^ [ (session askSourcesWriter: aSelector with: #()) at: 2 ] on: Error do: [ :error | error return: { self textOfUnasked: error } ]
+	^ [ (self askSourcesWriter: aSelector with: #()) at: 2 ] on: Error do: [ :error | error return: { self textOfUnasked: error } ]
 ]
 
 { #category : #accessing }
@@ -775,6 +794,7 @@ McpEndpoint >> notification: aMethod params: someParams session: aKey [
 { #category : #receiving }
 McpEndpoint >> cancelExchange: anExchange [
 	"The carrier's cancel of every call of anExchange: under the modern revision over HTTP a response stream the client closed is that request's cancellation (C.5; WS-MC3)."
+	deferred := deferred reject: [ :each | (each at: 2) notNil and: [ (each at: 2) = anExchange ] ].
 	(calls select: [ :each | each exchange = anExchange ]) do: [ :each | self cancel: each for: #client ]
 ]
 
@@ -783,6 +803,7 @@ McpEndpoint >> cancelCall: anId scope: aKey [
 	"Cancel the call anId of the scope aKey, when one is in flight; a cancel of anything else is ignored (it has answered)."
 	| call |
 	anId isNil ifTrue: [ ^ self ].
+	(self dropDeferred: anId scope: aKey) ifTrue: [ ^ self ].
 	call := calls detect: [ :each | each id = anId and: [ each scope = aKey ] ] ifNone: [ nil ].
 	call isNil ifFalse: [ self cancel: call for: #client ]
 ]
@@ -1059,7 +1080,7 @@ McpEndpoint >> send: aDictionary exchange: anExchange [
 { #category : #calls }
 McpEndpoint >> callTool: anId params: someParams era: anEra version: aVersion scope: aScope exchange: anExchange [
 	"tools/call: a tool of the profile with an arguments object, else -32602; arguments that do not fit the tool's schema are a tool execution error; then the tool's handler, which answers the call now or once its workspace's session replied. A handler that fails answers a tool error with the failure's text. Since slice WS-MV3 (ADR-035 K.4) the call keeps the client's capabilities as this request declared them — a modern request's _meta, a legacy session's initialize — and a multi round-trip retry's requestState and inputResponses, read from the request's params and never from the tool's arguments, and the notice gate holds a call that changes or runs code while its workspace has notices not yet delivered (gate:). Since slice WS-MV5 (ADR-035 K.8) the sources writer polls the files before every call (pollDisk), so that what changed on disk reaches the workspaces' notices before the gate settles them."
-	| name arguments row meta token call problem walk |
+	| name arguments row meta token call problem |
 	name := someParams at: 'name' ifAbsent: [ nil ].
 	(name isKindOf: String) ifFalse: [ ^ self respondError: anId code: -32602 message: 'Invalid params: tools/call needs a tool name' data: nil exchange: anExchange ].
 	arguments := someParams at: 'arguments' ifAbsent: [ Dictionary new ].
@@ -1087,19 +1108,22 @@ McpEndpoint >> callTool: anId params: someParams era: anEra version: aVersion sc
 	calls add: call.
 	problem := McpTools problemOf: arguments for: row.
 	problem isNil ifFalse: [ ^ self fail: call tag: 'badRequest' text: problem ].
-	walk := self pollDisk.
-	self checkFloor.
-	(self refusesForFiles: call byWalk: walk) ifTrue: [ ^ self ].
-	(self gate: call) ifTrue: [ ^ self ].
-	self runHandlerOf: call
+	restartRequest isNil ifFalse: [ ^ self fail: call tag: 'restarted' text: 'the image restarts for rewind_image: this call was not carried out; ask again' ].
+	"While a work goes on, the calls served beside it (isToolServedBeside:) have nothing to wait for there, and ask for no code."
+	serving ifTrue: [ ^ self runHandlerOf: call ].
+	self working: call do: [ | walk |
+		walk := self pollDisk.
+		self checkFloor.
+		((self refusesForFiles: call byWalk: walk) or: [ self gate: call ]) ifFalse: [ self runHandlerOf: call ] ]
 ]
 
 { #category : #calls }
 McpEndpoint >> runHandlerOf: aCall [
 	"The tool's handler for aCall, a failure answered as a tool error with its text; also how an approved write is applied once the user answered (takeClientResponse:session:, updateTask:params:)."
-	[ self perform: (aCall row at: 6) with: aCall ]
-		on: Error
-		do: [ :error | error return: (self fail: aCall tag: 'unavailable' text: (aCall row at: 1), ' failed: ', (session failureText: error)) ]
+	self working: aCall do: [
+		[ self perform: (aCall row at: 6) with: aCall ]
+			on: Error
+			do: [ :error | error return: (self fail: aCall tag: 'unavailable' text: (aCall row at: 1), ' failed: ', (session failureText: error)) ] ]
 ]
 
 { #category : #calls }
@@ -1131,7 +1155,10 @@ McpEndpoint >> answer: aCall structured: aDictionary text: aString isError: aBoo
 Since slice WS-MV3 (ADR-035 K.4 item 1, the administrator's decision D140): a successful call naming a workspace first registers what it read, or the target it wrote (registerFor:), and the workspace's notices — the changes by other writers to what it registered, which replace C.4's changes made elsewhere — head the reply, before the call's own result, as many as fit the size the client passes inline (inlineLimitOf:); those so sent are delivered, the rest wait for the next reply. The answer of an approval task's call (task) becomes the task's result instead of a response, and delivers nothing (K.4 item 1: a task's result never counts)."
 	| tail head structured result delivered |
 	(calls includes: aCall) ifFalse: [ ^ self ].
-	aCall cancelling == #client ifTrue: [ ^ self forget: aCall ].
+	aCall cancelling == #client ifTrue: [
+		(aBoolean not and: [ aCall writes and: [ (self class gatedTools includes: aCall toolName) or: [ aCall toolName beginsWith: 'replay_' ] ] ]) ifTrue: [ self noteCompleted: aCall structured: aDictionary ].
+		^ self forget: aCall ].
+	serving ifTrue: [ ^ self answerBeside: aCall structured: aDictionary text: aString isError: aBoolean ].
 	self settleFor: aCall.
 	aBoolean ifFalse: [ self registerFor: aCall ].
 	structured := aDictionary.
@@ -1140,6 +1167,7 @@ Since slice WS-MV3 (ADR-035 K.4 item 1, the administrator's decision D140): a su
 	self reportNotWrittenInto: structured text: tail.
 	self reportJournalOf: aCall into: structured text: tail.
 	self reportFloorInto: structured text: tail.
+	self reportCompletedInto: structured text: tail.
 	head := StringBuilder new.
 	delivered := (aCall workspace isNil or: [ aCall task notNil ])
 		ifTrue: [ nil ]
@@ -1178,7 +1206,8 @@ McpEndpoint >> forget: aCall [
 	calls isEmpty ifTrue: [
 		quietPoints := quietPoints + 1.
 		lastQuiet := SystemClock monotonicMillis.
-		self closeUnitIfDue ]
+		"A unit's snapshot is asked of the sources writer, which a work may keep busy."
+		serving ifTrue: [ quietMissed := true ] ifFalse: [ self closeUnitIfDue ] ]
 ]
 
 { #category : #calls }
@@ -1500,6 +1529,8 @@ McpEndpoint >> startNextIn: aWorkspace [
 	"Send the workspace's next call, when none is in its session: its requests, each with an id of mine."
 	| call |
 	(aWorkspace current isNil and: [ aWorkspace queue notEmpty ]) ifFalse: [ ^ self ].
+	"No evaluation begins while code is written (serveBeside)."
+	(serving and: [ work writes and: [ aWorkspace queue first kind ~~ #choose ] ]) ifTrue: [ ^ self ].
 	call := aWorkspace queue removeFirst.
 	aWorkspace current: call.
 	call kind == #tests ifTrue: [ aWorkspace clearTestProgress ].
@@ -1565,7 +1596,7 @@ McpEndpoint >> serveWorkspace: aWorkspace [
 		call cancelling isNil ifFalse: [ self handCancelOf: call ].
 		(call isEvaluation and: [ call isProgressDue: progressMillis ]) ifTrue: [ self progressOf: call ] ].
 	self startNextIn: aWorkspace.
-	(aWorkspace hasEnded and: [ aWorkspace isClosed not ]) ifTrue: [
+	(serving not and: [ aWorkspace hasEnded and: [ aWorkspace isClosed not ] ]) ifTrue: [
 		busy := true.
 		self close: aWorkspace ].
 	^ busy
@@ -2378,7 +2409,10 @@ McpEndpoint >> lossesOf: aCall in: aClassName [
 	class := Smalltalk at: aClassName asSymbol ifAbsent: [ nil ].
 	(class ~~ nil and: [ Behavior isClass: class ]) ifFalse: [ ^ #() ].
 	renamed := (aCall argument: 'renamed') ifNotNil: [ :names | (names associations collect: [ :each | { each key asSymbol. each value asSymbol } ]) asArray ].
-	changes := [ (PackageManager classify: (ClassDefinitionReader read: (aCall argument: 'definition')) package: nil renamed: renamed against: class) changes ]
+	changes := [ | definition pairs |
+		definition := ClassDefinitionReader read: (aCall argument: 'definition').
+		pairs := renamed isNil ifTrue: [ nil ] ifFalse: [ renamed asReadOnlyCopy ].
+		(self beside: [ PackageManager classify: definition package: nil renamed: pairs against: class ]) changes ]
 		on: Error
 		do: [ :error | error return: nil ].
 	(changes isNil or: [ changes isOpen ]) ifTrue: [ ^ #() ].
@@ -2608,7 +2642,9 @@ McpEndpoint >> ask: anOperation args: someArguments for: aCall [
 { #category : #bases }
 McpEndpoint >> expectationsOf: someTargets [
 	"What a write expects of its targets in PackageManager's turn: an expectation list's entry for each — { key. state's text }, for a class { key. state's text. comment } —, the state as the manager reads it for a change (PackageManager expectationOf:, the list the browser's class pane passes too since the merge with slice WS-MV2), read before the write's bases are checked (refusesBase:of:for:), so that a change landing between the check and the turn — which a base checked here alone let through — makes the turn refuse the write as stale (the review of slice WS-MV3, carried over from WS-MV2's review, m5)."
-	^ (someTargets collect: [ :each | PackageManager expectationOf: (each at: 'key') ]) asArray asReadOnlyCopy
+	| keys |
+	keys := (someTargets collect: [ :each | each at: 'key' ]) asArray asReadOnlyCopy.
+	^ self beside: [ (keys collect: [ :each | PackageManager expectationOf: each ]) asArray asReadOnlyCopy ]
 ]
 
 { #category : #bases }
@@ -2621,20 +2657,406 @@ McpEndpoint >> expecting: someExpectations ask: anOperation args: someArguments 
 
 { #category : #session }
 McpEndpoint >> ask: anOperation args: someArguments origin: aHandleOrNil [
-	"The reply of my own session to one request of the tool protocol, its code changes made for aHandleOrNil: the session answers it at once, in this process (it evaluates nothing)."
-	| texts |
+	"The reply of my own session to one request of the tool protocol, its code changes made for aHandleOrNil: a session like mine answers it in a Task of its own, for which I wait and serve meanwhile (beside:; it evaluates nothing). In this process where the sources writer or the listener is an object of the tests."
+	| request text |
 	self start.
 	lastRequestId := lastRequestId + 1.
-	capture take.
-	session origin: aHandleOrNil.
-	[ session handleText: (Json render: (Dictionary new
+	request := Json render: (Dictionary new
 		at: 'id' put: lastRequestId;
 		at: 'op' put: anOperation;
 		at: 'args' put: someArguments;
-		yourself)) ] ensure: [ session origin: nil ].
-	texts := capture take.
-	texts isEmpty ifTrue: [ ^ Dictionary new at: 'error' put: (Dictionary new at: 'tag' put: 'unavailable'; at: 'text' put: anOperation, ' answered nothing'; yourself); yourself ].
-	^ Json parse: texts last
+		yourself).
+	text := (serving or: [ (self crosses: sourcesWriter) not or: [ (self crosses: listener) not ] ])
+		ifTrue: [ | texts |
+			capture take.
+			session origin: aHandleOrNil.
+			[ session handleText: request ] ensure: [ session origin: nil ].
+			texts := capture take.
+			texts isEmpty ifTrue: [ nil ] ifFalse: [ texts last ] ]
+		ifFalse: [ | writer tabs expected writer2 steps |
+			writer := sourcesWriter.
+			tabs := listener.
+			expected := session expected.
+			writer2 := session writingAs.
+			steps := McpWork newSteps.
+			self
+				beside: [ McpWork answer: request sourcesWriter: writer listener: tabs origin: aHandleOrNil expecting: expected writing: writer2 steps: steps ]
+				steps: steps
+				mayEnd: (self changesCode: anOperation args: someArguments) not ].
+	text isNil ifTrue: [ ^ Dictionary new at: 'error' put: (Dictionary new at: 'tag' put: 'unavailable'; at: 'text' put: anOperation, ' answered nothing'; yourself); yourself ].
+	^ Json parse: text
+]
+
+{ #category : #'work beside' }
+McpEndpoint class >> graceMillis [
+	"How long I wait for a work before I serve beside it: a work that is shorter, nearly every one, lets nothing in between."
+	^ 250
+]
+
+{ #category : #'work beside' }
+McpEndpoint class >> besideMillis [
+	"The longest wait beside a work without a look at the deadlines; an event ends it."
+	^ 200
+]
+
+{ #category : #'work beside' }
+McpEndpoint class >> stillMillis [
+	"How long a work may stand still before I answer no ping any more (lookAtWork), so that the supervisor restarts the image: a minute, unless the host says otherwise (workLimits)."
+	^ 60000
+]
+
+{ #category : #'work beside' }
+McpEndpoint class >> workMillis [
+	"The same for a work in all, which may go round in circles: half an hour, unless the host says otherwise."
+	^ 1800000
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> crosses: anObjectOrNil [
+	"Whether anObjectOrNil, my sources writer or listener, can be given to another process: no object of the tests."
+	^ anObjectOrNil isNil or: [ anObjectOrNil isKindOf: ActorReference ]
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> working: aCallOrNil do: aBlock [
+	"Evaluate aBlock, whose works (beside:) are aCallOrNil's. If its client cancels it during one that may end, aBlock ends there and the call is forgotten."
+	| before |
+	serving ifTrue: [ ^ aBlock value ].
+	before := working.
+	working := aCallOrNil.
+	breathed := SystemClock monotonicMillis.
+	^ [ aBlock on: McpCallCancelled do: [ :each |
+		aCallOrNil isNil ifTrue: [ each pass ].
+		each return: (self forget: aCallOrNil) ] ] ensure: [ working := before ]
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> beside: aBlock [
+	"The value of aBlock, which asks a service of the image and changes no code, evaluated in a Task; I serve meanwhile (await:ending:steps:mayEnd:)."
+	^ self beside: aBlock steps: nil mayEnd: true
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> beside: aBlock steps: aStorageOrNil mayEnd: aBoolean [
+	"The same for a work that tells its steps in aStorageOrNil (McpWork class >> newSteps); aBoolean whether a cancel ends it. In this process for a call that is served beside a work itself."
+	| task |
+	serving ifTrue: [ ^ aBlock value ].
+	task := Task execute: aBlock.
+	^ self await: task observation ending: task cancellation steps: aStorageOrNil mayEnd: aBoolean
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> askSourcesWriter: aSelector with: someArguments [
+	"The sources writer's answer, for which I wait as for a work: it may be busy for somebody else."
+	(sourcesWriter isKindOf: ActorReference) ifFalse: [ ^ sourcesWriter perform: aSelector withArguments: someArguments ].
+	^ self await: (sourcesWriter request: aSelector withArguments: someArguments) observation ending: nil steps: nil mayEnd: aSelector ~~ #snapshotUnit:
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> changesCode: anOperation args: someArguments [
+	"Whether an operation of my session changes code, so that it runs to its end even when its call is cancelled: half an adoption is worse than a wait. The look at what an adoption would do (check) changes nothing."
+	anOperation = 'code.loadFromDisk' ifTrue: [ ^ (someArguments at: 'check' ifAbsent: [ false ]) ~~ true ].
+	^ ToolSession codeChangingOperations includes: anOperation
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> await: aFuture ending: aCancellationOrNil steps: aStorageOrNil mayEnd: aBoolean [
+	"aFuture's value. Nothing that the image does for a call may keep me from answering a ping, a cancel and the workspaces (ADR-035's amendment (a tool call that takes long)): a work that lasts longer than graceMillis I serve beside (serveBeside), in this call, so that the handler that asked for it goes on where it was. What I do meanwhile asks for no code and waits for nobody (serving)."
+	| deadline var cancelled |
+	(serving or: [ started not ]) ifTrue: [ ^ aFuture value ].
+	aFuture watchSettlement ifTrue: [ ^ aFuture value ].
+	deadline := SystemClock monotonicMillis + self class graceMillis.
+	[ | epoch left |
+	epoch := Processor eventCount.
+	left := deadline - SystemClock monotonicMillis.
+	aFuture isPending and: [ left > 0 and: [
+		Processor awaitEventAfter: epoch forMillis: left.
+		true ] ] ] whileTrue.
+	aFuture isPending ifFalse: [ ^ aFuture value ].
+	cancelled := false.
+	work := McpWork call: working steps: aStorageOrNil.
+	serving := true.
+	[ [ | epoch |
+	epoch := Processor eventCount.
+	aFuture isPending and: [
+		(aBoolean and: [ work isCancelled ])
+			ifTrue: [
+				cancelled := true.
+				false ]
+			ifFalse: [
+				self serveBeside ifFalse: [ Processor awaitEventAfter: epoch forMillis: self class besideMillis ].
+				true ] ] ] whileTrue ] ensure: [
+		serving := false.
+		self answerHeldPings.
+		work := nil ].
+	cancelled ifTrue: [
+		aCancellationOrNil isNil ifFalse: [ aCancellationOrNil cancel ].
+		^ McpCallCancelled signal ].
+	^ aFuture value
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> serveBeside [
+	"My work between messages while a work goes on: the messages that need none of it, the replies, cancels, limits and progress of the workspaces' calls, the transcript, the work's own progress, and a look at whether it still moves. Everything else waits: the notices, the change records, the tasks, the approvals, whatever reads or changes code. Answers whether there was anything to do."
+	| var busy |
+	busy := self takeBeside.
+	self drainTranscript.
+	self serveBrowserCancels.
+	workspaces copy do: [ :each |
+		((each outbox looksEmpty not or: [ each current notNil or: [ each queue notEmpty ] ]) and: [ self mayAnswerBeside: each ])
+			ifTrue: [ (self serveWorkspace: each) ifTrue: [ busy := true ] ] ].
+	self progressOfWork.
+	self lookAtWork.
+	^ busy
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> mayAnswerBeside: aWorkspace [
+	"Whether what aWorkspace's session has answered can go to the client now: not where its evaluation has changed code, since a reply waits until the journal has every change that its call made (J.3), and the journal's entries are made once the work is done. The records are put aside for that (undrained), which keeps their queue from running over too."
+	| word |
+	aWorkspace outbox looksEmpty ifTrue: [ ^ true ].
+	changeQueue isNil ifTrue: [ ^ true ].
+	SystemChangeNotifier flush.
+	[ changeQueue isEmpty ] whileFalse: [ undrained addLast: changeQueue next ].
+	word := aWorkspace handle.
+	^ undrained noneSatisfy: [ :each |
+		(SystemChange classOf: each) == SystemChange and: [ each isThroughTools not and: [ each origin = word ] ] ]
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> takeBeside [
+	"Take the messages that wait at my carrier: each is served now (isServedBeside:) or put aside, and then taken in their order before any other once the work is done. Answers whether there was one."
+	| var any |
+	(transport respondsTo: #takeBeside) ifTrue: [ ^ transport takeBeside ].
+	inbox isNil ifTrue: [ ^ false ].
+	any := false.
+	[ inputEnded or: [ inbox isEmpty ] ] whileFalse: [ | item |
+		item := inbox next.
+		any := true.
+		(item isKindOf: String)
+			ifTrue: [ (self receiveBeside: item exchange: nil session: nil) ifFalse: [ self defer: item text: item exchange: nil session: nil ] ]
+			ifFalse: [
+				inputEnded := true.
+				deferred addLast: { item. nil. nil. nil. nil } ] ].
+	^ any
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> receiveBeside: aText exchange: anExchangeOrNil session: aSessionKeyOrNil [
+	"Receive the message aText if it can be served beside the work; whether it was. A ping waits while the work stands still (lookAtWork)."
+	(self isServedBeside: (self messageOrNilIn: aText)) ifFalse: [ ^ false ].
+	(self holdsPing: aText item: nil) ifFalse: [ self receive: aText exchange: anExchangeOrNil session: aSessionKeyOrNil ].
+	^ true
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> messageOrNilIn: aText [
+	^ [ self class messageIn: aText ] on: Error do: [ :error | error return: nil ]
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> isTextServedBeside: aText [
+	"isServedBeside: of the message aText, for a carrier that delivers it itself."
+	^ self isServedBeside: (self messageOrNilIn: aText)
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> holdsPing: aText item: anItemOrNil [
+	"Keep a ping that comes while the work stands still (lookAtWork), with the carrier's item if it has one; whether it was one."
+	| message |
+	work stands ifFalse: [ ^ false ].
+	message := self messageOrNilIn: aText.
+	((message isKindOf: Dictionary) and: [ (message at: 'method' ifAbsent: [ nil ]) = 'ping' ]) ifFalse: [ ^ false ].
+	work holdPing: { aText. anItemOrNil }.
+	^ true
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> breathe [
+	"Serve once, as beside a work, if graceMillis have passed since the last time: called in the loops of a handler that go over many files in my own process. Only where nothing is written yet, since a cancel ends the call here."
+	| now cancelled |
+	(serving or: [ working isNil ]) ifTrue: [ ^ self ].
+	now := SystemClock monotonicMillis.
+	now - breathed < self class graceMillis ifTrue: [ ^ self ].
+	work := McpWork call: working steps: nil.
+	serving := true.
+	cancelled := [
+		self serveBeside.
+		work isCancelled ] ensure: [
+			serving := false.
+			work := nil ].
+	breathed := SystemClock monotonicMillis.
+	cancelled ifTrue: [ McpCallCancelled signal ]
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> answerHeldPings [
+	"The pings that came while the work stood still: it goes on, or is done."
+	work heldPings do: [ :each |
+		(each at: 2) isNil ifTrue: [ self receive: (each at: 1) ] ifFalse: [ transport deliver: (each at: 2) ] ]
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> isServedBeside: aMessage [
+	"Whether aMessage needs nothing that the work has: what is no request is refused as ever, a notification, a ping, the opening of a session, a list, and some calls of tools (isToolServedBeside:)."
+	| method params |
+	(aMessage isKindOf: Dictionary) ifFalse: [ ^ true ].
+	method := aMessage at: 'method' ifAbsent: [ nil ].
+	"A response answers a question of mine, and a write may go on with it."
+	(method isKindOf: String) ifFalse: [ ^ (aMessage includesKey: 'method') ].
+	(aMessage includesKey: 'id') ifFalse: [ ^ true ].
+	(#('ping' 'initialize' 'server/discover' 'tools/list' 'resources/list' 'resources/templates/list') includes: method) ifTrue: [ ^ true ].
+	method = 'tools/call' ifFalse: [ ^ false ].
+	params := aMessage at: 'params' ifAbsent: [ nil ].
+	^ (params isKindOf: Dictionary) not or: [ self isToolServedBeside: params ]
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> isToolServedBeside: someParams [
+	"Whether the call of a tool needs its workspace alone: an evaluation, a test run, an inspection, a release, the answer to an evaluation that waits at its error, the cancel of one. While the work writes code only the last two: an evaluation that began in the middle of an adoption would see half of it. Not where the workspace has notices to be told of, which the gate looks at (K.4), a write that waits for the user, or an earlier call that waits for the work."
+	| name arguments workspace |
+	name := someParams at: 'name' ifAbsent: [ nil ].
+	arguments := someParams at: 'arguments' ifAbsent: [ nil ].
+	(arguments isKindOf: Dictionary) ifFalse: [ ^ false ].
+	name = 'cancel_evaluation' ifTrue: [ | pid |
+		pid := arguments at: 'pid' ifAbsent: [ nil ].
+		^ pid notNil and: [ workspaces anySatisfy: [ :each | each evaluationPid = pid ] ] ].
+	((work writes ifTrue: [ #('answer_evaluation') ] ifFalse: [ #('evaluate' 'answer_evaluation' 'run_tests' 'inspect' 'release') ]) includes: name) ifFalse: [ ^ false ].
+	workspace := self workspaceAt: (arguments at: 'workspace' ifAbsent: [ nil ]).
+	(workspace isNil or: [ workspace hasEnded or: [ workspace hasUntoldNotices ] ]) ifTrue: [ ^ false ].
+	(workspace approvalTask notNil and: [ workspace approvalTask isTerminal not ]) ifTrue: [ ^ false ].
+	^ deferred noneSatisfy: [ :each | (each at: 5) = workspace handle ]
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> serves: someParams besideACallOf: aTool [
+	"isToolServedBeside: while a call of aTool has its work done; for the tests."
+	| row |
+	row := McpTools rows detect: [ :each | (each at: 1) = aTool ].
+	work := McpWork
+		call: (McpCall id: 0 scope: #stdio exchange: nil era: #modern version: nil row: row arguments: Dictionary new progressToken: nil)
+		steps: nil.
+	^ [ self isToolServedBeside: someParams ] ensure: [ work := nil ]
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> defer: anItem text: aText exchange: anExchangeOrNil session: aSessionKeyOrNil [
+	"Keep anItem, a carrier's with the message aText, until the work is done: { it. its exchange. its scope. its request's id. the workspace its call names }."
+	| message params arguments |
+	message := (self messageOrNilIn: aText) ifNil: [ Dictionary new ].
+	params := message at: 'params' ifAbsent: [ nil ].
+	arguments := (params isKindOf: Dictionary) ifTrue: [ params at: 'arguments' ifAbsent: [ nil ] ] ifFalse: [ nil ].
+	deferred addLast: {
+		anItem.
+		anExchangeOrNil.
+		aSessionKeyOrNil ifNil: [ #stdio ].
+		self class idIn: message.
+		(arguments isKindOf: Dictionary) ifTrue: [ arguments at: 'workspace' ifAbsent: [ nil ] ] ifFalse: [ nil ] }
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> inbox: anInbox [
+	"Where I take messages while I wait for a work, as serveInbox: sets it; for the tests, which hand me theirs one by one."
+	inbox := anInbox
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> calls [
+	"The calls in flight; for the tests."
+	^ calls
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> workStands [
+	"Whether I wait for a work that stands still, so that no ping is answered; for the tests."
+	^ work notNil and: [ work stands ]
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> hasDeferred [
+	^ deferred notEmpty
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> takeDeferred [
+	"The oldest item put aside (defer:text:exchange:session:)."
+	^ deferred removeFirst at: 1
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> dropDeferred: anId scope: aKey [
+	"The client's cancel of a call that waits for the work: it is never begun. Whether there was one."
+	| entry |
+	entry := deferred detect: [ :each | (each at: 4) = anId and: [ (each at: 3) = aKey ] ] ifNone: [ ^ false ].
+	deferred remove: entry.
+	((entry at: 2) notNil and: [ transport respondsTo: #abandon: ]) ifTrue: [ transport abandon: (entry at: 2) ].
+	^ true
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> progressOfWork [
+	"notifications/progress for the work's call, if its client asked for it: the steps done of all where the work tells them, and how long the call goes on. Without steps each report's number is the next, which stays small beside the steps that may come."
+	| call done total params |
+	call := work call.
+	(call notNil and: [ call progressToken notNil and: [ call cancelling isNil and: [ work isProgressDue: progressMillis ] ] ]) ifFalse: [ ^ self ].
+	done := work done.
+	total := work total.
+	params := Dictionary new
+		at: 'progressToken' put: call progressToken;
+		at: 'progress' put: (call noteProgress: (done ifNil: [ 0 ]));
+		at: 'message' put: call toolName, ': ', (done isNil ifTrue: [ '' ] ifFalse: [ done printString, ' of ', total printString, ' ', work what, ', ' ]), work seconds printString, ' s';
+		yourself.
+	(total notNil and: [ (params at: 'progress') <= total ]) ifTrue: [ params at: 'total' put: total ].
+	self notify: 'notifications/progress' params: params exchange: call exchange
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> lookAtWork [
+	"Whether the work still moves (McpWork >> look). One that has stood still for stillMillis, or goes on for workMillis in all, is no work any more: no ping is answered then, and the supervisor, which asks by one, restarts the image (J.6)."
+	work lookWithin: stillMillis inAll: workMillis.
+	work stands ifFalse: [ self answerHeldPings ]
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> stillMillis: anInteger workMillis: anotherInteger [
+	"The limits of lookAtWork, the host's words or a test's."
+	stillMillis := anInteger.
+	workMillis := anotherInteger
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> answerBeside: aCall structured: aDictionary text: aString isError: aBoolean [
+	"The reply of a call served beside a work: its result alone. The notices, the journal's reports and the changes that no file has come with the next reply; the gate holds a call until they are told."
+	self drainTranscript.
+	self
+		respond: aCall id
+		result: (Dictionary new
+			at: 'content' put: { Dictionary new at: 'type' put: 'text'; at: 'text' put: aString; yourself };
+			at: 'structuredContent' put: aDictionary;
+			at: 'isError' put: aBoolean;
+			yourself)
+		era: aCall era
+		exchange: aCall exchange.
+	self forget: aCall
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> noteCompleted: aCall structured: aDictionary [
+	"aCall wrote, and was done although its client had cancelled it: kept for the next reply (reportCompletedInto:text:), and said on the Transcript."
+	| text |
+	text := aCall toolName, ' had begun to write when it was cancelled, and was completed: ', (aCall targetWordsIn: aDictionary).
+	completed addLast: text.
+	Transcript show: 'mcp endpoint: ', text; cr
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> reportCompletedInto: aDictionary text: aBuilder [
+	"The writes completed in spite of their cancel, in the next reply (noteCompleted:structured:)."
+	completed isEmpty ifTrue: [ ^ self ].
+	aDictionary at: 'completedAfterCancel' put: completed asArray.
+	completed do: [ :each | aBuilder nextPutAll: '
+'; nextPutAll: each ].
+	completed := OrderedCollection new
 ]
 
 { #category : #session }
@@ -2659,8 +3081,8 @@ McpEndpoint >> drainTranscript [
 McpEndpoint >> drainChanges [
 	"Take the change records SystemChangeNotifier queued (takeChange:) and the gap marks among them (takeGap:)."
 	changeQueue isNil ifTrue: [ ^ self ].
-	[ changeQueue isEmpty ] whileFalse: [ | item |
-		item := changeQueue next.
+	[ undrained isEmpty and: [ changeQueue isEmpty ] ] whileFalse: [ | item |
+		item := undrained isEmpty ifTrue: [ changeQueue next ] ifFalse: [ undrained removeFirst ].
 		"Since slice WS-MV6 told by class: an Integer gap mark, or a record of the notifier's own."
 		(SystemChange classOf: item) == SmallInteger
 			ifTrue: [ self takeGap: item ]
@@ -2862,7 +3284,8 @@ McpEndpoint >> closeUnitWith: someIntents label: aLabelOrNil accepted: somePaths
 	"Close the open unit (J.3, J.5): its snapshot taken in the sources writer's turn (SourcesWriter >> snapshotUnit:), then a #unitClosed entry with the manifest's hash, the file count, the end intents, the label and somePaths — files that differed from the image and were taken as they are on an accept (checkpoint { accept: true }) —; the next unit opens. A snapshot the host refused leaves the unit open and says so in the next reply. Answers the snapshot, or nil."
 	| answer snapshot note |
 	journal isNil ifTrue: [ ^ nil ].
-	answer := [ session askSourcesWriter: #snapshotUnit: with: { unit } ] on: Error do: [ :error | error return: { #failed. error messageText asString } ].
+	"No call is in hand here, so no evaluation begins meanwhile, whose changes the unit would have and the snapshot not."
+	answer := [ self working: nil do: [ self askSourcesWriter: #snapshotUnit: with: { unit } ] ] on: Error do: [ :error | error return: { #failed. error messageText asString } ].
 	(answer isKindOf: String) ifFalse: [
 		journalNote := 'unit ', unit printString, ' could not be closed: ', (answer isArray ifTrue: [ (answer at: 2) asString ] ifFalse: [ answer printString ]).
 		^ nil ].
@@ -3288,7 +3711,7 @@ McpEndpoint >> reportFloorInto: aDictionary text: aBuilder [
 { #category : #floor }
 McpEndpoint >> askWriter: aSelector [
 	"The sources writer's answer to aSelector, a request without arguments; nil when it fails."
-	^ [ session askSourcesWriter: aSelector with: #() ] on: Error do: [ :error | error return: nil ]
+	^ [ self askSourcesWriter: aSelector with: #() ] on: Error do: [ :error | error return: nil ]
 ]
 
 { #category : #journal }
@@ -3665,7 +4088,9 @@ Code was run in the browser '; nextPutAll: (times = 1
 			index > 1 ifTrue: [ text nextPutAll: (index = someServers size ifTrue: [ ' and ' ] ifFalse: [ ', ' ]) ].
 			text nextPutAll: (each at: 1) printString ].
 		text nextPutAll: '. What people have entered there since '; nextPutAll: (someServers size = 1 ifTrue: [ 'it began, ' ] ifFalse: [ 'the first began, ' ]); nextPutAll: (ago value: (someServers first at: 2)); nextPutAll: ', is gone, unless it has been written to a file.' ].
-	counts := [ PackageManager objectsOfPackages: (session applicationPackages ifNil: [ #() ]) asArray ] on: Error do: [ :error | error return: #() ].
+	counts := [ | names |
+		names := (session applicationPackages ifNil: [ #() ]) asArray asReadOnlyCopy.
+		self beside: [ PackageManager objectsOfPackages: names ] ] on: Error do: [ :error | error return: #() ].
 	objects := counts inject: 0 into: [ :sum :each | sum + (each at: 2) ].
 	text nextPutAll: '
 Every object in the image goes'.
@@ -4518,7 +4943,9 @@ McpEndpoint >> stateOfClass: aTarget [
 { #category : #bases }
 McpEndpoint >> stateOfPackage: aTarget [
 	| record text |
-	record := [ PackageManager packageNamed: (aTarget at: 'package') asSymbol ] on: Error do: [ :error | error return: nil ].
+	record := [ | name |
+		name := (aTarget at: 'package') asSymbol.
+		self beside: [ PackageManager packageNamed: name ] ] on: Error do: [ :error | error return: nil ].
 	record isNil ifTrue: [ ^ self absentState ].
 	text := self textOfPackageRequiring: (record requires ifNil: [ #() ]) comment: record comment.
 	^ self presentState: text hashing: text
@@ -5118,7 +5545,9 @@ McpEndpoint >> proposedTextOf: aTarget for: aCall [
 McpEndpoint >> proposedRecordOf: aTarget for: aCall [
 	"The record a define_package of an existing package would leave (slice WS-K42), in its base's text: the call's requires and comment, an absent one the record's now."
 	| record |
-	record := [ PackageManager packageNamed: (aTarget at: 'package') asSymbol ] on: Error do: [ :error | error return: nil ].
+	record := [ | name |
+		name := (aTarget at: 'package') asSymbol.
+		self beside: [ PackageManager packageNamed: name ] ] on: Error do: [ :error | error return: nil ].
 	^ self
 		textOfPackageRequiring: ((aCall arguments includesKey: 'requires')
 			ifTrue: [ (aCall argument: 'requires') ifNil: [ #() ] ]
@@ -5695,9 +6124,7 @@ McpEndpoint >> pollDisk [
 	"Before every tool call (ADR-035 K.8: the poll before every MCP call; slice WS-MV5): the sources writer polls the files against what the image last read or wrote there and publishes what changed on disk as records of the writer disk, which the registry turns into the workspaces' notices — waited for, and when it published any the notices settled (settleNotices), so that they head the reply of this call. Answers the number of the poll's walk over the files, which the comparison of this call takes (refusesForFiles:byWalk:), or nil. Nothing without a sources writer."
 	| published |
 	sourcesWriter isNil ifTrue: [ ^ nil ].
-	published := [ (sourcesWriter isKindOf: ActorReference)
-		ifTrue: [ (sourcesWriter request: #pollForCall) value ]
-		ifFalse: [ sourcesWriter pollForCall ] ]
+	published := [ self askSourcesWriter: #pollForCall with: #() ]
 		on: Error
 		do: [ :error | error return: { 0. nil } ].
 	(published at: 1) > 0 ifTrue: [ self settleNotices ].
@@ -5708,9 +6135,7 @@ McpEndpoint >> pollDisk [
 McpEndpoint >> divergedFiles [
 	"What differs on disk as the sources writer last polled it (SourcesWriter >> divergedFiles), or none."
 	sourcesWriter isNil ifTrue: [ ^ #() ].
-	^ [ (sourcesWriter isKindOf: ActorReference)
-		ifTrue: [ (sourcesWriter request: #divergedFiles) value ]
-		ifFalse: [ sourcesWriter divergedFiles ] ]
+	^ [ self askSourcesWriter: #divergedFiles with: #() ]
 		on: Error
 		do: [ :error | error return: #() ]
 ]
@@ -5729,7 +6154,7 @@ McpEndpoint >> divergedInformation [
 { #category : #'disk changes' }
 McpEndpoint >> adoptChanges: aCall [
 	"adopt_changes { workspace, paths?, keep?, renamed?, removed? } (ADR-035 K.8; the administrator's decision D140, K7 (a); slice WS-MV5): take into the image what changed on disk in the project's files — those paths names, or every file that differs —, after the user's approval by elicitation, the answer reaching the image, never the model (K4 (a); WS-MV3's path, ask:for: and settle:decision:answer:for:). The dialog shows each target, what of it is taken and the difference from the image's version to the disk's, cut to the dialog's lines, and binds the answer to the files' hashes as shown: a file changed after it asks again. A target changed in both takes the file's version unless keep names its key, whose image version is then written over the file. On yes my session's code.loadFromDisk applies the disk's versions under the writer disk — so that a later write over them asks the user again, as over any other writer's version — and the reply heads the notices they make. Held by the notice gate (K.4 item 2). A header that takes values from objects that exist, or has a new instance variable where another is missing, is refused before the user is asked, as long as the call doesn't say with renamed and removed what they want (code.loadFromDisk's check; §28.3, D274); the dialog says what becomes of the objects."
-	| workspace var reply var files unread keep joined approval var same var losses var out request var result |
+	| workspace var reply var files unread keep names joined approval var same var losses var out request var result |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	workspace := self workspaceOf: aCall required: true.
 	workspace isNil ifTrue: [ ^ self ].
@@ -5747,7 +6172,9 @@ McpEndpoint >> adoptChanges: aCall [
 			ifTrue: [ 'Nothing differs on disk: the files are what the image read or wrote (adopt_changes took nothing); a notice marked returned says a file came back to that.' ]
 			ifFalse: [ 'No code differs on disk, but the files'' bytes differ from the last unit''s snapshot (blank lines, comments outside methods, a rewind of no code): adopt_changes took nothing. checkpoint { accept: true } asks the user to close the unit over the files as they are.' ]) ].
 	keep := (aCall argument: 'keep') ifNil: [ #() ].
-	joined := (files collect: [ :file | file at: 'path' ]) inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ].
+	names := StringBuilder new.
+	files do: [ :file | names nextPutAll: (file at: 'path') ] separatedBy: [ names nextPutAll: ', ' ].
+	joined := names contents.
 	request := Dictionary new
 		at: 'files' put: (files collect: [ :file |
 			Dictionary new
@@ -5823,6 +6250,7 @@ McpEndpoint >> outOf: someFiles keep: someKeys check: aResult [
 	| out |
 	out := OrderedCollection new.
 	someFiles do: [ :file |
+		self breathe.
 		(file at: 'targets') do: [ :target |
 			(someKeys includes: (target at: 'key')) ifFalse: [
 				(self whyOut: target of: file check: aResult) ifNotNil: [ :text |
@@ -5847,8 +6275,11 @@ McpEndpoint >> whyOut: aTarget of: aFile check: aResult [
 { #category : #'disk changes' }
 McpEndpoint >> digestOf: someFiles out: someTargets [
 	"What a yes to adopt_changes is bound to: the files' contents, and what of them was said to stay out."
-	^ (someFiles inject: '' into: [ :all :file | all, (file at: 'path'), '@', ((file at: 'hash') ifNil: [ 'absent' ]), ';' ])
-		, (someTargets inject: '' into: [ :all :each | all, '-', (each at: 'path'), ' ', (each at: 'target'), ';' ])
+	| text |
+	text := StringBuilder new.
+	someFiles do: [ :file | text nextPutAll: (file at: 'path'); nextPutAll: '@'; nextPutAll: ((file at: 'hash') ifNil: [ 'absent' ]); nextPutAll: ';' ].
+	someTargets do: [ :each | text nextPutAll: '-'; nextPutAll: (each at: 'path'); nextPutAll: ' '; nextPutAll: (each at: 'target'); nextPutAll: ';' ].
+	^ text contents
 ]
 
 { #category : #'disk changes' }
@@ -5903,6 +6334,7 @@ McpEndpoint >> messageOfAdopting: someFiles keep: someKeys check: aResult out: s
 	budget := McpApproval diffLineLimit.
 	someFiles do: [ :file |
 		| taken |
+		self breathe.
 		taken := (file at: 'targets') reject: [ :target | someTargets anySatisfy: [ :each | (each at: 'path') = (file at: 'path') and: [ (each at: 'target') = (target at: 'key') ] ] ].
 		taken isEmpty ifFalse: [ text lf; lf; nextPutAll: (file at: 'path'), ':' ].
 		taken do: [ :target | | kept var lines plan |

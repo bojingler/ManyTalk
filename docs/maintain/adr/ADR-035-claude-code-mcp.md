@@ -10804,3 +10804,64 @@ and which may drop what it saw.
 
 A walk reads size and time with the name where the directory has them, as Windows gives them, and goes over the directories with up to four threads (`crates/manytalk/src/sources/walk.rs`, with what that means for a file with two names). With 20,000 classes on macOS, beside other
 work, a save takes 66 ms in place of 184, and a call that only reads 41 in place of 112. `a_call_goes_over_the_source_files_once` counts the walks of a real server, for an evaluation, a reading and a save: one each.
+
+## Note (2027-01-02): a tool call that takes long
+
+The watchdog (J.6) asks an overdue endpoint by a ping, which the endpoint was to answer whatever a call waits for. It
+did while a workspace evaluated. It didn't during the work of its own session, which ran inside the endpoint's process
+in one step: a browsing call, a save, an adoption. With 20,000 classes an adoption of 2,000 files took minutes, and so
+did the first question for the senders of a selector that many classes define. After 30 s without an answer and 30 s
+without a pong the parent restarted the image, and every workspace was gone. The causes of the long times are mended
+where they are. But any call may take minutes one day, and what is at work isn't hung.
+
+**The work beside the loop.** 
+- What the endpoint's own session does for a call runs in a `Task`, in a session made for it, and answers its text
+  (`McpWork class >> answer:…`). So does each question to the package manager; what the sources writer is asked is a
+  request already. The handler waits for it where it stands (`McpEndpoint >> await:ending:steps:mayEnd:`), and after a
+  quarter of a second it begins to serve meanwhile (`serveBeside`). Nearly every call is shorter, and for it nothing
+  has changed.
+- Served are a ping, a cancel, the opening of a session and the lists. Beside a call that only reads also `evaluate`,
+  `answer_evaluation`, `run_tests`, `inspect` and `release`. Beside a call that writes code, or a unit's snapshot,
+  only what an evaluation has that runs already: its reply, its limit, its cancel and `answer_evaluation`. One that
+  began then would see half of an adoption.
+- Everything else waits and is taken in its order before the next message: what reads or changes code, and a
+  workspace's later call behind its earlier one. So an adoption is one step for every MCP call, as it was. For a
+  browser's tab it is as many steps as before.
+- The gate (K.4) is passed over nowhere. A workspace with notices that it hasn't been told waits with its `evaluate`
+  too, and a reply sent beside a work heads none: they come with the next. An evaluation that has changed code itself
+  is answered after the work, since a reply waits until the journal has its changes (J.3), and the journal's entries
+  are made then.
+- No handler is entered beside itself. What is served beside a work asks for no code and waits for nobody;
+  `testOnlyWhatNeedsItsWorkspaceIsServedBesideAWork` holds the list over the whole tool table.
+- What a handler computes in the endpoint's own process is short, but for loops over all files of an adoption before it asks
+  the user. They serve in between (`McpEndpoint >> breathe`).
+- A unit of the journal can't hold half of an adoption through this: units close where no call is in flight (J.5), and
+  the adoption is one.
+
+**A cancel.** A read ends at once, its `Task` cancelled; the turn of a service that it waited for goes on to its end.
+A write goes on too, and an adoption from the moment on that it takes files in: half an adoption is worse than a wait.
+Its reply is dropped, as ever, and the next reply says that it was completed (`completedAfterCancel`), as the
+Transcript does. Before that moment nothing is taken in.
+
+**Progress.** With a progress token a call hears every five seconds how long it goes on, and an adoption how many of
+its changes are in.
+
+**What stands still.** Since a ping is answered beside a work, a work that waits for what never comes would be found
+by nobody. So the endpoint looks every five seconds whether anything of the image but itself runs or could run
+(`McpWork >> lookWithin:inAll:`). One that computes, a long operation, the host's work on files and a collection are
+all at work in this sense. If nothing has moved for a minute (`still`), the endpoint keeps the pings, and the parent
+restarts the image half a minute later, or a minute and a half where a deadline has just begun again. A work that goes
+round in circles moves. It has `work` in all, half an hour, as the host's has. Until then it can be cancelled, and the
+others are served. It hides where something else in the image computes all the time; then `work` finds it as well.
+
+**What is as it was.** One operation of the machine that takes very long stops everything under the reference
+executor, or with one worker, and the host's loop with it, which has ten seconds (`slice`). What the tests give as
+sources writer or listener can't cross into another process; for those the work is done in the endpoint's.
+
+Rejected: the watchdog's learning of progress alone, as for the host's work on files. It would have ended the
+restarts, but a person who waits two minutes also wants to cancel, and others to go on.
+
+Tests: `McpEndpointTest`, category *tests - work beside*; in `tests/supervisor.rs`
+`a_call_that_takes_long_is_no_hang_and_leaves_the_others_served`, the same over HTTP,
+`an_adoption_cancelled_before_it_begins_takes_nothing_in` and `a_call_whose_work_stands_still_is_found`. `McpWork
+class >> delay:millis:` makes the next work long, or lets it wait for ever.

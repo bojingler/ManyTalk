@@ -265,7 +265,8 @@ Each request is a connection task (`McpHttpExchange`), as every request is one. 
 Then it puts the message on the endpoint's **inbox**, as a value (`McpHttpItem`) with an id of the exchange and the reference
 of a reply queue of its own, and waits on that queue while it looks at its socket every 20 ms. The inbox has many producers,
 the connection tasks and the listener, whose stop puts the end of serving there, and one consumer, `McpHttp`, which runs in
-the process that started the server. The endpoint itself knows nothing of HTTP. What comes back:
+the process that started the server. While the endpoint waits for a work that takes long, `McpHttp` goes on taking from the inbox
+and puts aside what has to wait ([work beside the loop](web-tools-and-mcp.md#work-beside-the-loop)). The endpoint itself knows nothing of HTTP. What comes back:
 
 | On the reply queue | What the task does |
 |---|---|

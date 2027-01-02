@@ -1755,7 +1755,7 @@ takes every later answer to it for no question, said on standard error too
 then answered no ping within `probe`: a passed deadline is a question to the endpoint (said on
 standard error, `… got no answer within N s; asking the endpoint whether it is alive`), which it
 answers whatever a call waits for — its workspace, an approval in Claude Code's dialog or in the
-browser page, a long evaluation —, its answer starting the deadlines again. A cancelled request
+browser page, a long evaluation, a call of its own that takes long ([below](#a-call-that-takes-long)) —, its answer starting the deadlines again. A cancelled request
 (`notifications/cancelled`) is forgotten: no deadline, no answer. The limits, defaults first
 (`MANYTALK_SUPERVISOR_LIMITS`, `name=seconds` pairs, e.g. `call=60,probe=60`; a debug build, which
 the tests run and Claude Code does not, triples every default but `hold`'s, never a value the
@@ -1766,7 +1766,8 @@ variable sets):
 | `silence` | 5 s | the child writes five health lines a second from a thread of its own |
 | `slice` | 10 s | a slice is 20 ms under `mcp`, 100 ms under `serve` |
 | `round` | 120 s | a full collection of a large heap. For the host's own work, which goes over the source files, the time without a next one |
-| `work` | 1,800 s | the host's own work in all, as long as it gets from file to file: so that work that goes round in circles is found too. A million files take far less |
+| `work` | 1,800 s | the host's own work in all, as long as it gets from file to file, and a tool call's work: so that work that goes round in circles is found too. A million files take far less |
+| `still` | 60 s | how long a tool call's work may stand still before the endpoint answers no ping any more ([below](#a-call-that-takes-long)) |
 | `call` | 30 s | J.6's browsing call; while a collection or the host's own work is under way, such as the start's snapshot of the sources, neither this nor `margin` nor `probe` counts, up to `round` a stretch, or `work` while it gets on |
 | `margin` | 30 s | over the own limits of `evaluate`, `answer_evaluation` and `run_tests`. An evaluation that waits at its error has answered its call, so no limit counts for the wait |
 | `probe` | 30 s | a browsing call's: the endpoint's answer to the ping |
@@ -1775,6 +1776,14 @@ variable sets):
 | `progress` | 5 s | `mcp`, after a signal that came after the end of the input: how long a serving image may go without progress — an answer, host work, a collection — before it gets the signal's stop (slice WS-K63); each progress starts it again, so queued calls finish as long as each answers within it. The stop's limit after the end of the input, as `stop`'s; a save into a class of 1 500 methods takes about 4 s in a release build and sends nothing meanwhile |
 | `restarts`, `window` | 3, 600 s | J.6: three restarts within ten minutes stop the restarting |
 | `hold` | 660 s | for the tests alone (slice WS-K47): an approval's question lives ten minutes, so one open a minute longer is withdrawn; never tripled. A shorter `hold` changes how approvals behave: a question is withdrawn and its call answered `approvalTimedOut` before the user's ten minutes are up |
+
+<a id="a-call-that-takes-long"></a>**A call that takes long**, such as an `adopt_changes` over thousands of files, is at work and not hung, however
+long it takes, up to `work`. Meanwhile the endpoint answers pings and hears cancels. Beside a call that only reads, other workspaces
+evaluate and run tests. Beside one that writes code, an evaluation that runs already goes on and is answered, and a new one
+waits. Everything that reads or changes code waits for its turn, in order. A client that sends a progress token hears
+every five seconds how far the call is. A cancel ends a reading call at once. A writing call, and an
+`adopt_changes` that has begun to take files in, goes to its end, and the next reply says so. If a call's work stands still for
+`still`, which means that nothing in the image runs that it could wait for, it counts as hung, and the image is restarted within about two minutes.
 
 A child that **crashes** (exits without its clean stop) or hangs is killed — `SIGKILL`,
 `TerminateProcess` on Windows — and a new one starts, said on standard error (`manytalk mcp: the
