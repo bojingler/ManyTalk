@@ -2,8 +2,8 @@ Extension { #name : #Object }
 
 { #category : #'*Kernel-Actors' }
 Object class >> newActorBehaviour: arguments [
-	"The behaviour of an actor spawned with the receiver as its behaviour class (ADR-017 E.1):
-	evaluated by the actor's init turn, so the behaviour and everything it builds are
+	"The method that a class defines to set up its actor: the behaviour of an actor spawned with the receiver as its behaviour class
+	(ADR-017 E.1), evaluated by the actor's init turn, so the behaviour and everything it builds are
 	actor-owned. arguments is the deeply shareable value of ActorSpec arguments:, or nil; the
 	default ignores it and answers a new instance. A class that needs its arguments overrides
 	this."

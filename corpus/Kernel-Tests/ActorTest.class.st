@@ -715,7 +715,7 @@ ActorTest >> testDeniedInitTurnClosesTheActor [
 	self assert: #terminated equals: control state.
 	self should: [ control reference send: #note: with: #late ] raise: ActorUnavailable.
 	(collector request: #yourself) value.
-	self assert: #(#failed #newActorBehaviour:) asArray equals: (self entriesOf: reports) asArray
+	self assert: #(#failed #initialization) asArray equals: (self entriesOf: reports) asArray
 ]
 
 { #category : #tests }

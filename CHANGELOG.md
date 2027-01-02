@@ -402,6 +402,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     *In the browser and for Claude,* a new package has a name that its folder can have: the letters A to Z, digits, `-` and `_`. Others were
     never written, and the warning named a wrong reason. A project that has a package `Läden` starts as before.
 
+37. **An ordinary block is no receiver of an actor.** *With a report, and without an error for who has created the actor.* A class that is given
+    to `Actor spawn:` or `spawn:with:` may make the receiver itself, in `newActorBehaviour:`. If that answered an ordinary block, a context
+    or an exception, the actor ran its messages on it, though it belongs to the turn that has made it (§15.12.3). Now the start fails with
+    `BoundaryViolation`, which your reporter or the Transcript tells, and the actor ends. So it does for the other objects that stay
+    with one process: an `ActorControl`, an `OwnedRegion`, a `Task`, a `TaskScope`, a `TransferArgument` and a `TransferResult`. Answer an
+    object that the method has made, or a safe callable, `[ :order | … ] asSafeCallable`, and keep such a thing in a variable of it.
+    The report of a failed start names `#initialization`; it was `#newActorBehaviour:`.
+    *With an error:* `Actor spawn: [ … ]` with an ordinary block signals `BoundaryViolation`; it was `InvalidArgument`. Convert the block,
+    `Actor spawn: [ … ] asSafeCallable`.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -434,6 +444,9 @@ them now: rename yours.
   arguments: anArray` builds it in the actor's first turn. Both answer an `ActorCreation` with `reference`, `control` and
   `initialization`, a future that completes, fails or is cancelled with the start. `ActorControl >> terminate` is `close` under the
   specification's name. [How to start an actor](docs/use/library/actors.md#start-an-actor-with-what-you-have-built).
+- **`Actor spawn:` takes a safe callable too,** `Actor spawn: [ OrderedCollection new ] asSafeCallable`, and is the short form of `Actor
+  createWith:arguments:`. It answers the control alone. What it refuses, it refuses before there is an actor, and the text says what to
+  take instead ([what it lacks](docs/use/library/actors.md#start-an-actor-with-what-you-have-built)).
 - **`TransferArgument` hands a unit to an actor in a message** (§15.11; ADR-017's amendment). Its `state` tells whoever holds it whether a
   message has been accepted with it. Whatever refuses a message, the argument can be sent again. Several units can go in one
   message, or start one actor, and refer to each other

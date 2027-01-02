@@ -2167,9 +2167,26 @@ with many units goes through what its sender holds once now, and not once for ea
 **Two sends** stay refused: whichever unit goes first refers to what the sender keeps. A unit that refers to one which the actor has already is
 a kept reference, as above.
 
+## Amendment (`Actor spawn:` is a short form, 2027-01-02)
+
+The administrator's decision of 2027-01-01 and -02. §15.12.1 leaves the selectors to the implementation, and the specification doesn't name this one.
+It stays, as the short form of `createWith:arguments:`, and has no rules of its own.
+
+**What it takes**: a class, as before, whose `newActorBehaviour: nil` makes the receiver, by default `new`, or a safe callable without arguments. That is the class `ActorCreation` with the callable for its argument, as
+in `createWith:arguments:`, but created by `actorSpawn`, without a handle. Going by way of the long form and dropping its handle was the first
+version, and a mistake: the default reporter isn't told there of an exception that has been reported already, since somebody may ask the handle. It
+answers the `ActorControl`, from which its creator gets the reference.
+
+**What it refuses, before there is an actor**: an ordinary block and a `TransferResult` with `BoundaryViolation`, since neither may cross at all; a
+`TransferArgument` with `InvalidArgument`, since it may, but not here; a safe callable with arguments and anything else with `InvalidArgument`. In a
+transaction the refusal of the primitive, `TransactionEffectError`, comes before all of these (`spawn:with:` asks for the transaction first).
+
+**What makes the receiver** is judged now whoever asks: `validate_receiver` held only where the creator had a handle. An ordinary block, a context or an
+exception out of `newActorBehaviour:` fails the start, which is reported as the table above says, always as `#initialization`.
+
 ## Amendment (the creation of an actor with a handle for its start, 2027-01-01)
 
-§15.12. `Actor spawn:` (E.1) stays as it is. Beside it come `createWith:arguments:` and `createFrom:`, which answer an `ActorCreation`.
+§15.12. `Actor spawn:` (E.1) stays as it is (and see the amendment of 2027-01-02). Beside it come `createWith:arguments:` and `createFrom:`, which answer an `ActorCreation`.
 
 **One way through the runtime.** `prim_spawn`, `prim_create_with` and `prim_create_from` judge what they were given and reserve everything first, as E.1 has it.
 Then everything is allocated, and `accept_creation` does the rest in one step, which allocates nothing: the actor with its home region,
@@ -2180,8 +2197,7 @@ with units, and by the same checks. A recipient that doesn't exist yet stands th
 arguments. So an evaluation's actor is carried by `ChangeJournalCarrier` as before. The handle is the `Future` of the init message's child record, and its
 settlement is that of any other: no new kind was needed.
 
-**What is a receiver** (`validate_receiver`): the actor's own storage, data for repeated sharing, or a value of both. It is asked where somebody has a handle.
-`newActorBehaviour:` of a spawned actor may still answer a block.
+**What is a receiver** (`validate_receiver`): the actor's own storage, data for repeated sharing, or a value of both.
 
 **The turn starts with the acceptance,** as it always has. So the first row of §15.12.3's table on orders, a termination before the start, doesn't
 occur here, which the text allows: nobody can tell it from a turn that was cancelled before its first step. An init turn that

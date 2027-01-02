@@ -2253,7 +2253,22 @@ fn an_error_is_reported_with_its_text_and_who_receives_it() {
         (
             "Actor spawn: ActorTestFailingInit",
             "Unhandled Error: the init turn failed",
-            Some("actor (unnamed): #newActorBehaviour: failed: Error: the init turn failed"),
+            Some("actor (unnamed): #initialization failed: Error: the init turn failed"),
+        ),
+        (
+            "Actor spawn: [ [ 3 ] ] asSafeCallable",
+            "",
+            Some("actor (unnamed): #initialization failed: BoundaryViolation: "),
+        ),
+        (
+            "Actor spawn: ConformanceSpawnedActor with: (ActorSpec build: [ :spec | spec arguments: #block ])",
+            "",
+            Some("actor (unnamed): #initialization failed: BoundaryViolation: "),
+        ),
+        (
+            "Actor spawn: [ Error signal: 'boom' ] asSafeCallable",
+            "Unhandled Error: boom",
+            Some("actor (unnamed): #initialization failed: Error: boom"),
         ),
     ] {
         let output = eval(

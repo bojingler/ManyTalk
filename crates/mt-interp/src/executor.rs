@@ -2406,19 +2406,18 @@ impl<'vm> Executor<'vm> {
             match turn.kind {
                 MessageKind::Init => {
                     let behaviour = *v;
-                    // §15.12.3: with a handle for the initialization, which completes with the reference, the
-                    // behaviour is judged as well.
+                    // §15.12.3: the behaviour is judged, whether or not the creator has a handle for the
+                    // initialization, which completes with the reference.
                     let reference = (self.interp.ledger)
                         .with_actor(turn.actor, |r| r.reference)
                         .unwrap_or(self.interp.nil);
-                    if turn.observed
-                        && let Err(violation) = mt_authority::validate_receiver(
-                            self.heap,
-                            &self.interp.authority,
-                            behaviour,
-                            turn.actor,
-                        )
-                        .verdict
+                    if let Err(violation) = mt_authority::validate_receiver(
+                        self.heap,
+                        &self.interp.authority,
+                        behaviour,
+                        turn.actor,
+                    )
+                    .verdict
                     {
                         return Assembled::Settled(
                             self.boundary_failure(process, violation.describe()),

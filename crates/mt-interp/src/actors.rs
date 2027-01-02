@@ -431,13 +431,11 @@ impl Interpreter {
             Oop::NULL,
             MinimalFailure::new(reason, queued.pid.0).with_flag(failure_flags::DETAIL_OMITTED),
         );
-        let handle = self.ledger.with_child(queued.idx, |r| r.handle);
-        let observed = handle.is_some_and(|handle| !handle.is_null());
         self.settle_record(heap, queued.idx, failed);
         self.ledger.with_actor(aid, |r| r.failures += 1);
         // The message is still the active turn: its selector is read from the record (the
         // materialisation allocated, a GC point). No exception has told of this failure.
-        let selector = self.what_failed(heap, aid, observed);
+        let selector = self.what_failed(heap, aid, queued.kind);
         let kind = self.actor_symbol(heap, |s| s.failed);
         let reported = {
             let mut roots: [&mut dyn Roots; 1] = [&mut *process];
@@ -782,9 +780,9 @@ impl Interpreter {
     }
 
     /// What a report says has failed, while the turn is the active one: the selector of its message, or `#initialization` for
-    /// a start of which the creator has a handle (§15.12.1). `newActorBehaviour:` is nothing that it has written.
-    fn what_failed(&mut self, heap: &Heap, aid: ActorId, start_observed: bool) -> Oop {
-        if start_observed {
+    /// a start (§15.12.1). `newActorBehaviour:` is nothing that the creator has written.
+    fn what_failed(&mut self, heap: &Heap, aid: ActorId, kind: MessageKind) -> Oop {
+        if kind == MessageKind::Init {
             return self.actor_symbol(heap, |s| s.initialization);
         }
         (self.ledger)
@@ -830,7 +828,7 @@ impl Interpreter {
         if let Some(description) = failure {
             self.ledger.with_actor(aid, |r| r.failures += 1);
             if turn.kind != MessageKind::Request && !self.has_told_of_the_start(process, turn) {
-                let selector = self.what_failed(heap, aid, turn.observed);
+                let selector = self.what_failed(heap, aid, turn.kind);
                 let failed = self.actor_symbol(heap, |s| s.failed);
                 let mut roots: [&mut dyn Roots; 1] = [&mut *process];
                 fault = self.report(heap, &mut roots, aid, pid, selector, failed, description);
@@ -1356,9 +1354,8 @@ pub fn prim_spawn(
 }
 
 /// `Actor class >> privateCreate: aBehaviourClass spec: anActorSpec reporterIsDefault: aBoolean` (§15.12.1, by construction): as
-/// [`prim_spawn`], but a unit may go along with the behaviour's arguments, the behaviour is judged
-/// ([`mt_authority::validate_receiver`]), and it answers an `Array` of the reference, the control and the
-/// handle for the initialization.
+/// [`prim_spawn`], but a unit may go along with the behaviour's arguments, and it answers an `Array` of the
+/// reference, the control and the handle for the initialization.
 pub fn prim_create_with(
     interp: &mut Interpreter,
     heap: &mut Heap,

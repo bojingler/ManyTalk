@@ -19,9 +19,10 @@ counts send: #at:put: with: #hits with: 1.
 | Message | What it does |
 |---|---|
 | `Actor spawn: aClass` | makes the actor with an instance of the class, and answers its `ActorControl` |
-| `Actor spawn: aClass with: anActorSpec` | the same, with a name, a limit or arguments |
+| `Actor spawn: [ … ] asSafeCallable` | the same with what the block answers. The actor evaluates it, in its first turn |
+| `Actor spawn: … with: anActorSpec` | the same, with a name or a limit, and for a class with arguments |
 | `control reference` | the address, which may go to every process |
-| `control close` | ends the actor |
+| `control close` | ends the actor. The control stays with the process that has made the actor, and goes to no other |
 | `reference send: #selector with: anObject` | puts a message into the mailbox and goes on |
 | `reference request: #selector with: anObject` | the same, and answers a `Task` whose `value` is the reply |
 | `Actor current` | inside an actor, its own reference. Take it along into a future, never `self` |
@@ -117,7 +118,22 @@ creation initialization value.
 Both answer three things. `reference` is for everybody who sends to the actor, and `control` ends it (`creation control terminate`).
 `initialization` is a future that completes once the actor can take messages. If the block fails, it fails with the
 same error, and the actor ends. You are told of it even if you never ask: in the Transcript, or by the `reporter` of your `ActorSpec`.
-`Actor spawn:` answers the control alone, so a program doesn't learn from it that a start has failed.
+
+`Actor spawn:` is the short form of `createWith:arguments:`, and answers the control alone. So two things are missing:
+
+- **the initialization.** You can't wait until the actor is ready, nor ask why its start has failed. The report comes all the same;
+- **arguments for the block,** and with them a region that the actor shall have from the start.
+
+Take `createWith:arguments:` where one of them matters. For a class, this is the same as `Actor spawn: Counter`:
+
+```text
+(Actor createWith: [ Counter newActorBehaviour: nil ] asSafeCallable arguments: {}) control
+```
+
+`newActorBehaviour:` is the method that a class defines to set up its actor. Its argument is `nil` under `spawn:`, or the `arguments` of the
+`ActorSpec`, and the default is `new`. So don't write `Counter new` there: if the class has such a method, the actor isn't set up.
+
+Whoever else shall send to the actor gets its `reference`. The control goes to no other process.
 
 ## Errors
 
@@ -125,7 +141,7 @@ same error, and the actor ends. You are told of it even if you never ask: in the
 |---|---|
 | the actor's own error | at `value` of a `request:`. After a `send:` it is reported in the transcript, and the actor goes on |
 | `MailboxFull` | the mailbox is full |
-| `BoundaryViolation` | an argument or a reply that belongs to one process or actor. A `TransferResult`, which is what a task answers: send a `TransferArgument`. For a region that you hand over, also an object in it that refers to what stays with you, as long as you hold that object: the text names its class. Let go of it first, or make it outside the region |
+| `BoundaryViolation` | an argument or a reply that belongs to one process or actor, and a block that isn't a safe callable, for `spawn:`. A `TransferResult`, which is what a task answers: send a `TransferArgument`. For a region that you hand over, also an object in it that refers to what stays with you, as long as you hold that object: the text names its class. Let go of it first, or make it outside the region |
 | `BorrowConflict` | a region that you hand over while a part of it is lent |
 | `TransferStateError` | a `TransferArgument` that has gone already, or whose unit has been dissolved |
 | `OwnershipError` | a unit that is no longer yours |

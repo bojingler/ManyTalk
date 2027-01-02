@@ -21,7 +21,8 @@ ActorCreation class >> new [
 
 { #category : #'actor behaviour' }
 ActorCreation class >> newActorBehaviour: aPair [
-	"The initialization turn of Actor createWith:arguments:. aPair holds the initializer and its arguments."
+	"The initialization turn of Actor createWith:arguments:, and of Actor spawn: with a safe callable. aPair holds the initializer and its
+	arguments."
 	^ (aPair at: 1) valueWithArguments: (aPair at: 2)
 ]
 
