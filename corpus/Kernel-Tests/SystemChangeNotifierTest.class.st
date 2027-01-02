@@ -866,3 +866,28 @@ SystemChangeNotifierTest >> testTheLatestWritersOfAClassAreInTheOrderOfTheirText
 		assert: texts
 		equals: { 'SystemChangeNotifierTestOrder' }, (selectors collect: [ :each | 'SystemChangeNotifierTestOrder >> ', each asString ]), (selectors collect: [ :each | 'SystemChangeNotifierTestOrder class >> ', each asString ])
 ]
+
+{ #category : #'tests - primitives' }
+SystemChangeNotifierTest >> testAChangeCancelledAnywhereIsUnderWayNoMore [
+	"changing:during: cancelled at any moment, between its word to the service and the next step too: what it said it takes back. Otherwise one silent change after it would be told to nobody. Each task here has done one turn of its loop more than the last when its first quantum ends."
+	| queue |
+	queue := SharedQueue new: 32.
+	self sneakInstall: #unannounced.
+	SystemChangeNotifier subscribeCountingGaps: queue reference.
+	SystemChangeNotifier flush.
+	self drain: queue.
+	[ 1 to: 400 do: [ :turns | | task |
+		task := Task execute: [
+			turns timesRepeat: [ nil ].
+			[ true ] whileTrue: [ SystemChangeNotifier changing: 1 during: [ nil ] ] ].
+		Processor yield.
+		task cancel.
+		task awaitOutcome ].
+	  self sneakInstall: #unannounced.
+	  SystemChangeNotifier flush.
+	  self assert: #(1) asArray equals: (self drain: queue) asArray ]
+		ensure: [
+			SystemChangeNotifier unsubscribe: queue reference.
+			self removeSneak.
+			SystemChangeNotifier flush ]
+]

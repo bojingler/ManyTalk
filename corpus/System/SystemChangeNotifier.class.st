@@ -172,9 +172,11 @@ SystemChangeNotifier class >> changing: anInteger during: aBlock [
 			ifTrue: [ Service send: #underWay: with: count ]
 			ifFalse: [ ChangeJournal announcement trueDuring: [ Service send: #underWay: with: count ] ] ].
 	told := false.
+	"A cancellation waits for the end of the inner ensure:, so none comes between the word and the note that it was given."
 	^ [
-		[ tell value: anInteger.
-		told := true ] on: Error do: [ :error | error return: nil ].
+		[ ] ensure: [
+			[ tell value: anInteger.
+			told := true ] on: Error do: [ :error | error return: nil ] ].
 		aBlock value ] ensure: [ told ifTrue: [ tell value: anInteger negated ] ]
 ]
 
