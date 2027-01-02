@@ -1107,6 +1107,7 @@ const ENDLESS: &str = "[ true ] whileTrue: [ Array new: 1000 ]";
 
 /// The command serving the project with one workspace open, its handle, and its image's `McpWork` told to
 /// take `millis` for the first save.
+#[cfg(unix)]
 fn serving_slow_saves(name: &str, millis: u64) -> Option<(Mcp, String)> {
     let project = shapes(name)?;
     let mut mcp = Mcp::start(&project_args(&project));
