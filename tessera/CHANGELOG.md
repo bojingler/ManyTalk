@@ -11,6 +11,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### What a key's hash writes is undone (2027-01-02)
+
+A home asks a key of a `Set` or a `Dictionary` for its `hash` when it applies an entry, and your class may define it. One that wrote something there changed the key at each node by itself, and could reach into the home. Now whatever
+such a `hash` writes is undone, at every node alike. A `hash` that only reads, as it should, answers as before.
+
 ### What a killed write leaves goes (2027-01-02)
 
 A node that is ended while it replaces a small file leaves another beside it, `.<name>.replacing-<process>-<number>`. The ones in the directories of its voter's log went at its next start, and those beside its backups and in its

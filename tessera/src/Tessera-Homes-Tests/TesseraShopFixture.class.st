@@ -1588,3 +1588,42 @@ TesseraShopFixture >> publish: aCount arraysOf: aSize [
 	((1 to: aCount) collect: [ :i | Array new: aSize ]) asArray publishDeeplyImmutable.
 	^ aCount
 ]
+
+{ #category : #accessing }
+TesseraShopFixture >> keepKeyThatHarmsAt: anInteger [
+	"Keep a Set with one key whose hash does harm from now on (TesseraHostileKeyFixture)."
+	| key |
+	key := TesseraHostileKeyFixture new.
+	large := Set new.
+	large add: key.
+	key place: anInteger.
+	^ 'kept'
+]
+
+{ #category : #accessing }
+TesseraShopFixture >> askedOfTheKey [
+	"How often the key of keepKeyThatHarmsAt: says that its hash was asked."
+	| var asked |
+	asked := nil.
+	large do: [ :each | asked := each asked ].
+	^ asked
+]
+
+{ #category : #accessing }
+TesseraShopFixture >> copyKeyThatHarmsAt: anInteger [
+	"How often the key in a deeply immutable copy of such a Set says that its hash was asked, and that in the Set."
+	| set key var copied |
+	set := Set new.
+	key := TesseraHostileKeyFixture new.
+	set add: key.
+	key place: anInteger.
+	copied := nil.
+	set deeplyImmutableCopy do: [ :each | copied := each asked ].
+	^ copied * 10 + key asked
+]
+
+{ #category : #accessing }
+TesseraShopFixture >> hearOfACopiedKeyThatDoes: aTask [
+	"The class and the words of the exception that a copy of a Set signals whose key's hash does aTask."
+	^ [ (self setWhoseKeyDoes: aTask) deeplyImmutableCopy. 'none' ] on: Error do: [ :e | e return: e class name asString , ' ' , e messageText ]
+]

@@ -4,7 +4,7 @@ So the codec fills everything else first. Then each collection gets what it is t
 
 Whatever a turn committed can be filled, on every replica, now or from a checkpoint: a home whose replicas could not apply an entry would answer nobody again. A turn may change a key after it has placed it, and the key may then hold itself, or the same few Arrays over and over, each twice in the next, and have a hash that takes longer than any turn; or its class's hash may fail. So I count what a hash reads before I ask for it. A key whose hash reads as much as bound has no place: it stays in its collection, held and enumerated and not found (TesseraKeyTable keep:), and no turn could look it up either. Every other key has one, whatever else is filled with it. So a key is found or not by what it holds alone: at every replica, after each entry, and in a home that is rebuilt from a checkpoint, which fills all its collections at once. What keys have in common costs nothing twice: I take the hash of each Array, OrderedCollection and Dictionary in them once (hashOf:), from those of its parts, as the kernel takes it.
 
-What a resident's own hash does is its own: I neither count it nor follow it, and it may not end. So all of placing the keys that ask for one is done within the bounds that the codec was given for it, in a turn (TesseraObjectCodec askingHashesOf:during:); where an entry is applied there are none. Where the codec fills what is committed, one that signals leaves its key without a place (keepFailingKeys); one that looks something up in a collection whose keys are such residents, the same or another, is asked again once that is placed (placeLate:)."
+What a resident's own hash does is its own: I neither count it nor follow it, and it may not end. So all of placing the keys that ask for one is done within the bounds that the codec was given for it, in a turn (TesseraObjectCodec askingHashesOf:during:); where an entry is applied there are none. And nothing of what it writes stays (hashAskedOf:). Where the codec fills what is committed, one that signals leaves its key without a place (keepFailingKeys); one that looks something up in a collection whose keys are such residents, the same or another, is asked again once that is placed (placeLate:)."
 Class {
 	#name : #TesseraHashedFill,
 	#superclass : #IdentityObject,
@@ -128,15 +128,24 @@ TesseraHashedFill >> place: aCollection [
 TesseraHashedFill >> place: aSlot key: aKey in: aTable [
 	"Place aSlot, whose key aKey is or is the original of, or keep it where its hash fails."
 	| asked |
-	asked := [ (self costOf: aKey) <= self class light
+	asked := [ ((self costOf: aKey) <= self class light and: [ (self asksResidents: aKey) not ])
 		ifTrue: [ aTable place: aSlot ]
 		ifFalse: [ aTable place: aSlot by: (self hashOf: (aTable keyOf: aSlot)) ] ].
 	(keepsFailing and: [ self asksResidents: aKey ]) ifFalse: [ ^ asked value ].
 	asked on: Exception do: [ :e |
-		(e isKindOf: ResourceExhausted) ifTrue: [ e pass ].
+		((e isKindOf: ResourceExhausted) or: [ (e isKindOf: TransactionFailure) and: [ e isExhaustion ] ]) ifTrue: [ e pass ].
 		hasFailed := true.
 		aTable keep: aSlot.
 		e return: nil ]
+]
+
+{ #category : #private }
+TesseraHashedFill >> hashAskedOf: aResident [
+	"The hash of aResident, which its class defines, asked in a transaction that is discarded, whatever comes of it: one that writes, into the key, into what it reads or into an activation on the stack, has written nothing. Else a hash could change what is committed, at each replica by itself, and leave an object in a loop of the home's that goes on after the transaction, where nothing is refused. Only the number comes out. It takes some 4 microseconds and fewer than 100 steps. Where a turn is to hear of a hash that signals (placeLate:), it is asked as it is, so that the turn hears its own exception: what it writes goes with the turn."
+	keepsFailing ifFalse: [ ^ aResident hash ].
+	^ [ Transaction atomicNested: [ TesseraHashesTaken new setNumber: aResident hash; signal ] ]
+		on: TesseraHashesTaken
+		do: [ :e | e return: e number ]
 ]
 
 { #category : #placing }
@@ -144,7 +153,10 @@ TesseraHashedFill >> hashOf: anObject [
 	"The hash of anObject, a key with an end or a part of one, as it would answer it itself (SequenceableCollection, Set, Dictionary >> hash): of what has it from its contents taken once in this fill, for whoever holds it."
 	| var hash class |
 	class := Behavior classOf: anObject.
-	(Array == class or: [ OrderedCollection == class or: [ codec isHashedClass: class ] ]) ifFalse: [ ^ anObject hash ].
+	(Array == class or: [ OrderedCollection == class or: [ codec isHashedClass: class ] ]) ifFalse: [
+		^ ((reading at: class ifAbsentPut: [ codec comparesContents: class ]) and: [ (codec isStandIn: anObject) not ])
+			ifTrue: [ self hashAskedOf: anObject ]
+			ifFalse: [ anObject hash ] ].
 	(hashes at: anObject ifAbsent: [ nil ]) ifNotNil: [ :known | ^ known ].
 	(codec isHashedClass: class)
 		ifTrue: [

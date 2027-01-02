@@ -423,12 +423,16 @@ TesseraObjectsTest >> testAKeyThatLooksSomethingUpIsFoundInEachOfTwoDictionaries
 ]
 
 { #category : #tests }
-TesseraObjectsTest >> testAKeyWithAHashOfItsOwnIsAskedThreeTimesAtMost [
-	"A Dictionary whose key has a hash of its class's own, alone or beside another, is placed, and placed again to see whether a slot moves, since the key might look something up in one of them (TesseraHashedFill placeLate:); none does, and that is the end. The first of the times counted is the test's own, as it makes the Dictionary."
-	self assert: ({ 1. 2 } collect: [ :many | | versions registers |
+TesseraObjectsTest >> testAKeyWithAHashOfItsOwnIsAskedTwiceAtMost [
+	"A Dictionary whose key has a hash of its class's own, alone or beside another, is placed, and placed again to see whether a slot moves, since the key might look something up in one of them (TesseraHashedFill placeLate:); none does, and that is the end. Counted is the work: that of two askings of each key and half of one more is enough, and that of one and a half is not."
+	| fits one |
+	fits := [ :steps :aBlock | [ Transaction atomic: [ Transaction stepLimit: steps during: aBlock ]. true ] on: TransactionFailure do: [ :e | e return: false ] ].
+	one := (1 to: 100) detect: [ :each | fits value: each * 10000 value: [ (TesseraCountedFixture aisle: 'a' shelf: 1) hash ] ].
+	#(1 2) do: [ :many | | versions installing |
 		versions := self versionsOf: ((1 to: many) collect: [ :i | Dictionary new at: (TesseraCountedFixture aisle: 'a' shelf: i) put: i; yourself ]) asArray copy.
-		registers := self installed: versions root: (TesseraObjectVersions oidOf: versions first).
-		(registers at: 1) keys asArray first asked ]) asArray equals: #(3 3) asArray
+		installing := [ self installed: versions root: (TesseraObjectVersions oidOf: versions first) ].
+		self assert: (fits value: one * 10000 * many * 5 // 2 value: installing).
+		self deny: (fits value: one * 10000 * many * 3 // 2 value: installing) ]
 ]
 
 { #category : #tests }

@@ -8639,6 +8639,11 @@ allocates (`Transaction allocationLimit:key:during:`, ADR-019 B.12), and a home 
   its own work. So what the home spends on hashes in all goes by what the turn spends. The first copy stays free, since most turns make one. The keys are asked once the copy is filled, because a `hash` may look something
   up in a collection that is being placed.
 - **Freezing is the home's work too, and has no bound of its own.** `publishDeeplyImmutable` of an Array of 20,000,000 nils, 160 MiB, holds the home for 13 s. What a turn can make bounds it.
+- **Nothing stays of what a `hash` does** (since 2027-01-02). Where an entry is applied, the transaction commits. So a key's own `hash` that wrote there changed the key, at each replica by itself, and could change the home that
+  asked, which it finds on the stack (`thisContext sender`). It could also leave an object in a temporary of an activation outside the transaction. Tried: the counter of an `Array >> do:` in the home, which then sent the object
+  `<=` where nothing is refused, and that signed with a key of the process. Nobody could use it, since code comes to a node with its program alone; it came up in the design of code that travels (`CodeControl`, part two). Now each
+  such `hash` is asked in a nested transaction that is always discarded, and an exception carries the number out (`TesseraHashedFill hashAskedOf:`). A discarded transaction takes back temporaries and fields of whoever it reached.
+  It takes 3.7 microseconds a key on a Mac, and fewer than 100 steps. Around the whole filling it would have let the key break the filling's own loops, and stop the home. The home sends a key no `=` there.
 - **Where an entry is applied nothing is bounded,** as before. A limit there could leave one replica with another state than the next, where they count otherwise. Every replica would have to come to the same end.
 - **The rule of a write-once binding** runs in the turn that reads the binding first, and within both bounds. One without an end had held its home for ever until the kernel read the limit on steps there too.
 - **What can still run out** is the heap of a node: a turn of each home at once, the home's own work, and a backup. Then it is as before (the notes of a turn that ends in the middle), and the tests of that raise the

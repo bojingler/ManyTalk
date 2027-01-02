@@ -1,4 +1,4 @@
-"A fixture of Tessera-Objects-Tests: a place that counts how often it is asked for its hash (TesseraObjectsTest >> testAKeyWithAHashOfItsOwnIsAskedThreeTimesAtMost)."
+"A fixture of Tessera-Objects-Tests: a place whose hash takes long, so that how often it is asked shows in the work that it takes: whatever a hash writes is undone (TesseraObjectsTest >> testAKeyWithAHashOfItsOwnIsAskedTwiceAtMost). And a class with one variable more than its superclass (TesseraStoredClassesTest)."
 Class {
 	#name : #TesseraCountedFixture,
 	#superclass : #TesseraPlaceFixture,
@@ -6,13 +6,8 @@ Class {
 	#category : 'Tessera-Objects-Tests'
 }
 
-{ #category : #accessing }
-TesseraCountedFixture >> asked [
-	^ asked
-]
-
 { #category : #comparing }
 TesseraCountedFixture >> hash [
-	asked := (asked ifNil: [ 0 ]) + 1.
+	20000 timesRepeat: [ ].
 	^ super hash
 ]
