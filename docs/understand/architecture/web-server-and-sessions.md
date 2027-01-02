@@ -3,7 +3,7 @@
 **Modules:** `corpus/Web-Server` · `corpus/Web-Tools/ToolSession.class.st` · `corpus/Web-Tools/ToolEvaluator.class.st` ·
 `corpus/Web-Tools/EvaluatorRequest.class.st` · `corpus/Web-Tools/SourcesWriter.class.st` ·
 `corpus/Web-Tools/WebTools.class.st` · `corpus/Mcp-Server/McpHttp*.st` · `crates/manytalk/src/serve.rs` ·
-`crates/manytalk/src/sources.rs` · `crates/manytalk/src/takeover.rs` · `crates/manytalk/src/token_holders.rs` ·
+`crates/manytalk/src/sources.rs` · `crates/manytalk/src/sources/walk.rs` · `crates/manytalk/src/takeover.rs` · `crates/manytalk/src/token_holders.rs` ·
 `crates/mt-net/src/admission.rs` · `crates/mt-net/src/handshake.rs` · `crates/mt-net/src/sources.rs`
 
 The image serves its own tools. `manytalk serve` binds a port on `127.0.0.1` and runs a server that is written in ManyTalk;
@@ -390,7 +390,8 @@ rename of its own, in the moment between that last look and this rename.
 
 **The poll.** While a tab is connected, its session has the writer look at the files, every two seconds at most, however many
 tabs there are; the MCP endpoint does it before each of its calls. A look is a listing of the directories and a stamp for
-each file: its size, its time and, where the system has them, its inode and its time of change. A file whose stamp differs is
+each file: its size, its time and, where the system has them, its inode and its time of change. The endpoint's comparison with
+the last unit, which follows in the same call, takes this look and makes none of its own. A file whose stamp differs is
 read and hashed. The writer cuts the base's and the file's text into chunks and compares them with the image, a few files at
 a time, once for each version.
 

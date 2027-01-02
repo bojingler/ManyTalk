@@ -69,6 +69,8 @@ use mt_boot::sha256::{hex, sha256};
 use crate::journal::json::{self, Value};
 use crate::journal::{MAX_FILE, is_listed_path, read_limited};
 
+pub(crate) mod walk;
+
 /// How many bytes of texts — bases and files on disk — one poll hands to the image, beyond its
 /// first file; a differing file past it is answered `deferred`, its texts left to a later poll.
 pub const POLL_TEXT_LIMIT: usize = 2 << 20;
@@ -234,51 +236,6 @@ struct Now {
     checked: SystemTime,
 }
 
-/// A Tonel file a listing found, with its stamp.
-struct Stamped {
-    rel: String,
-    stamp: Stamp,
-}
-
-/// The Tonel files of the root as the build reads them — every regular `*.st` file in a directory
-/// one level below it, no link followed —, each with its stamp.
-fn list_stamped(root: &Path) -> Result<Vec<Stamped>, String> {
-    let mut listed = Vec::new();
-    let entries =
-        fs::read_dir(root).map_err(|error| format!("cannot read the sources root: {error}"))?;
-    for entry in entries.flatten() {
-        let (Ok(kind), Some(package)) = (
-            entry.file_type(),
-            entry.file_name().to_str().map(str::to_string),
-        ) else {
-            continue;
-        };
-        if !kind.is_dir() {
-            continue;
-        }
-        let Ok(files) = fs::read_dir(entry.path()) else {
-            continue;
-        };
-        for file in files.flatten() {
-            let Some(name) = file.file_name().to_str().map(str::to_string) else {
-                continue;
-            };
-            let Ok(meta) = fs::symlink_metadata(file.path()) else {
-                continue;
-            };
-            let rel = format!("{package}/{name}");
-            if meta.file_type().is_file() && is_listed_path(&rel) {
-                listed.push(Stamped {
-                    rel,
-                    stamp: Stamp::of(&meta),
-                });
-            }
-        }
-    }
-    listed.sort_by(|a, b| a.rel.cmp(&b.rel));
-    Ok(listed)
-}
-
 /// Whether the file system of `root` ignores case: the root under its name with every ASCII
 /// letter's case flipped is the same directory. A name without a letter falls back to the
 /// platform's default (macOS and Windows ignore case).
@@ -384,8 +341,9 @@ impl Sources {
             return Err(misnamed(&dir, &name));
         }
         let mut bases = Bases::default();
-        let checked = SystemTime::now();
-        for file in list_stamped(&root)? {
+        let walk = walk::walk(&root)?;
+        let checked = walk.started;
+        for file in walk.files {
             let path = path_under(&root, &file.rel);
             let bytes = read_limited(&path).map_err(|reason| format!("{}: {reason}", file.rel))?;
             bases.insert(
@@ -632,8 +590,14 @@ impl Sources {
     /// `base` and `disk`, the two texts (null for no file), for at most [`POLL_TEXT_FILES`] files
     /// and [`POLL_TEXT_LIMIT`] bytes beyond the first file — the others `deferred` true, counted
     /// in `more` —, and `unread` true for a file that is no UTF-8 text or cannot be read. A write
-    /// in progress whose bytes the file holds already is no difference.
-    pub fn diverged(&self, paths: Option<&[String]>, texts: bool) -> Result<String, String> {
+    /// in progress whose bytes the file holds already is no difference. A poll of every file also answers
+    /// `walk`, its walk's number, and gives the walk, for the comparison of the same call ([`walk`]).
+    pub fn diverged(
+        &self,
+        paths: Option<&[String]>,
+        texts: bool,
+    ) -> Result<(String, Option<walk::Walk>), String> {
+        let mut made = None;
         let mut candidates: Vec<String> = match paths {
             Some(paths) => {
                 let state = lock(&self.state);
@@ -644,11 +608,11 @@ impl Sources {
                     .collect()
             }
             None => {
-                let listed = list_stamped(&self.root)?;
+                let walk = walk::walk(&self.root)?;
                 let state = lock(&self.state);
                 let mut present = BTreeSet::new();
                 let mut all = Vec::new();
-                for file in &listed {
+                for file in &walk.files {
                     crate::supervisor::host_step();
                     let key = self.key(&state, &file.rel);
                     // Slice WS-W2: the stamp stands for the base's bytes only when it was read
@@ -670,6 +634,7 @@ impl Sources {
                         .filter(|key| !present.contains(key.as_str()))
                         .cloned(),
                 );
+                made = Some(walk);
                 all
             }
         };
@@ -750,7 +715,11 @@ impl Sources {
             files.push(Value::Object(members));
         }
         let floor = lock(&self.floor).clone();
-        Ok(json::render(&Value::object([
+        let text = json::render(&Value::object([
+            (
+                "walk",
+                (made.as_ref()).map_or(Value::Null, |walk| Value::count(walk.number)),
+            ),
             (
                 "readOnly",
                 floor.read_only.as_deref().map_or(Value::Null, Value::str),
@@ -764,7 +733,8 @@ impl Sources {
             ),
             ("files", Value::Array(files)),
             ("more", Value::count(more)),
-        ])))
+        ]));
+        Ok((text, made))
     }
 
     /// The process that writes the project, in words, while this one serves it read-only; `None`
@@ -842,7 +812,7 @@ impl Sources {
 }
 
 /// The file `rel` names under `root`.
-fn path_under(root: &Path, rel: &str) -> PathBuf {
+pub(crate) fn path_under(root: &Path, rel: &str) -> PathBuf {
     let mut path = root.to_path_buf();
     for part in rel.split('/') {
         path.push(part);
@@ -1039,7 +1009,7 @@ mod tests {
         fs::write(&shape, "one\n").unwrap();
         let sources = Sources::take(&scratch.0, None).unwrap();
         fs::write(&shape, "two\n").unwrap();
-        let files = files_of(&parse(&sources.diverged(None, false).unwrap()));
+        let files = files_of(&parse(&sources.diverged(None, false).unwrap().0));
         assert_eq!(files.len(), 1, "the rewrite is seen");
         let now = SystemTime::now();
         assert!(!settled_at(Some(now), now));
@@ -1080,7 +1050,7 @@ mod tests {
             base.stamp = stamp.clone();
             base.checked = written + Duration::from_millis(1);
         }
-        let files = files_of(&parse(&sources.diverged(None, false).unwrap()));
+        let files = files_of(&parse(&sources.diverged(None, false).unwrap().0));
         assert_eq!(
             files.len(),
             1,
@@ -1094,7 +1064,7 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(sources.rebase(key, &hash).unwrap());
-        assert!(files_of(&parse(&sources.diverged(None, false).unwrap())).is_empty());
+        assert!(files_of(&parse(&sources.diverged(None, false).unwrap().0)).is_empty());
         {
             let mut state = lock(&sources.state);
             let base = state.bases.paths.get_mut(key).unwrap();
@@ -1104,7 +1074,7 @@ mod tests {
             base.stamp = stamp;
         }
         assert!(
-            files_of(&parse(&sources.diverged(None, false).unwrap())).is_empty(),
+            files_of(&parse(&sources.diverged(None, false).unwrap().0)).is_empty(),
             "a settled stamp is trusted without a read"
         );
     }
@@ -1119,7 +1089,7 @@ mod tests {
         fs::write(&shape, "one\n").unwrap();
         let sources = Sources::take(&scratch.0, None).unwrap();
         fs::write(&shape, "\u{feff}one\n").unwrap();
-        let files = files_of(&parse(&sources.diverged(None, true).unwrap()));
+        let files = files_of(&parse(&sources.diverged(None, true).unwrap().0));
         assert_eq!(files.len(), 1, "the bytes differ");
         assert_eq!(files[0].get("base").and_then(Value::as_str), Some("one\n"));
         assert_eq!(files[0].get("disk").and_then(Value::as_str), Some("one\n"));
@@ -1133,21 +1103,21 @@ mod tests {
         fs::write(&shape, "one\n").unwrap();
         fs::write(&package, "Package { #name : #Shapes }\n").unwrap();
         let sources = Sources::take(&scratch.0, None).unwrap();
-        let quiet = parse(&sources.diverged(None, true).unwrap());
+        let quiet = parse(&sources.diverged(None, true).unwrap().0);
         assert!(files_of(&quiet).is_empty());
         assert_eq!(quiet.get("readOnly"), Some(&Value::Null));
         fs::write(&shape, "two\n").unwrap();
         let circle = scratch.file("Shapes/Circle.class.st");
         fs::write(&circle, "circle\n").unwrap();
         // Without texts: the hashes alone.
-        let light = files_of(&parse(&sources.diverged(None, false).unwrap()));
+        let light = files_of(&parse(&sources.diverged(None, false).unwrap().0));
         assert_eq!(light.len(), 2);
         assert!(
             light
                 .iter()
                 .all(|file| file.get("disk").is_none() && file.get("hash").is_some())
         );
-        let answer = parse(&sources.diverged(None, true).unwrap());
+        let answer = parse(&sources.diverged(None, true).unwrap().0);
         let files = files_of(&answer);
         let by_path = |path: &str| {
             files
@@ -1177,7 +1147,8 @@ mod tests {
         let named = files_of(&parse(
             &sources
                 .diverged(Some(&["Shapes/package.st".to_string()]), true)
-                .unwrap(),
+                .unwrap()
+                .0,
         ));
         assert_eq!(named.len(), 1);
         assert_eq!(named[0].get("hash"), Some(&Value::Null));
@@ -1189,7 +1160,7 @@ mod tests {
         for i in 0..POLL_TEXT_FILES + 3 {
             fs::write(scratch.file(&format!("Shapes/C{i}.class.st")), "c\n").unwrap();
         }
-        let bounded = parse(&sources.diverged(None, true).unwrap());
+        let bounded = parse(&sources.diverged(None, true).unwrap().0);
         let files = files_of(&bounded);
         let deferred = files
             .iter()
@@ -1216,7 +1187,7 @@ mod tests {
             .unwrap()
             .set_modified(modified)
             .unwrap();
-        let files = files_of(&parse(&sources.diverged(None, false).unwrap()));
+        let files = files_of(&parse(&sources.diverged(None, false).unwrap().0));
         if cfg!(unix) {
             assert_eq!(files.len(), 1, "the change time tells it (the review's n2)");
         }
@@ -1229,7 +1200,7 @@ mod tests {
         fs::write(&shape, "one\n").unwrap();
         let sources = Sources::take(&scratch.0, None).unwrap();
         fs::rename(&shape, scratch.file("Shapes/shape.class.st")).unwrap();
-        let files = files_of(&parse(&sources.diverged(None, true).unwrap()));
+        let files = files_of(&parse(&sources.diverged(None, true).unwrap().0));
         if sources.case_insensitive {
             assert!(files.is_empty(), "{files:?}");
         } else {
@@ -1250,7 +1221,7 @@ mod tests {
             "{error}"
         );
         assert_eq!(fs::read_to_string(&shape).unwrap(), "one\n");
-        let answer = parse(&sources.diverged(Some(&[]), false).unwrap());
+        let answer = parse(&sources.diverged(Some(&[]), false).unwrap().0);
         assert_eq!(
             answer.get("readOnly").and_then(Value::as_str),
             Some("process 7 (manytalk mcp)")
@@ -1271,7 +1242,7 @@ mod tests {
         // The writer before writes a file this process never took in.
         fs::write(&shape, "the writer's\n").unwrap();
         sources.set_writer("process 8".to_string());
-        let answer = parse(&sources.diverged(Some(&[]), false).unwrap());
+        let answer = parse(&sources.diverged(Some(&[]), false).unwrap().0);
         assert_eq!(
             answer.get("readOnly").and_then(Value::as_str),
             Some("process 8")
@@ -1282,7 +1253,7 @@ mod tests {
                 .contains("process 8")
         );
         sources.take_over(true, Some("build/journal/previous/1".to_string()));
-        let answer = parse(&sources.diverged(Some(&[]), false).unwrap());
+        let answer = parse(&sources.diverged(Some(&[]), false).unwrap().0);
         assert_eq!(
             answer.get("readOnly").and_then(Value::as_str),
             Some("process 8")
@@ -1299,7 +1270,7 @@ mod tests {
                 .starts_with("readOnly:")
         );
         sources.journal_started();
-        let answer = parse(&sources.diverged(None, false).unwrap());
+        let answer = parse(&sources.diverged(None, false).unwrap().0);
         assert_eq!(answer.get("readOnly"), Some(&Value::Null));
         assert_eq!(answer.get("takingOver"), Some(&Value::Bool(false)));
         assert_eq!(files_of(&answer).len(), 1);

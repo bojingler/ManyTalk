@@ -10790,3 +10790,11 @@ of something, and how it is asked now:
 - The paths of a class in each package's directory, looked through as a list for each of them; and on a file system that ignores case, all bases looked through for each path that has none: a set, and the paths by their lower case.
 
 `tests/scale.rs` counts the steps of the first four in a small project and in one four times as large. What stays is the walk over the files before each call (K.8, J.7).
+
+**One walk for each call.** That was two: the poll for what changed on disk and the comparison with the unit each went over all files, 45 ms each on macOS and 300 on Windows with 20,000 of them. The poll's answer has the number of its walk now (`walk`), and the
+call gives it to the comparison (`SystemJournal compareByWalk:`), which takes that walk once, if no later poll has replaced it and the process has begun or ended no write since. Any other comparison makes its own: before a unit closes, and when an approval
+has been given, which may be minutes after the poll. So no answer is older than its call. Turned down: a walk that is good for some time, which would miss an edit made right before a call; and a watcher of the file system, which each system has in another form
+and which may drop what it saw.
+
+A walk reads size and time with the name where the directory has them, as Windows gives them, and goes over the directories with up to four threads (`crates/manytalk/src/sources/walk.rs`, with what that means for a file with two names). With 20,000 classes on macOS, beside other
+work, a save takes 66 ms in place of 184, and a call that only reads 41 in place of 112. `a_call_goes_over_the_source_files_once` counts the walks of a real server, for an evaluation, a reading and a save: one each.

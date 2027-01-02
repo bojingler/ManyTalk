@@ -27,6 +27,12 @@ SystemJournal class >> primCompare [
 ]
 
 { #category : #primitives }
+SystemJournal class >> primCompareByWalk: aNumber [
+	<primitive: #sourcesCompare>
+	^ self error: 'cannot compare the sources root (manytalk mcp --project and serve --project --mcp grant it)'
+]
+
+{ #category : #primitives }
 SystemJournal class >> primWritten: aPathString [
 	<primitive: #sourcesWritten>
 	^ self error: 'cannot read what the host wrote (manytalk mcp --project and serve --project --mcp grant it)'
@@ -78,6 +84,12 @@ SystemJournal class >> snapshot: aUnit [
 SystemJournal class >> compare [
 	"The sources root against the last snapshot and the image's writes since, as JSON text: { matches: true }, or { matches: false, changed, added, removed, more, unit } with the unit whose manifest the files are, or null."
 	^ self primCompare asString
+]
+
+{ #category : #sources }
+SystemJournal class >> compareByWalk: aNumberOrNil [
+	"compare, by the walk over the files that the poll of the same call made (the walk of SystemSources diverged:texts:), so that one call goes over all files once. The host walks by itself where it has that walk no longer or has written a file since, and for nil."
+	^ aNumberOrNil isNil ifTrue: [ self compare ] ifFalse: [ (self primCompareByWalk: aNumberOrNil) asString ]
 ]
 
 { #category : #sources }

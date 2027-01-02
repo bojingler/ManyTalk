@@ -14,7 +14,7 @@ What I never do: write outside the directory or any file but those three kinds (
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application', 'diverged', 'announced', 'lastPoll', 'walk', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages' ],
 	#category : 'Web-Tools'
 }
 
@@ -27,7 +27,7 @@ SourcesWriter class >> actorName [
 { #category : #constants }
 SourcesWriter class >> writerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
-	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #writeNewNames: #owedTargets #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollForCall #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #writeNewNames: #owedTargets #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
 ]
 
 { #category : #'instance creation' }
@@ -1114,12 +1114,13 @@ SourcesWriter >> poll [
 ]
 
 { #category : #requests }
-SourcesWriter >> pollCounting [
-	"The MCP endpoint's poll before each call (ADR-035 K.8): poll, and answer how many changes on disk it published — the endpoint settles the notifier when any, so that they head the reply of the call that found them."
+SourcesWriter >> pollForCall [
+	"The MCP endpoint's poll before each call (ADR-035 K.8): poll, and answer { how many changes on disk it published. the number of its walk over the files, or nil }. The endpoint settles the notifier when there are any, so that they head the reply of the call that found them, and gives the walk to the comparison with the unit (SystemJournal compareByWalk:), which needs none of its own then."
 	| before |
 	before := published.
+	walk := nil.
 	self poll.
-	^ published - before
+	^ { published - before. walk } asReadOnlyCopy
 ]
 
 { #category : #requests }
@@ -1138,7 +1139,9 @@ SourcesWriter >> pollPaths: somePathsOrNil [
 	| lights seen wanted epoch |
 	lights := (self portionsOf: somePathsOrNil) collect: [ :portion | self answerTo: portion texts: false ].
 	(lights includes: nil) ifTrue: [ ^ self divergedFiles ].
-	somePathsOrNil isNil ifTrue: [ lastPoll := SystemClock monotonicMillis ].
+	somePathsOrNil isNil ifTrue: [
+		lastPoll := SystemClock monotonicMillis.
+		walk := lights last at: 'walk' ifAbsent: [ nil ] ].
 	"Since slice WS-MV10 the floor is read again at every poll: a take-over opens it (floorFrom:)."
 	self floorFrom: lights last.
 	epoch := RuntimeDiagnostics codeModificationEpoch.

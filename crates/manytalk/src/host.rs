@@ -45,7 +45,7 @@
 //! | `trustKeyGenerate` to `trustSecretDerive` (submitted, nine) | [`crate::trust`]'s table | `Operation::Hosted` over `mt-trust`, under the directories granted ([`HostSettings::trust`], ADR-T01 F row H8) | [`crate::trust`]'s table |
 //! | `fileAppend` | the journal's path (String), one line (String or ByteArray), sync (0 or 1) | [`crate::journal::Journal::append`] (`manytalk mcp --project`, `serve --project --mcp`) | SmallInteger, the journal's size |
 //! | `sourcesSnapshot` | unit (SmallInteger) | [`crate::journal::Journal::snapshot`] | `ByteArray` of JSON |
-//! | `sourcesCompare` | — | [`crate::journal::Journal::compare`] | `ByteArray` of JSON |
+//! | `sourcesCompare` | none, or the number of a poll's walk, or `nil` | [`crate::journal::Journal::compare`] | `ByteArray` of JSON |
 //! | `sourcesWritten` | path relative to the sources root (String) | [`crate::journal::Journal::written`] | `ByteArray` of the hash, or `nil` |
 //! | `journalRecovery` | — | [`crate::journal::Journal::recovery`] | `ByteArray` of JSON, or `nil` without a journal |
 //! | `journalEntry` | seq (SmallInteger) | [`crate::journal::Journal::entry`] | `ByteArray` of JSON, or `nil` |
@@ -1907,8 +1907,15 @@ impl Host for CliHost {
             }
             "sourcesCompare" => {
                 let journal = self.journal()?;
-                let answer =
-                    crate::supervisor::host_work(|| journal.compare()).map_err(HostError::Io)?;
+                // The walk of the same call's poll; without an argument, or nil, the host walks anew.
+                let number = match args.get(1) {
+                    Some(walk) if *walk != nil => {
+                        Some(u64::try_from(integer(*walk)?).map_err(|_| HostError::Unsupported)?)
+                    }
+                    _ => None,
+                };
+                let answer = crate::supervisor::host_work(|| journal.compare(number))
+                    .map_err(HostError::Io)?;
                 self.byte_array(heap, roots, answer.as_bytes())
             }
             "sourcesWritten" => {
@@ -1945,9 +1952,14 @@ impl Host for CliHost {
                 // The poll of the sources root is the host's work, which a supervised child's
                 // watchdog does not take for a stuck slice (the batch's seam with WS-RJ2, m7).
                 let sources = self.sources()?;
-                let answer =
+                let journal = self.settings.journal.borrow().clone();
+                let writes = journal.as_ref().map(|journal| journal.writes());
+                let (answer, walk) =
                     crate::supervisor::host_work(|| sources.diverged(paths.as_deref(), texts))
                         .map_err(HostError::Io)?;
+                if let (Some(journal), Some(writes), Some(walk)) = (journal, writes, walk) {
+                    journal.leave(walk, writes);
+                }
                 self.byte_array(heap, roots, answer.as_bytes())
             }
             "sourcesRebase" => {

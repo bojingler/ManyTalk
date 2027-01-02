@@ -1059,7 +1059,7 @@ McpEndpoint >> send: aDictionary exchange: anExchange [
 { #category : #calls }
 McpEndpoint >> callTool: anId params: someParams era: anEra version: aVersion scope: aScope exchange: anExchange [
 	"tools/call: a tool of the profile with an arguments object, else -32602; arguments that do not fit the tool's schema are a tool execution error; then the tool's handler, which answers the call now or once its workspace's session replied. A handler that fails answers a tool error with the failure's text. Since slice WS-MV3 (ADR-035 K.4) the call keeps the client's capabilities as this request declared them — a modern request's _meta, a legacy session's initialize — and a multi round-trip retry's requestState and inputResponses, read from the request's params and never from the tool's arguments, and the notice gate holds a call that changes or runs code while its workspace has notices not yet delivered (gate:). Since slice WS-MV5 (ADR-035 K.8) the sources writer polls the files before every call (pollDisk), so that what changed on disk reaches the workspaces' notices before the gate settles them."
-	| name arguments row meta token call problem |
+	| name arguments row meta token call problem walk |
 	name := someParams at: 'name' ifAbsent: [ nil ].
 	(name isKindOf: String) ifFalse: [ ^ self respondError: anId code: -32602 message: 'Invalid params: tools/call needs a tool name' data: nil exchange: anExchange ].
 	arguments := someParams at: 'arguments' ifAbsent: [ Dictionary new ].
@@ -1087,9 +1087,9 @@ McpEndpoint >> callTool: anId params: someParams era: anEra version: aVersion sc
 	calls add: call.
 	problem := McpTools problemOf: arguments for: row.
 	problem isNil ifFalse: [ ^ self fail: call tag: 'badRequest' text: problem ].
-	self pollDisk.
+	walk := self pollDisk.
 	self checkFloor.
-	(self refusesForFiles: call) ifTrue: [ ^ self ].
+	(self refusesForFiles: call byWalk: walk) ifTrue: [ ^ self ].
 	(self gate: call) ifTrue: [ ^ self ].
 	self runHandlerOf: call
 ]
@@ -3292,10 +3292,16 @@ McpEndpoint >> askWriter: aSelector [
 
 { #category : #journal }
 McpEndpoint >> refusesForFiles: aCall [
+	"refusesForFiles:byWalk: where no poll came right before, as once the user answered: the host goes over the files anew."
+	^ self refusesForFiles: aCall byWalk: nil
+]
+
+{ #category : #journal }
+McpEndpoint >> refusesForFiles: aCall byWalk: aNumberOrNil [
 	"The rewind's detection (J.7), before every tool call while a journal is kept: the sources root compared with the last snapshot and the image's writes since (SystemJournal compare). When the files no longer match, a call that would change code is refused before any effect, naming the files and the unit they match; any other call is answered with the same report. Answers whether aCall was refused."
 	| state conflicts |
 	journal isNil ifTrue: [ ^ false ].
-	state := self compareFiles.
+	state := self compareFilesByWalk: aNumberOrNil.
 	filesState := state.
 	state isNil ifTrue: [ ^ false ].
 	conflicts := self conflictsOf: (self targetsOf: aCall) in: state.
@@ -3385,9 +3391,15 @@ McpEndpoint >> withoutDeletions: aComparison [
 
 { #category : #journal }
 McpEndpoint >> compareFiles [
+	"The sources root as it is at this moment against the last snapshot and the writes since (compareFilesByWalk:)."
+	^ self compareFilesByWalk: nil
+]
+
+{ #category : #journal }
+McpEndpoint >> compareFilesByWalk: aNumberOrNil [
 	"The sources root against the last snapshot and the writes since: nil when they match (or the host cannot say) — a file a reply asked to delete (withoutDeletions:) counting as matching —, else the comparison: changed, added, removed, unit, files."
 	| answer |
-	answer := [ Json parse: journalHost compare ] on: Error do: [ :error | error return: nil ].
+	answer := [ Json parse: (journalHost compareByWalk: aNumberOrNil) ] on: Error do: [ :error | error return: nil ].
 	(answer isKindOf: Dictionary) ifFalse: [ ^ nil ].
 	(answer at: 'matches' ifAbsent: [ true ]) == true ifTrue: [ ^ nil ].
 	^ self withoutDeletions: answer
@@ -5679,15 +5691,16 @@ McpEndpoint >> notifierKeyOf: aKeyOrNil [
 
 { #category : #'disk changes' }
 McpEndpoint >> pollDisk [
-	"Before every tool call (ADR-035 K.8: the poll before every MCP call; slice WS-MV5): the sources writer polls the files against what the image last read or wrote there and publishes what changed on disk as records of the writer disk, which the registry turns into the workspaces' notices — waited for, and when it published any the notices settled (settleNotices), so that they head the reply of this call. Nothing without a sources writer."
+	"Before every tool call (ADR-035 K.8: the poll before every MCP call; slice WS-MV5): the sources writer polls the files against what the image last read or wrote there and publishes what changed on disk as records of the writer disk, which the registry turns into the workspaces' notices — waited for, and when it published any the notices settled (settleNotices), so that they head the reply of this call. Answers the number of the poll's walk over the files, which the comparison of this call takes (refusesForFiles:byWalk:), or nil. Nothing without a sources writer."
 	| published |
-	sourcesWriter isNil ifTrue: [ ^ self ].
+	sourcesWriter isNil ifTrue: [ ^ nil ].
 	published := [ (sourcesWriter isKindOf: ActorReference)
-		ifTrue: [ (sourcesWriter request: #pollCounting) value ]
-		ifFalse: [ sourcesWriter pollCounting ] ]
+		ifTrue: [ (sourcesWriter request: #pollForCall) value ]
+		ifFalse: [ sourcesWriter pollForCall ] ]
 		on: Error
-		do: [ :error | error return: 0 ].
-	(published isInteger and: [ published > 0 ]) ifTrue: [ self settleNotices ]
+		do: [ :error | error return: { 0. nil } ].
+	(published at: 1) > 0 ifTrue: [ self settleNotices ].
+	^ published at: 2
 ]
 
 { #category : #'disk changes' }

@@ -112,6 +112,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use mt_boot::sha256::{hex, sha256};
 
+use crate::sources::{path_under, walk};
+
 pub use json::Value;
 use read::{Kind, MethodState, Reading};
 use store::{PACK_BYTES, Store};
@@ -296,59 +298,6 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// A Tonel file of the sources root as a listing finds it.
-#[derive(Clone, Debug)]
-pub(crate) struct Listed {
-    pub(crate) rel: String,
-    pub(crate) path: PathBuf,
-    pub(crate) size: u64,
-    pub(crate) modified: Option<SystemTime>,
-}
-
-/// The Tonel files of the sources root, as the build reads them: every regular file whose name
-/// ends in `.st` in a directory one level below the root. Links are not followed.
-pub(crate) fn list_sources(root: &Path) -> Result<Vec<Listed>, String> {
-    let mut listed = Vec::new();
-    let entries =
-        fs::read_dir(root).map_err(|error| format!("cannot read the sources root: {error}"))?;
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let Some(package) = entry.file_name().to_str().map(str::to_string) else {
-            continue;
-        };
-        if !kind.is_dir() {
-            continue;
-        }
-        let Ok(files) = fs::read_dir(entry.path()) else {
-            continue;
-        };
-        for file in files.flatten() {
-            let Some(name) = file.file_name().to_str().map(str::to_string) else {
-                continue;
-            };
-            let Ok(meta) = fs::symlink_metadata(file.path()) else {
-                continue;
-            };
-            let rel = format!("{package}/{name}");
-            // The review's m1: exactly the paths a manifest takes (`read::is_listed_path`), so
-            // that one odd directory never makes every manifest unreadable.
-            if !meta.file_type().is_file() || !read::is_listed_path(&rel) {
-                continue;
-            }
-            listed.push(Listed {
-                rel,
-                path: file.path(),
-                size: meta.len(),
-                modified: meta.modified().ok(),
-            });
-        }
-    }
-    listed.sort_by(|a, b| a.rel.cmp(&b.rel));
-    Ok(listed)
-}
-
 pub(crate) fn read_limited(path: &Path) -> Result<Vec<u8>, String> {
     #[cfg(test)]
     tests::READ.with(|count| count.set(count.get() + 1));
@@ -495,6 +444,9 @@ pub struct Journal {
     file: Mutex<File>,
     state: Mutex<State>,
     tokens: AtomicU64,
+    /// The last poll's walk, and the writes before it ([`Journal::leave`]).
+    left: Mutex<Option<(u64, walk::Walk)>>,
+    writes: AtomicU64,
 }
 
 impl std::fmt::Debug for Journal {
@@ -707,6 +659,8 @@ impl Journal {
                 ..State::default()
             }),
             tokens: AtomicU64::new(1),
+            left: Mutex::new(None),
+            writes: AtomicU64::new(0),
         });
         match continued {
             None => {
@@ -1244,8 +1198,8 @@ impl Journal {
                 ("reason", Value::str(reason)),
             ]));
         };
-        let listed = match list_sources(&self.sources) {
-            Ok(listed) => listed,
+        let listed = match crate::sources::walk::walk(&self.sources) {
+            Ok(walk) => walk.files,
             Err(reason) => {
                 let report = Value::object([("unavailable", Value::str(reason))]);
                 return (report, Hands::default());
@@ -1255,7 +1209,7 @@ impl Journal {
         let mut unread = BTreeSet::new();
         for file in &listed {
             crate::supervisor::host_step();
-            match read_limited(&file.path) {
+            match read_limited(&path_under(&self.sources, &file.rel)) {
                 Ok(bytes) => {
                     present.insert(file.rel.clone(), (hex(&sha256(&bytes)), bytes));
                 }
@@ -1422,6 +1376,7 @@ impl Journal {
     /// permission shows, and only then the names change. What was there stays under a second name until the
     /// last one has, and takes its place again if one fails.
     fn put_back(&self, puts: &[(&String, &String)], removes: &[&String]) -> Result<(), Undone> {
+        self.writes.fetch_add(1, Ordering::AcqRel);
         let mut steps: Vec<Step> = Vec::new();
         let mut why = Vec::new();
         for (path, hash) in puts {
@@ -1504,7 +1459,7 @@ impl Journal {
             return Err(format!("unit {unit} has a manifest already"));
         }
         let checked = SystemTime::now();
-        let listed = list_sources(&self.sources)?;
+        let listed = walk::walk(&self.sources)?.files;
         let mut manifest = Manifest::default();
         let mut sizes = BTreeMap::new();
         let mut expected = BTreeMap::new();
@@ -1515,8 +1470,8 @@ impl Journal {
         self.store.refresh();
         for file in &listed {
             crate::supervisor::host_step();
-            let bytes =
-                read_limited(&file.path).map_err(|reason| format!("{}: {reason}", file.rel))?;
+            let bytes = read_limited(&path_under(&self.sources, &file.rel))
+                .map_err(|reason| format!("{}: {reason}", file.rel))?;
             let hash = hex(&sha256(&bytes));
             bytes_total += bytes.len() as u64;
             sizes.insert(file.rel.clone(), bytes.len() as u64);
@@ -1533,8 +1488,8 @@ impl Journal {
             expected.insert(
                 file.rel.clone(),
                 Expected {
-                    size: file.size,
-                    modified: file.modified,
+                    size: file.size(),
+                    modified: file.modified(),
                     hash: hash.clone(),
                     checked,
                 },
@@ -1556,10 +1511,30 @@ impl Journal {
         ])))
     }
 
-    /// `sourcesCompare`: the sources root against the last snapshot and the writes since (J.7).
-    pub fn compare(&self) -> Result<String, String> {
-        let checked = SystemTime::now();
-        let listed = list_sources(&self.sources)?;
+    /// How many writes of source files this process has begun and ended.
+    pub fn writes(&self) -> u64 {
+        self.writes.load(Ordering::Acquire)
+    }
+
+    /// Leaves the walk that a poll made for the comparison of the same call, which takes it once. Before the poll
+    /// began there had been `writes` ([`writes`](Self::writes)); with any more it holds no longer. One is enough: after
+    /// another poll in between, the comparison walks by itself.
+    pub(crate) fn leave(&self, walk: walk::Walk, writes: u64) {
+        *lock(&self.left) = Some((writes, walk));
+    }
+
+    /// `sourcesCompare`: the sources root against the last snapshot and the writes since (J.7), by the walk
+    /// `number` that the poll of the same call made, or by one of its own ([`crate::sources::walk`]).
+    pub fn compare(&self, number: Option<u64>) -> Result<String, String> {
+        let left = number.and_then(|number| {
+            let (writes, walk) = lock(&self.left).take_if(|(_, walk)| walk.number == number)?;
+            (writes == self.writes()).then_some(walk)
+        });
+        let walk = match left {
+            Some(walk) => walk,
+            None => walk::walk(&self.sources)?,
+        };
+        let (checked, listed) = (walk.started, walk.files);
         let mut changed = Vec::new();
         let mut added = Vec::new();
         let mut current: BTreeMap<String, String> = BTreeMap::new();
@@ -1583,15 +1558,15 @@ impl Journal {
             // stamp (slice WS-MC4: `crate::sources::SETTLED_AFTER`; since slice WS-W2 measured
             // against when the expected stamp was read, not against now).
             if let Some(known) = &known
-                && known.size == file.size
+                && known.size == file.size()
                 && known.modified.is_some()
-                && known.modified == file.modified
+                && known.modified == file.modified()
                 && crate::sources::settled_at(known.modified, known.checked)
             {
                 current.insert(file.rel.clone(), known.hash.clone());
                 continue;
             }
-            let Ok(bytes) = read_limited(&file.path) else {
+            let Ok(bytes) = read_limited(&path_under(&self.sources, &file.rel)) else {
                 changed.push(file.rel.clone());
                 continue;
             };
@@ -1603,8 +1578,8 @@ impl Journal {
                     state.expected.insert(
                         file.rel.clone(),
                         Expected {
-                            size: file.size,
-                            modified: file.modified,
+                            size: file.size(),
+                            modified: file.modified(),
                             hash,
                             checked,
                         },
@@ -1790,6 +1765,7 @@ impl Journal {
     /// A `fileWrite` of `bytes` to `path` is about to start under `token`: its hash is noted,
     /// so that a comparison meanwhile takes the new contents for the image's.
     pub fn write_starting(&self, token: u64, path: &Path, bytes: &[u8]) {
+        self.writes.fetch_add(1, Ordering::AcqRel);
         let Ok(rel) = path.strip_prefix(&self.sources) else {
             return;
         };
@@ -1876,6 +1852,7 @@ impl Journal {
 
     /// The write of `token` ended: when it succeeded, the file is what the host expects.
     pub fn write_ended(&self, token: u64, ok: bool) {
+        self.writes.fetch_add(1, Ordering::AcqRel);
         let mut state = lock(&self.state);
         let Some(write) = state.pending.remove(&token) else {
             return;
@@ -2989,7 +2966,7 @@ mod tests {
             .unwrap()
             .journal;
         let compare =
-            |journal: &Journal| json::parse(journal.compare().unwrap().as_bytes()).unwrap();
+            |journal: &Journal| json::parse(journal.compare(None).unwrap().as_bytes()).unwrap();
         let rel = "Shapes/Square.class.st";
         let path = scratch.file(rel);
         let written = SystemTime::now() - std::time::Duration::from_secs(10);
@@ -3071,7 +3048,7 @@ mod tests {
             expected.modified,
             expected.checked
         ));
-        let answer = json::parse(journal.compare().unwrap().as_bytes()).unwrap();
+        let answer = json::parse(journal.compare(None).unwrap().as_bytes()).unwrap();
         assert_eq!(
             answer.get("matches"),
             Some(&Value::Bool(false)),
@@ -3086,7 +3063,7 @@ mod tests {
             .unwrap()
             .journal;
         let matches =
-            |journal: &Journal| json::parse(journal.compare().unwrap().as_bytes()).unwrap();
+            |journal: &Journal| json::parse(journal.compare(None).unwrap().as_bytes()).unwrap();
         journal.snapshot(0).unwrap();
         assert_eq!(matches(&journal).get("matches"), Some(&Value::Bool(true)));
         // The image's own write matches; so does a write in flight.
@@ -3696,6 +3673,68 @@ mod tests {
         }
     }
 
+    /// One call goes over the files once for both of its questions, and what it answers is as if it had asked
+    /// each by itself: a comparison takes the walk of its own call's poll, once, and no other.
+    #[test]
+    fn a_calls_poll_and_comparison_go_over_the_files_once() {
+        let scratch = Scratch::new("once");
+        let square = "Shapes/Square.class.st";
+        let sources = crate::sources::Sources::take(&scratch.src(), None).unwrap();
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+        // As the host does it for `sourcesDiverged`.
+        let poll = || {
+            let writes = journal.writes();
+            let (text, walk) = sources.diverged(None, false).unwrap();
+            let number = walk.as_ref().unwrap().number;
+            journal.leave(walk.unwrap(), writes);
+            (text, number)
+        };
+        let walks = |block: &mut dyn FnMut()| {
+            let before = walk::MADE.get();
+            block();
+            walk::MADE.get() - before
+        };
+        let matches = |number: u64| journal.compare(Some(number)).unwrap() == r#"{"matches":true}"#;
+        let made = walks(&mut || {
+            let (text, number) = poll();
+            assert!(text.contains(&format!(r#""walk":{number}"#)), "{text}");
+            assert!(matches(number));
+        });
+        assert_eq!(made, 1);
+        // Taken once: the next comparison, and one without a number, go over the files themselves.
+        let (_, number) = poll();
+        assert!(matches(number));
+        assert_eq!(walks(&mut || assert!(matches(number))), 1);
+        assert_eq!(walks(&mut || assert!(journal.compare(None).is_ok())), 1);
+        // Another poll came in between.
+        let (_, number) = poll();
+        poll();
+        assert_eq!(walks(&mut || assert!(matches(number))), 1);
+        // The image wrote a new file in between, which the walk can't have.
+        let (_, number) = poll();
+        image_writes(&journal, &scratch, "Shapes/Circle.class.st", "circle v1\n");
+        assert_eq!(walks(&mut || assert!(matches(number))), 1);
+        // What somebody changes right before a call is in both of its answers, and so is a file that goes.
+        for (text, kind) in [(Some("square v9\n"), "changed"), (None, "removed")] {
+            match text {
+                Some(text) => fs::write(scratch.file(square), text).unwrap(),
+                None => fs::remove_file(scratch.file(square)).unwrap(),
+            }
+            let made = walks(&mut || {
+                let (text, number) = poll();
+                assert!(text.contains(square), "{text}");
+                let answer =
+                    json::parse(journal.compare(Some(number)).unwrap().as_bytes()).unwrap();
+                let named = answer.get(kind).and_then(Value::as_array).unwrap();
+                assert!(named.iter().any(|path| path.as_str() == Some(square)));
+            });
+            assert_eq!(made, 1);
+        }
+    }
+
     /// A source file that is there and can't be read is not written over, not even where the unit is forced: what it
     /// holds could not be kept. The others stay with it.
     #[cfg(unix)]
@@ -4069,7 +4108,7 @@ mod tests {
             "Package { #name : 'My.Pkg' }\n",
         )
         .unwrap();
-        let answer = json::parse(journal.compare().unwrap().as_bytes()).unwrap();
+        let answer = json::parse(journal.compare(None).unwrap().as_bytes()).unwrap();
         assert_eq!(answer.get("unit"), Some(&Value::Int(0)));
     }
 

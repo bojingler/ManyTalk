@@ -1883,6 +1883,55 @@ impl Mcp {
     }
 }
 
+/// What one call costs in walks over all source files, counted and not timed: one, for the poll for changes on
+/// disk and the comparison with the unit together, whatever the call does. With 20,000 files each walk is the
+/// greater part of a call.
+#[test]
+fn a_call_goes_over_the_source_files_once() {
+    let Some(project) = shapes("walks") else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let mut mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    let w = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"walks"}"#)));
+    // The number of a walk that the evaluation makes itself: the process counts them.
+    let count = format!(
+        r#"{{"workspace":"{w}","source":"'walk ', ((Json parse: (SystemSources diverged: nil texts: false)) at: 'walk') printString, '.'"}}"#
+    );
+    let mut id = 1;
+    let mut call = |tool: &str, arguments: &str| {
+        id += 1;
+        let reply = mcp.ask(id, &modern_call(id, tool, arguments));
+        assert!(!reply.contains("\"isError\":true"), "{reply}");
+        reply
+    };
+    let number_in = |reply: &str| -> u64 {
+        let (_, rest) = reply
+            .split_once("walk ")
+            .unwrap_or_else(|| panic!("{reply}"));
+        rest.split_once('.').unwrap().0.parse().unwrap()
+    };
+    let numbers = [(); 2].map(|()| number_in(&call("evaluate", &count)));
+    // An evaluation's own walk is the second of each pair.
+    assert_eq!(numbers[1] - numbers[0], 2);
+    let source =
+        format!(r#"{{"workspace":"{w}","class":"Square","side":"instance","selector":"area"}}"#);
+    let save = format!(
+        r#"{{"workspace":"{w}","class":"Square","side":"instance","source":"walkProbe ^ 1","category":"probes","base":"absent"}}"#
+    );
+    for (tool, arguments) in [("method_source", &source), ("save_method", &save)] {
+        let before = number_in(&call("evaluate", &count));
+        call(tool, arguments);
+        let after = number_in(&call("evaluate", &count));
+        assert_eq!(after - before, 3, "{tool}");
+    }
+}
+
 /// A `save_method` of `source` on `class`'s instance side in the workspace `handle`, a new
 /// method (`base` absent).
 fn save_on(id: u32, handle: &str, class: &str, source: &str, category: &str) -> String {
