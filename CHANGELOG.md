@@ -991,8 +991,8 @@ them now: rename yours.
   - Everything that was saved in a package whose folder has another name than the package. *It is still there:* in `src/Shop`, a folder
     without a `package.st`, if the package is Shop.
   - Everything that was saved in a package which an evaluation had defined: its folder got no `package.st`. It gets one now. *It is still
-    there:* define the package again with the browser or `define_package`, and the next start reads the folder. The packages that it
-    requires are written with it.
+    there:* define the package again with the browser or `define_package`, and take its files in, with Load from disk or `adopt_changes`.
+    The packages that it requires are written with it.
   - A method that was saved in another category, and so went to another file, if the new file couldn't be written or the process ended between
     the two: it had been taken out of the old one already. It stays there now until the new file is written. A process that ends
     between the two leaves it in both, and the next start says where, and what to delete; with a journal it puts the files back by itself.
@@ -1021,6 +1021,10 @@ them now: rename yours.
   says what has happened there, and how to get Order back.
 - **An extension of a class that 2,000 packages extend, `Object` for instance, is saved in a second.** It took more than a minute, so that the image was taken for hung and
   started anew.
+- **A folder without a `package.st` is named.** No build reads it, so what is in it was in no image, and nothing said so. The start names such a folder with its files on
+  standard error, and `image_info` lists them as `filesNotRead`. Define its package, and the answer says which files lie there. They count as new on disk then, and Load from
+  disk or `adopt_changes` takes them in, with its question. They counted as known, so that only the next start had them, or did not take the project: where one of the files has
+  a method or a class that another file has too, the `package.st` waits now, and the answer says what to delete. Files that you move or delete in such a folder hold up no save.
 - **A program may define its package again.** A script that defines a package at each start finds it there as soon as something was saved into it, for it gets a
   `package.st` now. The same definition again is no change then, and no refusal. Another one is refused as before. Nor is a class refused that is there with the same
   header and methods.

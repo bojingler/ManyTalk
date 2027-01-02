@@ -1675,12 +1675,39 @@ impl Journal {
                 None => added.push(file.rel.clone()),
             }
         }
-        let removed: Vec<String> = state
+        let mut removed: Vec<String> = state
             .expected
             .keys()
             .filter(|rel| !seen.contains(*rel))
             .cloned()
             .collect();
+        // A directory that had no `package.st` and has none: no build reads it, so that whoever deletes, moves or
+        // edits files there changes nothing of the project. They are expected from now on as they are.
+        let manifest = |rel: &String| format!("{}/package.st", walk::directory(rel));
+        let (left, expected) = (&seen, &mut state.expected);
+        let unread: BTreeSet<String> = (changed.iter().chain(&added).chain(&removed))
+            .filter(|rel| !left.contains(&manifest(rel)) && !expected.contains_key(&manifest(rel)))
+            .cloned()
+            .collect();
+        for file in listed.iter().filter(|file| unread.contains(&file.rel)) {
+            if let Some(hash) = current.get(&file.rel) {
+                expected.insert(
+                    file.rel.clone(),
+                    Expected {
+                        size: file.size(),
+                        modified: file.modified(),
+                        hash: hash.clone(),
+                        checked,
+                    },
+                );
+            }
+        }
+        for rel in removed.iter().filter(|rel| unread.contains(*rel)) {
+            expected.remove(rel);
+        }
+        for files in [&mut changed, &mut added, &mut removed] {
+            files.retain(|rel| !unread.contains(rel));
+        }
         drop(state);
         if changed.is_empty() && added.is_empty() && removed.is_empty() {
             return Ok(json::render(&Value::object([(
@@ -3172,6 +3199,37 @@ mod tests {
         let error = Journal::open(&scratch.build(), &scratch.src()).unwrap_err();
         assert!(error.contains("not a regular file"), "{error}");
         assert!(!elsewhere.join("j").exists());
+    }
+
+    /// No build reads a directory without a `package.st`: whoever deletes, writes or edits a file there changes
+    /// nothing of the project, and no change is refused for it, then or once the directory has one.
+    #[test]
+    fn what_changes_where_no_build_reads_is_no_change_of_the_project() {
+        let scratch = Scratch::new("unread");
+        let file = |name: &str| scratch.src().join("Lost").join(name);
+        fs::create_dir_all(scratch.src().join("Lost")).unwrap();
+        for name in ["Bill.class.st", "Order.class.st"] {
+            fs::write(file(name), "one\n").unwrap();
+        }
+        let journal = Journal::open(&scratch.build(), &scratch.src())
+            .unwrap()
+            .journal;
+        journal.snapshot(0).unwrap();
+        let compare = || json::parse(journal.compare(None).unwrap().as_bytes()).unwrap();
+        fs::remove_file(file("Bill.class.st")).unwrap();
+        fs::write(file("Order.class.st"), "another\n").unwrap();
+        fs::write(file("New.class.st"), "new\n").unwrap();
+        assert_eq!(compare().get("matches"), Some(&Value::Bool(true)));
+        // Written by somebody else, the manifest is a change, and alone.
+        fs::write(file("package.st"), "Package { #name : #Lost }\n").unwrap();
+        let answer = compare();
+        assert_eq!(answer.get("matches"), Some(&Value::Bool(false)));
+        let text = json::render(&answer);
+        assert!(text.contains("Lost/package.st"), "{text}");
+        assert!(
+            !text.contains("Lost/Bill") && !text.contains("Lost/New"),
+            "{text}"
+        );
     }
 
     /// Slice WS-W2 (WS-MC4's m2): a same-size rewrite within one tick of the expected stamp's own

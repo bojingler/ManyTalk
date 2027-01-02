@@ -88,6 +88,42 @@ SourcesWriterWaysTest class >> waysOfNewPackages [
 			(('WayOrder>>b' '*WayShop-Core-x' 'WayShop.extension') ('WayOrder>>a' 'x' 'WayShop.class'))
 			((evaluatedDefine: 'WayShop-Core') (refuse:of: 'WayShop.class' 'WayOrder') (save:in: 'WayOrder>>a' '*WayShop-Core-x') (save:in: 'WayItem>>a' '*WayShop-Core-x') (accept:of: 'WayShop.class' 'WayOrder') (saveClass: 'WayItem'))
 			(('WayOrder>>a' 'WayShop-Core.extension') ('WayOrder>>b' 'WayShop-Core.extension') ('WayItem>>a' 'WayShop-Core.extension')) nil)
+		('its folder has files that no build has read' ()
+			()
+			((lies:in:into: 'WayItem>>a' '*WayMore-x' 'WayMore.extension') (define: 'WayMore'))
+			(('WayItem>>a' 'WayMore.extension')) 'there are files in it that the image has not got: WayMore/WayItem.extension.st. They are new on disk now')
+		('the same, defined by an evaluation, and a method saved there' ()
+			()
+			((lies:in:into: 'WayItem>>a' '*WayMore-x' 'WayMore.extension') (evaluatedDefine: 'WayMore') (save:in: 'WayOrder>>b' '*WayMore-x'))
+			(('WayItem>>a' 'WayMore.extension') ('WayOrder>>b' 'WayMore.extension')) 'there are files in it that the image has not got')
+		('the same, and the file that it goes into lies there' ()
+			()
+			((lies:in:into: 'WayItem>>a' '*WayMore-x' 'WayMore.extension') (evaluatedDefine: 'WayMore') (save:in: 'WayItem>>b' '*WayMore-x'))
+			(('WayItem>>a' 'WayMore.extension') ('WayItem>>b')) 'WayMore/WayItem.extension.st was not written')
+		('its folder has a method that another file has' ()
+			(('WayItem>>a' '*WayShop-x' 'WayShop.extension'))
+			((lies:in:into: 'WayItem>>a' '*WayMore-x' 'WayMore.extension') (define: 'WayMore'))
+			(('WayItem>>a' 'WayShop.extension')) 'WayMore/package.st was not written. WayItem >> a is in two files now, WayMore/WayItem.extension.st and WayShop/WayItem.extension.st, and no build takes that. Delete it in WayMore/WayItem.extension.st')
+		('the same, and it is deleted there' ()
+			(('WayItem>>a' '*WayShop-x' 'WayShop.extension'))
+			((lies:in:into: 'WayItem>>a' '*WayMore-x' 'WayMore.extension') (define: 'WayMore') (byHandDelete:of: 'WayMore.extension' 'WayItem') (save:in: 'WayItem>>b' '*WayMore-x'))
+			(('WayItem>>a' 'WayShop.extension') ('WayItem>>b' 'WayMore.extension')) 'WayMore/package.st was not written')
+		('its folder has the file that another package''s method would go into' ()
+			(('WayItem>>a' '*WayShop-Core-x' 'WayShop.extension'))
+			((lies:in:into: 'WayItem>>b' '*WayShop-Core-x' 'WayShop-Core.extension') (define: 'WayShop-Core'))
+			(('WayItem>>a' 'WayShop.extension')) 'WayShop-Core/package.st was not written. WayItem >> a in WayShop/WayItem.extension.st would go into WayShop-Core/WayItem.extension.st, which the image has not got: move that file away')
+		('the files that nobody took in, and one of their methods is saved elsewhere' ()
+			()
+			((lies:in:into: 'WayItem>>a' '*WayMore-x' 'WayMore.extension') (define: 'WayMore') (save:in: 'WayItem>>a' '*WayShop-x'))
+			(('WayItem>>a' 'WayMore.extension')) 'WayMore/WayItem.extension.st was not written')
+		('its folder has a class that another package has' ()
+			()
+			((lies:in:into: 'WayOrder>>a' 'x' 'WayMore.class') (define: 'WayMore'))
+			(('WayOrder>>a')) 'WayMore/WayOrder.class.st has the class WayOrder. WayShop/WayOrder.class.st has it too, and no build takes it from two files: delete one of them')
+		('its folder has a method for another package' ()
+			()
+			((lies:in:into: 'WayItem>>a' '*WayShop-x' 'WayMore.extension') (define: 'WayMore'))
+			(('WayItem>>a')) 'WayMore/WayItem.extension.st has WayItem >> a in a category that does not name WayMore')
 		('the image has it in a third, which has no package.st' ()
 			(('WayItem>>a' '*WayShop-Core-Web-x' 'WayShop.extension'))
 			((evaluatedDefine: 'WayShop-Core-Web') (evaluatedDefine: 'WayShop-Core') (save:in: 'WayItem>>b' '*WayShop-Core-x') (save:in: 'WayItem>>c' '*WayShop-Core-Web-x'))
@@ -307,6 +343,8 @@ SourcesWriterWaysTest >> stepsAtRandom: count seed: seed [
 			{ #remove:. method }. { #evaluatedRemove:. method }.
 			{ #define:. pick value: packages }. { #evaluatedDefine:. pick value: packages }. { #removePackage:. pick value: packages }.
 			{ #saveClass:. 'WayOrder' }.
+			{ #lies:in:into:. method. '*WayMore-x'. 'WayMore.extension' }.
+			{ #lies:in:into:. method. '*WayShop-Core-x'. 'WayShop-Core.extension' }.
 			{ #refuse:of:. pick value: refusable. pick value: #('WayItem' 'WayOrder') }.
 			{ #accept:of:. pick value: refusable. pick value: #('WayItem' 'WayOrder') } } ]) asArray
 ]
@@ -320,6 +358,7 @@ SourcesWriterWaysTest >> wrongAfter: someSteps [
 		twice := self methodsThatNoBuildTakes.
 		twice isEmpty ifFalse: [ ^ { index. twice } ] ].
 	self class refusableFiles do: [ :file | #('WayItem' 'WayOrder') do: [ :class | self accept: file of: class ] ].
+	files removeWhatLay.
 	"Also what an evaluation has removed and a file still has: a new package waits for it."
 	self class randomMethods do: [ :each | ((self methodOf: each) notNil or: [ (self filesWith: each) notEmpty ]) ifTrue: [ self save: each in: '*WayShop-x' ] ].
 	writer writeOwed.
@@ -453,6 +492,16 @@ SourcesWriterWaysTest >> refuse: aFile of: aClassName [
 { #category : #steps }
 SourcesWriterWaysTest >> accept: aFile of: aClassName [
 	files accept: '/sources/', (self pathOf: aFile of: aClassName)
+]
+
+{ #category : #steps }
+SourcesWriterWaysTest >> lies: aMethod in: aCategory into: aFile [
+	"The method in a file that lies in a folder without a package.st, whoever has put it there. Nothing, where the folder has one or the file is there."
+	| folder |
+	folder := '/sources/', (aFile copyUpTo: $.), '/'.
+	((files textAt: folder, 'package.st') notNil or: [ (files textAt: '/sources/', (self pathOf: aFile of: (self classNameOf: aMethod))) notNil ]) ifTrue: [ ^ self ].
+	files passOver: folder.
+	self put: aMethod in: aCategory into: aFile
 ]
 
 { #category : #steps }

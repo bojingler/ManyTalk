@@ -4,7 +4,7 @@ Since slice WS-MV5 (ADR-035 K.7, K.8) I stand in for the host's bases too, once 
 Class {
 	#name : #RecordingFiles,
 	#superclass : #IdentityObject,
-	#instVars : [ 'foreign', 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside', 'pathsAtOnce', 'unanswered', 'afterWrite', 'reads', 'ignoringCapitals' ],
+	#instVars : [ 'foreign', 'passedOver', 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside', 'pathsAtOnce', 'unanswered', 'afterWrite', 'reads', 'ignoringCapitals' ],
 	#category : 'Web-Tools'
 }
 
@@ -117,7 +117,33 @@ RecordingFiles >> write: aPath contents: aStringOrByteArray [
 RecordingFiles >> takeBases [
 	"Every file as it is now is its base, as the host reads the sources root at the grant (slice WS-MV5)."
 	bases := Dictionary new.
-	contents keysAndValuesDo: [ :path :bytes | bases at: path put: bytes ]
+	contents keysAndValuesDo: [ :path :bytes | (self isPassedOver: path) ifFalse: [ bases at: path put: bytes ] ]
+]
+
+{ #category : #bases }
+RecordingFiles >> passOver: aFolderPath [
+	"As the host does with every folder, for aFolderPath, '/sources/Lost/': while it has no package.st its files have no base, and differ for no poll. The tests' other folders may do without one."
+	passedOver := (passedOver ifNil: [ #() ]), { aFolderPath }
+]
+
+{ #category : #bases }
+RecordingFiles >> removeWhatLay [
+	"Somebody deletes what lay in the folders passed over (passOver:) and was never taken in."
+	passedOver isNil ifTrue: [ ^ self ].
+	(self paths select: [ :path | (passedOver anySatisfy: [ :each | path beginsWith: each ]) and: [ (bases includesKey: path) not ] ]) do: [ :path | self remove: path ]
+]
+
+{ #category : #bases }
+RecordingFiles >> isPassedOver: aPath [
+	^ passedOver notNil and: [ passedOver anySatisfy: [ :each | (aPath beginsWith: each) and: [ (contents includesKey: each, 'package.st') not ] ] ]
+]
+
+{ #category : #bases }
+RecordingFiles >> unreadAmong: somePathsOrNil [
+	"As the host's answer: the files without a base in the folders that somePathsOrNil give with the file *, or in all with */*."
+	(somePathsOrNil isNil or: [ passedOver isNil ]) ifTrue: [ ^ #() ].
+	^ ((self paths select: [ :path | (self isPassedOver: path) and: [ somePathsOrNil anySatisfy: [ :each | each = '*/*' or: [ (each endsWith: '/*') and: [ (self relativePathOf: path) beginsWith: (each copyFrom: 1 to: each size - 1) ] ] ] ] ])
+		collect: [ :path | self relativePathOf: path ]) asArray
 ]
 
 { #category : #bases }
@@ -225,7 +251,7 @@ RecordingFiles >> diverged: somePathsOrNil texts: aBoolean [
 	(candidates asArray sorted: [ :a :b | a <= b ]) do: [ :rel | | now base |
 		now := contents at: (self absolutePathOf: rel) ifAbsent: [ nil ].
 		base := bases at: (self absolutePathOf: rel) ifAbsent: [ nil ].
-		now = base ifFalse: [ | file |
+		(now = base or: [ base isNil and: [ self isPassedOver: (self absolutePathOf: rel) ] ]) ifFalse: [ | file |
 			file := Dictionary new
 				at: 'path' put: rel;
 				at: 'hash' put: (self tokenOf: now);
@@ -240,7 +266,7 @@ RecordingFiles >> diverged: somePathsOrNil texts: aBoolean [
 							at: 'base' put: (base ifNotNil: [ :bytes | bytes utf8Decoded ]);
 							at: 'disk' put: (now ifNotNil: [ :bytes | bytes utf8Decoded ]) ] ].
 			files add: file ] ].
-	^ Json render: (Dictionary new at: 'readOnly' put: writer; at: 'takingOver' put: takingOver == true; at: 'setAside' put: setAside; at: 'files' put: files asArray; at: 'there' put: (self thereAmong: somePathsOrNil); at: 'foreign' put: (self foreignAmong: somePathsOrNil); at: 'more' put: 0; yourself)
+	^ Json render: (Dictionary new at: 'readOnly' put: writer; at: 'takingOver' put: takingOver == true; at: 'setAside' put: setAside; at: 'files' put: files asArray; at: 'there' put: (self thereAmong: somePathsOrNil); at: 'foreign' put: (self foreignAmong: somePathsOrNil); at: 'unread' put: (self unreadAmong: somePathsOrNil); at: 'more' put: 0; yourself)
 ]
 
 { #category : #files }

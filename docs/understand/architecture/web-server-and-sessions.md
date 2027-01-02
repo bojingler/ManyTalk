@@ -399,7 +399,9 @@ Tonel files of that one directory.
 ## Files that change outside the image
 
 The host keeps the **base** of each Tonel file in the sources root: the bytes that the image last read there, which is every
-file right before the image was built, wrote, or took in. It compares the file with its base before every write and once more
+file right before the image was built, wrote, or took in. The files of a folder without a `package.st` have none: no build reads them, the
+start names them (`words_of_unread`), and they differ for no poll. Once the folder has its `package.st` they are new on disk. The
+host compares a file with its base before every write and once more
 right before the rename, and refuses the write if the file changed, appeared or went meanwhile. So an edit by hand, a
 `git checkout` or an agent's own editor is not overwritten. What remains is a file that another process puts in place by a
 rename of its own, in the moment between that last look and this rename.

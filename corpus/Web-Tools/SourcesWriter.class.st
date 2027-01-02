@@ -27,7 +27,7 @@ SourcesWriter class >> actorName [
 { #category : #constants }
 SourcesWriter class >> writerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
-	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollForCall #pollIfDue #divergedFiles #filesOnDisk #diskChangesOf: #refusalForTargets: #classFilesOf: #hasFile: #adopted:hash:keep:taken: #adoptedFiles: #compareNext: #divergedAmong: #writeNewNames: #owedTargets #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollForCall #pollIfDue #divergedFiles #filesOnDisk #diskChangesOf: #refusalForTargets: #classFilesOf: #hasFile: #adopted:hash:keep:taken: #adoptedFiles: #compareNext: #divergedAmong: #writeNewNames: #owedTargets #filesNotRead #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
 ]
 
 { #category : #'instance creation' }
@@ -208,7 +208,7 @@ SourcesWriter >> syncPackage: aPackageName [
 { #category : #requests }
 SourcesWriter >> writePackage: aPackageName [
 	"Write <Package>/package.st from PackageManager's record of the package, which under a project joins the application's names first (noteApplicationPackage:). Before it those of the packages that it requires, where an evaluation has defined them and there is none (writePackageFileOf:written:warnings:): without them no build would take this one. Answers a read-only { written. warnings }. ADR-035 B.5."
-	| record path written warnings missing isNew |
+	| record path written warnings missing isNew lying |
 	record := PackageManager packageNamed: aPackageName asSymbol.
 	record isNil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file for the package ', aPackageName asString, ': PackageManager knows no such package' } ].
 	self noteApplicationPackage: aPackageName.
@@ -223,14 +223,19 @@ SourcesWriter >> writePackage: aPackageName [
 		warnings add: path, ' was not written: the package requires ', (missing inject: '' into: [ :all :each | all isEmpty ifTrue: [ each asString ] ifFalse: [ all, ', ', each asString ] ]), ', and with no package.st of ', (missing size = 1 ifTrue: [ 'that one' ] ifFalse: [ 'those' ]), ' no build would take the project'.
 		^ self answerWritten: written asArray warnings: warnings asArray ].
 	isNew := self lacksPackageFile: aPackageName.
+	lying := isNew ifTrue: [ self filesNotReadIn: aPackageName asString ] ifFalse: [ #() ].
 	isNew ifTrue: [ | keeping |
-		keeping := self whatKeepsBack: aPackageName asString.
+		keeping := (self whatKeepsBack: aPackageName asString), (self whatIsTwiceWith: lying of: aPackageName asString).
 		keeping isEmpty ifFalse: [ ^ self answerWritten: written asArray warnings: warnings asArray, (keeping collect: [ :each | path, ' was not written. ', each ]) ] ].
 	(self write: (self tonelOfPackage: record) to: path)
 		ifTrue: [
 			owedPackages remove: aPackageName asSymbol.
 			isNew ifTrue: [ newPackages add: aPackageName asString ].
 			written add: path.
+			lying isEmpty ifFalse: [
+				warnings add: (self sayThatLay: lying in: aPackageName asString).
+				"From now on they differ, and a method that goes elsewhere is looked for in them too (filesOfAll:)."
+				self look: lying asArray ].
 			(self packageInCapitalsOf: aPackageName asString) ifNotNil: [ :other |
 				warnings add: aPackageName asString, ' and ', other, ' differ in capitals alone. On a Mac and on Windows their folders are one, and this project can''t be opened there. Give one of the two packages another name' ] ]
 		ifFalse: [ warnings add: (self notWritten: path) ].
@@ -696,6 +701,93 @@ SourcesWriter >> whatKeepsBack: aPackageName [
 				path, ' has ', (self wordsOf: (each at: 4) in: (each at: 2)), ' under the star of ', aPackageName, ', and with its package.st no build takes that from there. ', (other isNil
 					ifTrue: [ 'The image does not have it so, since an evaluation removed or changed it. Save it in the category that it is to have, or take it out of the file, and save again' ]
 					ifFalse: [ 'In the image it belongs to ', other, ', which only an evaluation has defined, and which has no package.st yet. Save a method of ', other, ' first: then it goes there' ]) ] ]) reject: [ :each | each isNil ]
+]
+
+{ #category : #syncing }
+SourcesWriter >> filesNotReadIn: aFolderName [
+	"The paths of the class and extension files in the folder aFolderName, if it has no package.st, or for * those in all such folders, in order. No build reads them, so the image has nothing of them, and they are among the files that differ only once the folder has one. None where no host answers."
+	| answer |
+	answer := self answerTo: { aFolderName, '/*' } asReadOnlyCopy texts: false.
+	^ answer isNil ifTrue: [ #() ] ifFalse: [ answer at: 'unread' ifAbsent: [ #() ] ]
+]
+
+{ #category : #requests }
+SourcesWriter >> filesNotRead [
+	"The first fifty files that lie in folders without a package.st (filesNotReadIn:), a read-only Array: image_info names them."
+	| files |
+	files := self filesNotReadIn: '*'.
+	^ (files first: (files size min: 50)) asArray asReadOnlyCopy
+]
+
+{ #category : #syncing }
+SourcesWriter >> sayThatLay: somePaths in: aPackageName [
+	"Said with the package.st that somePaths have been waiting for."
+	| some |
+	some := somePaths first: (somePaths size min: 5).
+	^ 'The folder ', aPackageName, ' had no package.st until now, and there are files in it that the image has not got: ', (some inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]), (somePaths size > 5 ifTrue: [ ' and ', (somePaths size - 5) printString, ' more' ] ifFalse: [ '' ]), '. They are new on disk now: take them in, with Load from disk in the browser or adopt_changes, or delete them. The next start reads them'
+]
+
+{ #category : #syncing }
+SourcesWriter >> whatIsTwiceWith: somePaths of: aPackageName [
+	"Why the package.st of aPackageName can't be written over somePaths, files that lie in its folder and that no build has read: a sentence for each class that another file or package has too, for each method that another file has too or that would have to go into one of them, or that the image has in another package, for each extension of a class that there is not, and for the methods whose category names another package. No build would take the project with them."
+	| files names known sentences going |
+	somePaths isEmpty ifTrue: [ ^ #() ].
+	going := self methodsInFormerFilesOf: aPackageName.
+	sentences := OrderedCollection new.
+	names := (somePaths collect: [ :path | self nameOfClassIn: path ]) asSet asArray sorted.
+	files := self filesOfAll: names.
+	known := [ :name | name asString = aPackageName or: [ (self read: name asString, '/package.st') notNil ] ].
+	names do: [ :name | | class own others |
+		class := self boundClassNamed: name.
+		own := (somePaths select: [ :path | (self nameOfClassIn: path) = name ]) asArray.
+		others := ((files at: name) reject: [ :path | own includes: path ]) asArray.
+		own do: [ :path | | chunks bytes |
+			bytes := self read: path.
+			chunks := (bytes isNil ifTrue: [ nil ] ifFalse: [ self chunksOf: bytes ]) ifNil: [ { 0. #() } ].
+			(path endsWith: '.class.st')
+				ifTrue: [ | other |
+					other := others detect: [ :each | each endsWith: '.class.st' ] ifNone: [ (class == nil or: [ (Behavior packageOf: class) isNil or: [ (Behavior packageOf: class) asString = aPackageName ] ]) ifTrue: [ nil ] ifFalse: [ 'The package ', (Behavior packageOf: class) asString ] ].
+					other isNil ifFalse: [ sentences add: path, ' has the class ', name, '. ', other, ' has it too, and no build takes it from two files: delete one of them' ] ]
+				ifFalse: [ | foreign elsewhere |
+					(class == nil and: [ ((own, others) anySatisfy: [ :each | each endsWith: '.class.st' ]) not ]) ifTrue: [
+						sentences add: path, ' has methods of the class ', name, ', and there is none: move it away, or write the class first' ].
+					foreign := ((chunks at: 2) select: [ :chunk | (Package nameInCategory: (self categoryOfChunk: chunk of: bytes) known: known) ~= aPackageName asSymbol ]) collect: [ :chunk | { chunk at: 4. chunk at: 5 } ].
+					foreign isEmpty ifFalse: [
+						sentences add: path, ' has ', (self wordsOf: foreign in: name), ' in a category that does not name ', aPackageName, ', and no build takes that: write `*', aPackageName, '` there, or move it away' ].
+					"Also what the image alone has, in another package: its file gets it with the next save."
+					elsewhere := class == nil ifTrue: [ #() ] ifFalse: [ ((chunks at: 2) collect: [ :chunk | { chunk at: 4. chunk at: 5 } ]) select: [ :key |
+						(self methodNamed: key in: class) notNil and: [ (self has: key of: name in: aPackageName) not and: [ others noneSatisfy: [ :each | (self keysOfChunks: (self bytesForABuildAt: each)) includes: key ] ] ] ] ].
+					elsewhere isEmpty ifFalse: [
+						sentences add: path, ' has ', (self wordsOf: elsewhere in: name), ', which the image has in another package: delete it there' ] ] ].
+		going do: [ :each | | place |
+			place := aPackageName, '/', name, '.extension.st'.
+			((each at: 2) asString = name and: [ own includes: place ]) ifTrue: [
+				sentences add: (self wordsOf: (each at: 3) in: name), ' in ', (each at: 1), ' would go into ', place, ', which the image has not got: move that file away' ] ].
+		sentences addAll: (self methodsIn: own and: others of: class named: name) ].
+	^ (sentences collect: [ :each | each, '. Then save again' ]) asArray
+]
+
+{ #category : #syncing }
+SourcesWriter >> methodsIn: somePaths and: otherPaths of: aClassOrNil named: aClassName [
+	"A sentence for each two files that have a method both, one of them among somePaths."
+	| sentences keys |
+	sentences := OrderedCollection new.
+	keys := Dictionary new.
+	somePaths do: [ :path | keys at: path put: (self keysOfChunks: (self read: path)) ].
+	otherPaths do: [ :path | keys at: path put: (self keysOfChunks: (self bytesForABuildAt: path)) ].
+	somePaths doWithIndex: [ :path :index | (somePaths copyFrom: index + 1 to: somePaths size), otherPaths do: [ :other | | both |
+		both := ((keys at: path) select: [ :key | (keys at: other) includes: key ]) asArray.
+		both isEmpty ifFalse: [
+			sentences add: (aClassOrNil == nil
+				ifTrue: [ (self wordsOf: both in: aClassName), ' is in ', path, ' and in ', other, ', and no build takes that. Delete it in one of them' ]
+				ifFalse: [ self sayThat: both of: aClassOrNil areIn: path and: other ]) ] ] ].
+	^ sentences asArray
+]
+
+{ #category : #syncing }
+SourcesWriter >> nameOfClassIn: aPath [
+	"Order, of Shop/Order.class.st and of Shop/Order.extension.st."
+	^ aPath copyFrom: (aPath indexOf: $/) + 1 to: (aPath indexOf: $.) - 1
 ]
 
 { #category : #syncing }

@@ -1390,6 +1390,12 @@ fn serve_with(
             crate::sources::Sources::take(root, read_only.map(str::to_string)).map(Arc::new)
         })
         .transpose()?;
+    // What lies in a directory that no build reads is in no image, and nothing else says so.
+    if let Some(sources) = sources.as_ref().filter(|_| read_only.is_none()) {
+        for words in sources.words_of_unread() {
+            errln!("manytalk serve: {words}");
+        }
+    }
     let image = match (project, read_only) {
         (Some(project), None) => crate::project::build_for(project, "serve")?,
         (Some(project), Some(_)) => crate::project::build_for_at(

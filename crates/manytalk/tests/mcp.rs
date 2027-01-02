@@ -1940,6 +1940,105 @@ fn whatever_the_build_reads_an_adoption_takes_in() {
     assert!(status.success(), "{errors}");
 }
 
+/// What lies in a folder without a `package.st` is in no image: the start and `image_info` name it. With the
+/// definition of its package it is new on disk, and comes in with `adopt_changes`, no restart between. What the
+/// image writes itself into the folder of a package that an evaluation defined is not new.
+#[test]
+fn what_lies_in_a_folder_without_a_manifest_comes_in_with_its_package() {
+    let Some(project) = shapes("lost") else {
+        return;
+    };
+    let lost = project.join("src/Lost");
+    std::fs::create_dir(&lost).unwrap();
+    std::fs::write(
+        lost.join("Bill.class.st"),
+        "\"Lost.\"\nClass {\n\t#name : #Bill,\n\t#superclass : #IdentityObject,\n\t#category : 'Lost'\n}\n\n{ #category : #sums }\nBill >> total [\n\t^ 41\n]\n",
+    )
+    .unwrap();
+    let kernel = repo_root().join("corpus");
+    let mut mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    let w = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"lost"}"#)));
+    let said = mcp.stderr_until("has no package.st, so that no build reads it");
+    assert!(said.contains("Bill.class.st"), "{said}");
+    let info = mcp.ask(2, &modern_call(2, "image_info", "{}"));
+    assert!(
+        info.contains(r#""filesNotRead":["Lost/Bill.class.st"]"#),
+        "{info}"
+    );
+    assert!(info.contains("\"diverged\":[]"), "{info}");
+
+    // A package of an evaluation's, and a method in it: the image knows what it writes.
+    let evaluated = mcp.ask(
+        3,
+        &modern_call(
+            3,
+            "evaluate",
+            &format!(
+                r#"{{"workspace":"{w}","source":"PackageManager apply: (PackageDefinition name: #Own requires: #(#Shapes) comment: 'O.')"}}"#
+            ),
+        ),
+    );
+    assert!(evaluated.contains("packageDefined"), "{evaluated}");
+    let saved = mcp.ask(
+        4,
+        &modern_call(
+            4,
+            "save_method",
+            &format!(
+                r#"{{"workspace":"{w}","class":"Square","side":"instance","source":"own\n\t^ 1","category":"*Own","base":"absent"}}"#
+            ),
+        ),
+    );
+    assert!(saved.contains("Own/Square.extension.st"), "{saved}");
+    let info = mcp.ask(5, &modern_call(5, "image_info", "{}"));
+    assert!(info.contains("\"diverged\":[]"), "{info}");
+
+    let defined = mcp.ask(
+        6,
+        &modern_call(
+            6,
+            "define_package",
+            &format!(
+                r#"{{"workspace":"{w}","name":"Lost","requires":["Shapes"],"comment":"L.","base":"absent"}}"#
+            ),
+        ),
+    );
+    assert!(
+        defined.contains("there are files in it that the image has not got: Lost/Bill.class.st"),
+        "{defined}"
+    );
+    let arguments = format!(r#"{{"workspace":"{w}"}}"#);
+    let asked = mcp.ask(7, &call_with(7, "adopt_changes", &arguments, ASKING, ""));
+    assert!(asked.contains("Bill"), "{asked}");
+    assert!(!asked.contains("Own/"), "{asked}");
+    let state = json_string(&asked, "requestState").unwrap_or_else(|| panic!("{asked}"));
+    let yes = format!(
+        r#""requestState":"{state}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"adopt"}}}}}}"#
+    );
+    let adopted = mcp.ask(8, &call_with(8, "adopt_changes", &arguments, ASKING, &yes));
+    assert!(adopted.contains("\"refused\":[]"), "{adopted}");
+    let total = mcp.ask(
+        9,
+        &modern_call(
+            9,
+            "evaluate",
+            &format!(r#"{{"workspace":"{w}","source":"Bill new total + 1"}}"#),
+        ),
+    );
+    assert!(total.contains("42"), "{total}");
+    let info = mcp.ask(10, &modern_call(10, "image_info", "{}"));
+    assert!(info.contains("\"diverged\":[]"), "{info}");
+    assert!(info.contains("\"filesNotRead\":[]"), "{info}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+}
+
 /// ADR-035 J.7: a host that can't compare the project's files with the last snapshot, here since it may
 /// not read their directory. The files count as changed, so that a save is refused before any effect
 /// and says why; a read is answered with the same; and once the directory can be read a save goes

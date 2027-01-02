@@ -216,6 +216,8 @@ pub struct Sources {
     floor: Mutex<FloorState>,
     case_insensitive: bool,
     state: Mutex<State>,
+    /// The class and extension files that lay at the start in directories without a `package.st`.
+    unread: Vec<String>,
 }
 
 impl std::fmt::Debug for Sources {
@@ -329,6 +331,9 @@ impl Sources {
     /// next build would pass over it. A name that the image can't write (`is_package_name`), `Läden` or
     /// `Shop X`, is no reason: nothing of such a package is written, and each save says so. So a name that
     /// a file system spells in another way, with its marks apart from their letters, is none either.
+    ///
+    /// The files of a directory without a `package.st` get no base: no build reads them, so the image has nothing
+    /// of them. Once the directory has one, they are new on disk, and are taken in like all that is.
     pub fn take(root: &Path, read_only: Option<String>) -> Result<Sources, String> {
         let root = root
             .canonicalize()
@@ -343,7 +348,12 @@ impl Sources {
         let mut bases = Bases::default();
         let walk = walk::walk(&root)?;
         let checked = walk.started;
-        for file in walk.files {
+        let unread = walk.unread();
+        let packages = walk.packages();
+        for file in &walk.files {
+            if !packages.contains(walk::directory(&file.rel)) {
+                continue;
+            }
             let path = path_under(&root, &file.rel);
             let bytes = read_limited(&path).map_err(|reason| format!("{}: {reason}", file.rel))?;
             bases.insert(
@@ -351,12 +361,13 @@ impl Sources {
                 Base {
                     hash: hex(&sha256(&bytes)),
                     bytes: Arc::new(bytes),
-                    stamp: file.stamp,
+                    stamp: file.stamp.clone(),
                     checked,
                 },
             );
         }
         Ok(Sources {
+            unread,
             case_insensitive: ignores_case(&root),
             root,
             floor: Mutex::new(FloorState {
@@ -583,6 +594,47 @@ impl Sources {
         Ok((stamp, checked))
     }
 
+    /// Whether a build reads the directory of the file `rel`, or would if the file were there.
+    fn is_read(&self, rel: &str) -> bool {
+        let directory = self.root.join(walk::directory(rel));
+        directory.join("package.st").is_file()
+    }
+
+    /// A sentence for each directory that had class or extension files and no `package.st` at the start, ten of them
+    /// at most: what was saved there is in no image, and nothing else says so.
+    pub fn words_of_unread(&self) -> Vec<String> {
+        const DIRECTORIES: usize = 10;
+        const FILES: usize = 5;
+        let mut directories: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for rel in &self.unread {
+            if let Some((directory, file)) = rel.split_once('/') {
+                directories.entry(directory).or_default().push(file);
+            }
+        }
+        let more = directories.len().saturating_sub(DIRECTORIES);
+        let mut words: Vec<String> = (directories.iter().take(DIRECTORIES))
+            .map(|(directory, files)| {
+                let mut named = files[..files.len().min(FILES)].join(", ");
+                if files.len() > FILES {
+                    named.push_str(&format!(" and {} more", files.len() - FILES));
+                }
+                let take_in = if mt_net::sources::is_package_name(directory) {
+                    format!("define the package {directory}, in the browser or with define_package, and take its files in, with Load from disk or adopt_changes")
+                } else {
+                    "write its package.st, and start again".to_string()
+                };
+                format!(
+                    "the folder {} has no package.st, so that no build reads it: {named}. If you want what is in it, {take_in}. If not, delete the folder",
+                    self.root.join(directory).display()
+                )
+            })
+            .collect();
+        if more > 0 {
+            words.push(format!("and {more} more folders without a package.st"));
+        }
+        words
+    }
+
     /// The files called one of `names` in those directories of the root that a build reads, but that are links or
     /// have a name that no tool writes, `Café`: the image reads and writes none of them, and has to know all the
     /// same what is in them. Read from the disk, after one listing of the root.
@@ -625,7 +677,9 @@ impl Sources {
     /// names the files of that name in whatever directory, as the image last read or wrote them, so that
     /// a class's files are found without a look into each of 2,000 packages. Capitals don't count: what
     /// differs in them alone is one file on some systems. Likewise `Shop/*` asks for the files in `Shop`.
-    /// With a directory `*` comes `foreign`, each `{ path, text }`: the files of the names that a build reads and
+    /// With a file `*` also comes `unread`, the class and extension files in that directory if it has no
+    /// `package.st`, and with `*/*` those in all such directories: no build reads them, and they are in no other
+    /// answer. With a directory `*` comes `foreign`, each `{ path, text }`: the files of the names that a build reads and
     /// the image can't, in directories that are links or have names that the tools don't write ([`Self::foreign`]).
     pub fn diverged(
         &self,
@@ -659,9 +713,19 @@ impl Sources {
                 .collect()
         };
         let names: Vec<&str> = (asked.iter())
-            .filter(|(directory, _)| *directory == "*")
+            .filter(|(directory, name)| *directory == "*" && *name != "*")
             .map(|(_, name)| *name)
             .collect();
+        let mut unread = Vec::new();
+        for (directory, name) in &asked {
+            if *name == "*" {
+                unread.extend(if *directory == "*" {
+                    walk::walk(&self.root)?.unread()
+                } else {
+                    walk::unread_in(&self.root, directory)
+                });
+            }
+        }
         let foreign = if names.is_empty() {
             Vec::new()
         } else {
@@ -716,6 +780,10 @@ impl Sources {
         let (mut budget, mut handed, mut more) = (POLL_TEXT_LIMIT, 0usize, 0usize);
         for key in candidates {
             crate::supervisor::host_step();
+            let has_base = lock(&self.state).bases.contains_key(&key);
+            if !has_base && !self.is_read(&key) {
+                continue;
+            }
             let now = match self.now(&key) {
                 Ok(now) => now,
                 Err(_) => {
@@ -806,6 +874,10 @@ impl Sources {
             ("files", Value::Array(files)),
             ("there", Value::Array(there)),
             ("foreign", Value::Array(foreign)),
+            (
+                "unread",
+                Value::Array(unread.into_iter().map(Value::Str).collect()),
+            ),
             ("more", Value::count(more)),
         ]));
         Ok((text, made))
@@ -1230,7 +1302,8 @@ mod tests {
         assert!(sources.rebase("Shapes/package.st", ABSENT).unwrap());
         assert!(sources.rebase("../x.st", ABSENT).is_err());
         // The bound: past POLL_TEXT_FILES files a poll defers the texts, the first file always
-        // handed over.
+        // handed over. They are files of the project, in a directory with a manifest.
+        fs::write(&package, "Package { #name : #Shapes }\n").unwrap();
         for i in 0..POLL_TEXT_FILES + 3 {
             fs::write(scratch.file(&format!("Shapes/C{i}.class.st")), "c\n").unwrap();
         }
@@ -1273,8 +1346,10 @@ mod tests {
         let scratch = Scratch::new("there");
         for file in [
             "Extra/package.st",
+            "More/package.st",
             "More/Order.extension.st",
             "More/Ordering.extension.st",
+            "Shop/package.st",
             "Shop/Order.class.st",
             "Shop/Order.extension.st",
         ] {
@@ -1297,10 +1372,63 @@ mod tests {
         );
         assert_eq!(
             there(&["Shop/*"]),
-            r#"["Shop/Order.class.st","Shop/Order.extension.st"]"#
+            r#"["Shop/Order.class.st","Shop/Order.extension.st","Shop/package.st"]"#
         );
         assert_eq!(there(&["*/None.class.st"]), "[]");
         assert_eq!(there(&["Shop/None.class.st"]), "[]");
+    }
+
+    /// A directory without a `package.st` is none of the project: its files have no base and differ for no poll. They
+    /// are new on disk once it has one, but for what the image has written there itself.
+    #[test]
+    fn the_files_of_a_directory_without_a_manifest_are_new_once_it_has_one() {
+        let scratch = Scratch::new("unread");
+        for file in [
+            "Lost/Bill.class.st",
+            "Lost/notes.st",
+            "Shop/package.st",
+            "Shop/Order.class.st",
+        ] {
+            let file = scratch.file(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "one\n").unwrap();
+        }
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        let words = sources.words_of_unread();
+        assert_eq!(words.len(), 1);
+        assert!(words[0].contains("no build reads it: Bill.class.st. If you want what is in it, define the package Lost"), "{words:?}");
+        let ask = |names: Option<&[&str]>| {
+            let names: Option<Vec<_>> =
+                names.map(|names| names.iter().map(|name| name.to_string()).collect());
+            parse(&sources.diverged(names.as_deref(), false).unwrap().0)
+        };
+        let unread = |name: &str| json::render(ask(Some(&[name])).get("unread").unwrap());
+        let differing = |names: Option<&[&str]>| {
+            let Some(Value::Array(files)) = ask(names).get("files").cloned() else {
+                panic!("no files");
+            };
+            (files.iter())
+                .map(|file| {
+                    file.get("path")
+                        .and_then(Value::as_str)
+                        .unwrap()
+                        .to_string()
+                })
+                .collect::<Vec<_>>()
+        };
+        for name in ["Lost/*", "*/*"] {
+            assert_eq!(unread(name), r#"["Lost/Bill.class.st"]"#);
+        }
+        assert_eq!(unread("Shop/*"), "[]");
+        assert!(differing(None).is_empty());
+        assert!(differing(Some(&["Lost/Bill.class.st"])).is_empty());
+
+        write(&sources, &scratch.file("Lost/package.st"), "one\n").unwrap();
+        write(&sources, &scratch.file("Lost/Order.extension.st"), "one\n").unwrap();
+        assert_eq!(unread("*/*"), "[]");
+        assert_eq!(differing(None), ["Lost/Bill.class.st", "Lost/notes.st"]);
+        let error = write(&sources, &scratch.file("Lost/Bill.class.st"), "two\n").unwrap_err();
+        assert!(error.starts_with("conflict"), "{error}");
     }
 
     /// What a build reads and the image can't comes with its text: a directory with another name than the tools

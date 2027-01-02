@@ -527,7 +527,8 @@ Snapshots and the change journal recover a session (ADR-035 J; D122; WS-RJ1):
   confined `fileAppend`, before the call that made it is answered.
 - **Units.** A unit closes at a quiet point after an end intent (`checkpoint`; the plugin's hooks
   as hints). The sources writer takes its snapshot in its own turn — every Tonel file hashed into
-  a content store and a manifest per unit — and the journal records the close.
+  a content store and a manifest per unit — and the journal records the close. What changes by hand between two units holds up each
+  save until it is taken in, but not in a folder without a `package.st`: no build reads that, and `image_info` lists its files as `filesNotRead`.
 - **Recovery at a start.** The host's half (`crates/manytalk/src/journal.rs`) reads the journal as
   untrusted data at a start that finds a session without its clean stop. It restores the image's
   own writes since the last unit from the store and builds the image. The image installs again the

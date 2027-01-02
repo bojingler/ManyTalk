@@ -719,6 +719,13 @@ McpEndpoint >> writesOwed [
 ]
 
 { #category : #accessing }
+McpEndpoint >> filesNotRead [
+	"The files that lie in folders without a package.st, which no build reads (SourcesWriter >> filesNotRead), as image_info lists them."
+	(sourcesWriter isNil or: [ floorWords notNil ]) ifTrue: [ ^ #() ].
+	^ [ self askSourcesWriter: #filesNotRead with: #() ] on: Error do: [ :error | error return: #() ]
+]
+
+{ #category : #accessing }
 McpEndpoint >> writeOwed: aSelector [
 	"Ask the sources writer to write what it could not before (aSelector, #writeOwed or #writeOwedAtTheEnd); the sentences for what is still missing."
 	(sourcesWriter isNil or: [ floorWords notNil ]) ifTrue: [ ^ #() ].
@@ -1780,6 +1787,7 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 		at: 'approveIn' put: approveIn asString;
 		at: 'changesNotWritten' put: self changesNotWritten;
 		at: 'writesOwed' put: self writesOwed;
+		at: 'filesNotRead' put: self filesNotRead;
 		at: 'changesLost' put: lostChanges;
 		at: 'workspaces' put: (workspaces collect: [ :each | self describeWorkspace: each ]) asArray;
 		at: 'workspaceLimit' put: workspaceLimit;

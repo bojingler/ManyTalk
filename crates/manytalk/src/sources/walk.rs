@@ -19,6 +19,7 @@
 //! link) that was written through the other counts as unchanged. A save is not decided by that: the host looks at the
 //! file itself before it writes it.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -69,7 +70,49 @@ thread_local! {
     pub(crate) static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The Tonel files of `root` as the build reads them: every regular `*.st` file in a directory one level below it,
+impl Walk {
+    /// The directories that a build reads: those with a `package.st`.
+    pub(crate) fn packages(&self) -> HashSet<&str> {
+        (self.files.iter())
+            .filter_map(|file| file.rel.strip_suffix("/package.st"))
+            .collect()
+    }
+
+    /// The class and extension files in the other directories, which no build reads.
+    pub(crate) fn unread(&self) -> Vec<String> {
+        let packages = self.packages();
+        (self.files.iter())
+            .filter(|file| is_code(&file.rel) && !packages.contains(directory(&file.rel)))
+            .map(|file| file.rel.clone())
+            .collect()
+    }
+}
+
+/// The directory of the file `rel`.
+pub(crate) fn directory(rel: &str) -> &str {
+    rel.split_once('/').map_or("", |(directory, _)| directory)
+}
+
+fn is_code(rel: &str) -> bool {
+    rel.ends_with(".class.st") || rel.ends_with(".extension.st")
+}
+
+/// The class and extension files in the directory `package` of `root`, which has no `package.st`; none where it
+/// has one.
+pub(crate) fn unread_in(root: &Path, package: &str) -> Vec<String> {
+    let path = root.join(package);
+    let mut files = Vec::new();
+    if !path.join("package.st").is_file() {
+        files_of(package, &path, &mut files);
+    }
+    let mut files: Vec<String> = (files.into_iter().map(|file| file.rel))
+        .filter(|rel| is_code(rel))
+        .collect();
+    files.sort();
+    files
+}
+
+/// The Tonel files of `root` as the build reads them, and those in directories without a `package.st`, which it passes over: every regular `*.st` file in a directory one level below it,
 /// no link followed, whose path a manifest takes. A directory that can't be read has none.
 pub(crate) fn walk(root: &Path) -> Result<Walk, String> {
     #[cfg(test)]

@@ -1709,6 +1709,12 @@ fn serve_body(
         .as_deref()
         .map(|root| crate::sources::Sources::take(root, config.read_only.clone()).map(Arc::new))
         .transpose()?;
+    // What lies in a directory that no build reads is in no image, and nothing else says so.
+    if let Some(sources) = sources.as_ref().filter(|_| config.read_only.is_none()) {
+        for words in sources.words_of_unread() {
+            errln!("manytalk mcp: {words}");
+        }
+    }
     // The floor's word may change while the image serves (slice WS-MV10): the host's bases kept.
     let floor_sources = sources.clone();
     let image = match (&config.project, &config.read_only) {
