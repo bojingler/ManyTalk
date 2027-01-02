@@ -1373,6 +1373,34 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 ]
 
 { #category : #private }
+PackageManager >> isDefined: aClass as: aDefinition by: aClassSave [
+	"Whether aClass is what aClassSave, whose header is aDefinition, would define: the same header in the same package, and its methods there with the same text and category. aClass may have more. White space doesn't count: a file has a method's body on lines of its own."
+	(Behavior packageOf: aClass) == aClassSave package ifFalse: [ ^ false ].
+	(self classificationOf: aDefinition package: aClassSave package comment: aClassSave comment against: aClass) isNoChange ifFalse: [ ^ false ].
+	^ (self methodsOfSave: aClassSave) allSatisfy: [ :triple | | behavior text |
+		behavior := (triple at: 1) == #class ifTrue: [ Behavior classOf: aClass ] ifFalse: [ aClass ].
+		text := self textWithoutLines: (triple at: 2).
+		(Behavior methodDictionaryOf: behavior) values anySatisfy: [ :method |
+			method category asString = (triple at: 3) asString and: [ (self textWithoutLines: method sourceCode) = text ] ] ]
+]
+
+{ #category : #private }
+PackageManager >> textWithoutLines: aString [
+	"aString with one space for each run of white space that is not in a string literal."
+	| out var quoted var space |
+	out := StringBuilder new.
+	quoted := false.
+	space := false.
+	aString asString do: [ :each |
+		each = $' ifTrue: [ quoted := quoted not ].
+		(quoted not and: [ each isSeparator ]) ifTrue: [ space := true ] ifFalse: [
+			space ifTrue: [ out nextPut: Character space ].
+			space := false.
+			out nextPut: each ] ].
+	^ out contents
+]
+
+{ #category : #private }
 PackageManager >> isDefined: aName as: aPackageDefinition [
 	"Whether the record of the package aName says what aPackageDefinition does: an empty comment is none, as its package.st has it."
 	| record text |
@@ -1540,12 +1568,16 @@ PackageManager >> applyClassRemoval: aClassRemoval [
 
 { #category : #defining }
 PackageManager >> applyNewClass: aClassSave definition: aDefinition [
-	"ADR-021 C.3's sequence for a class that does not exist: compile every method first — any
+	"ADR-021 C.3's sequence for a class that does not exist — to a program the same definition of one
+	that does is no change, for a script that defines its classes at each start finds them there once
+	they were saved —: compile every method first — any
 	failure refuses before effect —, then privateDefine:, the methods, the class-side initialize,
 	privateSealDefined, privateBind, #classDefined."
 	| bound superclass problems triples models before class |
 	bound := Smalltalk at: aDefinition name ifAbsent: [ nil ].
 	bound == nil ifFalse: [
+		((Behavior isClass: bound) and: [ ChangeJournal isThroughTools not and: [ self isDefined: bound as: aDefinition by: aClassSave ] ]) ifTrue: [
+			^ CodeChangeResult kind: #noChange className: aDefinition name classKind: (self class kindOf: bound) version: (self versionOf: bound) package: aClassSave package epoch: RuntimeDiagnostics codeModificationEpoch ].
 		^ (Behavior isClass: bound)
 			ifTrue: [ CodeChangeRefusal
 				tag: #refused

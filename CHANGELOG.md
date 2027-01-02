@@ -64,7 +64,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   method belongs to that one, and is still in Shop's file. The next save into the category wrote it into Shop-Core's file as well, and the project did not start. It goes over with the save now, as if
   you had moved it: into the new file first, then out of the old one. The answer says which methods went.
 - **A program may define its package again.** A script that defines a package at each start of `mcp` or `serve` finds it there once a class was saved into it, for it gets a `package.st` now. The same
-  definition again is no refusal for a program.
+  definition again is no refusal for a program, nor is that of a class that is there with the same methods.
 - **`image_info`, `checkpoint` and a clean stop name what no start would find:** the methods whose category names no package, or one of the kernel, and what is in a folder without a
   `package.st`. The save alone had said so. What has been put right since is not named.
 - **A new package that would take methods from another one is refused** in the browser and for Claude: Shop has a method in `*Shop-Core-accessing`, and you define Shop-Core. The refusal names each method
