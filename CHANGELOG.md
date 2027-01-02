@@ -66,6 +66,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   well, and the project did not start. So it was with a class that was removed and made again, with a package that was removed and whose folder stayed, and with files that were written by hand. Now a save looks
   where a method is before it goes into another file. The method goes over, into the new file first and then out of the old one, and the answer says which ones went. If the old file can't be written, the new one waits.
 - **A method that you remove does not come back.** If it was in another file than its category said, it stayed there, and after the next start it was in the image again.
+- **A new class no longer takes the file of another one whose name differs in capitals alone.** On a Mac and on Windows, where capitals in file names don't count, a class ORDER was written over `Order.class.st`:
+  Order was in no file, and the project did not start. ORDER is in no file now, and the save says so: give it another name. On Linux each gets its file, and the save says that the project can't be opened on the
+  others. So it is with two packages whose names differ in this way.
 - **A program may define its package again.** A script that defines a package at each start of `mcp` or `serve` finds it there once a class was saved into it, for it gets a `package.st` now. The same
   definition again is no refusal for a program, nor is that of a class that is there with the same methods.
 - **`image_info`, `checkpoint` and a clean stop name what no start would find:** the methods whose category names no package, or one of the kernel, and what is in a folder without a

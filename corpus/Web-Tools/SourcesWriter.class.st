@@ -221,7 +221,9 @@ SourcesWriter >> writePackage: aPackageName [
 	(self write: (self tonelOfPackage: record) to: path)
 		ifTrue: [
 			owedPackages remove: aPackageName asSymbol.
-			written add: path ]
+			written add: path.
+			(self packageInCapitalsOf: aPackageName asString) ifNotNil: [ :other |
+				warnings add: aPackageName asString, ' and ', other, ' differ in capitals alone. On a Mac and on Windows their folders are one, and this project can''t be opened there. Give one of the two packages another name' ] ]
 		ifFalse: [ warnings add: (self notWritten: path) ].
 	^ self answerWritten: written asArray warnings: warnings asArray
 ]
@@ -349,6 +351,41 @@ SourcesWriter >> owe: someKeysOrNil in: somePackages of: aClassName [
 		((before at: 2) asArray, (somePackages asArray collect: [ :each | each asString ])) asSet asArray }.
 	owed at: aClassName asSymbol put: debt.
 	^ debt
+]
+
+{ #category : #syncing }
+SourcesWriter >> isFileOf: aClass bytes: bytes [
+	"Whether the class that a file's header names is aClass: the file of Order is there under the name ORDER too where the disk doesn't tell capitals apart."
+	| name end definition |
+	name := (Behavior nameOf: aClass) asString.
+	end := self headerEndOf: bytes.
+	end isNil ifTrue: [ ^ true ].
+	definition := [ ClassDefinitionReader read: (bytes decodeUtf8From: (self bomSizeOf: bytes) + 1 to: end) ] on: Error do: [ :error | error return: nil ].
+	^ definition isNil or: [ definition name isNil or: [ definition name asString = name or: [ (definition name asString sameAs: name) not ] ] ]
+]
+
+{ #category : #syncing }
+SourcesWriter >> textOfForeignFile: aPath bytes: bytes [
+	"That aPath was not written since it is the file of another class, whose name differs in capitals alone."
+	| other |
+	other := (ClassDefinitionReader read: (bytes decodeUtf8From: (self bomSizeOf: bytes) + 1 to: (self headerEndOf: bytes))) name asString.
+	^ aPath, ' was not written, the image alone has the change: it is the file of ', other, ' here. The two names differ in capitals alone, and on a Mac and on Windows that is one file. Give the new class another name'
+]
+
+{ #category : #syncing }
+SourcesWriter >> packageInCapitalsOf: aPackageName [
+	"The package whose name differs from aPackageName in capitals alone, a String, or nil."
+	^ (PackageManager packageNames detect: [ :each | each asString ~= aPackageName and: [ each asString sameAs: aPackageName ] ] ifNone: [ nil ]) ifNotNil: [ :name | name asString ]
+]
+
+{ #category : #syncing }
+SourcesWriter >> warnOfCapitalsOf: aPath in: warnings [
+	"aPath is a new file. Where the folder has one whose name differs in capitals alone, on a disk that tells them apart, the project can't be opened on others."
+	| answer |
+	answer := self answerTo: { '*/', (aPath copyFrom: (aPath indexOf: $/) + 1 to: aPath size) } asReadOnlyCopy texts: false.
+	answer isNil ifTrue: [ ^ self ].
+	((answer at: 'there' ifAbsent: [ #() ]) select: [ :each | each ~= aPath and: [ each sameAs: aPath ] ]) do: [ :each |
+		self say: aPath, ' and ', each, ' differ in capitals alone. On a Mac and on Windows they are one file, and this project can''t be opened there. Give one of the two classes another name' in: warnings ]
 ]
 
 { #category : #syncing }
@@ -678,6 +715,9 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 	"The second time it is read again: it has been written."
 	anUpdate bytes: nil.
 	missed := [ self keysIn: bytes differingFrom: methods only: someKeysOrNil ].
+	(bytes notNil and: [ (self isFileOf: anUpdate subject bytes: bytes) not ]) ifTrue: [
+		self say: (self textOfForeignFile: path bytes: bytes) in: warnings.
+		^ anUpdate missed: someKeysOrNil ].
 	bytes isNil
 		ifTrue: [
 			"No file: one is rendered whole when the image has something for it."
@@ -707,6 +747,7 @@ SourcesWriter >> write: anUpdate only: someKeysOrNil header: aBoolean moving: go
 	self writePackageFileOf: anUpdate package written: written warnings: warnings.
 	(self write: text to: path) ifTrue: [
 		(written includes: path) ifFalse: [ written add: path ].
+		bytes isNil ifTrue: [ self warnOfCapitalsOf: path in: warnings ].
 		^ anUpdate finished ].
 	self say: (self notWritten: path) in: warnings.
 	"Written into the new file and not taken out of the old one: the next build would refuse both."
@@ -1005,6 +1046,8 @@ SourcesWriter >> reasonOfRefusal: anError of: aRelativePath [
 	answer := [ Json parse: (self host diverged: { aRelativePath } asReadOnlyCopy texts: false) ] on: Error do: [ :error | error return: nil ].
 	((answer isKindOf: Dictionary) and: [ (answer at: 'files' ifAbsent: [ #() ]) notEmpty ])
 		ifTrue: [ ^ 'conflict: ', aRelativePath, ' changed on disk since the image read or wrote it' ].
+	(self packageInCapitalsOf: (aRelativePath copyFrom: 1 to: (aRelativePath indexOf: $/) - 1)) ifNotNil: [ :other |
+		^ 'notWritten: its folder is that of ', other, ' here. The two names differ in capitals alone, and on a Mac and on Windows that is one folder. Give the new package another name' ].
 	(Package isFolderName: (aRelativePath copyFrom: 1 to: (aRelativePath indexOf: $/) - 1)) ifFalse: [
 		^ 'notWritten: the tools write packages whose names have ', Package wordsOfFolderNames, '. Give the package such a name, in its package.st, for its folder and behind the star of its categories' ].
 	"The one package.st that the host refuses: a second one, for a package that the image was built with from another folder."

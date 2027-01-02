@@ -4,7 +4,7 @@ Since slice WS-MV5 (ADR-035 K.7, K.8) I stand in for the host's bases too, once 
 Class {
 	#name : #RecordingFiles,
 	#superclass : #IdentityObject,
-	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside', 'pathsAtOnce', 'unanswered', 'afterWrite', 'reads' ],
+	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside', 'pathsAtOnce', 'unanswered', 'afterWrite', 'reads', 'ignoringCapitals' ],
 	#category : 'Web-Tools'
 }
 
@@ -18,7 +18,8 @@ RecordingFiles >> initialize [
 	contents := Dictionary new.
 	writes := OrderedCollection new.
 	refused := Set new.
-	reads := OrderedCollection new
+	reads := OrderedCollection new.
+	ignoringCapitals := false
 ]
 
 { #category : #files }
@@ -55,7 +56,7 @@ RecordingFiles >> accept: aPath [
 RecordingFiles >> read: aPath [
 	"The file's bytes, as SystemFile read: answers them; an Error for a missing file."
 	reads add: aPath.
-	^ contents at: aPath ifAbsent: [ self error: 'cannot read the file ', aPath ]
+	^ contents at: (self placeOf: aPath) ifAbsent: [ self error: 'cannot read the file ', aPath ]
 ]
 
 { #category : #files }
@@ -70,6 +71,23 @@ RecordingFiles >> paths [
 	^ contents keys asArray sorted
 ]
 
+{ #category : #files }
+RecordingFiles >> ignoreCapitals [
+	"Be a disk that doesn't tell capitals apart, as a Mac's and Windows' are: a file is there under every spelling of its path, and keeps the one it was made with."
+	ignoringCapitals := true
+]
+
+{ #category : #files }
+RecordingFiles >> placeOf: aPath [
+	"The path under which the file aPath names is kept: a folder's is the one that it was made with, too."
+	| folder |
+	(ignoringCapitals not or: [ contents includesKey: aPath ]) ifTrue: [ ^ aPath ].
+	contents keysDo: [ :each | (each sameAs: aPath) ifTrue: [ ^ each ] ].
+	folder := [ :path | path copyFrom: 1 to: path size - (path reversed indexOf: $/) + 1 ].
+	contents keysDo: [ :each | ((folder value: each) sameAs: (folder value: aPath)) ifTrue: [ ^ (folder value: each), (aPath copyFrom: (folder value: aPath) size + 1 to: aPath size) ] ].
+	^ aPath
+]
+
 { #category : #bases }
 RecordingFiles >> hashOf: aRelativePath [
 	"The token of the file's bytes as they are now."
@@ -80,7 +98,7 @@ RecordingFiles >> hashOf: aRelativePath [
 RecordingFiles >> write: aPath contents: aStringOrByteArray [
 	"Replace the file with the bytes of aStringOrByteArray and answer their count, as SystemFile write:contents: does; an Error for a refused path. With bases (takeBases) the host's compare first: a file that differs from its base is refused with a conflict, and every write while readOnly: names a writer."
 	| bytes |
-	(refused includes: aPath) ifTrue: [ ^ self error: 'cannot write the file ', aPath ].
+	((refused includes: aPath) or: [ (self placeOf: aPath) ~= aPath and: [ (self placeOf: aPath) endsWith: (aPath copyFrom: aPath size - (aPath reversed indexOf: $/) + 1 to: aPath size) ] ]) ifTrue: [ ^ self error: 'cannot write the file ', aPath ].
 	bytes := aStringOrByteArray asByteArray.
 	bases isNil ifFalse: [
 		writer isNil ifFalse: [ ^ self error: 'readOnly: this process reads the project only — ', writer, ' — and writes no file' ].

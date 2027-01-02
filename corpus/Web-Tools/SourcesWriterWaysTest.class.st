@@ -166,6 +166,28 @@ SourcesWriterWaysTest class >> waysOfClassesAndHands [
 			(('WayItem>>a' 'WayShop.extension')) 'WayMore/WayItem.extension.st was not written'))
 ]
 
+{ #category : #ways }
+SourcesWriterWaysTest class >> waysOfCapitals [
+	"Two names differ in capitals alone."
+	^ #(
+		('a class whose name differs in capitals, on a disk that ignores them' ()
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((ignoreCapitals) (make:in: 'WayORDER' 'WayShop') (save:in: 'WayORDER>>b' 'x'))
+			(('WayOrder>>a' 'WayShop.class') ('WayORDER>>b')) 'WayShop/WayORDER.class.st was not written, the image alone has the change: it is the file of WayOrder here')
+		('the same on a disk that tells them apart' ()
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((make:in: 'WayORDER' 'WayShop') (save:in: 'WayORDER>>b' 'x'))
+			(('WayOrder>>a' 'WayShop.class') ('WayORDER>>b' 'WayShop.class')) 'WayShop/WayORDER.class.st and WayShop/WayOrder.class.st differ in capitals alone')
+		('a package whose name differs in capitals, on a disk that ignores them' ('WayMore')
+			(('WayItem>>a' '*WayMore-x' 'WayMore.extension'))
+			((ignoreCapitals) (define: 'WayMORE') (save:in: 'WayItem>>b' '*WayMORE-x'))
+			(('WayItem>>a' 'WayMore.extension') ('WayItem>>b')) 'WayMORE/package.st was not written, the image alone has the change: its folder is that of WayMore here')
+		('the same on a disk that tells them apart' ('WayMore')
+			(('WayItem>>a' '*WayMore-x' 'WayMore.extension'))
+			((define: 'WayMORE') (save:in: 'WayItem>>b' '*WayMORE-x'))
+			(('WayItem>>a' 'WayMore.extension') ('WayItem>>b' 'WayMORE.extension')) 'WayMORE and WayMore differ in capitals alone'))
+]
+
 { #category : #running }
 SourcesWriterWaysTest >> setUp [
 	said := OrderedCollection new.
@@ -215,6 +237,11 @@ SourcesWriterWaysTest >> testWaysOfOtherFiles [
 { #category : #tests }
 SourcesWriterWaysTest >> testWaysOfClassesAndHands [
 	self tryEach: self class waysOfClassesAndHands
+]
+
+{ #category : #tests }
+SourcesWriterWaysTest >> testWaysOfCapitals [
+	self tryEach: self class waysOfCapitals
 ]
 
 { #category : #support }
@@ -397,6 +424,11 @@ SourcesWriterWaysTest >> refuse: aFile of: aClassName [
 { #category : #steps }
 SourcesWriterWaysTest >> accept: aFile of: aClassName [
 	files accept: '/sources/', (self pathOf: aFile of: aClassName)
+]
+
+{ #category : #steps }
+SourcesWriterWaysTest >> ignoreCapitals [
+	files ignoreCapitals
 ]
 
 { #category : #support }
