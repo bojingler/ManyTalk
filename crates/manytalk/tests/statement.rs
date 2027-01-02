@@ -276,7 +276,7 @@ fn the_image_carries_the_statement_the_binary_prints() {
     assert_eq!(
         eval(
             &image,
-            "StagedConformance current deviations includes: #'direct shared allocation by children'"
+            "StagedConformance current deviations includes: #'contexts of live activations only'"
         ),
         "true"
     );
