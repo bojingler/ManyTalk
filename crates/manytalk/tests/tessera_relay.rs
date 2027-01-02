@@ -178,6 +178,9 @@ impl Group {
             &GROUP,
             dir,
         );
+        for child in group.processes.0.iter().flatten() {
+            common::assert_room_for_descriptors(child.id());
+        }
         group
     }
 

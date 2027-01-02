@@ -64,6 +64,9 @@
 //!   foreign function: `/proc/self/limits` read as a file on Linux, `ulimit -n` of `/bin/sh -c`
 //!   run as a process elsewhere on POSIX, none on Windows, which counts no socket against such a
 //!   limit.
+//! - [`make_room_for_descriptors`]: the process's table of open descriptors made large before its
+//!   first thread, on Linux, where every thread that needs a place waits while it grows — no
+//!   foreign function: the standard input duplicated and the duplicates closed.
 //! - [`make_owner_only_dir`]: a directory made its user's alone, the change journal's wherever a
 //!   project lies (ADR-035 J.8; slice WS-W2) — no foreign function: mode 0700 on POSIX; on Windows
 //!   exactly a protected ACL of the user, `SYSTEM` and the Administrators, inherited alone by what
@@ -162,7 +165,9 @@ mod signals;
 mod topology;
 
 pub use code_region::{CodeRegion, JIT_BUILT, Refused, RegionError};
-pub use descriptors::{descriptor_limit, limit_of_proc_limits, limit_of_ulimit};
+pub use descriptors::{
+    descriptor_limit, limit_of_proc_limits, limit_of_ulimit, make_room_for_descriptors,
+};
 pub use groups::{GroupSpread, ProcessorGroup, WorkerPlacement, active_processors, assign_groups};
 pub use mapping::Mapping;
 pub use memory::{Memory, memory, physical_memory};

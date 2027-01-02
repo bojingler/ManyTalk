@@ -22,8 +22,14 @@ pub fn manytalk_command() -> Command {
 /// test's start sweeps it. One directory for every run, which the runs' own sweeps keep empty of
 /// what killed servers left, and nothing in the system's temporary directory (the slice review's
 /// nit 5); a test that needs a home of its own names one, setting both after.
+///
+/// The first command makes room for this process's own descriptors, before the test times anything
+/// (`mt_platform::make_room_for_descriptors`): a test that opens connections by the clock stood
+/// still for seconds at 64, 128 and 256 of them on a busy Linux machine.
 #[allow(dead_code)]
 pub fn command_at(exe: impl AsRef<OsStr>) -> Command {
+    static ROOM: std::sync::Once = std::sync::Once::new();
+    ROOM.call_once(mt_platform::make_room_for_descriptors);
     let mut command = Command::new(exe);
     let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("manytalk-tests-home");
     command.env("HOME", &home).env("USERPROFILE", &home);
@@ -256,6 +262,21 @@ pub fn network_address(case: &str) -> Option<std::net::IpAddr> {
     Some(address.parse().unwrap_or_else(|error| {
         panic!("{NETWORK_ADDRESS}: `{address}` is no literal address: {error}")
     }))
+}
+
+/// Process `pid` has room for the descriptors that its limit allows, which is this process's, up to
+/// 1,024 (`mt_platform::make_room_for_descriptors`): `FDSize` of its status on Linux. Nowhere else
+/// is there such a table to see.
+#[allow(dead_code)]
+pub fn assert_room_for_descriptors(pid: u32) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).expect("its status");
+    let row = status.lines().find_map(|line| line.strip_prefix("FDSize:"));
+    let size: u64 = row.expect("a size").trim().parse().expect("a number");
+    let allowed = mt_platform::descriptor_limit().map_or(1_024, |limit| limit.min(1_024));
+    assert!(size >= allowed, "room for {size} descriptors of {allowed}");
 }
 
 /// The processor time that process `pid` has taken so far.

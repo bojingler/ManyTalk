@@ -411,6 +411,7 @@ fn a_scripted_client_in_both_eras_over_real_pipes_and_the_end_of_input_stop() {
         1,
         &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{{{META}}}}}"#),
     );
+    common::assert_room_for_descriptors(mcp.pid());
     for version in ["2026-07-28", "2025-11-25", "2025-06-18"] {
         assert!(discover.contains(version), "{discover}");
     }

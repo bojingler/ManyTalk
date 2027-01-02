@@ -766,6 +766,7 @@ fn serves_the_page_with_the_token_and_evaluates_over_the_websocket() {
     };
     let server = Server::start(&image, &[]);
     let (port, token) = (server.port, server.token.clone());
+    common::assert_room_for_descriptors(server.child.id());
 
     // The page opens only with the token; the assets are public; the rest is refused.
     let (status, head, _) = get(port, "/");

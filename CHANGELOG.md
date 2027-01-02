@@ -930,6 +930,9 @@ them now: rename yours.
 
 ### Fixed
 
+- **A server on a busy Linux machine no longer stands still as its connections grow in number.** When a process went past 64, 128, 256, 512 or 1,024
+  open files and connections, Linux could let it wait for seconds, up to five on a machine with 128 busy processors, and it took no connection meanwhile. Now
+  `manytalk serve`, `mcp` and `run`, and so a TESSERA node, make room for them as they start. That takes at most 0.2 ms. It was seen in a test, and with a program made for it, and not on a server in use.
 - **A call that hangs right after a long start is noticed in time.** The supervisor of `manytalk mcp` doesn't count the time of a call while the image builds, loads or
   collects. To a call that came during such a time it gave back all of it, also what had passed before the call. So it asked that much later whether the image was alive.
 - **Classes whose files were removed or moved to another package come in completely, and fast.** After such a branch was switched, `adopt_changes` and

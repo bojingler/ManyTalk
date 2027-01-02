@@ -301,6 +301,14 @@ would write ourselves.
   macOS and the other POSIX systems (a child inherits its parent's limits) — `getrlimit` stays
   undeclared —; on Windows, which counts no socket against such a limit, it answers `None`. The
   tests set a limit the same way, through `/bin/sh`. No dependency is added.*
+  *Note 2027-01-02:* `make_room_for_descriptors` adds none either. Linux enlarges a process's table
+  of open descriptors at 64, 128, 256, 512 and 1,024, and where the process has several threads,
+  each that needs a place then waits until every processor of the machine has passed a quiet state.
+  On a machine with 128 processors at a load of 325 that took up to 5.3 s; with one thread, or with
+  a table made large before, it took nothing. So the program makes it large before its first thread,
+  for what may hold many connections: `serve`, `mcp`, and `run`, which a TESSERA node is. The safe
+  `try_clone_to_owned` of the standard input does it, in 0.1 ms at the usual limit of 1,024, and in
+  0.2 ms at a higher one.*
   *Note 2026-11-25 (ADR-035 C.3, C.5, D.3; the administrator's decision D139; slice WS-MC4):* one
   foreign function joins `mt-platform`'s shipped ones on Windows, `SetConsoleCtrlHandler`
   (`kernel32`), declared by hand in an `unsafe extern "system"` block linked `kind = "raw-dylib"`

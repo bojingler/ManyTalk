@@ -96,7 +96,17 @@ fn main() -> ExitCode {
     // from the start.
     mt_interp::jit::stats_from_env();
     let code = match cli::parse(&args) {
-        Ok(command) => cli::run(command),
+        Ok(command) => {
+            // Before the first thread. `run` too, for a TESSERA node is one; of the others none
+            // holds many connections.
+            if matches!(
+                command,
+                cli::Command::Run(_) | cli::Command::Serve(_) | cli::Command::Mcp(_)
+            ) {
+                mt_platform::make_room_for_descriptors();
+            }
+            cli::run(command)
+        }
         Err(message) => {
             errln!("manytalk: {message}\n");
             if args.is_empty() {

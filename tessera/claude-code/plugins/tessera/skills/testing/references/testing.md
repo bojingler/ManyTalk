@@ -699,7 +699,8 @@ all the cases of a program at once, and `tessera_relay` then needs more: process
 
 **On a busy Linux machine** a test that times connections can lose seconds once, at the moment in which its own
 process goes past 64, 128, 256 or 512 open files: the kernel then lets every thread that opens something wait.
-The test binaries of the nodes make room for that many files before their first case. The nodes don't.
+The test binaries make room for that many files before they start their first program, and the program does before its
+first thread.
 
 ## Bytes from outside
 
