@@ -2952,8 +2952,7 @@ fn a_clean_stop_writes_what_a_save_could_not_or_names_it() {
         return;
     }
     let corpus = corpus.canonicalize().unwrap();
-    let dir = std::env::temp_dir().join(format!("manytalk-serve-owed-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = mt_scratch::path("manytalk-serve-owed");
     for (back, page) in [(true, false), (false, false), (false, true)] {
         let project = dir.join(format!("{back}-{page}"));
         copy_tree(&repo_root().join("examples/shapes"), &project);
@@ -2990,7 +2989,6 @@ fn a_clean_stop_writes_what_a_save_could_not_or_names_it() {
         let says = told.contains("The files do not have as the image had it: Square >> late");
         assert_eq!(says, !back, "{out}{told}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A method that is saved in another category is written into its new file before it is taken out of the old one,
@@ -3009,8 +3007,7 @@ fn a_server_that_ends_at_any_write_leaves_a_moved_method_in_a_file() {
         return;
     }
     let corpus = corpus.canonicalize().unwrap();
-    let dir = std::env::temp_dir().join(format!("manytalk-serve-stops-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = mt_scratch::path("manytalk-serve-stops");
     const AREA: &str = "Square >> area [\n\t^ side * side\n]\n";
     let mut in_two = 0;
     for back in [false, true] {
@@ -3091,7 +3088,6 @@ fn a_server_that_ends_at_any_write_leaves_a_moved_method_in_a_file() {
         }
     }
     assert_eq!(in_two, 6);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `manytalk serve --project` (ADR-035 B.4, B.5; the administrator's decision D119; slice
