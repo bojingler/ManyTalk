@@ -673,6 +673,9 @@ them now: rename yours.
   still works and changes nothing for these two. `test`, `mcp` and `verify --fixpoint` keep the order that repeats. The start
   takes a few milliseconds more: `run --eval '3 + 4'` 63 instead of 59 on a Mac with 16 hardware threads. [What a program sees
   of it](docs/use/cli.md#executors-seeds-and-the-clock), and "What to change in a program of 0.11".
+- **A start that takes long is not taken for hung** (ADR-035's amendment). `mcp --project` and `serve --project --mcp` watch their image and
+  start it again when it hangs. The work on the files of a large project had 120 s for all of it, and now has them for each file, with 1,800 s
+  in all (`work` in [the limits](docs/use/cli.md#mcp)).
 - **An idle server costs next to nothing** (ADR-011's amendment). With several workers each looked for work every 2 ms, also
   when nothing happened: 7 % of a core for a `serve --parallel` on a laptop, 60 % with 127 workers. A worker without work
   looks for some 32 ms now and then sleeps until there is something to do. An idle `serve` takes 0.25 % of a core with 15

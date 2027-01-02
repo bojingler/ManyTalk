@@ -5530,6 +5530,13 @@ questions here.
 | The stop after the end of the input (6 s; `mcp`) | begins with the stop itself | counts: the image's own limit is a second shorter | counts, for the same reason |
 | The stop after a signal (0.5 s; `mcp`) | begins once the image serves | counts: a signal waits for nothing | counts: a signal waits for nothing |
 
+*Amended 2027-01-02: a start that is at work isn't hung.* `round` bounded the host's work whole, and a first start with 20,000 source files
+took about as long: the parent killed it a moment before it was done, and the next one began anew. Now that work counts its steps, a source file
+each (`supervisor::host_step`), the health line tells how many (`hostSteps`), and for the three limits above with `round` in the last column
+`round` counts from the last step. Steps alone would excuse a work that goes round in circles for ever, so `work` (1,800 s) bounds a stretch in all.
+For `accept` a long stretch does not count afterwards either, since nobody could have been accepted meanwhile; short ones again and again count as before, steps or not.
+`the_hosts_work_has_its_limit_for_each_step_and_one_far_above_for_all`.
+
 `hold` withdraws a question and `restarts` counts restarts; neither ends an image. A first start that
 is found hung is not restarted, whichever limit found it.
 `a_call_that_waits_for_the_hosts_work_restarts_nothing`.
