@@ -866,6 +866,8 @@ them now: rename yours.
 - **An actor whose receiver is a stand-in for a remote object sends its home one message a turn, and no longer two.** Before each turn the
   runtime asks the receiver whether it takes the message (`acceptsActorMessage:`), and that question went to the home as well. The stand-in
   answers it now, unless the object's class has a method of its own for it.
+- **The rule of a class-side variable may hold a byte array in its block:** `'once Sizes := [ #[1 2] size ]'` was refused, by `manytalk build` and in
+  the image, since the byte array's bracket was taken for the block's end.
 - **The export of a package has no file of a class's old version any more.** Where a class has methods that another package adds to it, and got a new version
   while objects of the old one lived, `export_tonel` and the browser's export gave two files of the same path, the second with the old methods. It still gave one
   after the class had been removed.

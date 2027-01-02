@@ -293,14 +293,15 @@ ClassDefinitionReaderTest >> testReadsTheFormMarkersAndTheirRules [
 		''local Shape := #(1 $] ''''x'''' (2 3))'',
 		''local Bytes := #[1 2 3]'',
 		''local Text := ''''a ] b'''''',
+		''once Sizes := [ { #[1 2] size. [ #[3] ] value } ]'',
 		#''once  Lazy := [ "a ] comment" self name ]'' ],
 	#classInstVars : [ ''local tally := [ 0 ]'', ''dynamic mode'', ''var hits'', ''origin'' ]
 }'.
-	self assert: definition classVariableNames equals: #(#Cache #Current #Default #Count #Settings #Zero #Mode #Table #Negative #Shape #Bytes #Text #Lazy) asArray.
+	self assert: definition classVariableNames equals: #(#Cache #Current #Default #Count #Settings #Zero #Mode #Table #Negative #Shape #Bytes #Text #Sizes #Lazy) asArray.
 	self assert: definition classInstanceVariableNames equals: #(#tally #mode #hits #origin) asArray.
-	self assert: (definition classVariables collect: [ :each | each form ]) equals: #(#local #dynamic #once #local #once #local #dynamic #local #local #local #local #local #once) asArray.
+	self assert: (definition classVariables collect: [ :each | each form ]) equals: #(#local #dynamic #once #local #once #local #dynamic #local #local #local #local #local #once #once) asArray.
 	self assert: (definition classVariables collect: [ :each | each rule ])
-		equals: #('[ Dictionary new ]' 'nil' '[ self new ]' nil nil '0' '#strict' '(Dictionary new: 4)' '-1' '#(1 $] ''x'' (2 3))' '#[1 2 3]' '''a ] b''' '[ "a ] comment" self name ]') asArray.
+		equals: #('[ Dictionary new ]' 'nil' '[ self new ]' nil nil '0' '#strict' '(Dictionary new: 4)' '-1' '#(1 $] ''x'' (2 3))' '#[1 2 3]' '''a ] b''' '[ { #[1 2] size. [ #[3] ] value } ]' '[ "a ] comment" self name ]') asArray.
 	self assert: (definition classInstanceVariables collect: [ :each | each form ]) equals: #(#local #dynamic #var #constant) asArray.
 	self assert: (definition classInstanceVariables collect: [ :each | each rule ]) equals: #('[ 0 ]' nil nil nil) asArray.
 	self assert: definition classVariables first printString equals: 'local Cache := [ Dictionary new ]'.
@@ -310,7 +311,7 @@ ClassDefinitionReaderTest >> testReadsTheFormMarkersAndTheirRules [
 	self deny: (definition declaresVar: #Cache).
 	self assert: (definition declaresVar: #hits).
 	self assert: definition classSideForms first equals: #(#Cache #local) asArray.
-	self assert: (definition classSideForms collect: [ :each | each first ]) equals: #(#Cache #Current #Default #Count #Settings #Zero #Mode #Table #Negative #Shape #Bytes #Text #Lazy #tally #mode #hits) asArray
+	self assert: (definition classSideForms collect: [ :each | each first ]) equals: #(#Cache #Current #Default #Count #Settings #Zero #Mode #Table #Negative #Shape #Bytes #Text #Sizes #Lazy #tally #mode #hits) asArray
 ]
 
 { #category : #tests }

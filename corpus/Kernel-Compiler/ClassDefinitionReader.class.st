@@ -708,9 +708,8 @@ ClassDefinitionReader class >> ruleEndIn: aString tokens: tokens at: anIndex nam
 	start := tokens at: anIndex.
 	kind := start kind.
 	next := tokens at: (anIndex + 1 min: tokens size).
-	kind == #leftBracket ifTrue: [ ^ self matching: tokens from: anIndex opens: #(#leftBracket) close: #rightBracket ].
+	(kind == #leftBracket or: [ kind == #byteArrayOpen ]) ifTrue: [ ^ self matching: tokens from: anIndex opens: #(#leftBracket #byteArrayOpen) close: #rightBracket ].
 	(kind == #leftParen or: [ kind == #literalArrayOpen ]) ifTrue: [ ^ self matching: tokens from: anIndex opens: #(#leftParen #literalArrayOpen) close: #rightParen ].
-	kind == #byteArrayOpen ifTrue: [ ^ self matching: tokens from: anIndex opens: #(#leftBracket #byteArrayOpen) close: #rightBracket ].
 	(#(#integer #float #scaledDecimal #string #symbol #character) includes: kind) ifTrue: [ ^ anIndex ].
 	(kind == #identifier and: [ #('nil' 'true' 'false') includes: start text ]) ifTrue: [ ^ anIndex ].
 	(kind == #binary and: [ start text = '-' and: [ (#(#integer #float #scaledDecimal) includes: next kind) and: [ next start = start end ] ] ])

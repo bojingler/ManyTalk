@@ -551,12 +551,11 @@ fn scan_declarations(text: &str) -> std::result::Result<Vec<ParsedDeclaration>, 
         if tokens[i].kind == K::Assign {
             let start = tokens[i + 1];
             let end = match start.kind {
-                K::LBracket => matching(&tokens, i + 1, &[K::LBracket], K::RBracket),
                 K::LParen => matching(&tokens, i + 1, &[K::LParen, K::LiteralArrayOpen], K::RParen),
                 K::LiteralArrayOpen => {
                     matching(&tokens, i + 1, &[K::LParen, K::LiteralArrayOpen], K::RParen)
                 }
-                K::ByteArrayOpen => matching(
+                K::LBracket | K::ByteArrayOpen => matching(
                     &tokens,
                     i + 1,
                     &[K::LBracket, K::ByteArrayOpen],
@@ -3703,6 +3702,7 @@ Registry >> count [ ^ count ]
 		'local Shape := #(1 $] ''x'' (2 3))',
 		'local Bytes := #[1 2 3]',
 		'local Text := ''a ] b''',
+		'once Sizes := [ { #[1 2] size. [ #[3] ] value } ]',
 		#'once  Lazy := [ "a ] comment" self name ]' ],
 	#classInstVars : [ 'local tally := [ 0 ]', 'dynamic mode', 'var hits', 'origin' ]
 }
@@ -3712,7 +3712,7 @@ Registry >> count [ ^ count ]
             class.class_vars,
             [
                 "Cache", "Current", "Default", "Count", "Settings", "Zero", "Mode", "Table",
-                "Negative", "Shape", "Bytes", "Text", "Lazy"
+                "Negative", "Shape", "Bytes", "Text", "Sizes", "Lazy"
             ]
         );
         assert_eq!(class.class_inst_vars, ["tally", "mode", "hits", "origin"]);
@@ -3745,6 +3745,11 @@ Registry >> count [ ^ count ]
                 ("Shape", Local, Some(("#(1 $] 'x' (2 3))", false))),
                 ("Bytes", Local, Some(("#[1 2 3]", false))),
                 ("Text", Local, Some(("'a ] b'", false))),
+                (
+                    "Sizes",
+                    Once,
+                    Some(("[ { #[1 2] size. [ #[3] ] value } ]", true)),
+                ),
                 ("Lazy", Once, Some(("[ \"a ] comment\" self name ]", true))),
                 ("tally", Local, Some(("[ 0 ]", true))),
                 ("mode", Dynamic, None),
@@ -3761,7 +3766,7 @@ Registry >> count [ ^ count ]
             cache.content.slice(text),
             "local Cache := [ Dictionary new ]"
         );
-        let lazy = &class.class_side[12];
+        let lazy = &class.class_side[13];
         assert_eq!(lazy.marker_span().unwrap().slice(text), "once  ");
         assert_eq!(
             lazy.rule_span.unwrap().slice(text),
