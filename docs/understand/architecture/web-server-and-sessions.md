@@ -381,6 +381,9 @@ With its `package.st` a new package also takes what stands under its star in the
 before (`whatKeepsBack:`). If one of them can't give a method up, or has one that an evaluation changed or removed in the image alone, the package waits. Likewise a method
 waits whose star names a removed package with a folder that is still there (`folderLeftFor:`).
 
+**Capitals.** Names that differ in capitals alone are one file on a Mac and on Windows. `PackageManager` refuses such a class and such a package to the tools. A program may
+define them: the writer never writes over the file of another class, and where the disk tells the two apart its answer says that the project can't be opened elsewhere.
+
 **A class that only an evaluation has defined** is in no file either. Before the file of its subclass, or of an extension of it, the writer makes its own
 (`writeClassBefore:written:warnings:`), and where that can't be written, the other one isn't and is owed: no build takes a class without
 its superclass. A class whose file somebody has deleted stays deleted.

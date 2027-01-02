@@ -283,7 +283,8 @@ The browser's changes live in the running image and vanish with it — no image 
 (ADR-005) — unless `--sources-dir` or `--project` grants a directory of Tonel files. The `SourcesWriter` actor then writes
 each change into them, [in place](web-server-and-sessions.md#writing-the-sources), and
 [follows what changes there from outside](web-server-and-sessions.md#files-that-change-outside-the-image). A method is in one file
-of its class: before one goes into another file, the writer looks where it is.
+of its class: before one goes into another file, the writer looks where it is. And no class's file is written over by another class, whose
+name differs in capitals alone.
 
 **The loop closes.** `manytalk build` and `manytalk verify` from the directory then see the
 change, and the bootstrap fixpoint

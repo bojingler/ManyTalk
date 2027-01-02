@@ -410,7 +410,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     saved by itself or comes with its class. So are a new package whose name would take methods from another one, Shop-Core while Shop has
     some in `*Shop-Core-accessing`, and the removal of a package that has methods on other packages' classes. Each refusal names the methods
     and what to save first. A program may define such a package: the answer names the methods, and they move to the new package's folder
-    with the first save into it.
+    with the first save into it. And so is a class or a package whose name differs from another one's in capitals alone, ORDER beside Order, for on a Mac
+    and on Windows the two would have one file.
 
 36. **`serve` and `mcp` start only where each package's folder has the package's name.** *With an error,* which says which folder to rename to
     what, capitals included: `src/Laden/package.st` names the package Shop. What the tools save goes into `src/Shop`, and no build read that.
@@ -931,7 +932,7 @@ them now: rename yours.
 - **A reference into a region that you have handed over may be sent to its new owner,** if that is an actor (§15.11.4): in a message of its
   own, in a value, or in another unit. To you it is no use any more, and the actor can use it like everything that it owns. Until now
   the message was refused with `BoundaryViolation`. Any other actor still gets none.
-- **Nine ways in which saved code was gone after the next start, or nothing started, are closed.** The first three were seen with 0.8.1 and 0.11.0; as its source reads,
+- **Ten ways in which saved code was gone after the next start, or nothing started, are closed.** The first three were seen with 0.8.1 and 0.11.0; as its source reads,
   0.1.0 had the first five, for the browser. Nothing had said so, but for a warning at the save itself in the fourth and the fifth.
   - A method that came with its class, in a category whose star names no package (`define_class` with `methods`, `*Nowhere-x`), or
     under a project a package of the kernel. It got into no file. It is refused now, and whatever way a method comes, a class's file that is
@@ -958,6 +959,8 @@ them now: rename yours.
     it goes into another file. It goes over, into the new file first and then out of the old one, and the answer says which ones went. If the old file
     can't be written, the new one waits. A method that you removed, and that was in another file than its category said, came back after the next
     start; it doesn't any more.
+  - A class, when another one was made whose name differs in capitals alone. On a Mac and on Windows ORDER was written over
+    `Order.class.st`, and Order was in no file. The writer never writes over the file of another class now.
   - A method whose star named a package that somebody defined or removed later. In 0.11 the next save wrote it twice. Here a new package takes
     what another one's files have under its star; where it can't, because a file is read-only or has what an evaluation changed, the package
     waits, and the answer says for what.

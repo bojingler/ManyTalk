@@ -225,3 +225,18 @@ PackageCategoryTest >> testAProgramMayDefineItsClassAgain [
 			PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ].
 			PackageManager apply: (PackageRemoval name: #'Category-ProbeA') ifRefused: [ :refusal | nil ] ]
 ]
+
+{ #category : #tests }
+PackageCategoryTest >> testNamesThatDifferInCapitalsAloneAreRefusedForTheTools [
+	"On a Mac and on Windows the files of Order and ORDER are one. A program may define both: the sources' writer says it then."
+	self withPackage: [ :package :base :sub |
+		| upper header |
+		upper := base asString asUppercase.
+		header := self headerOf: upper under: #IdentityObject variables: '' in: package.
+		self assert: 'a class of ', package, ' can not be called `', upper, '`: on a Mac and on Windows, where capitals in the names of files don''t count, its file would be that of ', base, '. Give it another name'
+			equals: (self refusalOf: (ClassSave package: package definition: header comment: nil)).
+		self assert: 'a package can not be called `', package asString asUppercase, '`: on a Mac and on Windows, where capitals in the names of files don''t count, its folder would be that of ', package, '. Give it another name'
+			equals: (self refusalOf: (PackageDefinition name: package asString asUppercase asSymbol)).
+		self assert: #classDefined equals: (PackageManager apply: (ClassSave package: package definition: header comment: nil)) kind.
+		PackageManager apply: (ClassRemoval className: upper asSymbol) ]
+]

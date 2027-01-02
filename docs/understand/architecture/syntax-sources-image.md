@@ -472,7 +472,8 @@ each.
 **A new package** whose name takes another one's methods, Shop-Core while Shop has some in `*Shop-Core-x`, is refused to the tools alone
 (`ChangeJournal isThroughTools`), for who uses them can save the methods first. To a program the result names them in its `warnings`, which its
 print string shows too, and the sources' writer moves them with the package's first `package.st`. The same definition again is
-`#noChange` to a program, and `refused` to the tools.
+`#noChange` to a program, and `refused` to the tools. Refused to the tools alone is also a package, or a class in the same package, whose
+name differs from another one's in capitals alone, since on a Mac and on Windows both would have one file.
 
 **The primitives stay individually atomic** (§28.3), so a direct `addSelector:withMethod:` outside
 the manager stays legal. Every change the manager applies is published to `SystemChangeNotifier`

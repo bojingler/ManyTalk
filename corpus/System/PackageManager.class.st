@@ -1786,6 +1786,8 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 			ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' requires the unknown package ', each printString ] ].
 	taken := self methodsTakenBy: name.
 	(taken notEmpty and: [ ChangeJournal isThroughTools ]) ifTrue: [ ^ self refusalOf: name taking: taken ].
+	(ChangeJournal isThroughTools ifTrue: [ self inCapitals: name among: packages keys ] ifFalse: [ nil ]) ifNotNil: [ :other |
+		^ self refused: 'a package can not be called `', name asString, '`: on a Mac and on Windows, where capitals in the names of files don''t count, its folder would be that of ', other asString, '. Give it another name' properties: #(#name) ].
 	names := nil.
 	packages at: name put: (Package
 		name: name
@@ -1823,6 +1825,12 @@ PackageManager >> textWithoutLines: aString [
 			space := false.
 			out nextPut: each ] ].
 	^ out contents
+]
+
+{ #category : #private }
+PackageManager >> inCapitals: aName among: someNames [
+	"The one of someNames that differs from aName in capitals alone, or nil."
+	^ someNames asArray detect: [ :each | each ~~ aName and: [ each asString sameAs: aName asString ] ] ifNone: [ nil ]
 ]
 
 { #category : #private }
@@ -2277,6 +2285,8 @@ PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 				properties: #(#name)
 				classification: (self classificationOf: aDefinition package: aClassSave package comment: aClassSave comment against: bound) ]
 			ifFalse: [ self refused: aDefinition name printString, ' names a global that is not a class' properties: #(#name) ] ].
+	(ChangeJournal isThroughTools ifTrue: [ self inCapitals: aDefinition name among: (self classNamesInPackage: aClassSave package) ] ifFalse: [ nil ]) ifNotNil: [ :other |
+		^ self refused: 'a class of ', aClassSave package asString, ' can not be called `', aDefinition name asString, '`: on a Mac and on Windows, where capitals in the names of files don''t count, its file would be that of ', other asString, '. Give it another name' properties: #(#name) ].
 	superclass := self boundClassNamed: aDefinition superclassName.
 	superclass == nil ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: 'no class named ', aDefinition superclassName printString, ' to define ', aDefinition name printString, ' under' ].
 	problems := self class valueProblemsOf: aDefinition superclass: superclass.
