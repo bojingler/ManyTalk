@@ -824,7 +824,7 @@ McpEndpointTest >> testAnEvaluationDoesNotRedefineAPackagesRecord [
 	b := self open: 'mine'.
 	name := (self freshName: 'K42EvalOther') asString.
 	fresh := (self freshName: 'K42EvalFresh') asString.
-	[ | before refused image removal defined |
+	[ | before refused image removal var defined |
 	before := (PackageManager packageNamed: #'Kernel-Tests') comment.
 	self assert: false equals: ((self call: 'define_package' arguments: (self packageArguments: name in: a base: 'absent' with: #(#('comment' 'Theirs.')))) at: 'isError').
 	refused := self evaluate: '[ (PackageManager apply: (PackageDefinition redefining: #', name, ' requires: #() comment: ''Evaluated over theirs.'')) kind ] on: CodeChangeConflict do: [ :e | e return: e messageText asString ]' in: b.
@@ -838,7 +838,10 @@ McpEndpointTest >> testAnEvaluationDoesNotRedefineAPackagesRecord [
 	self assert: before equals: (PackageManager packageNamed: #'Kernel-Tests') comment.
 	self assert: (Smalltalk includesKey: #McpEndpointFixture).
 	defined := self evaluate: '(PackageManager apply: (PackageDefinition name: #', fresh, ' requires: #() comment: nil)) kind' in: b.
-	self assert: ((self text: defined) includesSubstring: 'packageDefined') description: (self text: defined) ]
+	self assert: ((self text: defined) includesSubstring: 'packageDefined') description: (self text: defined).
+	"What an evaluation defined, one may remove."
+	defined := self evaluate: '(PackageManager apply: (PackageRemoval name: #', fresh, ')) kind' in: b.
+	self assert: ((self text: defined) includesSubstring: 'packageRemoved') description: (self text: defined) ]
 		ensure: [
 			PackageManager apply: (PackageRemoval name: fresh asSymbol) ifRefused: [ :each | each ].
 			PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :each | each ] ]

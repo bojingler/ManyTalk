@@ -1448,7 +1448,7 @@ PackageManager >> applyPackageRemoval: aPackageRemoval [
 	requires, is refused; an unknown one is notFound; otherwise the record leaves the registry and
 	#packageRemoved is published. A retired or removed class of the package does not keep it. Methods that
 	it has on other packages' classes stay, and the result's warning names them (wordsOfMethodsLeftBy:)."
-	| name classes dependants left change |
+	| name classes dependants left |
 	name := aPackageRemoval name.
 	(packages includesKey: name)
 		ifFalse: [ ^ CodeChangeRefusal tag: #notFound text: 'no package named ', name printString ].
@@ -1462,8 +1462,7 @@ PackageManager >> applyPackageRemoval: aPackageRemoval [
 	packages removeKey: name.
 	names := nil.
 	applied := applied + 1.
-	change := SystemChangeNotifier notify: (SystemChange kind: #packageRemoved package: name).
-	^ CodeChangeResult kind: #packageRemoved className: name side: nil selector: nil category: nil epoch: change epoch warnings: (left isNil ifTrue: [ #() ] ifFalse: [ { left } ])
+	^ self publish: #packageRemoved for: name warnings: (left isNil ifTrue: [ #() ] ifFalse: [ { left } ])
 ]
 
 { #category : #applying }
@@ -2153,9 +2152,16 @@ PackageManager >> classesInPackage: aName [
 PackageManager >> publish: aKind for: aName [
 	"Publish the change of the package aName as aKind (ADR-021 C.7) and answer its result; the
 	epoch is the code-modification epoch read now, as SystemChange kind:named: reads it."
+	^ self publish: aKind for: aName warnings: #()
+]
+
+{ #category : #private }
+PackageManager >> publish: aKind for: aName warnings: someWarnings [
+	"publish:for: with sentences for the result. The one place that announces a package's change: a
+	workspace's evaluation may announce through it alone (SystemChangeNotifier announcingMethods)."
 	| change |
 	change := SystemChangeNotifier notify: (SystemChange kind: aKind package: aName).
-	^ CodeChangeResult kind: aKind named: aName epoch: change epoch
+	^ CodeChangeResult kind: aKind className: aName side: nil selector: nil category: nil epoch: change epoch warnings: someWarnings
 ]
 
 { #category : #private }

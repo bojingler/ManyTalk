@@ -73,7 +73,7 @@ SystemChangeNotifier class >> announcingMethods [
 		{ SystemDictionary. #primAt:put: }.
 		{ SystemDictionary. #primRemoveKey: }.
 		{ PackageManager. #abandoned:by:since:advances: }.
-		{ PackageManager. #publish:for: }.
+		{ PackageManager. #publish:for:warnings: }.
 		{ PackageManager. #publishClass:of:replacing:since:advances:newMethods: }.
 		{ #SourcesWriter. #announce:in: } }
 ]
