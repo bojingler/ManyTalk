@@ -14,7 +14,7 @@ What I never do: write outside the directory or any file but those three kinds (
 Class {
 	#name : #SourcesWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'directory', 'files', 'renderer', 'application', 'applicationNames', 'projectNames', 'diverged', 'announced', 'lastPoll', 'walk', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages', 'packageFolders', 'serials', 'returns', 'lastSerial', 'many' ],
+	#instVars : [ 'directory', 'files', 'renderer', 'application', 'applicationNames', 'projectNames', 'diverged', 'announced', 'lastPoll', 'walk', 'floor', 'lastRefusal', 'published', 'compareSteps', 'directories', 'project', 'returned', 'owed', 'owedPackages', 'packageFolders', 'serials', 'returns', 'lastSerial', 'many', 'likeImage' ],
 	#category : 'Web-Tools'
 }
 
@@ -27,7 +27,7 @@ SourcesWriter class >> actorName [
 { #category : #constants }
 SourcesWriter class >> writerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
-	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollForCall #pollIfDue #divergedFiles #filesOnDisk #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #adoptedFiles: #compareNext: #divergedAmong: #writeNewNames: #owedTargets #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollForCall #pollIfDue #divergedFiles #filesOnDisk #diskChangesOf: #refusalForTargets: #classFilesOf: #hasFile: #adopted:hash:keep:taken: #adoptedFiles: #compareNext: #divergedAmong: #writeNewNames: #owedTargets #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
 ]
 
 { #category : #'instance creation' }
@@ -76,6 +76,7 @@ SourcesWriter >> setDirectory: aDirectoryString files: aFileAccess [
 	announced := Dictionary new.
 	floor := #unknown.
 	published := 0.
+	likeImage := Set new.
 	compareSteps := 0.
 	directories := Set new.
 	returned := Set new.
@@ -244,7 +245,7 @@ SourcesWriter >> headerExtrasOfClassNamed: aClassName [
 	"What the class's file declares and the image cannot answer, for code.export under --sources-dir (ToolSession >> headerExtrasOf:): a read-only { type. exportDescriber } of its header — Symbols or nil (headerExtrasOf:) —, both nil without a readable file."
 	| class bytes headerEnd extras |
 	(aClassName ~~ nil and: [ self isPlain: aClassName ]) ifFalse: [ ^ { nil. nil } asReadOnlyCopy ].
-	class := Smalltalk classNamed: aClassName asSymbol.
+	class := self boundClassNamed: aClassName.
 	(class == nil or: [ (Behavior packageOf: class) isNil ]) ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
 	bytes := self read: (Behavior packageOf: class) asString, '/', (Behavior nameOf: class) asString, '.class.st'.
 	bytes isNil ifTrue: [ ^ { nil. nil } asReadOnlyCopy ].
@@ -1504,7 +1505,10 @@ SourcesWriter >> take: aFile epoch: anEpoch [
 			(self targetsOfFile: path base: (aFile at: 'base' ifAbsent: [ nil ]) disk: (aFile at: 'disk' ifAbsent: [ nil ])) collect: [ :target |
 				((target at: 2) == #file and: [ (target at: 10) isNil ]) ifTrue: [ self unreadTargetOf: path hash: hash ] ifFalse: [ target ] ] ].
 	targets isEmpty ifTrue: [
-		(self rebase: path hash: hash) ifTrue: [ self forget: path ].
+		(self rebase: path hash: hash) ifTrue: [
+			"No poll names it any more: a class's file that went to another folder is looked for here (classFilesOf:)."
+			(path endsWith: '.class.st') ifTrue: [ likeImage add: path ].
+			self forget: path ].
 		^ self ].
 	diverged at: path put: { hash. targets asArray asReadOnlyCopy. baseHash. anEpoch } asReadOnlyCopy.
 	returned remove: path ifAbsent: [ nil ].
@@ -1610,7 +1614,7 @@ SourcesWriter >> classTargetsOf: aClassName kind: aKind package: aPackageName ba
 	diskSplit := diskBytes ifNotNil: [ :bytes | self chunksOf: bytes ].
 	((baseBytes notNil and: [ baseSplit isNil ]) or: [ diskBytes notNil and: [ diskSplit isNil ] ])
 		ifTrue: [ ^ { self unreadTargetOf: aPath hash: nil } ].
-	class := Smalltalk classNamed: aClassName asSymbol.
+	class := self boundClassNamed: aClassName.
 	methods := self methodsByKeyOf: (class == nil ifTrue: [ #() ] ifFalse: [ self methodsOf: class kind: aKind package: aPackageName ]).
 	targets := OrderedCollection new.
 	aKind == #class ifTrue: [
@@ -1870,7 +1874,7 @@ SourcesWriter >> writeNewNames: someMethods [
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
 	someMethods do: [ :each | | class |
-		class := Smalltalk classNamed: (each at: 1) asSymbol.
+		class := self boundClassNamed: (each at: 1).
 		self add: (self sync: (each at: 1) categories: (class == nil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: class ]) only: { (each at: 2) asSymbol. (each at: 3) asSymbol } header: false) to: written and: warnings ].
 	^ self answerWritten: written asArray warnings: warnings asArray
 ]
@@ -1904,14 +1908,37 @@ SourcesWriter >> holdsPackage: aPackageName [
 	^ parts isArray and: [ self class package: record hasParts: parts named: aPackageName ]
 ]
 
-{ #category : #requests }
-SourcesWriter >> classFileOf: aClassName except: aPath [
-	"Where aClassName's class file is on disk now, other than aPath — a file moved to another package directory (git mv; the review of slice WS-MV5, m2) —, or nil. A full poll first, so that a package directory new on disk is among those looked in (packageDirectories)."
-	((self isPlain: aClassName) and: [ self isPlain: aPath ]) ifFalse: [ ^ nil ].
+{ #category : #'disk changes' }
+SourcesWriter >> classFilesOf: someFiles [
+	"Of someFiles, { className. path } each, class files that are gone, those whose class is on disk at another path: moved to another package's directory (git mv; the review of slice WS-MV5, m2). Each as { className. path. the keys of the methods that its file has there (methodKeysIn:) }. One poll for all of them: a new file is one that differs, or one that was found like the image (likeImage), or it was taken in already and is the one of the package the class is in."
+	| homes found |
+	((self isPlain: someFiles) and: [ someFiles notEmpty ]) ifFalse: [ ^ #() ].
 	self poll.
-	^ (self pathsOfTarget: { #class. aClassName })
-		detect: [ :path | path ~= aPath and: [ (path endsWith: '.class.st') and: [ (self read: path) notNil ] ] ]
-		ifNone: [ nil ]
+	homes := Dictionary new.
+	{ diverged keys. likeImage } do: [ :paths | paths do: [ :path | (path endsWith: '.class.st') ifTrue: [
+		(homes at: (self classNameIn: path) ifAbsentPut: [ Set new ]) add: path ] ] ].
+	found := OrderedCollection new.
+	someFiles do: [ :each | | var paths class elsewhere |
+		paths := (homes at: (each at: 1) ifAbsent: [ #() ]) asArray sorted.
+		class := self boundClassNamed: (each at: 1).
+		(class ~~ nil and: [ (Behavior packageOf: class) notNil ]) ifTrue: [ paths := paths copyWith: (Behavior packageOf: class) asString, '/', (each at: 1), '.class.st' ].
+		elsewhere := paths detect: [ :path | path ~= (each at: 2) and: [ (self read: path) notNil ] ] ifNone: [ nil ].
+		elsewhere isNil ifFalse: [ found add: { each at: 1. each at: 2. self methodKeysIn: elsewhere } asReadOnlyCopy ] ].
+	^ found asArray asReadOnlyCopy
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> hasFile: aPath [
+	"Whether the file aPath, Package/File, is on disk now."
+	^ (self isPlain: aPath) and: [ aPath notNil and: [ (self read: aPath) notNil ] ]
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> classNameIn: aPath [
+	"Shape of Shapes/Shape.class.st."
+	| file |
+	file := aPath copyFrom: (aPath indexOf: $/) + 1 to: aPath size.
+	^ file copyFrom: 1 to: file size - '.class.st' size
 ]
 
 { #category : #requests }
@@ -1932,7 +1959,7 @@ SourcesWriter >> syncTarget: aTarget [
 	| kind class |
 	kind := aTarget at: 2.
 	kind == #package ifTrue: [ ^ self syncPackage: (aTarget at: 3) ].
-	class := Smalltalk classNamed: (aTarget at: 3) asSymbol.
+	class := self boundClassNamed: (aTarget at: 3).
 	kind == #method ifTrue: [
 		^ self syncMethod: (aTarget at: 5) side: (aTarget at: 4) className: (aTarget at: 3) categories: (class == nil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: class ]) ].
 	^ self syncClass: (aTarget at: 3) categories: (class == nil ifTrue: [ #() ] ifFalse: [ self extensionCategoriesOf: class ])

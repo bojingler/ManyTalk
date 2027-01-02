@@ -10956,6 +10956,13 @@ the log, one until the answer is there again.
 
 The others cost no more than the line in the log: the page's lists of workspaces and grants, the clients' names in the journal. A text that can't be read as JSON or Smalltalk is none of these: that is an answer.
 
+**Classes whose file is gone, or in another folder.** Where a branch drops a package's classes or moves them, `adopt_changes` took 78 s for 300 classes that go and a minute for 150 that move. Now it takes 9 s for each, and the time grows with their number.
+
+- Whether a file went elsewhere is asked once for all of them (`SourcesWriter >> classFilesOf:`), and no longer with a poll of every file for each. Looked at are the files that differ, those that a poll found like the image, and the one in the folder of the package that the class is in.
+- A class that goes takes its methods along, in one change. They were removed one by one before it, and if it could not go, since a subclass stays, it stayed without them. Now it stays whole. Of two classes that both go the subclass goes first.
+- The class was looked up with `Smalltalk classNamed:`, which finds a removed class for as long as an object of it lives. So its file counted as `remaining`, and each adoption asked for it again. The writer asks for the class that has the name (`boundClassNamed:`), here and in three more places.
+- A class whose file moved goes to the package of the new folder (`ToolSession >> definition:of:in:`). Its header alone left it in the old package, and its next save wrote a second file into the folder that it had left. A package that the image doesn't know takes a start from the files, and the refusal says so.
+
 **Headers, questions, cancels.** Three small ones of the same review.
 
 - Two headers say the same whatever the order of the pairs in `#constraints`, `#escapeSchema` and `#exportProjection` (`ClassDefinition >> saysTheSameAs:`). `#tag` and `#package`, which other Smalltalks write and the image doesn't keep, are no difference, if `#package` names the one that the class is in. A key that nobody knows stays one, since it may be misspelled.

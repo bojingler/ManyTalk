@@ -1,0 +1,253 @@
+"The ways in which a class's file can go to the folder of another package, as by git mv, and be taken in, and what has to hold after a later save: the class is in the package of the folder that its file is in, and every method is in one file. A row is as in the table of ways in which a method's file can change: { the way. packages there are
+beside WayBase and WayShop. methods there are, { method. category. file }. steps. where each method is then. words that were said, or nil }; a file is WayShop.class or WayShop.extension, of the method's class. The steps take files in through a session of the tools, as the browser and the MCP server do."
+Class {
+	#name : #SourcesWriterMovesTest,
+	#superclass : #TestCase,
+	#instVars : [ 'files', 'writer', 'said' ],
+	#category : 'Web-Tools'
+}
+
+{ #category : #ways }
+SourcesWriterMovesTest class >> waysOfMovedClasses [
+	^ #(
+		('a class moved to another package''s folder, and another method saved' ('WayMore')
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((moveClass:from:to: 'WayOrder' 'WayShop' 'WayMore') (load:of: ('WayMore.class' 'WayShop.class') 'WayOrder') (save:in: 'WayOrder>>b' 'x'))
+			(('WayOrder>>a' 'WayMore.class') ('WayOrder>>b' 'WayMore.class')) nil)
+		('the same, the new file taken in first' ('WayMore')
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((moveClass:from:to: 'WayOrder' 'WayShop' 'WayMore') (load:of: ('WayMore.class') 'WayOrder') (load:of: ('WayShop.class') 'WayOrder') (save:in: 'WayOrder>>b' 'x'))
+			(('WayOrder>>a' 'WayMore.class') ('WayOrder>>b' 'WayMore.class')) nil)
+		('the same, the old one first' ('WayMore')
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((moveClass:from:to: 'WayOrder' 'WayShop' 'WayMore') (load:of: ('WayShop.class') 'WayOrder') (load:of: ('WayMore.class') 'WayOrder') (save:in: 'WayOrder>>b' 'x'))
+			(('WayOrder>>a' 'WayMore.class') ('WayOrder>>b' 'WayMore.class')) nil)
+		('the same, there and back' ('WayMore')
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((moveClass:from:to: 'WayOrder' 'WayShop' 'WayMore') (load:of: ('WayMore.class' 'WayShop.class') 'WayOrder') (moveClass:from:to: 'WayOrder' 'WayMore' 'WayShop') (load:of: ('WayMore.class' 'WayShop.class') 'WayOrder') (save:in: 'WayOrder>>b' 'x'))
+			(('WayOrder>>a' 'WayShop.class') ('WayOrder>>b' 'WayShop.class')) nil)
+		('the same, with a method in a third package''s file' ('WayMore' 'WayThird')
+			(('WayOrder>>a' 'x' 'WayShop.class') ('WayOrder>>b' '*WayThird-x' 'WayThird.extension'))
+			((moveClass:from:to: 'WayOrder' 'WayShop' 'WayMore') (load:of: ('WayMore.class' 'WayShop.class') 'WayOrder') (save:in: 'WayOrder>>a' '*WayThird-x') (save:in: 'WayOrder>>b' 'x'))
+			(('WayOrder>>a' 'WayThird.extension') ('WayOrder>>b' 'WayMore.class')) nil)
+		('the same, and the class''s header saved' ('WayMore')
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((moveClass:from:to: 'WayOrder' 'WayShop' 'WayMore') (load:of: ('WayMore.class' 'WayShop.class') 'WayOrder') (saveClass: 'WayOrder'))
+			(('WayOrder>>a' 'WayMore.class')) nil)
+		('moved to the folder of a package that the image doesn''t know' ()
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((newFolder: 'WayNew') (moveClass:from:to: 'WayOrder' 'WayShop' 'WayNew') (load:of: ('WayNew.class' 'WayShop.class') 'WayOrder'))
+			(('WayOrder>>a' 'WayNew.class')) 'WayNew'))
+]
+
+{ #category : #running }
+SourcesWriterMovesTest >> setUp [
+	said := OrderedCollection new.
+	files := RecordingFiles new.
+	writer := SourcesWriterBeside on: '/sources' files: files
+]
+
+{ #category : #running }
+SourcesWriterMovesTest >> tearDown [
+	| names |
+	files := nil.
+	names := PackageManager packageNames select: [ :each | each asString asLowercase beginsWith: 'way' ].
+	#(WayItem WayOrder WayORDER) do: [ :each | (Smalltalk includesKey: each) ifTrue: [ PackageManager apply: (ClassRemoval className: each) ifRefused: [ :refusal | nil ] ] ].
+	2 timesRepeat: [ (names asArray sorted: [ :a :b | a asString > b asString ]) do: [ :each | PackageManager apply: (PackageRemoval name: each) ifRefused: [ :refusal | nil ] ] ].
+	SystemChangeNotifier flush
+]
+
+{ #category : #running }
+SourcesWriterMovesTest >> begin: morePackages with: someMethods [
+	"The world of a way: its packages, classes and methods in the image, each in its file, which the host has read."
+	#('WayBase' 'WayShop') , morePackages do: [ :each | self evaluatedDefine: each. writer syncPackage: each ].
+	self evaluatedMake: 'WayItem' in: 'WayBase'.
+	self evaluatedMake: 'WayOrder' in: 'WayShop'.
+	#('WayItem' 'WayOrder') do: [ :each | writer syncClass: each categories: #() ].
+	someMethods do: [ :each |
+		self evaluated: (each at: 1) in: (each at: 2).
+		self put: (each at: 1) in: (each at: 2) into: (each at: 3) ].
+	files takeBases.
+	said := OrderedCollection new
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> tryEach: someWays [
+	someWays do: [ :row |
+		[ self setUp.
+		self begin: (row at: 2) with: (row at: 3).
+		(row at: 4) do: [ :step | self perform: step first withArguments: (step copyFrom: 2 to: step size) ].
+		(row at: 5) do: [ :each |
+			self assert: { row at: 1. each first. (each copyFrom: 2 to: each size) asArray } equals: { row at: 1. each first. self filesWith: each first } ].
+		self assert: { row at: 1. ((row at: 5) select: [ :each | each size > 1 ]) size } equals: { row at: 1. self keysInFiles size }.
+		(row at: 6) isNil
+			ifTrue: [ self assert: { row at: 1. #() asArray } equals: { row at: 1. self saidAboutMoves } ]
+			ifFalse: [ self assert: (said anySatisfy: [ :each | each includesSubstring: (row at: 6) ]) description: (row at: 1), ': ', said asArray printString ] ]
+				ensure: [ self tearDown ] ].
+	self setUp
+]
+
+{ #category : #tests }
+SourcesWriterMovesTest >> testWaysOfMovedClasses [
+	self tryEach: self class waysOfMovedClasses
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> moveClass: aName from: aPackageName to: anotherName [
+	"By hand: the file in the other folder, with the category of its package, as a build asks for it."
+	| old |
+	old := '/sources/', aPackageName, '/', aName, '.class.st'.
+	files at: '/sources/', anotherName, '/', aName, '.class.st' put: ((files textAt: old) copyReplaceAll: '#category : ''', aPackageName with: '#category : ''', anotherName).
+	files remove: old
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> newFolder: aPackageName [
+	files at: '/sources/', aPackageName, '/package.st' put: 'Package { #name : #', aPackageName, ', #requires : [ #WayBase ] }'
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> load: someFiles of: aClassName [
+	"Take someFiles in, as adopt_changes and Load from disk do; what stays out is said."
+	| connection session reply |
+	connection := RecordingConnection new.
+	session := ToolSession on: connection.
+	session sourcesWriter: writer.
+	writer poll.
+	connection queue: (Json render: (Dictionary new
+		at: 'id' put: 1;
+		at: 'op' put: 'code.loadFromDisk';
+		at: 'args' put: (Dictionary new at: 'files' put: (someFiles collect: [ :each | | path |
+			path := self pathOf: each of: aClassName.
+			Dictionary new at: 'path' put: path; at: 'hash' put: ((writer divergedFiles detect: [ :one | (one at: 1) = path ] ifNone: [ { path. nil } ]) at: 2); yourself ]) asArray; yourself);
+		yourself)).
+	session step.
+	reply := connection sentObjects last at: 'result'.
+	(reply at: 'refused') do: [ :each | said add: (each at: 'text') ].
+	said addAll: (reply at: 'warnings')
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> save: aMethod in: aCategory [
+	| method before |
+	method := self methodOf: aMethod.
+	before := method isNil ifTrue: [ #() ] ifFalse: [ { method category } ].
+	(self evaluated: aMethod in: aCategory) ifFalse: [ ^ self ].
+	self note: (writer syncMethod: (self selectorOf: aMethod) side: (self sideOf: aMethod) className: (self classNameOf: aMethod) categories: before)
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> evaluated: aMethod in: aCategory [
+	"An evaluation, or a program, changes the image and no file."
+	^ self change: (MethodSave className: (self classNameOf: aMethod) asSymbol side: (self sideOf: aMethod) source: (self sourceOf: aMethod) category: aCategory asSymbol epoch: nil)
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> evaluatedDefine: aPackageName [
+	PackageManager apply: (PackageDefinition name: aPackageName asSymbol requires: (aPackageName = 'WayBase' ifTrue: [ #(#'Kernel-Objects') ] ifFalse: [ #(#WayBase) ]) comment: 'A probe.') ifRefused: [ :refusal | self fail: refusal text ]
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> saveClass: aName [
+	self note: (writer syncClass: aName categories: #())
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> evaluatedMake: aName in: aPackageName [
+	PackageManager apply: (ClassSave package: aPackageName asSymbol definition: 'Class { #name : #', aName, ', #superclass : #IdentityObject, #category : ''', aPackageName, ''' }' comment: 'A probe.') ifRefused: [ :refusal | self fail: refusal text ]
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> change: aCodeChange [
+	"Whether the change was made. A star that names no package is refused, and so is the removal of a package that has methods on another one's classes: the steps at random try both."
+	^ (PackageManager apply: aCodeChange ifRefused: [ :refusal | refusal ]) isRefusal not
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> put: aMethod in: aCategory into: aFile [
+	"The method at the end of aFile, as it stands in a repository."
+	| path text |
+	path := '/sources/', (self pathOf: aFile of: (self classNameOf: aMethod)).
+	text := (files textAt: path) ifNil: [ 'Extension { #name : #', (self classNameOf: aMethod), ' }
+' ].
+	files at: path put: text, '
+{ #category : #''', aCategory, ''' }
+', (aMethod copyReplaceAll: '>>' with: ' >> '), ' [
+	^ 1
+]
+'
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> note: anAnswer [
+	said addAll: (anAnswer at: 2)
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> saidAboutMoves [
+	"What was said, where a row expects nothing: all but that an edit was refused earlier."
+	^ (said reject: [ :each | (each includesSubstring: ' was not written') or: [ (each includesSubstring: ' stays in ') or: [ each includesSubstring: 'is in no file' ] ] ]) asArray
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> pathOf: aFile of: aClassName [
+	"'WayShop.class' of 'WayOrder' is WayShop/WayOrder.class.st."
+	| dot |
+	dot := aFile indexOf: $..
+	^ (aFile copyFrom: 1 to: dot - 1), '/', aClassName, (aFile copyFrom: dot to: aFile size), '.st'
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> keysInFiles [
+	"'WayOrder>>a' -> the files that have it, 'WayShop.class', of every file that a build reads."
+	| found |
+	found := Dictionary new.
+	files paths do: [ :path | | parts name dot var split |
+		parts := (path copyFrom: '/sources/' size + 1 to: path size).
+		name := parts copyFrom: (parts indexOf: $/) + 1 to: parts size.
+		dot := name indexOf: $..
+		(name ~= 'package.st' and: [ (files textAt: '/sources/', (parts copyFrom: 1 to: (parts indexOf: $/)), 'package.st') notNil ]) ifTrue: [
+			split := writer chunksOf: (files read: path).
+			(split at: 2) do: [ :chunk |
+				(found at: (name copyFrom: 1 to: dot - 1), ((chunk at: 4) == #class ifTrue: [ ' class>>' ] ifFalse: [ '>>' ]), (chunk at: 5) ifAbsentPut: [ OrderedCollection new ])
+					add: (parts copyFrom: 1 to: (parts indexOf: $/) - 1), (name copyFrom: dot to: name size - 3) ] ] ].
+	^ found
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> filesWith: aMethod [
+	^ (self keysInFiles at: aMethod ifAbsent: [ #() ]) asArray sorted
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> classNameOf: aMethod [
+	^ aMethod copyFrom: 1 to: (aMethod indexOf: ((aMethod includes: Character space) ifTrue: [ Character space ] ifFalse: [ $> ])) - 1
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> sideOf: aMethod [
+	^ (aMethod includes: Character space) ifTrue: [ #class ] ifFalse: [ #instance ]
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> selectorOf: aMethod [
+	^ (aMethod copyFrom: (aMethod indexOf: $>) + 2 to: aMethod size) asSymbol
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> behaviorOf: aMethod [
+	| class |
+	class := Smalltalk at: (self classNameOf: aMethod) asSymbol.
+	^ (self sideOf: aMethod) == #class ifTrue: [ Behavior classOf: class ] ifFalse: [ class ]
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> methodOf: aMethod [
+	^ Behavior methodOf: (self behaviorOf: aMethod) at: (self selectorOf: aMethod)
+]
+
+{ #category : #support }
+SourcesWriterMovesTest >> sourceOf: aMethod [
+	^ (self selectorOf: aMethod) asString, '
+	^ 1'
+]

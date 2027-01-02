@@ -2,7 +2,7 @@
 Class {
 	#name : #McpCountingWriter,
 	#superclass : #SourcesWriterBeside,
-	#instVars : [ 'texts', 'listed', 'events', 'fails' ],
+	#instVars : [ 'texts', 'listed', 'events', 'fails', 'polls' ],
 	#category : 'Mcp-Server'
 }
 
@@ -20,6 +20,18 @@ McpCountingWriter >> divergedFiles [
 	files := super divergedFiles.
 	listed := self listed + files size.
 	^ files
+]
+
+{ #category : #requests }
+McpCountingWriter >> poll [
+	polls := self polls + 1.
+	^ super poll
+]
+
+{ #category : #accessing }
+McpCountingWriter >> polls [
+	"How often I asked the host for every file that differs."
+	^ polls ifNil: [ 0 ]
 ]
 
 { #category : #requests }

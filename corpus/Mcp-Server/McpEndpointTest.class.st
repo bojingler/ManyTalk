@@ -7512,6 +7512,69 @@ McpEndpointFixture >> mcpOfThePage [
 ]
 
 { #category : #'tests - long replies' }
+McpEndpointTest >> testAClassThatIsRemovedOnDiskIsTakenInOnce [
+	"A class whose file is gone leaves the image, and its file differs no more, though objects of the class are still there and find it. It remained, and each adoption asked for it again."
+	| files path held w var reply |
+	path := '/sources/Mcp-Server/GoneOnDisk.class.st'.
+	files := RecordingFiles new.
+	held := OrderedCollection new.
+	[ PackageManager apply: (ClassSave package: #'Mcp-Server' definition: 'Class { #name : #GoneOnDisk, #superclass : #IdentityObject, #category : ''Mcp-Server'' }' comment: nil newVersion: false methods: { { #instance. 'answer ^ 1'. #probe } }) ifRefused: [ :refusal | self fail: refusal text ].
+	held add: (Smalltalk at: #GoneOnDisk) new.
+	files at: path put: ((ToolSession on: nil) tonelOfClass: (Smalltalk at: #GoneOnDisk)).
+	files takeBases.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriterBeside on: '/sources' files: files); start; yourself ]
+		value.
+	w := self open: 'gone'.
+	files remove: path.
+	reply := self structured: (self adopting: (Dictionary new at: 'workspace' put: w; yourself)).
+	self assert: #('adopted') asArray equals: ((reply at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+	self assert: #() asArray equals: (reply at: 'remaining').
+	self deny: (Smalltalk includesKey: #GoneOnDisk).
+	self assert: 1 equals: held size.
+	reply := self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+	self assert: ((self text: reply) beginsWith: 'Nothing differs on disk') description: (self text: reply)
+]
+
+{ #category : #'tests - long replies' }
+McpEndpointTest >> testManyClassesThatGoOrMoveAreTakenInByOnePoll [
+	"Classes whose files are gone, or are in another package's folder now: whether a file went elsewhere is asked once for all of them, whatever their number, and each class goes with its methods in one change. Each was asked for by itself, and each question polled every file: 150 moved classes took a minute."
+	| names polls |
+	names := (1 to: 24) collect: [ :each | 'GoesOrMoves', each printString ].
+	polls := #(6 12) collect: [ :count | | files |
+		files := RecordingFiles new.
+		[ | writer w var reply changes |
+		(names first: count * 2) do: [ :name |
+			PackageManager apply: (ClassSave package: #'Mcp-Server' definition: 'Class { #name : #', name, ', #superclass : #IdentityObject, #category : ''Mcp-Server'' }' comment: nil newVersion: false methods: { { #instance. 'answer ^ 1'. #probe }. { #instance. 'more ^ 1'. #probe } }) ifRefused: [ :refusal | self fail: refusal text ].
+			files at: '/sources/Mcp-Server/', name, '.class.st' put: ((ToolSession on: nil) tonelOfClass: (Smalltalk at: name asSymbol)) ].
+		files takeBases.
+		writer := McpCountingWriter on: '/sources' files: files.
+		endpoint stop.
+		endpoint := (McpEndpoint on: transport) sourcesWriter: writer; start; yourself.
+		w := self open: 'goes'.
+		(names first: count * 2) doWithIndex: [ :name :index | | path |
+			path := '/sources/Mcp-Server/', name, '.class.st'.
+			index > count ifTrue: [ files at: '/sources/Web-Tools/', name, '.class.st' put: (self replace: '''Mcp-Server''' with: '''Web-Tools''' in: (files textAt: path)) ].
+			files remove: path ].
+		changes := RuntimeDiagnostics codeModificationEpoch.
+		reply := self structured: (self adopting: (Dictionary new at: 'workspace' put: w; yourself)).
+		self assert: count * 3 equals: ((reply at: 'files') count: [ :each | (each at: 'state') = 'adopted' ]).
+		self assert: RuntimeDiagnostics codeModificationEpoch - changes <= (count * 2) description: (RuntimeDiagnostics codeModificationEpoch - changes) printString.
+		(names first: count * 2) doWithIndex: [ :name :index |
+			self assert: (Smalltalk includesKey: name asSymbol) = (index > count) description: name.
+			index > count ifTrue: [
+				self assert: 2 equals: (Smalltalk at: name asSymbol) new answer + (Smalltalk at: name asSymbol) new more.
+				self assert: #'Web-Tools' equals: (Behavior packageOf: (Smalltalk at: name asSymbol)) ] ].
+		reply := self call: 'save_method' arguments: (Dictionary new at: 'workspace' put: w; at: 'class' put: (names at: count * 2); at: 'side' put: 'instance'; at: 'source' put: 'later ^ 3'; at: 'base' put: 'absent'; yourself).
+		self deny: (reply at: 'isError') description: (self text: reply).
+		self assert: ((files textAt: '/sources/Web-Tools/', (names at: count * 2), '.class.st') includesSubstring: 'later').
+		self deny: (writer hasFile: 'Mcp-Server/', (names at: count * 2), '.class.st').
+		writer polls ]
+			ensure: [ names do: [ :name | PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ] ] ] ].
+	self assert: polls first equals: polls last
+]
+
+{ #category : #'tests - long replies' }
 McpEndpointTest >> testManyQuestionsAboutVariablesAreAskedInPortions [
 	"Sixty classes whose files leave out a variable in which an object has a value: the refusal has as many of the questions as the model gets of an error's text, and says how many more there are. With the answers so far the next call brings the next ones. Sixty-six of them were 63,000 characters, of which the middle was lost."
 	| names files |

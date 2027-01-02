@@ -419,6 +419,9 @@ changes nobody knows. After the changes are applied, the writer settles the file
 them, a comparison of each with the image as it is then, and its new base. In between it serves others, and the session notes how far
 it is. So the time grows with the number of files.
 
+Where a class's file is gone, the writer says for all of them at once which went to another folder (`classFilesOf:`). Such a class goes to the package of that
+folder. Of the others each goes with its methods in one change, subclasses first; one that has a subclass left stays whole.
+
 What a header does to the instance variables of a class that exists is a `DiskHeaders`' matter. It classifies each before anything is taken in, has a
 question where values would go or a name is open, and knows the files' versions of the methods that use such a variable, which go
 along with the header in one change (`adoptClass:path:application:headers:`). The methods that got the new name by themselves are

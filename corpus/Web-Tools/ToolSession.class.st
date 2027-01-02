@@ -6784,7 +6784,7 @@ ToolSession >> loadRequestsOf: args id: id [
 { #category : #'operations - disk' }
 ToolSession >> loadFromDisk: args id: id [
 	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — since slice WS-K45 a package's record first (adoptPackage:path:application:: its package.st's requirements and comment, a redefinition), then classes defined or changed, then the methods saved, then those removed (not one this load saves in another file), then the classes removed — a class file moved to another package directory one change, its class and the methods its file holds where it went kept (movesIn:) —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining — since slice WS-K45b returned for a file back at its base on its own since it differed (SourcesWriter >> returnedOf:), inSync then one that differs no more otherwise. In a process that serves the project read-only nothing can be written, so keep is refused there."
-	| requested headers check readOnly entries states insync toApply homes questions ordered take refused saved moved taken written warnings remaining settled var step |
+	| requested headers check readOnly entries states insync toApply homes questions ordered take refused saved moved taken written warnings remaining settled var step gone |
 	sourcesWriter isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'code.loadFromDisk takes files in from a sources root (manytalk serve --project or --sources-dir, manytalk mcp --project)' ].
 	requested := self loadRequestsOf: args id: id.
 	requested isNil ifTrue: [ ^ self ].
@@ -6837,6 +6837,7 @@ ToolSession >> loadFromDisk: args id: id [
 			at: 'open' put: ((judged at: 2) collect: [ :each | Dictionary new at: 'path' put: (each at: 1); at: 'target' put: (each at: 2); yourself ]) asArray;
 			at: 'moved' put: (self removalsKeptOf: toApply moves: moved judged: judged);
 			yourself) ].
+	gone := self classesGoneIn: toApply moves: moved.
 	step := 0.
 	take := [ :pair | | target var text |
 		target := pair at: 2.
@@ -6845,7 +6846,7 @@ ToolSession >> loadFromDisk: args id: id [
 		(self isRemovalKeptBy: moved of: target in: (pair at: 1)) ifTrue: [
 			(taken at: (pair at: 1) ifAbsentPut: [ OrderedCollection new ]) add: (target at: 1) ].
 		((self isRemovalKeptBy: moved of: target in: (pair at: 1))
-			or: [ (target at: 2) == #method and: [ ((target at: 7) isNil and: [ saved includes: (self methodKeyOf: target) ]) or: [ headers hasTaken: target ] ] ]) ifFalse: [
+			or: [ (target at: 2) == #method and: [ ((target at: 7) isNil and: [ saved includes: (self methodKeyOf: target) ]) or: [ (headers hasTaken: target) or: [ (target at: 7) isNil and: [ gone includes: (target at: 3) ] ] ] ] ]) ifFalse: [
 			text := self writing: 'disk' during: [ self adoptTarget: target path: (pair at: 1) headers: headers ].
 			text isNil
 				ifTrue: [ ((target at: 2) == #method and: [ (target at: 7) notNil ]) ifTrue: [ saved add: (self methodKeyOf: target) ] ]
@@ -6973,8 +6974,34 @@ ToolSession >> orderedForLoad: somePairs [
 				(kind == #method and: [ (target at: 7) notNil ]) ifTrue: [ 2 ] ifFalse: [
 					kind == #method ifTrue: [ 3 ] ifFalse: [
 						kind == #class ifTrue: [ 4 ] ifFalse: [ 5 ] ] ] ] ] ].
-	^ (0 to: 5) inject: OrderedCollection new into: [ :all :each |
-		all addAll: (somePairs select: [ :pair | (rank value: (pair at: 2)) = each ]); yourself ]
+	^ (0 to: 5) inject: OrderedCollection new into: [ :all :each | | var those |
+		those := somePairs select: [ :pair | (rank value: (pair at: 2)) = each ].
+		"A class that has subclasses can't be removed, so those that go too go first."
+		each = 4 ifTrue: [ | depths |
+			depths := Dictionary new.
+			those do: [ :pair | depths at: ((pair at: 2) at: 3) put: (self depthOfClassNamed: ((pair at: 2) at: 3)) ].
+			those := those asArray sorted: [ :a :b | (depths at: ((a at: 2) at: 3)) >= (depths at: ((b at: 2) at: 3)) ] ].
+		all addAll: those; yourself ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> depthOfClassNamed: aName [
+	"How many classes the class that has the name aName inherits from, 0 for none of that name."
+	| var class var depth |
+	class := self boundClassNamed: aName.
+	depth := 0.
+	[ class == nil ] whileFalse: [
+		depth := depth + 1.
+		class := Behavior superclassOf: class ].
+	^ depth
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> classesGoneIn: somePairs moves: someMoves [
+	"The names of the classes that somePairs remove, with their files gone and not moved: their methods go with them, in one change each, and stay with a class that can't go."
+	^ ((somePairs select: [ :pair |
+		((pair at: 2) at: 2) == #class and: [ ((pair at: 2) at: 7) isNil and: [ (self isRemovalKeptBy: someMoves of: (pair at: 2) in: (pair at: 1)) not ] ] ])
+			collect: [ :pair | (pair at: 2) at: 3 ]) asSet
 ]
 
 { #category : #'operations - disk' }
@@ -6986,17 +7013,27 @@ ToolSession >> methodKeyOf: aTarget [
 { #category : #'operations - disk' }
 ToolSession >> movesIn: somePairs [
 	"The classes whose file went from one path and is on disk at another — a class file moved to another package directory (git mv; the review of slice WS-MV5, m2) —, a Dictionary from the class's name to { the path it left. the keys of the methods its file holds now }: a move is one change, the class and those methods kept rather than removed with the file it left."
-	| moves |
+	| moves gone |
 	moves := Dictionary new.
-	somePairs do: [ :pair | | target |
-		target := pair at: 2.
-		((target at: 2) == #class and: [ (target at: 7) isNil ]) ifTrue: [
-			([ self askSourcesWriter: #classFileOf:except: with: { target at: 3. pair at: 1 } ] on: Error do: [ :error | error return: nil ])
-				ifNotNil: [ :elsewhere |
-					moves at: (target at: 3) put: {
-						pair at: 1.
-						([ self askSourcesWriter: #methodKeysIn: with: { elsewhere } ] on: Error do: [ :error | error return: #() ]) asSet } ] ] ].
+	gone := (somePairs select: [ :pair | ((pair at: 2) at: 2) == #class and: [ ((pair at: 2) at: 7) isNil ] ]) collect: [ :pair | { (pair at: 2) at: 3. pair at: 1 } asReadOnlyCopy ].
+	gone isEmpty ifTrue: [ ^ moves ].
+	(self askSourcesWriter: #classFilesOf: with: { gone asArray asReadOnlyCopy }) do: [ :each |
+		moves at: (each at: 1) put: { each at: 2. (each at: 3) asSet } ].
 	^ moves
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> definition: aString of: aClass in: aPackageName [
+	"The header aString of aClass's file in the folder of aPackageName, naming this package if aClass is in another one whose folder has no file of it any more: the file went from there to here, and the class goes along. A header alone leaves a class in its package, and its next save would write a second file into the folder that it left."
+	| old var at before |
+	old := Behavior packageOf: aClass.
+	(old isNil or: [ old asString = aPackageName ]) ifTrue: [ ^ aString ].
+	(self askSourcesWriter: #hasFile: with: { old asString, '/', (Behavior nameOf: aClass) asString, '.class.st' }) ifTrue: [ ^ aString ].
+	((ClassDefinitionReader read: aString) extraAt: #package) isNil ifFalse: [ ^ aString ].
+	at := aString size.
+	[ (aString at: at) = $} ] whileFalse: [ at := at - 1 ].
+	before := (aString copyFrom: 1 to: at - 1) trimmed.
+	^ before, (before last = $, ifTrue: [ ' ' ] ifFalse: [ ', ' ]), '#package : #''', aPackageName, ''' }'
 ]
 
 { #category : #'operations - disk' }
@@ -7186,7 +7223,7 @@ ToolSession >> adoptClass: aTarget path: aPath headers: headers [
 	(headers headerOf: name) ifNotNil: [ :entry |
 		(headers refusalOf: name) ifNotNil: [ :text | ^ text ].
 		(entry at: 6) do: [ :pair | (self adoptTarget: (pair at: 2) path: (pair at: 1) headers: headers) ifNotNil: [ :text | ^ text ] ] ].
-	outcome := [ self applyCodeChange: (headers changeOf: name comment: (parts at: 1) definition: (parts at: 2)) ] on: Error do: [ :e | e return: (self failureText: e) ].
+	outcome := [ self applyCodeChange: (headers changeOf: name comment: (parts at: 1) definition: (self definition: (parts at: 2) of: bound in: package)) ] on: Error do: [ :e | e return: (self failureText: e) ].
 	"More values by now than somebody was told: the question again, with the number of now."
 	(outcome isString not and: [ outcome isRefusal and: [ outcome classification notNil and: [ outcome classification changes notNil ] ] ]) ifTrue: [
 		headers classify: aTarget path: aPath.

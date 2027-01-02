@@ -6503,3 +6503,32 @@ ToolSessionTest >> testAPageReadsItsOwnClassesAlone [
 	self assert: 'Web-Tools/', ((whole detect: [ :each | (each at: 'retired') not ]) at: 'name'), '.class.st' equals: (page at: 'path').
 	self assert: 1 equals: counting rendered
 ]
+
+{ #category : #'tests - files changed on disk' }
+ToolSessionTest >> testAClassGoesWithItsMethodsOrStaysWhole [
+	"Two classes whose files are gone, one inheriting from the other: the subclass goes first, whatever their files' order, and one load takes both in. One whose subclass is still in its file stays, and with it its methods: they went, and left it empty."
+	| files load classes var reply |
+	files := RecordingFiles new.
+	classes := #('GoesAbove' 'GoesBelow').
+	load := [ :names | | session |
+		session := ToolSession on: connection.
+		session sourcesWriter: (SourcesWriterBeside on: '/sources' files: files).
+		connection queue: (self request: 1 op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: (names collect: [ :each | Dictionary new at: 'path' put: 'Web-Tools/', each, '.class.st'; at: 'hash' put: nil; yourself ]) asArray; yourself)).
+		session step.
+		connection sentObjects last at: 'result' ].
+	[ #('IdentityObject' 'GoesAbove') with: classes do: [ :superclass :name |
+		PackageManager apply: (ClassSave package: #'Web-Tools' definition: 'Class { #name : #', name, ', #superclass : #', superclass, ', #category : ''Web-Tools'' }' comment: nil newVersion: false methods: { { #instance. 'answer ^ 1'. #probe } }) ifRefused: [ :refusal | self fail: refusal text ].
+		files at: '/sources/Web-Tools/', name, '.class.st' put: ((ToolSession on: nil) tonelOfClass: (Smalltalk at: name asSymbol)) ].
+	files takeBases.
+	files remove: '/sources/Web-Tools/GoesAbove.class.st'.
+	reply := load value: #('GoesAbove').
+	self assert: 1 equals: (reply at: 'refused') size.
+	self assert: (((reply at: 'refused') first at: 'text') includesSubstring: 'has subclasses (GoesBelow)') description: ((reply at: 'refused') first at: 'text').
+	self assert: 1 equals: (Smalltalk at: #GoesAbove) new answer.
+	files remove: '/sources/Web-Tools/GoesBelow.class.st'.
+	reply := load value: classes.
+	self assert: #() asArray equals: (reply at: 'refused').
+	self assert: #('adopted' 'adopted') asArray equals: ((reply at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+	self deny: (classes anySatisfy: [ :each | Smalltalk includesKey: each asSymbol ]) ]
+		ensure: [ #('GoesBelow' 'GoesAbove') do: [ :name | PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ] ] ]
+]

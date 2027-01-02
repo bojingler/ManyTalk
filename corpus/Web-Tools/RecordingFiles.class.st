@@ -33,6 +33,12 @@ RecordingFiles >> textAt: aPath [
 ]
 
 { #category : #files }
+RecordingFiles >> paths [
+	"The files there are, in order."
+	^ contents keys asArray sorted
+]
+
+{ #category : #files }
 RecordingFiles >> refuse: aPath [
 	"Refuse every later write of aPath, as the host refuses a path outside its rules."
 	refused add: aPath
