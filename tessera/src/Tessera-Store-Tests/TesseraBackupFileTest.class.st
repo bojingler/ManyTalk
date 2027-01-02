@@ -222,12 +222,13 @@ TesseraBackupFileTest >> testAPartOfAnotherBackupIsFound [
 
 { #category : #tests }
 TesseraBackupFileTest >> testALargeLogIsWrittenInParts [
-	"22 entries of 1 MiB: three records of entries, and no call of the disk takes more than partBytes."
+	"22 entries of 1 MiB: three records of entries, and never more than pieceBytes written and not synced: the voter's own sync may wait for that much."
 	| backup counting |
 	backup := self backupOfEntries: 22 size: 1048576 filling: 3.
 	counting := TesseraWidestDisk over: disk.
 	(TesseraBackupFile on: counting at: 'backups/one') write: backup word: #[1] credential: #[2] madeAt: 0.
-	self assert: counting widest equals: TesseraBackupFile partBytes.
+	self assert: counting widest equals: TesseraBackupFile pieceBytes.
+	self assert: counting unsynced equals: 0.
 	self assert: (self placesOf: (disk bytesOf: 'backups/one')) size equals: 7.
 	self assert: self file backup description equals: backup description
 ]

@@ -6,7 +6,7 @@
 - [4, statement, credential]: what the replica that made me says about me, signed (statement type 11), and the credential it signed under, with which a caller can have me registered where the replica no longer can;
 - [5, digest], added once the identity authority has registered me.
 
-Each record is synced before the next one is written, and the fourth kind is the last: a file that has it is whole (isWhole), also after a loss of power, and any other is what a process left that ended within the writing, or a copy taken too early. I take nothing on trust when I am read: each record has its checksum, and what the records hold has to be what the description names (TesseraBackup with:copies:entries:). That the description is the one that the authority registered is for the reader to ask the authority."
+Each record is synced before the next one is written, and a large one piece by piece (pieceBytes). The fourth kind is the last: a file that has it is whole (isWhole), also after a loss of power, and any other is what a process left that ended within the writing, or a copy taken too early. I take nothing on trust when I am read: each record has its checksum, and what the records hold has to be what the description names (TesseraBackup with:copies:entries:). That the description is the one that the authority registered is for the reader to ask the authority."
 Class {
 	#name : #TesseraBackupFile,
 	#superclass : #IdentityObject,
@@ -22,8 +22,14 @@ TesseraBackupFile class >> on: aDisk at: aPath [
 
 { #category : #bounds }
 TesseraBackupFile class >> partBytes [
-	"8 MiB: how much of me is written in one call of the disk, and how many bytes of entries a record takes, one more entry aside."
+	"8 MiB: how many bytes of entries a record takes, one more entry aside."
 	^ 8388608
+]
+
+{ #category : #bounds }
+TesseraBackupFile class >> pieceBytes [
+	"1 MiB: how much of me is written in one call of the disk, and synced by it. The voter's log lies on the same disk, and a file system may let its sync wait until what others wrote has gone out: for no more than one piece of mine each time."
+	^ 1048576
 ]
 
 { #category : #paths }
@@ -73,17 +79,17 @@ TesseraBackupFile >> delete [
 
 { #category : #private }
 TesseraBackupFile >> append: aStructure [
-	"The record of aStructure in calls of at most partBytes, the last of them synced."
+	"The record of aStructure in calls of at most pieceBytes, each of them synced."
 	| record size var offset |
 	record := TesseraFileStore recordOf: (TesseraTce encode: aStructure).
-	size := self class partBytes.
+	size := self class pieceBytes.
 	offset := 0.
 	[ offset < record size ] whileTrue: [ | end |
 		end := offset + size min: record size.
 		disk
 			append: path
 			bytes: (end - offset = record size ifTrue: [ record ] ifFalse: [ record copyFrom: offset + 1 to: end ])
-			sync: end = record size.
+			sync: true.
 		offset := end ]
 ]
 

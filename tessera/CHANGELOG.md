@@ -16,6 +16,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 A node that is ended while it replaces a small file leaves another beside it, `.<name>.replacing-<process>-<number>`. The ones in the directories of its voter's log went at its next start, and those beside its backups and in its
 data directory itself stayed. They go now too, by exactly that form of a name.
 
+### A backup leaves the disk to the voter more often (2027-01-02)
+
+A node writes a backup in pieces of 1 MiB now, each synced, where it synced up to 8 MiB at a time. The voter writes its log to the same disk, and waits for less of a backup there. The files are
+the same as before. Nobody has met a group that lost its leader over this; on a slow disk the waits would be longest.
+
 ### A request that could run twice, or end its home (2027-01-01)
 
 Either of two rare things was enough, with a second request to the same home in the same moment, in 0.11.0 and 0.11.1. ManyTalk 0.11.2 has this repair too:
