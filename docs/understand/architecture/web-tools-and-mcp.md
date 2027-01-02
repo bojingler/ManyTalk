@@ -511,7 +511,8 @@ Snapshots and the change journal recover a session (ADR-035 J; D122; WS-RJ1):
   follows, and `image_info` tells how many lines lie where.
 - **What is held.** Before a manifest names a content, the content is on the device. Forcing one takes some milliseconds, so many new
   ones go into one file that is forced once (`journal/store.rs`): 20,000 source files take a second or two. Whatever lies in the store counts
-  only if it was read and has its hash, and of a torn pack what is whole counts.
+  only if it was read and has its hash, and of a torn pack what is whole counts. What can't be read is never removed, and each start names it. A unit
+  whose contents are not all there is not put back at all.
 - **What somebody edited.** A file that differs from the unit, and that the image has not written, is somebody's, and
   stays. The files of one change belong together, for a method that moves is taken out of one and put into another, and so do the files
   of one class. If one of them is somebody's, the others stay as well (`Journal::hands`). Their changes are offered

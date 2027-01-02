@@ -10754,6 +10754,18 @@ the store has what is named and nothing else, as it was with files; J.8's promis
 left (`.<name>.writing-…`) is removed there too.
 
 **Going back to 0.11.2.** Its store is read as it is. The other way, 0.11.2 passes over a pack, neither reads nor removes it, and stores every file anew at its first start, as slowly as ever. After a clean stop that is all. After a
-crash it can restore nothing that is in a pack: it says so for each file, and the files stay as the image wrote them last. Nothing is lost, but a save that the crash interrupted may stand half done. So: stop the server cleanly, then go back.
+crash it can restore nothing that is in a pack, and restores the rest: of a method that was moved since the last unit one file goes back and the other doesn't, so that it may be in no file and only be offered. So: stop the server cleanly, then go back; or start this version once more after the crash, and stop it.
+
+*Amended the same day, after the review.* **What can't be read is never removed.** A pack without permission, or on a disk that fails, was taken for an empty one, and the collection removed it with all that was named
+in it. Now it stays, with every start naming it on standard error and in the recovery's report (`told`), and the store goes on with what it has; the same for a pack whose end can't be read, for one with a first line that this
+version doesn't know, and for a directory that can't be listed. A torn or changed pack stays as long as anything is missing that a kept unit names: it may be in there.
+
+**A unit is put back whole or not at all.** Where the store lacks what one of its files had, none goes back: with one of two files a method that had moved between them would be in both or in none. The files stay as they are,
+which is as the image wrote them, and the changes are offered with `filesStayed`. Standard error names what could not be put back and why, which only the report's `failed` did.
+
+**A start that ended before its first unit pushes no session out.** Such a session has a journal without a unit, or only the writers it took over. Five of them, as from a start that is killed again and again, had replaced every kept
+session. Nothing of one is kept now.
+
+The collection walks the store once, and not once for each pack that it drops. What a large project costs in memory is noted and left: with 1.6 GB of sources the process had held 1.7 GB, of which it used 130 MB afterwards.
 
 The tests count forced writes and files read (`a_snapshot_forces_a_few_writes_however_many_files_there_are`), and cut and change a pack at every byte.

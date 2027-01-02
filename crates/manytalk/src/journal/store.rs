@@ -23,6 +23,13 @@
 //! by itself: of a pack that is torn or was changed, what is whole counts, as far as its lines read. The rest is not
 //! held, and is written anew with the next snapshot that needs it. When a content is used its bytes are checked
 //! once more, for they may have changed since.
+//!
+//! # What is never removed
+//!
+//! What can't be read: a pack or a directory with no permission or a fault of the disk, or a pack of a later
+//! version. It may hold what nothing else does, and may be read the next time. Nor is a pack that is torn or
+//! changed, as long as some content is missing that a kept unit names: it may be in there, and a person may
+//! get it out. Each start names what it could not read ([`Store::unread`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -59,6 +66,8 @@ struct Pack {
     modified: Option<SystemTime>,
     /// Whether all of it was read: nothing torn, nothing changed.
     is_whole: bool,
+    /// Why it could not be read, or not to its end.
+    unread: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -68,6 +77,8 @@ struct State {
     places: BTreeMap<String, Place>,
     /// The contents in files of their own that were read and have their hashes.
     checked: BTreeSet<String>,
+    /// Why the directory could not be listed.
+    unlisted: Option<String>,
 }
 
 /// The store in one directory.
@@ -94,28 +105,41 @@ impl Store {
     /// snapshot, and where a content is looked for in vain.
     pub(crate) fn refresh(&self) {
         let mut state = self.state();
+        state.unlisted = None;
         let mut there = BTreeSet::new();
-        for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+        let entries = fs::read_dir(&self.dir).and_then(Iterator::collect::<Result<Vec<_>, _>>);
+        let entries = match entries {
+            Ok(entries) => entries,
+            Err(error) => {
+                // What is known of the packs stays: nothing says that they are gone.
+                state.unlisted = Some(error.to_string());
+                return;
+            }
+        };
+        for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
             if !name.strip_prefix(PACK).is_some_and(is_hash) {
                 continue;
             }
-            let Ok(meta) = fs::symlink_metadata(entry.path()) else {
-                continue;
-            };
-            if !meta.file_type().is_file() {
-                continue;
-            }
             there.insert(name.clone());
-            let modified = meta.modified().ok();
-            if (state.packs.get(&name))
-                .is_some_and(|pack| pack.length == meta.len() && pack.modified == modified)
-            {
-                continue;
-            }
+            let (length, modified, read) = match fs::symlink_metadata(entry.path()) {
+                Ok(meta) if meta.file_type().is_file() => {
+                    let modified = meta.modified().ok();
+                    if (state.packs.get(&name)).is_some_and(|pack| {
+                        pack.length == meta.len()
+                            && pack.modified == modified
+                            && pack.unread.is_none()
+                    }) {
+                        continue;
+                    }
+                    let read = contents_of(&entry.path(), meta.len());
+                    (meta.len(), modified, read)
+                }
+                Ok(_) => (0, None, Contents::unread("it is no file".to_string())),
+                Err(error) => (0, None, Contents::unread(error.to_string())),
+            };
             state.places.retain(|_, place| place.pack != name);
-            let (contents, is_whole) = contents_of(&entry.path(), meta.len());
-            for (hash, offset, length) in contents {
+            for (hash, offset, length) in read.contents {
                 let pack = name.clone();
                 state.places.entry(hash).or_insert(Place {
                     pack,
@@ -123,17 +147,37 @@ impl Store {
                     length,
                 });
             }
-            state.packs.insert(
-                name,
-                Pack {
-                    length: meta.len(),
-                    modified,
-                    is_whole,
-                },
-            );
+            let pack = Pack {
+                length,
+                modified,
+                is_whole: read.is_whole,
+                unread: read.unread,
+            };
+            state.packs.insert(name, pack);
         }
         state.packs.retain(|name, _| there.contains(name));
         state.places.retain(|_, place| there.contains(&place.pack));
+    }
+
+    /// What of the store could not be read at the last [`refresh`](Self::refresh), a sentence for each.
+    pub(crate) fn unread(&self) -> Vec<String> {
+        let state = self.state();
+        let unlisted = state.unlisted.iter().map(|why| {
+            format!(
+                "the change journal's store, {}, could not be listed ({why}): what it holds is not known, and nothing of it is removed",
+                self.dir.display()
+            )
+        });
+        let packs = state.packs.iter().filter_map(|(name, pack)| {
+            let path = self.dir.join(name);
+            pack.unread.as_ref().map(|why| {
+                format!(
+                    "{} could not be read ({why}): it stays, and what it alone holds can't be put back until it can be read again",
+                    path.display()
+                )
+            })
+        });
+        unlisted.chain(packs).collect()
     }
 
     /// Whether the store holds the content `hash`, whole. Of the packs as they were at the last
@@ -217,6 +261,7 @@ impl Store {
                 length: meta.len(),
                 modified: meta.modified().ok(),
                 is_whole: true,
+                unread: None,
             },
         );
         Ok(name)
@@ -261,42 +306,70 @@ impl Store {
 
     /// Removes the contents that are not among `named`, and what a write that did not end left here. A pack of
     /// which a part is still named is written anew with that part, and removed once that is on the device; if
-    /// that fails it stays as it is.
+    /// that fails it stays as it is. So does what can't be read, and a pack that is not whole while anything is
+    /// missing that is named (the module's documentation).
     ///
     /// Relies on the lock (the journal's documentation, item 7): nobody else writes here.
     pub(crate) fn collect(&self, named: &BTreeSet<String>) {
+        let mut own = BTreeSet::new();
         for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let is_left = name.starts_with('.') && name.contains(".writing-");
             if is_left || is_hash(&name) && !named.contains(&name) {
                 let _ = fs::remove_file(entry.path());
                 self.state().checked.remove(&name);
+            } else if is_hash(&name) {
+                own.insert(name);
             }
         }
         self.refresh();
-        let packs = self.state().packs.clone();
-        for (name, pack) in packs {
-            let (kept, gone): (Vec<String>, Vec<String>) = (self.state().places.iter())
-                .filter(|(_, place)| place.pack == name)
-                .map(|(hash, _)| hash.clone())
-                .partition(|hash| named.contains(hash));
-            if gone.is_empty() && pack.is_whole && !kept.is_empty() {
+        let (packs, places, is_listed) = {
+            let state = self.state();
+            (
+                state.packs.clone(),
+                state.places.clone(),
+                state.unlisted.is_none(),
+            )
+        };
+        // Asked for only where a pack is hurt: it reads every file of the store once.
+        let is_hurt = (packs.values()).any(|pack| !pack.is_whole && pack.unread.is_none());
+        let is_missing = !is_listed
+            || is_hurt
+                && (named.iter()).any(|hash| {
+                    !places.contains_key(hash) && !(own.contains(hash) && self.holds(hash))
+                });
+        let mut of_pack: BTreeMap<&String, (Vec<&String>, usize)> = BTreeMap::new();
+        for (hash, place) in &places {
+            let (kept, gone) = of_pack.entry(&place.pack).or_default();
+            if named.contains(hash) {
+                kept.push(hash);
+            } else {
+                *gone += 1;
+            }
+        }
+        for (name, pack) in &packs {
+            let (kept, gone) = of_pack.remove(name).unwrap_or_default();
+            if pack.unread.is_some()
+                || !pack.is_whole && is_missing
+                || pack.is_whole && gone == 0 && !kept.is_empty()
+            {
                 continue;
             }
-            let mut contents = Vec::new();
-            for hash in kept {
-                if let Some(Ok(bytes)) = self.packed(&hash) {
-                    contents.push((hash, bytes));
-                }
-            }
+            let contents: Result<Vec<_>, String> = (kept.into_iter())
+                .map(|hash| match self.packed(hash) {
+                    Some(Ok(bytes)) => Ok((hash.clone(), bytes)),
+                    Some(Err(reason)) => Err(reason),
+                    None => Err(format!("{hash} is gone")),
+                })
+                .collect();
             // It has the same name where the same contents stay, of a pack that was torn behind them.
-            if let Ok(new) = self.put_named(&contents)
-                && new.as_ref() != Some(&name)
+            if let Ok(new) = contents.and_then(|contents| self.put_named(&contents))
+                && new.as_ref() != Some(name)
             {
-                let _ = fs::remove_file(self.dir.join(&name));
+                let _ = fs::remove_file(self.dir.join(name));
             }
-            self.refresh();
         }
+        self.refresh();
     }
 }
 
@@ -310,37 +383,66 @@ fn own_file(path: &Path, hash: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The contents of the pack `path` that have their hashes, each with its place, and whether that is all of
-/// the pack. What does not read ends the reading: where a length is wrong nothing behind it has a place.
-fn contents_of(path: &Path, length: u64) -> (Vec<(String, u64, usize)>, bool) {
-    let mut contents = Vec::new();
-    if length > PACK_BYTES as u64 * 2 {
-        return (contents, false);
+/// What a pack was found to have.
+struct Contents {
+    /// The contents that have their hashes, each with its place.
+    contents: Vec<(String, u64, usize)>,
+    /// Whether that is all of the pack.
+    is_whole: bool,
+    /// Why it could not be read, or not to its end.
+    unread: Option<String>,
+}
+
+impl Contents {
+    fn unread(why: String) -> Contents {
+        Contents {
+            contents: Vec::new(),
+            is_whole: false,
+            unread: Some(why),
+        }
     }
-    let Ok(bytes) = fs::read(path) else {
-        return (contents, false);
+}
+
+/// Reads the pack `path`. What is no line of a pack ends the reading: where a length is wrong nothing behind it
+/// has a place. What the disk gives before it fails counts as the rest does.
+fn contents_of(path: &Path, length: u64) -> Contents {
+    if length > PACK_BYTES as u64 * 2 {
+        return Contents::unread(format!("it has {length} bytes, more than any pack"));
+    }
+    let mut bytes = Vec::new();
+    let read = File::open(path).and_then(|mut file| file.read_to_end(&mut bytes));
+    let unread = read.err().map(|error| error.to_string());
+    let mut found = Contents {
+        contents: Vec::new(),
+        is_whole: false,
+        unread,
     };
     if !bytes.starts_with(HEAD) {
-        return (contents, false);
+        // Cut within the line, or another kind of pack, as a later version may write it.
+        if !HEAD.starts_with(&bytes) && found.unread.is_none() {
+            found.unread = Some("its first line is none that this version knows".to_string());
+        }
+        return found;
     }
     let mut is_whole = true;
     let mut at = HEAD.len();
     while at < bytes.len() {
         let Some((hash, start, length)) = header_at(&bytes, at) else {
-            return (contents, false);
+            return found;
         };
         let end = start + length;
         if bytes[end] != b'\n' {
-            return (contents, false);
+            return found;
         }
         if hex(&sha256(&bytes[start..end])) == hash {
-            contents.push((hash, start as u64, length));
+            found.contents.push((hash, start as u64, length));
         } else {
             is_whole = false;
         }
         at = end + 1;
     }
-    (contents, is_whole)
+    found.is_whole = is_whole && found.unread.is_none();
+    found
 }
 
 /// The line `<hash> <length>` at `at`: the hash, where the bytes begin, and how many they are.
@@ -568,7 +670,7 @@ mod tests {
         let pack = scratch.0.join(&scratch.names()[0]);
         let whole = fs::read(&pack).unwrap();
         fs::write(&pack, &whole[..whole.len() - 3]).unwrap();
-        scratch.open().collect(&named(some.len()));
+        scratch.open().collect(&named(some.len() - 1));
         let store = scratch.open();
         assert_eq!(
             some.iter().filter(|(hash, _)| store.holds(hash)).count(),
@@ -576,6 +678,85 @@ mod tests {
         );
         assert!(store.state().packs.values().all(|pack| pack.is_whole));
         assert_eq!(scratch.names().len(), 1);
+    }
+
+    /// Nothing that can't be read is removed, whatever is named: it may hold what nothing else does.
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_read_stays_and_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path, mode: u32| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let scratch = Scratch::new("unread");
+        let some = some();
+        scratch.open().put(&some).unwrap();
+        let pack = scratch.0.join(&scratch.names()[0]);
+        let all: BTreeSet<String> = some.iter().map(|(hash, _)| hash.clone()).collect();
+        mode(&pack, 0o000);
+        if File::open(&pack).is_ok() {
+            return; // Nothing is closed to this user.
+        }
+        let store = scratch.open();
+        assert!(some.iter().all(|(hash, _)| !store.holds(hash)));
+        for named in [&all, &BTreeSet::new()] {
+            store.collect(named);
+            assert!(pack.is_file());
+            let said = store.unread();
+            assert_eq!(said.len(), 1);
+            assert!(said[0].contains(&*pack.to_string_lossy()), "{said:?}");
+        }
+        // It can be read again, and this process finds it so.
+        mode(&pack, 0o600);
+        store.refresh();
+        assert!(some.iter().all(|(hash, _)| store.holds(hash)));
+        assert!(store.unread().is_empty());
+        // A directory that can't be listed: nothing is known, and nothing is removed or forgotten.
+        mode(&scratch.0, 0o300);
+        store.refresh();
+        assert!(store.holds(&some[0].0));
+        let other = Store::new(scratch.0.clone());
+        other.collect(&BTreeSet::new());
+        assert!(other.unread()[0].contains("could not be listed"));
+        mode(&scratch.0, 0o700);
+        assert!(pack.is_file());
+        assert!(some.iter().all(|(hash, _)| scratch.open().holds(hash)));
+    }
+
+    /// A pack of another kind, as a later version may write it, is none of ours to remove.
+    #[test]
+    fn a_pack_of_another_version_stays() {
+        let scratch = Scratch::new("version");
+        let pack = scratch.0.join(format!("{PACK}{}", "0".repeat(64)));
+        fs::write(&pack, "ManyTalk pack 2\nwhatever").unwrap();
+        let store = scratch.open();
+        store.collect(&BTreeSet::new());
+        assert!(pack.is_file());
+        assert_eq!(store.unread().len(), 1);
+        // Cut within its first line it is one that holds nothing.
+        fs::write(&pack, "ManyTalk").unwrap();
+        scratch.open().collect(&BTreeSet::new());
+        assert!(!pack.exists());
+    }
+
+    /// A torn pack stays as long as something is missing that is named, and goes once it is there again.
+    #[test]
+    fn a_torn_pack_stays_while_a_content_is_missing() {
+        let scratch = Scratch::new("missing");
+        let some = some();
+        scratch.open().put(&some).unwrap();
+        let pack = scratch.0.join(&scratch.names()[0]);
+        let whole = fs::read(&pack).unwrap();
+        fs::write(&pack, &whole[..whole.len() - 3]).unwrap();
+        let named = some[1..].iter().map(|(hash, _)| hash.clone()).collect();
+        scratch.open().collect(&named);
+        assert_eq!(fs::read(&pack).unwrap(), &whole[..whole.len() - 3]);
+        scratch.open().put(&some[some.len() - 1..]).unwrap();
+        scratch.open().collect(&named);
+        assert!(!pack.exists());
+        let store = scratch.open();
+        assert!(some[1..].iter().all(|(hash, _)| store.holds(hash)));
+        assert!(!store.holds(&some[0].0));
     }
 
     /// Where the new pack can't be written, a full disk for instance, the old one stays.

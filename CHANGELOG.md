@@ -675,8 +675,9 @@ them now: rename yours.
   of it](docs/use/cli.md#executors-seeds-and-the-clock), and "What to change in a program of 0.11".
 - **A large project starts in seconds with `mcp` and `serve --mcp`** (ADR-035's note of 2027-01-02). The first start of one with 20,000 classes answered after
   112 s on a Mac, and now after 4. Each source file was copied into the project's record and forced to the disk by itself; now they
-  are copied into one file. *If you go back to an earlier version, stop the server cleanly before:* after a crash it can't read that file, and leaves
-  your files as they are.
+  are copied into one file. *If you go back to an earlier version, stop the server cleanly before.* After a crash it can't read that file and puts back only
+  a part of what it should: a method that you had just moved to another category may then be in no file, and only be offered to Claude again. If it has crashed,
+  start this version once more and stop it.
 - **A start that takes long is not taken for hung** (ADR-035's amendment). `mcp --project` and `serve --project --mcp` watch their image and
   start it again when it hangs. The work on the files of a large project had 120 s for all of it, and now has them for each file, with 1,800 s
   in all (`work` in [the limits](docs/use/cli.md#mcp)).
@@ -854,6 +855,10 @@ them now: rename yours.
     The superclass is written first now, and so is a class that gets a method from another package.
 - **`adopt_changes` asks you only about what it will take in.** The question said that a method's version in the file is taken, and then it was
   refused. What stays out stands apart now, with the reason, and if nothing would come in, you are not asked.
+- **After a crash your files go back to the last unit together, or not at all.** If the project's record had lost what one of them was, the others went back without it,
+  and nothing but a field of `image_info` said so. Now they all stay as they are, and standard error says which one is missing and why.
+- **Starts that end at once no longer use up the kept sessions.** Five of them, killed before they had served anything, replaced the four earlier sessions in the
+  project's record.
 - **The removal of a class names every file to delete:** those with its methods in other packages too. Whoever deleted the class's own file alone
   had a project that did not start. What could not be written of the class before is not written afterwards any more.
 - **A replay that is refused shows where the two texts differ.** It gave the first line of then and of now, which is the same for most

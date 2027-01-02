@@ -594,6 +594,7 @@ impl Journal {
             Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
         };
         let mut set_aside = false;
+        let mut is_empty = false;
         let mut unread = None;
         let continued = match &existing {
             None => None,
@@ -616,6 +617,9 @@ impl Journal {
                     ));
                 }
                 set_aside = ended_by_take_over;
+                is_empty = reading.stopped.is_none()
+                    && (reading.lines.iter())
+                        .all(|line| matches!(line.kind, Kind::Writers | Kind::Stop));
                 if ended_by_take_over
                     || reading.ended_cleanly()
                     || reading.closed_units().is_empty()
@@ -634,7 +638,14 @@ impl Journal {
             }
         };
         if continued.is_none() {
-            if existing.is_some() {
+            if is_empty {
+                // A start that was ended before its first unit has nothing that anybody could go back to, and
+                // five of them would have pushed out every session that has.
+                drop_session(&layout, &store)?;
+                notes.push(
+                    "the start before this one ended before its first unit: there is nothing of it to keep, and the sessions before it stay".to_string(),
+                );
+            } else if existing.is_some() {
                 rotate(&layout, &store)?;
                 notes.push(format!(
                     "a new session of the change journal begins; the {} sessions before it are kept under {}",
@@ -644,6 +655,10 @@ impl Journal {
             }
             create_private(&path)
                 .map_err(|error| format!("cannot create {}: {error}", path.display()))?;
+        }
+        if continued.is_none() {
+            store.refresh();
+            notes.extend(store.unread());
         }
         if let Some(reading) = &continued
             && (reading.torn || reading.stopped.is_some())
@@ -896,7 +911,8 @@ impl Journal {
                 (report, Hands::default())
             }
         };
-        let told = hands.tell(reading, &walk);
+        let mut told = hands.tell(reading, &walk);
+        self.tell_what_failed(&files, hands.lacks, &mut told);
         let mut reinstall = Vec::new();
         for ((class, side, selector), state) in &walk.state.methods {
             let item = match state {
@@ -1096,6 +1112,30 @@ impl Journal {
         ])
     }
 
+    /// Adds to `told` which files could not be put back, and what of the store could not be read.
+    fn tell_what_failed(&self, files: &Value, lacks: bool, told: &mut Told) {
+        let mut words: Vec<String> = told.words.take().into_iter().collect();
+        let text = |value: &Value, key: &str| -> String {
+            (value.get(key).and_then(Value::as_str))
+                .unwrap_or("?")
+                .to_string()
+        };
+        let failed: Vec<String> = (files.get("failed").and_then(Value::as_array).unwrap_or(&[]))
+            .iter()
+            .map(|file| format!("{} ({})", text(file, "path"), text(file, "reason")))
+            .collect();
+        if lacks {
+            words.push(format!(
+                "Nothing was put back, and all files stay as they are, for the store does not have all that the unit had: {}",
+                some_of(&failed)
+            ));
+        } else if !failed.is_empty() {
+            words.push(format!("Could not be put back: {}", some_of(&failed)));
+        }
+        words.extend(self.store.unread());
+        told.words = (!words.is_empty()).then(|| words.join(". "));
+    }
+
     /// What of the sources root somebody has changed by hand, and what stays with it. The files of one
     /// change belong together: a method that is saved in another category goes from one file to another,
     /// and with one of them put back to the unit and the other left as a person edited it, it would be in
@@ -1173,6 +1213,7 @@ impl Journal {
             with,
             groups,
             begun,
+            lacks: false,
         }
     }
 
@@ -1229,6 +1270,20 @@ impl Journal {
         };
         let is_ours =
             |path: &str, hash: &str| written_after(path, hash) && !hands.stays.contains(path);
+        // All of it or nothing: with one of two files put back a method that had moved between them would be
+        // in both, or in none.
+        let mut lacking = Vec::new();
+        for (path, hash) in &manifest.files {
+            let is_put_back = match present.get(path) {
+                Some((current, _)) => current != hash && (force || is_ours(path, current)),
+                None => force || walk.removed_after.contains(path) && !hands.stays.contains(path),
+            };
+            if is_put_back && let Err(reason) = self.store.get(hash) {
+                fail(&mut lacking, path, reason);
+            }
+        }
+        let has_all = lacking.is_empty();
+        failed.append(&mut lacking);
         // One that somebody changed, or one that stays with it.
         let left = |path: &str, hash: &str| {
             let mut members = vec![
@@ -1247,7 +1302,7 @@ impl Journal {
             match present.get(path) {
                 Some((current, _)) if current == hash => {}
                 Some((current, bytes)) => {
-                    if force || is_ours(path, current) {
+                    if has_all && (force || is_ours(path, current)) {
                         // The contents restored over — the image's own (the review's m3) or a
                         // hand edit forced over — are kept in the store first and named in the
                         // report (`replaced`), which keeps them from the store's collection while
@@ -1272,7 +1327,10 @@ impl Journal {
                     }
                 }
                 None => {
-                    if force || walk.removed_after.contains(path) && !hands.stays.contains(path) {
+                    if has_all
+                        && (force
+                            || walk.removed_after.contains(path) && !hands.stays.contains(path))
+                    {
                         match self.restore_file(path, hash) {
                             Ok(()) => restored.push(entry(path, hash)),
                             Err(reason) => fail(&mut failed, path, reason),
@@ -1288,7 +1346,7 @@ impl Journal {
                 continue;
             }
             let entry = left(path, current);
-            if force || is_ours(path, current) {
+            if has_all && (force || is_ours(path, current)) {
                 match self
                     .store_bytes(current, bytes)
                     .and_then(|()| self.remove_file(path))
@@ -1312,6 +1370,7 @@ impl Journal {
             ("removed", Value::Array(removed)),
             ("failed", Value::Array(failed)),
         ]);
+        let hands = if has_all { hands } else { hands.all_stay(walk) };
         (report, hands)
     }
 
@@ -1946,6 +2005,8 @@ struct Hands {
     groups: Vec<BTreeSet<String>>,
     /// The files of changes that were interrupted.
     begun: BTreeSet<String>,
+    /// Whether all stay, since the store lacks something that the unit had.
+    lacks: bool,
 }
 
 /// What a recovery says of the changes that it left in the files, or took back half done.
@@ -1957,6 +2018,15 @@ struct Told {
 }
 
 impl Hands {
+    /// The same where nothing could be put back.
+    fn all_stay(mut self, walk: &read::Walk) -> Hands {
+        let changes = walk.changes.iter().flat_map(|(_, files)| files);
+        self.stays.extend(changes.chain(&self.begun).cloned());
+        self.with = BTreeSet::new();
+        self.lacks = true;
+        self
+    }
+
     fn tell(&self, reading: &Reading, walk: &read::Walk) -> Told {
         let change = |seq: u64| {
             let lines = reading.lines_of(seq);
@@ -2255,6 +2325,20 @@ fn rotate(layout: &Layout, store: &Store) -> Result<(), String> {
     // Of the session before; its files are as it left them.
     let _ = fs::remove_file(layout.writes());
     private_dir(&layout.units())?;
+    collect_store(layout, store);
+    Ok(())
+}
+
+/// Removes the journal of a session that has no unit, and what it may have left of its first one.
+///
+/// Relies on the lock, as [`rotate`] does.
+fn drop_session(layout: &Layout, store: &Store) -> Result<(), String> {
+    fs::remove_file(layout.journal())
+        .map_err(|error| format!("cannot remove {}: {error}", layout.journal().display()))?;
+    for entry in fs::read_dir(layout.units()).into_iter().flatten().flatten() {
+        let _ = fs::remove_file(entry.path());
+    }
+    let _ = fs::remove_file(layout.writes());
     collect_store(layout, store);
     Ok(())
 }
@@ -3144,7 +3228,11 @@ mod tests {
             READ.set(0);
             let snapshot = json::parse(journal.snapshot(unit).unwrap().as_bytes()).unwrap();
             let stored = snapshot.get("stored").and_then(Value::as_int).unwrap();
-            (stored, FORCED.get(), READ.get())
+            let counted = (stored, FORCED.get(), READ.get());
+            let manifest = snapshot.get("manifest").and_then(Value::as_str).unwrap();
+            let rest = format!(r#""manifest":"{manifest}","files":302,"intents":["start"]"#);
+            append(journal, &line(unit + 1, unit, "unitClosed", &rest), true);
+            counted
         };
         // The pack, its directory, and the manifest.
         let most = if cfg!(unix) { 3 } else { 2 };
@@ -3153,7 +3241,7 @@ mod tests {
         image_writes(&journal, &scratch, "Shapes/Made7.class.st", "changed\n");
         assert_eq!(unit(&journal, 2), (1, 2, 302), "one content");
         // Another process: each content is checked once, those of the pack with one reading.
-        append(&journal, &line(1, 2, "stop", ""), true);
+        append(&journal, &line(4, 3, "stop", ""), true);
         drop(journal);
         let journal = Journal::open(&scratch.build(), &scratch.src())
             .unwrap()
@@ -3197,6 +3285,80 @@ mod tests {
                 opened.notes
             );
         }
+    }
+
+    /// A unit is put back whole or not at all: where the store lacks one of two files between which a method
+    /// moved, all files stay, and the start says so and why.
+    #[test]
+    fn a_unit_of_which_the_store_lacks_a_part_is_not_restored() {
+        for hurt in [false, true] {
+            let scratch = Scratch::new(if hurt { "lacks" } else { "has" });
+            let other = "Shapes/Circle.class.st";
+            let square = "Shapes/Square.class.st";
+            fs::write(scratch.file(other), "circle v1\n").unwrap();
+            let pack = {
+                let journal = Journal::open(&scratch.build(), &scratch.src())
+                    .unwrap()
+                    .journal;
+                append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+                image_writes(&journal, &scratch, other, "circle v2\n");
+                image_writes(&journal, &scratch, square, "square v2\n");
+                let mut names = fs::read_dir(journal.layout.store()).unwrap().flatten();
+                names.next().unwrap().path()
+            };
+            if hurt {
+                let text = fs::read_to_string(&pack).unwrap();
+                fs::write(&pack, text.replace("circle v1", "circle v9")).unwrap();
+            }
+            let opened = Journal::open(&scratch.build(), &scratch.src()).unwrap();
+            let notes = opened.notes.join("\n");
+            let read = |rel: &str| fs::read_to_string(scratch.file(rel)).unwrap();
+            let version = if hurt { "v2" } else { "v1" };
+            assert_eq!(read(other), format!("circle {version}\n"), "{notes}");
+            assert_eq!(read(square), format!("square {version}\n"), "{notes}");
+            assert_eq!(
+                notes.contains("Nothing was put back, and all files stay as they are, for the store does not have all that the unit had: Shapes/Circle.class.st (the store's copy "),
+                hurt,
+                "{notes}"
+            );
+            assert!(pack.is_file());
+        }
+    }
+
+    /// A start that is ended before its first unit, again and again, pushes no session out that has one.
+    #[test]
+    fn starts_without_a_unit_push_out_no_session() {
+        let scratch = Scratch::new("no-unit");
+        let open = || {
+            Journal::open(&scratch.build(), &scratch.src())
+                .unwrap()
+                .journal
+        };
+        {
+            let journal = open();
+            append(&journal, &snapshot_line(&journal, 1, 0, "start"), true);
+            append(&journal, &line(2, 1, "stop", ""), true);
+        }
+        let first = |k: u32| {
+            let previous = Layout::under(&scratch.build()).previous();
+            previous.join(k.to_string()).join("units/0.json").is_file()
+        };
+        for _ in 0..7 {
+            let journal = open();
+            // Ended between the unit's manifest and its line.
+            journal.snapshot(0).unwrap();
+        }
+        let journal = open();
+        assert!(first(1));
+        assert!(
+            !Layout::under(&scratch.build())
+                .previous()
+                .join("2")
+                .exists()
+        );
+        // What the session had is there still.
+        let hash = hex(&sha256(b"square v1\n"));
+        assert_eq!(journal.store.get(&hash).unwrap(), b"square v1\n");
     }
 
     #[test]

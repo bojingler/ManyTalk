@@ -391,7 +391,12 @@ SourcesWriter >> writeOwedAtTheEnd [
 	owed := Dictionary new.
 	owedPackages := Set new.
 	targets isEmpty ifTrue: [ ^ answer ].
-	^ self answerWritten: (answer at: 1) warnings: { 'The files do not have as the image had it: ', (targets inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]) }, (answer at: 2)
+	"The image ends, so what a save's warning says of it holds no longer."
+	^ self
+		answerWritten: (answer at: 1)
+		warnings: { 'The files do not have as the image had it: ', (targets inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]),
+			'. It is gone with the image. Copy the source from the page''s editor, if it is open there; under mcp and with --mcp it is in the project''s record too, build/journal/journal.jsonl' },
+			((answer at: 2) collect: [ :each | each copyReplaceAll: '; the image keeps the change' with: '' ])
 ]
 
 { #category : #requests }
@@ -783,7 +788,7 @@ SourcesWriter >> notWritten: aRelativePath [
 		^ aRelativePath, ' was not written: ', (lastRefusal copyFrom: 11 to: lastRefusal size) ].
 	(lastRefusal notNil and: [ lastRefusal beginsWith: 'notWritten:' ]) ifTrue: [
 		^ aRelativePath, ' was not written, the image alone has the change: ', (lastRefusal copyFrom: 13 to: lastRefusal size) ].
-	^ aRelativePath, ' was not written: the host refused the write or could not complete it (manytalk serve --sources-dir grants the Tonel files of one directory); the image keeps the change'
+	^ aRelativePath, ' was not written: the host refused the write or could not complete it', (application isNil ifTrue: [ ' (manytalk serve --sources-dir grants the Tonel files of one directory)' ] ifFalse: [ ', as where the file or its folder is write-protected or the disk is full' ]), '; the image keeps the change'
 ]
 
 { #category : #files }
