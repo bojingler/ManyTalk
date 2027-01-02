@@ -2457,6 +2457,48 @@ fn misnamed(stem: &str, name: &str, kind: &str, suffix: &str) -> String {
     )
 }
 
+/// The class that the class file `file_name` has, whose name has to be the class's.
+fn class_in(path: &Path, file_name: &str, text: &str) -> Result<ClassDef> {
+    let class = parse_class(path, text)?;
+    let stem = file_name.trim_end_matches(".class.st");
+    if stem != class.name {
+        return Err(TonelError::file(
+            path,
+            misnamed(stem, &class.name, "class", ".class.st"),
+        ));
+    }
+    Ok(class)
+}
+
+/// The extension that the extension file `file_name` has, whose name has to be the class's.
+fn extension_in(path: &Path, file_name: &str, text: &str) -> Result<ExtensionDef> {
+    let extension = parse_extension(path, text)?;
+    let stem = file_name.trim_end_matches(".extension.st");
+    if stem != extension.class_name {
+        return Err(TonelError::file(
+            path,
+            misnamed(
+                stem,
+                &extension.class_name,
+                "extended class",
+                ".extension.st",
+            ),
+        ));
+    }
+    Ok(extension)
+}
+
+/// What a build says to the file `path` of a package directory, with `text` in it, as far as the file by itself
+/// decides: the error with which [`read_package`] ends at it, or nothing where it reads the file.
+pub fn check_file(path: &Path, text: &str) -> Result<()> {
+    match path.file_name().and_then(|name| name.to_str()) {
+        Some("package.st") => parse_package(path, text).map(|_| ()),
+        Some(name) if name.ends_with(".class.st") => class_in(path, name, text).map(|_| ()),
+        Some(name) if name.ends_with(".extension.st") => extension_in(path, name, text).map(|_| ()),
+        _ => Ok(()),
+    }
+}
+
 /// Reads one package directory: `package.st` plus every `*.class.st` and `*.extension.st`
 /// file in file-name order. The kernel's [`RUNTIME_LAYOUT_FILE`] is no part of the package.
 pub fn read_package(dir: &Path) -> Result<TonelPackage> {
@@ -2490,7 +2532,7 @@ pub fn read_package(dir: &Path) -> Result<TonelPackage> {
         }
         let text = read_text(&path)?;
         if file_name.ends_with(".class.st") {
-            let class = parse_class(&path, &text)?;
+            let class = class_in(&path, file_name, &text)?;
             if !class_names.insert(class.name.clone()) {
                 return Err(TonelError::file(
                     &path,
@@ -2500,29 +2542,9 @@ pub fn read_package(dir: &Path) -> Result<TonelPackage> {
                     ),
                 ));
             }
-            let stem = file_name.trim_end_matches(".class.st");
-            if stem != class.name {
-                return Err(TonelError::file(
-                    &path,
-                    misnamed(stem, &class.name, "class", ".class.st"),
-                ));
-            }
             classes.push(class);
         } else if file_name.ends_with(".extension.st") {
-            let extension = parse_extension(&path, &text)?;
-            let stem = file_name.trim_end_matches(".extension.st");
-            if stem != extension.class_name {
-                return Err(TonelError::file(
-                    &path,
-                    misnamed(
-                        stem,
-                        &extension.class_name,
-                        "extended class",
-                        ".extension.st",
-                    ),
-                ));
-            }
-            extensions.push(extension);
+            extensions.push(extension_in(&path, file_name, &text)?);
         } else {
             return Err(TonelError::file(
                 &path,

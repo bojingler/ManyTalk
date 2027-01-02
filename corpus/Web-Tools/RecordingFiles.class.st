@@ -4,7 +4,7 @@ Since slice WS-MV5 (ADR-035 K.7, K.8) I stand in for the host's bases too, once 
 Class {
 	#name : #RecordingFiles,
 	#superclass : #IdentityObject,
-	#instVars : [ 'foreign', 'passedOver', 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside', 'pathsAtOnce', 'unanswered', 'afterWrite', 'reads', 'ignoringCapitals' ],
+	#instVars : [ 'foreign', 'passedOver', 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside', 'pathsAtOnce', 'unanswered', 'afterWrite', 'reads', 'ignoringCapitals', 'problems' ],
 	#category : 'Web-Tools'
 }
 
@@ -264,7 +264,8 @@ RecordingFiles >> diverged: somePathsOrNil texts: aBoolean [
 						handed := handed + 1.
 						file
 							at: 'base' put: (base ifNotNil: [ :bytes | bytes utf8Decoded ]);
-							at: 'disk' put: (now ifNotNil: [ :bytes | bytes utf8Decoded ]) ] ].
+							at: 'disk' put: (now ifNotNil: [ :bytes | bytes utf8Decoded ]).
+						(problems notNil and: [ now notNil and: [ problems includesKey: rel ] ]) ifTrue: [ file at: 'problem' put: (problems at: rel) ] ] ].
 			files add: file ] ].
 	^ Json render: (Dictionary new at: 'readOnly' put: writer; at: 'takingOver' put: takingOver == true; at: 'setAside' put: setAside; at: 'files' put: files asArray; at: 'there' put: (self thereAmong: somePathsOrNil); at: 'foreign' put: (self foreignAmong: somePathsOrNil); at: 'unread' put: (self unreadAmong: somePathsOrNil); at: 'more' put: 0; yourself)
 ]
@@ -299,6 +300,13 @@ RecordingFiles >> thereAmong: somePathsOrNil [
 	(folders isEmpty and: [ names isEmpty ]) ifTrue: [ ^ #() ].
 	^ ((bases keys asArray collect: [ :each | self relativePathOf: each ]) select: [ :each |
 		(folders anySatisfy: [ :folder | each beginsWith: folder ]) or: [ names includes: (each copyFrom: (each indexOf: $/) + 1 to: each size) asLowercase ] ]) asArray sorted
+]
+
+{ #category : #bases }
+RecordingFiles >> refuseIn: aRelativePath saying: aStringOrNil [
+	"From now on a build refuses the file, in these words, as the host's reader would; nil for no longer."
+	problems isNil ifTrue: [ problems := Dictionary new ].
+	aStringOrNil isNil ifTrue: [ problems removeKey: aRelativePath ifAbsent: [ nil ] ] ifFalse: [ problems at: aRelativePath put: aStringOrNil ]
 ]
 
 { #category : #bases }

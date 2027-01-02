@@ -718,6 +718,8 @@ them now: rename yours.
 
 ### Changed
 
+- **Nothing of a file that no build takes is taken in,** neither by `adopt_changes` nor by *Load from disk…*. Where one method of a file didn't parse, its other changes came in so far. Now they wait until the
+  file is mended: the answer has the file, the line and what the build says to it. Other files don't wait.
 - **`list_packages` and `list_classes` answer in pages,** as `implementors` and `senders` do: 100 at a time, or as many as `limit` says, from
   the one that `from` names. `total` says how many there are, and `next` where to go on. A package of 5,000 classes was a reply of 805,000
   characters, which Claude Code puts into a file. All five lists end a page where the reply would be longer than Claude sees.

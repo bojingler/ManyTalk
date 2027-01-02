@@ -845,6 +845,15 @@ impl Sources {
                         (Some(base_text), Some(disk_text)) => {
                             handed += 1;
                             budget = budget.saturating_sub(size);
+                            // The image says what differs, and only a build's reader says whether a
+                            // build would take the file at all.
+                            if let Value::Str(text) = &disk_text
+                                && let Err(error) =
+                                    mt_syntax::tonel::check_file(Path::new(&key), text)
+                            {
+                                members
+                                    .push(("problem".to_string(), Value::str(&error.to_string())));
+                            }
                             members.push(("base".to_string(), base_text));
                             members.push(("disk".to_string(), disk_text));
                         }

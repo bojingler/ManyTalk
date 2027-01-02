@@ -48,7 +48,12 @@ differ. The image looks at the files before each step. It never overwrites such 
 If a method was changed in both places, the file's version wins, unless Claude names the method and you agree.
 
 Some changes need a start from the files: a package that was added or removed, or a package's variables and globals. Choose
-**Reconnect** in `/mcp`, or restart your server. A file that can't be read as code is reported, and never taken in.
+**Reconnect** in `/mcp`, or restart your server.
+
+A file that no build would take is told with its line and the reason, and nothing of it is taken in: a slip in one method holds back
+everything else that has changed in this file. Other files don't wait for it. Mend the line, and take the changes in again.
+
+A file whose form alone is another is no change: other line ends, which git on Windows can give to every file, or the keys of a header in another order.
 
 ## Go back to an earlier moment
 

@@ -2095,6 +2095,176 @@ fn a_file_in_another_form_is_no_change() {
     assert!(status.success(), "{errors}");
 }
 
+/// Files that no build takes, each with what a file of the class `NAME` holds besides: `a`, which the image has
+/// like that. All but the last say the same as the image, by what its own cut of a file finds.
+const REFUSED: &[(&str, &str)] = &[
+    ("class.st", "CLASS\nMETHOD\nMETHOD"),
+    ("class.st", "CLASS\nMETHOD\nNAME >> a [\n\t^ 2\n]\n"),
+    ("class.st", "CLASS\nMETHOD\n\"and so on"),
+    ("class.st", "CLASS\nMETHOD\nand so on\n"),
+    ("class.st", "CLASS\nMETHOD\n{ #category : #x }\n"),
+    (
+        "class.st",
+        "Class {\n\t#name : #Other,\n\t#superclass : #IdentityObject\n}\nMETHOD",
+    ),
+    (
+        "class.st",
+        "Class {\n\t#name : #NAME,\n\t#superclass : #IdentityObject,\n\t#superclass : #IdentityObject\n}\nMETHOD",
+    ),
+    (
+        "class.st",
+        "Class {\n\t#name : #NAME,\n\t#superclass : #IdentityObject,\n\t#kind : #other\n}\nMETHOD",
+    ),
+    (
+        "class.st",
+        "CLASS\n{#category:#probe}\nNAME >> a [\n\t^ 1\n]\n",
+    ),
+    (
+        "class.st",
+        "CLASS\n{ #category : 5 }\nNAME >> a [\n\t^ 1\n]\n",
+    ),
+    (
+        "class.st",
+        "CLASS\n{ #category : #probe, #category : #probe }\nNAME >> a [\n\t^ 1\n]\n",
+    ),
+    (
+        "class.st",
+        "CLASS\n{ #category : #probe }\nOther >> a [\n\t^ 1\n]\n",
+    ),
+    (
+        "class.st",
+        "CLASS\n{ #category : #probe }\nNAME >> a [\n\t^ 1\n",
+    ),
+    (
+        "extension.st",
+        "Extension { #name : #Other }\n\n{ #category : #'*Shapes' }\nNAME >> e [\n\t^ 1\n]\n",
+    ),
+    (
+        "extension.st",
+        "Extension { #name : #NAME, #category : 'Shapes' }\n\n{ #category : #'*Shapes' }\nNAME >> e [\n\t^ 1\n]\n",
+    ),
+    (
+        "extension.st",
+        "Extension { #name : #NAME }\n\n{ #category : #'*Shapes' }\nNAME >> e [\n\t^ 1\n]\n\"and so on",
+    ),
+    (
+        "class.st",
+        "CLASS\n{ #category : #probe }\nNAME >> a [\n\t^ 7\n]\n\nNAME >> b [\n\t^ ^ 1\n]\n",
+    ),
+];
+
+/// A file that no build takes is never one of another form, whatever the image finds in it (ADR-035 K.8): each is
+/// told in the build's words, with its line, in the question and in the reply, and nothing of it comes in. Another
+/// file doesn't wait for it. Once they are mended nothing differs.
+#[test]
+fn a_file_that_no_build_takes_is_told_and_waits() {
+    let Some(project) = shapes("refused") else {
+        return;
+    };
+    let src = project.join("src");
+    let fill = |form: &str, name: &str| {
+        form.replace(
+            "CLASS",
+            "Class {\n\t#name : #NAME,\n\t#superclass : #IdentityObject\n}\n",
+        )
+        .replace("METHOD", "{ #category : #probe }\nNAME >> a [\n\t^ 1\n]\n")
+        .replace("NAME", name)
+    };
+    // An extension's file is in another package than its class.
+    std::fs::create_dir(src.join("More")).unwrap();
+    std::fs::write(
+        src.join("More/package.st"),
+        "Package { #name : #More, #requires : [ #'Kernel-Objects', #Shapes ] }\n",
+    )
+    .unwrap();
+    let files: Vec<(String, String, String)> = REFUSED
+        .iter()
+        .enumerate()
+        .map(|(k, (kind, form))| {
+            let name = format!("Refused{k}");
+            let whole = fill("CLASS\nMETHOD", &name);
+            std::fs::write(src.join(format!("Shapes/{name}.class.st")), &whole).unwrap();
+            if *kind == "class.st" {
+                return (format!("Shapes/{name}.class.st"), fill(form, &name), whole);
+            }
+            let extension = format!(
+                "Extension {{ #name : #{name} }}\n\n{{ #category : #'*More' }}\n{name} >> e [\n\t^ 1\n]\n"
+            );
+            let path = format!("More/{name}.extension.st");
+            std::fs::write(src.join(&path), &extension).unwrap();
+            (path, fill(form, &name).replace("*Shapes", "*More"), extension)
+        })
+        .collect();
+    let other = src.join("Shapes/Other.class.st");
+    std::fs::write(&other, fill("CLASS\nMETHOD", "Other")).unwrap();
+    let kernel = repo_root().join("corpus");
+    let mut mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+    ]);
+    let w = handle_of(&mcp.ask(
+        1,
+        &modern_call(1, "open_workspace", r#"{"name":"refused"}"#),
+    ));
+    let arguments = format!(r#"{{"workspace":"{w}"}}"#);
+    let mut told = Vec::new();
+    for (k, (path, text, whole)) in files.iter().enumerate() {
+        // What a build says: the same words, of this file alone.
+        let error = mt_syntax::tonel::check_file(Path::new(path), text)
+            .expect_err(path)
+            .to_string();
+        std::fs::write(src.join(path), text).unwrap();
+        let (folder, _) = path.split_once('/').unwrap();
+        let of_a_build = mt_syntax::tonel::read_package(&src.join(folder))
+            .expect_err(path)
+            .to_string();
+        assert!(of_a_build.ends_with(&error), "{of_a_build}\n{error}");
+        let error = error.replace('"', "\\\"");
+        let id = 10 + 2 * u32::try_from(k).unwrap();
+        let alone = mcp.ask(id, &call_with(id, "adopt_changes", &arguments, ASKING, ""));
+        assert!(alone.contains(&error), "{error}\n{alone}");
+        assert!(alone.contains("the rest of the file waits"), "{alone}");
+        assert!(json_string(&alone, "requestState").is_none(), "{alone}");
+        std::fs::write(src.join(path), whole).unwrap();
+        told.push(error);
+    }
+    for (path, text, _) in &files {
+        std::fs::write(src.join(path), text).unwrap();
+    }
+    std::fs::write(&other, fill("CLASS\nMETHOD", "Other").replace("^ 1", "^ 2")).unwrap();
+    let asked = mcp.ask(2, &call_with(2, "adopt_changes", &arguments, ASKING, ""));
+    let state = json_string(&asked, "requestState").unwrap_or_else(|| panic!("{asked}"));
+    let yes = format!(
+        r#""requestState":"{state}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"adopt"}}}}}}"#
+    );
+    let adopted = mcp.ask(3, &call_with(3, "adopt_changes", &arguments, ASKING, &yes));
+    for error in &told {
+        assert!(asked.contains(error), "{error}\n{asked}");
+        assert!(adopted.contains(error), "{error}\n{adopted}");
+    }
+    let value = mcp.ask(
+        4,
+        &modern_call(
+            4,
+            "evaluate",
+            &format!(
+                r#"{{"workspace":"{w}","source":"{{ Other new a. Refused16 new a. Refused16 selectors size. Refused1 new a }}"}}"#
+            ),
+        ),
+    );
+    assert!(value.contains("#(2 1 1 1)"), "{value}");
+    for (path, _, whole) in &files {
+        std::fs::write(src.join(path), whole.replace('\n', "\r\n")).unwrap();
+    }
+    let none = mcp.ask(5, &call_with(5, "adopt_changes", &arguments, ASKING, ""));
+    assert!(none.contains("Nothing differs on disk"), "{none}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(status.success(), "{errors}");
+}
+
 /// What a save takes out of a file, since the image doesn't keep it, is said (ADR-035 B.5): the other keys
 /// before a method, the comment after them, and the header's keys that no build reads. A method that isn't
 /// saved keeps them.

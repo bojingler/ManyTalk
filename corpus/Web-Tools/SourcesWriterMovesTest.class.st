@@ -230,6 +230,30 @@ SourcesWriterMovesTest >> otherFormOf: aName in: aPackageName [
 		copyReplaceAll: '#category : #x }' with: '''category'':''x''}')
 ]
 
+{ #category : #tests }
+SourcesWriterMovesTest >> testOfAFileThatNoBuildTakesNothingIsLoaded [
+	"The words of the build with the line, and that the rest of the file waits: for a load, and for a save. Nothing of the file comes in, nor is it taken note of where all that it says is in the image; once it is mended, all of it does."
+	| path reply words refusal |
+	words := 'WayShop/WayOrder.class.st:12:4: WayOrder >> a is defined twice in this file'.
+	path := 'WayShop/WayOrder.class.st'.
+	self begin: #() with: #(('WayOrder>>a' 'x' 'WayShop.class')).
+	self put: 'WayOrder>>c' in: 'x' into: 'WayShop.class'.
+	files refuseIn: path saying: words.
+	reply := (self answerToLoad: #('WayShop.class') of: 'WayOrder') at: 'result'.
+	self assert: #('file WayShop/WayOrder.class.st') asArray equals: ((reply at: 'refused') collect: [ :each | each at: 'target' ]) asArray.
+	self assert: ((((reply at: 'refused') at: 1) at: 'text') includesSubstring: words, '. Mend that').
+	self assert: ((((reply at: 'refused') at: 1) at: 'text') includesSubstring: 'the rest of the file waits').
+	self assert: (self methodOf: 'WayOrder>>c') isNil.
+	refusal := writer refusalForTargets: { { #class. 'WayOrder' } asReadOnlyCopy } asReadOnlyCopy.
+	self assert: ((refusal at: 3) includesSubstring: 'no build takes it: ', words) description: (refusal at: 3).
+	self change: (MethodSave className: #WayOrder side: #instance source: (self sourceOf: 'WayOrder>>c') category: #x epoch: nil).
+	writer poll.
+	self assert: 1 equals: writer divergedFiles size.
+	files refuseIn: path saying: nil.
+	self lineEndsOf: 'WayOrder' in: 'WayShop'.
+	self differsNot
+]
+
 { #category : #steps }
 SourcesWriterMovesTest >> lacks: aMethod [
 	self assert: (self methodOf: aMethod) isNil description: aMethod

@@ -6840,8 +6840,9 @@ ToolSession >> describeDiskTarget: aTarget [
 		at: 'state' put: (aTarget at: 6) asString;
 		at: 'disk' put: (aTarget at: 7);
 		at: 'category' put: ((aTarget at: 8) ifNotNil: [ :each | each asString ]);
-		at: 'image' put: (aTarget at: 9);
+		at: 'image' put: ((aTarget at: 2) == #file ifTrue: [ nil ] ifFalse: [ aTarget at: 9 ]);
 		at: 'base' put: ((aTarget at: 2) == #file ifTrue: [ nil ] ifFalse: [ aTarget at: 10 ]);
+		at: 'problem' put: ((aTarget at: 2) == #file ifTrue: [ aTarget at: 9 ] ifFalse: [ nil ]);
 		yourself
 ]
 
@@ -7214,6 +7215,7 @@ ToolSession >> adoptTarget: aTarget path: aPath headers: headers [
 	"Apply one target's disk version (code.loadFromDisk): nil when it was taken in, else the sentence why not. A file the poll could not read is not taken in; since slice WS-K45 a package's record is, as a redefinition (adoptPackage:path:application:)."
 	| kind application outcome |
 	kind := aTarget at: 2.
+	(kind == #file and: [ (aTarget at: 9) notNil ]) ifTrue: [ ^ 'no build takes this file: ', (aTarget at: 9), '. Mend that, and load it again: until then the rest of the file waits too, and nothing of it is taken in' ].
 	kind == #file ifTrue: [ ^ 'the file is past a poll''s limit or does not read as Tonel text: restart from the files (Reconnect, or start the server again) to take it in' ].
 	application := self applicationPackages.
 	outcome := kind == #class

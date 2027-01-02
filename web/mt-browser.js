@@ -1242,7 +1242,9 @@ class MtBrowser extends HTMLElement {
         const what = target.state === 'both' ? 'changed on disk and in the image' : 'changed on disk';
         // A file the poll could not read (kind file; the review of slice WS-K45b, 1): nothing takes it in.
         label.textContent = target.kind === 'file'
-          ? `${target.key}: does not read as Tonel (or is too large for a poll) — fix the file, or restart from the files; it is not loaded`
+          ? target.problem
+            ? `no build takes this file: ${target.problem} — mend that, and load again; until then the rest of the file waits too, and nothing of it is loaded`
+            : `${target.key}: does not read as Tonel (or is too large for a poll) — fix the file, or restart from the files; it is not loaded`
           : `${target.key}: ${what}${target.disk === null ? ' — removed on disk' : ''}`;
         row.append(label);
         if (target.state === 'both') {

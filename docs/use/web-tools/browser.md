@@ -225,8 +225,10 @@ them, saving to these classes is refused, so that neither side is lost.
    file you have to load together with it.
 
 If a change can't be taken in while the image runs, the page says why. Start the server again then: it reads all files anew.
-So it is with a file that can't be read as code, with a package that is new or gone, and with a change of a class that would
-need a new version.
+So it is with a package that is new or gone, and with a change of a class that would need a new version.
+
+Of a file that no build would take nothing is loaded. The page names the line and the reason. Mend it in the file, and load
+again: until then whatever else has changed in this file waits too.
 
 If you undo the change in the file, the bar goes away by itself.
 

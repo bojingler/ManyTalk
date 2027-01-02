@@ -4986,7 +4986,7 @@ McpEndpoint >> textOfNotice: aNotice [
 		text nextPutAll: ' — back to what the image last read or wrote there: the change on disk is gone, nothing to take in, and its writes go through again'.
 		^ text contents ].
 	(aNotice at: 'unread' ifAbsent: [ false ]) == true ifTrue: [
-		text nextPutAll: ' — the file does not read as Tonel (or is too large for a poll): fix the file, or restart from the files; nothing of it is taken in, adopt_changes offers it no one, and writes of it are refused conflict until then'.
+		text nextPutAll: ' — the file does not read as Tonel (or is too large for a poll): fix the file, or restart from the files; nothing of it is taken in, adopt_changes says what a build says to it and offers it no one, and writes of it are refused conflict until then'.
 		^ text contents ].
 	(aNotice at: 'onDisk' ifAbsent: [ false ]) == true ifTrue: [
 		text nextPutAll: ' — the image is unchanged: adopt_changes takes it in (the user approves), and a write of it is refused conflict until then'.
@@ -6582,7 +6582,7 @@ McpEndpoint >> shownOf: aComparisonOrNil [
 { #category : #'disk changes' }
 McpEndpoint >> adoptChanges: aCall [
 	"adopt_changes { workspace, paths?, keep?, renamed?, removed? } (ADR-035 K.8; the administrator's decision D140, K7 (a); slice WS-MV5): take into the image what changed on disk in the project's files — those paths names, or every file that differs —, after the user's approval by elicitation, the answer reaching the image, never the model (K4 (a); WS-MV3's path, ask:for: and settle:decision:answer:for:). The dialog shows each target, what of it is taken and the difference from the image's version to the disk's, cut to the dialog's lines, and binds the answer to the files' hashes as shown: a file changed after it asks again. A target changed in both takes the file's version unless keep names its key, whose image version is then written over the file. On yes my session's code.loadFromDisk applies the disk's versions under the writer disk — so that a later write over them asks the user again, as over any other writer's version — and the reply heads the notices they make. Held by the notice gate (K.4 item 2). A header that takes values from objects that exist, or has a new instance variable where another is missing, is refused before the user is asked, as long as the call doesn't say with renamed and removed what they want (code.loadFromDisk's check; §28.3, D274); the dialog says what becomes of the objects."
-	| workspace var reply var files unread keep names joined approval var same var losses var out request var result |
+	| workspace var reply var files waiting unread keep names joined approval var same var losses var out request var result |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	workspace := self workspaceOf: aCall required: true.
 	workspace isNil ifTrue: [ ^ self ].
@@ -6591,10 +6591,11 @@ McpEndpoint >> adoptChanges: aCall [
 	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (self shortenQuestions: (reply at: 'error')) ].
 	files := (reply at: 'result') at: 'files'.
 	"The review of slice WS-K45b (1): a file the poll could not read — no Tonel, too large — is never offered for the user's approval, since nothing takes it in; it is named apart (unread)."
-	unread := (files select: [ :file | self isUnreadFile: file ]) collect: [ :file | file at: 'path' ].
+	waiting := files select: [ :file | self isUnreadFile: file ].
+	unread := waiting collect: [ :file | file at: 'path' ].
 	files := files reject: [ :file | self isUnreadFile: file ].
 	(files isEmpty and: [ unread notEmpty ]) ifTrue: [
-		^ self finish: aCall structured: (Dictionary new at: 'files' put: #(); at: 'unread' put: unread asArray; yourself) text: (self textOfUnread: unread) ].
+		^ self finish: aCall structured: (Dictionary new at: 'files' put: #(); at: 'unread' put: unread asArray; yourself) text: (self textOfUnread: waiting) ].
 	files isEmpty ifTrue: [
 		"All were compared for this reply, and those that differ in form alone are taken note of."
 		journal isNil ifFalse: [
@@ -6650,14 +6651,16 @@ McpEndpoint >> adoptChanges: aCall [
 			self shortenAdoption: result.
 			^ self finish: aCall structured: result text: 'Nothing was taken in, and the user was not asked, since none of it could be:', (self textOfOut: out limit: self class filesListed), '
 Correct the files, and call adopt_changes again', (unread isEmpty ifTrue: [ '' ] ifFalse: [ '
-', (self textOfUnread: unread) ]) ].
+', (self textOfUnread: waiting) ]) ].
 		self ask: (McpApproval
 				kind: #adopt
 				tool: 'adopt_changes'
 				arguments: aCall arguments
 				workspace: (aCall argument: 'workspace')
 				targets: { { 'files'. joined. self digestOf: files out: out } }, (losses collect: [ :each | McpApproval targetOfLoss: each ])
-				message: (self messageOfAdopting: files keep: keep check: (reply at: 'result') out: out)
+				message: (self messageOfAdopting: files keep: keep check: (reply at: 'result') out: out), (waiting isEmpty ifTrue: [ '' ] ifFalse: [ '
+
+', (self textOfUnread: waiting) ])
 				choices: { 'adopt'. 'keep'. 'take the files'' versions into the image'. 'leave the image as it is' }
 				theirs: nil)
 			for: aCall.
@@ -6675,7 +6678,7 @@ Correct the files, and call adopt_changes again', (unread isEmpty ifTrue: [ '' ]
 	unread isEmpty ifTrue: [ ^ self finish: aCall structured: result text: (self textOfAdopting: result) ].
 	result at: 'unread' put: unread asArray.
 	self finish: aCall structured: result text: (self textOfAdopting: result), '
-', (self textOfUnread: unread)
+', (self textOfUnread: waiting)
 ]
 
 { #category : #'disk changes' }
@@ -6785,11 +6788,30 @@ McpEndpoint >> isUnreadFile: aFile [
 ]
 
 { #category : #'disk changes' }
-McpEndpoint >> textOfUnread: somePaths [
-	"adopt_changes' words for the files it does not offer (the review of slice WS-K45b, 1)."
-	| joined |
-	joined := self named: somePaths.
-	^ joined, (somePaths size = 1 ifTrue: [ ' does' ] ifFalse: [ ' do' ]), ' not read as Tonel (or is too large for a poll): fix the file, or restart from the files — nothing takes it in, so the user is not asked for it, and writes of it are refused conflict until then.'
+McpEndpoint >> textOfUnread: someFiles [
+	"adopt_changes' words for the files it does not offer (the review of slice WS-K45b, 1): of one that a build refuses what the build says, with the line, since one slip holds back whatever else has changed in the file."
+	| refused others text |
+	refused := OrderedCollection new.
+	others := OrderedCollection new.
+	someFiles do: [ :file | (self problemOfFile: file) ifNil: [ others add: (file at: 'path') ] ifNotNil: [ :problem | refused add: problem ] ].
+	text := StringBuilder new.
+	refused isEmpty ifFalse: [
+		text nextPutAll: (refused size = 1 ifTrue: [ 'No build takes this file:' ] ifFalse: [ 'No build takes these files:' ]).
+		(refused first: (refused size min: self class filesListed)) do: [ :problem | text lf; nextPutAll: '- '; nextPutAll: problem ].
+		refused size > self class filesListed ifTrue: [ text lf; nextPutAll: 'and '; nextPutAll: (refused size - self class filesListed) printString; nextPutAll: ' more' ].
+		text lf; nextPutAll: 'Mend that, and call adopt_changes again. Until then the rest of the file waits too: nothing of it is taken in, and writes of it are refused conflict.' ].
+	others isEmpty ifTrue: [ ^ text contents ].
+	refused isEmpty ifFalse: [ text lf ].
+	text nextPutAll: (self named: others asArray); nextPutAll: (others size = 1 ifTrue: [ ' does' ] ifFalse: [ ' do' ]);
+		nextPutAll: ' not read as Tonel (or is too large for a poll): fix the file, or restart from the files — nothing takes it in, so the user is not asked for it, and writes of it are refused conflict until then.'.
+	^ text contents
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> problemOfFile: aFile [
+	"What a build says to a file that code.diskChanges listed, where it refuses it: the path, the line and the column, and the reader's words; nil otherwise."
+	(aFile at: 'targets' ifAbsent: [ #() ]) do: [ :target | (target at: 'problem' ifAbsent: [ nil ]) ifNotNil: [ :problem | ^ problem ] ].
+	^ nil
 ]
 
 { #category : #'disk changes' }

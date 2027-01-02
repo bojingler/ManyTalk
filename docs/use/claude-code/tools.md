@@ -625,7 +625,9 @@ which objects have a value, or has a new name in the place of an old one, Claude
 `renamed` what you want. As long as it doesn't, nothing is taken in. The dialog then tells you the number too.
 
 What can't be taken in stands apart in the question, with the reason: a method whose category names another package, for instance, or one that
-doesn't compile. If nothing can, you are not asked. Where a class comes in too, nobody knows yet whether a method compiles. It is taken "if it compiles".
+doesn't compile. Of a file that no build takes nothing is taken in: the answer has its line and the reason, and what else has
+changed in that file waits until somebody has mended it. If nothing can come in, you are not asked. Where a class comes in
+too, nobody knows yet whether a method compiles. It is taken "if it compiles".
 
 For more than 50 files the question is shorter, and begins with what you have to look at:
 

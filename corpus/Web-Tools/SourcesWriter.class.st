@@ -2029,7 +2029,8 @@ SourcesWriter >> textOfConflict: somePaths [
 		text size = 0 ifFalse: [ text nextPutAll: '; ' ].
 		text nextPutAll: path; nextPutAll: ' ('.
 		(entry at: 2) isEmpty ifTrue: [ text nextPutAll: 'not compared yet' ].
-		(entry at: 2) do: [ :target | text nextPutAll: (target at: 1) ] separatedBy: [ text nextPutAll: ', ' ].
+		(entry at: 2) do: [ :target |
+			text nextPutAll: (((target at: 2) == #file and: [ (target at: 9) notNil ]) ifTrue: [ 'no build takes it: ', (target at: 9) ] ifFalse: [ target at: 1 ]) ] separatedBy: [ text nextPutAll: ', ' ].
 		text nextPutAll: ')' ].
 	^ text contents, ' changed on disk since the image read or wrote ', (somePaths size = 1 ifTrue: [ 'it' ] ifFalse: [ 'them' ]), ' (a hand edit, a checkout, another process) and is never overwritten; nothing was changed: take the file''s version in first — Load from disk… in the browser, adopt_changes over MCP —, or make the file the image''s again'
 ]
@@ -2077,7 +2078,7 @@ SourcesWriter >> returnOf: aTarget [
 
 { #category : #'disk changes' }
 SourcesWriter >> take: aFile epoch: anEpoch [
-	"One file the host answered with its texts as differing from its base — { path, hash, baseHash, base, disk }, { path, hash, baseHash, deferred } or { path, hash, unread } —: its targets (targetsOfFile:base:disk:), kept with the hashes and anEpoch they were compared at (for a package.st its record's state, comparisonKeyOf:epoch:); with none it differs in form alone, or the image has caught up with it: what is on disk is its base from now on, and what the journal expects, and nobody is asked (adopt:hash:); else it is listed and each target's new disk version announced (announce:in:). A deferred file is listed, its targets not yet known, and compared at a later poll."
+	"One file the host answered with its texts as differing from its base — { path, hash, baseHash, base, disk }, { path, hash, baseHash, deferred } or { path, hash, unread } —, and with the problem that a build has with it, where it takes no such file (mt_syntax's check_file): that one differs as a whole, whatever of it the image has too. Else its targets (targetsOfFile:base:disk:), kept with the hashes and anEpoch they were compared at (for a package.st its record's state, comparisonKeyOf:epoch:); with none it differs in form alone, or the image has caught up with it: what is on disk is its base from now on, and what the journal expects, and nobody is asked (adopt:hash:); else it is listed and each target's new disk version announced (announce:in:). A deferred file is listed, its targets not yet known, and compared at a later poll."
 	| path hash baseHash targets var known |
 	path := aFile at: 'path'.
 	hash := aFile at: 'hash' ifAbsent: [ nil ].
@@ -2088,8 +2089,8 @@ SourcesWriter >> take: aFile epoch: anEpoch [
 		(known notNil and: [ (known at: 1) = hash and: [ (known at: 3) = baseHash ] ]) ifFalse: [
 			diverged at: path put: { hash. #(). baseHash. nil } asReadOnlyCopy ].
 		^ self ].
-	targets := (aFile at: 'unread' ifAbsent: [ false ]) == true
-		ifTrue: [ { self unreadTargetOf: path hash: hash } ]
+	targets := ((aFile at: 'unread' ifAbsent: [ false ]) == true or: [ aFile includesKey: 'problem' ])
+		ifTrue: [ { self unreadTargetOf: path hash: hash problem: (aFile at: 'problem' ifAbsent: [ nil ]) } ]
 		ifFalse: [
 			"A text that does not read as Tonel is the whole file's target with the file's hash (slice WS-K45b): without it the target's version was nil, as no announcement's, and it was never announced."
 			(self targetsOfFile: path base: (aFile at: 'base' ifAbsent: [ nil ]) disk: (aFile at: 'disk' ifAbsent: [ nil ])) collect: [ :target |
@@ -2163,13 +2164,18 @@ SourcesWriter >> changeOfTarget: aTarget in: aPath mark: aMarkOrNil [
 
 { #category : #'disk changes' }
 SourcesWriter >> unreadTargetOf: aPath hash: aHashOrNil [
-	"The one target of a file the poll could not hand me — past its limit, no UTF-8 text, no Tonel —: the whole file, its class or package named, which only a restart from the files takes in."
+	^ self unreadTargetOf: aPath hash: aHashOrNil problem: nil
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> unreadTargetOf: aPath hash: aHashOrNil problem: aStringOrNil [
+	"The one target of a file the poll could not hand me — past its limit, no UTF-8 text, no Tonel — or that a build refuses, in aStringOrNil's words: the whole file, its class or package named. Nothing of it comes in."
 	| var name |
 	name := aPath copyFrom: (aPath indexOf: $/) + 1 to: aPath size.
 	(name endsWith: '.class.st') ifTrue: [ name := name copyFrom: 1 to: name size - 9 ].
 	(name endsWith: '.extension.st') ifTrue: [ name := name copyFrom: 1 to: name size - 13 ].
 	name = 'package.st' ifTrue: [ name := self packageOfPath: aPath ].
-	^ { 'file ', aPath. #file. name. nil. nil. #disk. nil. nil. nil. aHashOrNil } asReadOnlyCopy
+	^ { 'file ', aPath. #file. name. nil. nil. #disk. nil. nil. aStringOrNil. aHashOrNil } asReadOnlyCopy
 ]
 
 { #category : #'disk changes' }

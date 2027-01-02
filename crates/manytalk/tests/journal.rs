@@ -1042,6 +1042,18 @@ fn a_unit_closes_over_files_of_another_form() {
     assert_eq!(units_closed(&project), before + 1, "the unit closed");
     let info = mcp.call("image_info", "{}");
     assert!(info.contains("\"filesChanged\":null"), "{info}");
+
+    // Nor is one that no build takes a file of another form: no start would come from such a unit.
+    let path = src.join("Line7.class.st");
+    let text = read(&path);
+    std::fs::write(&path, format!("{text}\"and so on")).unwrap();
+    let saved = mcp.save("isSmaller ^ self < 2");
+    assert!(saved.contains(r#""isError":false"#), "{saved}");
+    mcp.checkpoint();
+    assert_eq!(units_closed(&project), before + 1, "no unit closes");
+    std::fs::write(&path, &text).unwrap();
+    mcp.checkpoint();
+    assert_eq!(units_closed(&project), before + 2, "the unit closed");
 }
 
 #[test]
