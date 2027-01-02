@@ -1,6 +1,6 @@
 "The waiting-access selection of §34.3 (§4.14.5 'Waiting accesses to the objects of a shared region', §4.14.2): inside SharedRegion
 awaitAccessDuring: an access to a slot of an object of a shared region waits for the borrow that suspends it. Each test lends the
-region, or a part of it, to a child (lend:returning:while:), has other processes touch its objects, and lets the child return the borrow
+region, or a part of it, to a child (ConformanceSharedAccessCase >> lend:returning:while:), has other processes touch its objects, and lets the child return the borrow
 only after it has seen them wait. A process that waits is told by RuntimeDiagnostics processes (the wait kind #access). What a waiter does is a
 class-side method or a safe callable, so that it captures no test case."
 Class {
@@ -40,33 +40,6 @@ ConformanceWaitingSelectionTest class >> leaveBy: aSymbol touching: anObject [
 { #category : #tasks }
 ConformanceWaitingSelectionTest class >> returnFromTheExtent [
 	SharedRegion awaitAccessDuring: [ ^ self ]
-]
-
-{ #category : #fixture }
-ConformanceWaitingSelectionTest >> lend: aBorrowRequest returning: aCallable while: aBlock [
-	"The value of aBlock, which runs while a child holds aBorrowRequest. It gets a flag, and cell 1 of that has the child evaluate aCallable
-	and return the borrow. The child returns it after aBlock in any case."
-	| flag holding |
-	flag := self newFlag.
-	holding := self newFlag.
-	^ TaskScope run: [ :scope |
-		| answer |
-		scope
-			fork: [
-				holding at: 1 put: 1.
-				ConformanceSharedAccessCase waitForFlag: flag.
-				aCallable value ]
-			under: aBorrowRequest.
-		ConformanceSharedAccessCase waitForFlag: holding.
-		answer := aBlock value: flag.
-		flag at: 1 put: 1.
-		scope join.
-		answer ]
-]
-
-{ #category : #fixture }
-ConformanceWaitingSelectionTest >> untilWaits: aString [
-	self waitUntil: [ self isProcessNamed: aString waitingOn: #access ]
 ]
 
 { #category : #'tests - the access' }

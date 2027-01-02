@@ -167,7 +167,21 @@ TaskScope run: [ :scope |
 The children you fork there wait too, a future doesn't. Accesses to one variable go on in the order in which they began to wait. Nothing becomes atomic by
 it: a method that uses two variables may wait before each, so take a transaction as well where they belong together. A process never waits for
 its own loan, or for one of the processes that wait for it: that is `AccessSuspended` all the same. And the wait lasts as long as the loan does.
-Making a new object in a region that is lent as a whole doesn't wait yet.
+
+A new object in a region that is lent as a whole has to wait as well, a copy too:
+
+```smalltalk
+| region point |
+region := SharedRegion create.
+point := region allocateDuring: [ Array with: 1 with: 2 ].
+TaskScope run: [ :scope |
+    scope fork: [ point at: 1 put: 3 ]
+        under: (BorrowRequest exclusive: region control wholeRegionFootprint).
+    SharedRegion awaitAccessDuring: [ region allocateDuring: [ point shallowCopy ] ] ]
+"=> #(3 2)"
+```
+
+The copy reads once it may, and is made once the region may grow again. What others write in between isn't in it.
 
 The class comments of `Transaction` and `SharedRegion` say the rest.
 

@@ -408,7 +408,9 @@ pub fn allocation_domain_current(
 /// region may be lent by its manager, and that loan return, at any time; a transaction's answer
 /// holds where the transaction is placed (§4.14.2). An answer that is not the program's to see
 /// waits or begins the attempt again, as the allocation itself would
-/// (`Interpreter::allocation_waits`).
+/// (`Interpreter::allocation_waits`). A question waits for no ordinary grant: where the allocation would, inside a
+/// waiting-access selection (§4.14.5), the answer is false, so that a report (`AllocationDomain reporting:`) goes
+/// elsewhere at once.
 pub fn allocation_domain_admits(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -416,7 +418,10 @@ pub fn allocation_domain_admits(
     _: &PrimCall,
 ) -> Out {
     let selection = process.authority.alloc_stack.last().copied();
-    let admits = match selection.map(|s| interp.selected_target(heap, process, s)) {
+    let awaits = process.authority.awaits.take();
+    let decided = selection.map(|s| interp.selected_target(heap, process, s));
+    process.authority.awaits = awaits;
+    let admits = match decided {
         None | Some(Ok(_)) => true,
         Some(Err(
             fault @ crate::AllocFault::RegionLent(

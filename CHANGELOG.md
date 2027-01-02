@@ -437,7 +437,7 @@ them now: rename yours.
 - **Accesses to the objects of a `SharedRegion` can wait for a loan** (§4.14.5; ADR-019's amendment). `SharedRegion awaitAccessDuring: [ counter
   increment ]`: inside the block each read and each write of a variable that a loan suspends waits for its return, in whatever method, where it
   signals `AccessSuspended` otherwise. Accesses to one variable go on in the order in which they began to wait. In a transaction the attempt begins
-  again once the loan is back. An allocation into a region that is lent as a whole doesn't wait yet.
+  again once the loan is back. An allocation into a region that is lent as a whole waits there too, with `new`, in a constructor and for a copy.
   [An example](docs/use/library/transactions.md#what-can-be-shared).
 - **An actor can start with a unit, and its creator learns how the start went** (§15.12; ADR-017's amendment).
   `Actor createFrom: aTransferArgument` makes the root of the unit the actor itself, without a copy. `Actor createWith: aSafeCallable
@@ -840,6 +840,9 @@ them now: rename yours.
 - **A save into a class with many methods no longer takes the longer by the square of their number.** In a class of 1,000 methods it took 1.4 s
   and takes 0.4 now, in one of 5,000 it took 37 s and takes 2. A change of the variables of such a class, which ended as hung after a minute
   over MCP, takes 2 s too.
+- **`shallowCopy` into a selected region asks for the region first, and again when it has read** (§28.2). Into a sealed or lent region it signals
+  `RegionSealed` or `AccessSuspended`, whatever becomes of the object it would read. And a shared region that is lent while a copy is being made
+  gets no new object any more.
 - **A reference into a region that you have handed over may be sent to its new owner,** if that is an actor (§15.11.4): in a message of its
   own, in a value, or in another unit. To you it is no use any more, and the actor can use it like everything that it owns. Until now
   the message was refused with `BoundaryViolation`. Any other actor still gets none.

@@ -24,8 +24,8 @@ the region is refused before it is made:
 - with OwnershipError once the region is no longer the process's;
 - with AccessSuspended while a borrow covers the whole region: an exclusive one for everybody but
   its holder, a read-only one for everybody. In a shared region it does not matter who lent it. The
-  allocation succeeds again once the borrow has returned. A borrow of a range or of a subregion
-  refuses nothing.
+  allocation succeeds again once the borrow has returned, and for a shared region waits for that
+  inside SharedRegion awaitAccessDuring:. A borrow of a range or of a subregion refuses nothing.
 
 Structured children, which would allocate in an owned region, are refused before one starts, for a
 lent region with BorrowConflict. Values (numbers, Associations, completed Strings) and handles are
@@ -64,7 +64,8 @@ AllocationDomain class >> admitsAllocation [
 	unit seals the selected region, once the region is no longer the process's, and while a borrow
 	of the whole region excludes the process; true without a selection. The runtime's own decision,
 	asked without allocating; a lease's quota plays no part. The manager of a shared region may lend
-	it at any time, so for a selected shared region the answer is true of this moment alone."
+	it at any time, so for a selected shared region the answer is true of this moment alone. It is false
+	too where the allocation would wait (SharedRegion awaitAccessDuring:), and comes without a wait."
 	<primitive: #allocationDomainAdmits>
 	self primitiveFailed
 ]

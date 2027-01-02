@@ -136,6 +136,41 @@ fn an_access_waits_for_the_outermost_grant_unless_its_own_or_an_ancestors_suspen
 }
 
 #[test]
+fn an_allocation_waits_for_a_grant_over_the_whole_region_alone() {
+    let mut w = World::new();
+    let growth = |w: &World, pid: u64, ancestry: &[u64]| {
+        let ancestry: Vec<Pid> = ancestry.iter().copied().map(Pid).collect();
+        let ctx = w.context(pid);
+        let refused = w.t.growth_verdict(&ctx, w.region).verdict.is_err();
+        (refused, w.t.growth_awaited(&ctx, w.region, &ancestry))
+    };
+    // What lies in a part of the region is lent: the region grows as before.
+    let part = w.lend(1, LeaseKind::Exclusive, 7, (1, None)).unwrap();
+    assert_eq!(growth(&w, 9, &[9]), (false, None));
+    w.give_back(part);
+    // The whole is lent to 7, which lends it on to 8: everybody else waits for the grant that returns last, 7 for what it
+    // has lent on. The one that holds it now allocates, and its child neither does nor waits.
+    let outer = w.lend(0, LeaseKind::Exclusive, 7, (1, None)).unwrap();
+    assert_eq!(growth(&w, 7, &[7]), (false, None));
+    let inner = w
+        .lend(0, LeaseKind::Exclusive, 8, (7, Some(outer)))
+        .unwrap();
+    assert_eq!(growth(&w, 9, &[9]), (true, Some(outer)));
+    assert_eq!(growth(&w, 1, &[1]), (true, Some(outer)));
+    assert_eq!(growth(&w, 7, &[7]), (true, Some(inner)));
+    assert_eq!(growth(&w, 8, &[8, 7]), (false, None));
+    assert_eq!(growth(&w, 10, &[10, 8, 7]), (true, None));
+    w.give_back(inner);
+    w.give_back(outer);
+    // A read-only grant keeps the region from growing for everybody, its holder included.
+    let lent = w.lend(0, LeaseKind::ReadOnly, 7, (1, None)).unwrap();
+    assert_eq!(growth(&w, 9, &[9]), (true, Some(lent)));
+    assert_eq!(growth(&w, 7, &[7]), (true, None));
+    w.give_back(lent);
+    assert_eq!(growth(&w, 9, &[9]), (false, None));
+}
+
+#[test]
 fn an_access_keeps_its_place_when_the_next_grant_returns_before_it_can_wait_for_it() {
     // Two writers wait for one grant. Once it has returned, the first looks, meets another grant, and that returns as
     // well before the writer registers: it still has the turn, and its ticket leaves with it.

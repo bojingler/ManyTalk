@@ -454,6 +454,8 @@ The waiting forms queue where the grants live (ADR-019 I.2, I.4; WS-A9.2):
   (`AccessTicket::awaits`), and registers in that grant's lease queue (`AuthorityTables::await_grant`). The return wakes everybody registered
   there. Each looks again, and goes on unless an access to the same slot that began to wait earlier can go on as well
   (`lets_another_go_first`). The ticket leaves once the access has its verdict, and passes the turn on.
+  An allocation into the region that a grant over all of it excludes waits in the grant's queue alone, in no order
+  ([a lent region](ownership-and-authority.md)).
 - **The at-once rule** compares the suspending grants with the waiter's structured ancestry
   (`Ledger::structured_ancestry`: scope memberships climbed to their owners), asked before the
   tables' lock is taken.

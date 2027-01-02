@@ -3253,6 +3253,7 @@ fn prepare_shell(shell: &mut Process, owner: &Process, slot: u8, id: AttemptId, 
     shell.access_exit = None;
     shell.pending = None;
     shell.access_ticket = None;
+    shell.copying = None;
     shell.level0 = None;
 }
 

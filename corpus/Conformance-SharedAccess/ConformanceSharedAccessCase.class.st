@@ -84,3 +84,30 @@ ConformanceSharedAccessCase >> isProcessNamed: aString waitingOn: aKind [
 	^ RuntimeDiagnostics processes anySatisfy: [ :row |
 		(row at: 2) = aString and: [ (row at: 4) == #waiting and: [ (row at: 5) == aKind ] ] ]
 ]
+
+{ #category : #waiting }
+ConformanceSharedAccessCase >> lend: aBorrowRequest returning: aCallable while: aBlock [
+	"The value of aBlock, which runs while a child holds aBorrowRequest. It gets a flag, and cell 1 of that has the child evaluate aCallable
+	and return the borrow. The child returns it after aBlock in any case."
+	| flag holding |
+	flag := self newFlag.
+	holding := self newFlag.
+	^ TaskScope run: [ :scope |
+		| answer |
+		scope
+			fork: [
+				holding at: 1 put: 1.
+				ConformanceSharedAccessCase waitForFlag: flag.
+				aCallable value ]
+			under: aBorrowRequest.
+		ConformanceSharedAccessCase waitForFlag: holding.
+		answer := aBlock value: flag.
+		flag at: 1 put: 1.
+		scope join.
+		answer ]
+]
+
+{ #category : #waiting }
+ConformanceSharedAccessCase >> untilWaits: aString [
+	self waitUntil: [ self isProcessNamed: aString waitingOn: #access ]
+]

@@ -681,7 +681,10 @@ impl Interpreter {
                 // ADR-020 I.5: a re-issued operation that waited registered in a pending count
                 // releases its registration once it has its verdict (`local_grants`); any other
                 // re-issues its send as before.
-                let step = if process.pending.is_some() || process.access_ticket.is_some() {
+                let waited = process.pending.is_some()
+                    || process.access_ticket.is_some()
+                    || process.copying.is_some();
+                let step = if waited {
                     self.reissue::<M>(heap, process, selector, arity as usize, lookup)
                 } else {
                     self.send_in::<M>(heap, process, selector, arity as usize, lookup)

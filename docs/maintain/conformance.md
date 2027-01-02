@@ -3719,7 +3719,8 @@ not by a test of each: a row that turns out to be met gets its test and stage 1.
 
 Met since the revision, of those that were listed here: **a changed class layout that reaches the instances that exist** (§28.3;
 F-34.3-248, F-34.3-591 to F-34.3-596 and E-33.6-59). On 2027-01-01 the tests of these eight rows passed 1,000 seeds each under the reference
-executor, in parallel and with `--low-latency`.
+executor, in parallel and with `--low-latency`. And **the waiting-access selection** (§4.14.5, §28.2; F-34.3-436 to F-34.3-445 and
+F-34.3-610 to F-34.3-614), on 2027-01-01 the accesses and on 2027-01-02 the allocations and copies.
 
 - **contexts of live activations only** (§28.1): 6 rows — a context is an instrument for an activation
   that still runs; it dies with it, changes nothing in it and shows another process nothing of it
@@ -3728,8 +3729,6 @@ executor, in parallel and with `--low-latency`.
 - **direct shared allocation by children** (§4.21.2): 8 rows — a structured child whose invoker
   allocates in a shared region allocates there itself; until then a callback that answers a mutable
   object for a result collection of the region selects the region itself
-- **waiting-access selection** (§4.14.5): 9 rows — inside the extent the accesses to the slots of a shared region's objects wait for a
-  grant, and an allocation into the region doesn't yet, with what follows for a field-for-field copy (§28.2)
 
 ### Stricter than §28.3's table
 

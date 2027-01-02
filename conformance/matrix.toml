@@ -4008,10 +4008,9 @@ group = "Transaction-local grants, waiting accesses, and shared storage"
 text = "an ordinary allocation into a shared region that a whole-region borrow excludes, made inside a waiting-access selection: waiting, and allocating once the borrow has returned, for an allocation by `new`, by a constructor, and by a field-for-field copy; and the same allocation after the extent signaling `AccessSuspended` again"
 source = "spec/foundation_specification.md:15158"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingAllocationTest>>testAnAllocationWaitsForTheBorrowAndAllocates"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-443"
@@ -4019,10 +4018,9 @@ group = "Transaction-local grants, waiting accesses, and shared storage"
 text = "inside a waiting-access selection: an allocation whose excluding grant the allocating execution or a structured ancestor holds signaling `AccessSuspended` at once, an allocation into an owned region that its owner has lent signaling it as well, and an exception and a block created while the region is lent being created without a wait"
 source = "spec/foundation_specification.md:15159"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingAllocationTest>>testWhatDoesNotWait"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-444"
@@ -4030,10 +4028,9 @@ group = "Transaction-local grants, waiting accesses, and shared storage"
 text = "cancellation delivered to a process that waits in a covered allocation: no object allocated, and the binding and the previous selection restored as the method unwinds"
 source = "spec/foundation_specification.md:15160"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingAllocationTest>>testACancelledAllocationIsNotMade"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-445"
@@ -4041,10 +4038,9 @@ group = "Transaction-local grants, waiting accesses, and shared storage"
 text = "an allocation into a lent shared region inside a transaction and a waiting-access selection: waiting without `TransactionEffectError`, and the new object published once the borrow has returned"
 source = "spec/foundation_specification.md:15161"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingAllocationTest>>testAnAllocationInATransactionWaits"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-446"
@@ -6306,10 +6302,9 @@ group = "Handles, contexts, and reflective copying"
 text = "a field-for-field copy of an object of a shared region, made with no shared region selected while an ordinary grant suspends access to the receiver, signaling `AccessSuspended`, and the same copy inside a waiting-access selection, cancelled while its read waits, being left unperformed: in each case an enumeration by the copying execution afterwards yielding no new instance of the class"
 source = "spec/foundation_specification.md:15427"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingAllocationTest>>testACopyOfWhatIsLent"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-611"
@@ -6317,10 +6312,9 @@ group = "Handles, contexts, and reflective copying"
 text = "a field-for-field copy made while a sealed region is selected signaling `RegionSealed` before any field is read: inside a waiting-access selection, with a receiver in a shared region whose slots an ordinary grant suspends, the copy signaling at once and not waiting"
 source = "spec/foundation_specification.md:15428"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingAllocationTest>>testASealedDestinationRefusesACopyBeforeItReads"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-612"
@@ -6328,10 +6322,9 @@ group = "Handles, contexts, and reflective copying"
 text = "a field-for-field copy inside a waiting-access selection whose read waits for a grant over the receiver, a whole-region exclusive borrow of the selected shared region being established while it waits: the copy not answering when the first grant returns, and answering a new object of the region with fields `==` to the receiver’s once the second borrow has returned"
 source = "spec/foundation_specification.md:15429"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingAllocationTest>>testACopyKeepsItsTurnToReadWhereItsDestinationIsLentMeanwhile", "Conformance-SharedAccess.ConformanceWaitingAllocationTest>>testACopyWaitsToReadAndThenToBeAccepted"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-613"
@@ -6339,10 +6332,9 @@ group = "Handles, contexts, and reflective copying"
 text = "the same copy cancelled while it waits at its acceptance: left unperformed and answering no object, with the binding and the previous selection restored as the method unwinds"
 source = "spec/foundation_specification.md:15430"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingAllocationTest>>testACopyCancelledAtItsAcceptance"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-614"
@@ -6350,10 +6342,9 @@ group = "Handles, contexts, and reflective copying"
 text = "the same copy inside a transaction: waiting at its acceptance without `TransactionEffectError`, and the new object published with the transaction once the second borrow has returned"
 source = "spec/foundation_specification.md:15431"
 class = "B"
-stage = 10
-awaits = "waiting-access selection"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-SharedAccess.ConformanceWaitingAllocationTest>>testACopyInATransactionWaits"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-615"

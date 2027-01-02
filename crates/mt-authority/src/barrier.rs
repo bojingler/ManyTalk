@@ -263,6 +263,17 @@ pub fn judged_at_once<T>(ask: impl FnOnce() -> T) -> T {
     ask()
 }
 
+/// The grant that an allocation of the program's into a shared region is told to wait for where accesses are made to
+/// begin again (`MANYTALK_ACCESS_ASKS`, builds with debug assertions): one that has returned already, so that
+/// whoever allocates does it again from its start. `None` in every other build.
+#[inline(always)]
+pub fn growth_asks_again() -> Option<mt_core::LeaseIdx> {
+    #[cfg(debug_assertions)]
+    return asked_again::growth();
+    #[cfg(not(debug_assertions))]
+    None
+}
+
 /// **Accesses that are made to begin again** (builds with debug assertions; `MANYTALK_ACCESS_ASKS=N`): about one in `N`,
 /// outside transactions, is told to wait for a grant that has returned already. So whoever made it, a bytecode or a
 /// primitive, makes it again from its start, at every place where a wait for a grant may begin, and nothing may come of it.
@@ -271,7 +282,8 @@ pub fn judged_at_once<T>(ask: impl FnOnce() -> T) -> T {
 /// No more than what can happen: a loan appears where the workers stop, so an object that was admitted stays so until this
 /// one may have stopped. A range can be lent, so each indexed slot is asked about by itself.
 ///
-/// What is [`judged_at_once`] never begins again.
+/// What is [`judged_at_once`] never begins again. An allocation into a shared region does ([`growth_asks_again`]), which
+/// waits for a grant over the whole region in the same way.
 #[cfg(debug_assertions)]
 mod asked_again {
     use std::cell::{Cell, RefCell};
@@ -288,6 +300,8 @@ mod asked_again {
         random: u64,
         /// How many accesses it lets pass before the next one begins again.
         pass: u64,
+        /// The same for allocations.
+        pass_growth: u64,
         /// [`mt_heap::Heap::possible_stops`] when it began to note what was admitted.
         stops: u64,
         /// The objects admitted since, each with the slot that was asked about, if it was an indexed one.
@@ -299,6 +313,7 @@ mod asked_again {
             RefCell::new(Asked {
                 random: 0x9e37_79b9_7f4a_7c15,
                 pass: 0,
+                pass_growth: 0,
                 stops: 0,
                 admitted: Vec::new(),
             })
@@ -320,14 +335,49 @@ mod asked_again {
     /// Nobody's grant.
     const RETURNED: LeaseIdx = LeaseIdx::new(u32::MAX, u32::MAX);
 
-    /// The grant that the access waits for, if it is one of those.
-    pub(super) fn now(at: At<'_>, op: Access) -> Option<LeaseIdx> {
+    /// About one access in how many begins again; 0 for none.
+    fn one_in() -> u64 {
         static ONE_IN: OnceLock<u64> = OnceLock::new();
-        let one_in = *ONE_IN.get_or_init(|| {
+        *ONE_IN.get_or_init(|| {
             (std::env::var("MANYTALK_ACCESS_ASKS").ok())
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(0)
-        });
+        })
+    }
+
+    impl Asked {
+        /// How many pass after one that begins again. What makes many of them has to come to its end, so now and
+        /// then a great many pass.
+        fn next_pass(&mut self, one_in: u64) -> u64 {
+            self.random ^= self.random << 13;
+            self.random ^= self.random >> 7;
+            self.random ^= self.random << 17;
+            match self.random % 8 {
+                0 => 2_000_000,
+                _ => (self.random >> 8) % (2 * one_in),
+            }
+        }
+    }
+
+    /// The grant that the allocation waits for, if it is one of those.
+    pub(super) fn growth() -> Option<LeaseIdx> {
+        let one_in = one_in();
+        if one_in == 0 || AT_ONCE.get() {
+            return None;
+        }
+        ASKED.with_borrow_mut(|asked| {
+            if asked.pass_growth > 0 {
+                asked.pass_growth -= 1;
+                return None;
+            }
+            asked.pass_growth = asked.next_pass(one_in);
+            Some(RETURNED)
+        })
+    }
+
+    /// The grant that the access waits for, if it is one of those.
+    pub(super) fn now(at: At<'_>, op: Access) -> Option<LeaseIdx> {
+        let one_in = one_in();
         if one_in == 0 || !at.oop.is_reference() || AT_ONCE.get() {
             return None;
         }
@@ -349,9 +399,6 @@ mod asked_again {
             if passed {
                 return None;
             }
-            asked.random ^= asked.random << 13;
-            asked.random ^= asked.random >> 7;
-            asked.random ^= asked.random << 17;
             if asked.pass > 0 {
                 asked.pass -= 1;
                 if asked.admitted.len() < asked.admitted.capacity() {
@@ -359,11 +406,7 @@ mod asked_again {
                 }
                 return None;
             }
-            // A primitive of many accesses has to come to its end, so now and then many pass.
-            asked.pass = match asked.random % 8 {
-                0 => 2_000_000,
-                _ => (asked.random >> 8) % (2 * one_in),
-            };
+            asked.pass = asked.next_pass(one_in);
             Some(RETURNED)
         })
     }

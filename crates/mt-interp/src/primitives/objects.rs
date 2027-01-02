@@ -12,11 +12,11 @@ use mt_heap::method_dictionary::{
     Inserted, MIN_CAPACITY, MethodDictionary, capacity_for, has_room, shrunk_capacity,
 };
 use mt_heap::{AllocRequest, Heap};
-use mt_process::{FaultCompletion, Marker, NativeKind, Process};
+use mt_process::{CopyBegun, FaultCompletion, Marker, NativeKind, Process};
 
 use super::{PrimCall, PrimResult, fault, int_arg, read_arguments};
 use crate::placeholders::global_names;
-use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, symbol_is};
+use crate::runtime::{AllocFault, rt_int, rt_set_slot, rt_slot, small, symbol_is};
 use crate::send::{Resolved, malformed_dictionary};
 use crate::transactions::{InAttempt, Mode};
 use crate::{Interpreter, VmError};
@@ -974,6 +974,16 @@ pub fn basic_size(
 /// or by a fault at the read of a shared receiver's slot, gives the quota its charge back
 /// ([`Interpreter::refund_refused`]; §28.2).
 ///
+/// **The four steps of §28.2.** The destination is asked first, before a field is read, and a second time once
+/// every field is read and validated: what is allocated between the two is storage of the copy and becomes an
+/// object of the region as the second question admits it, or is dropped. Only a shared region can answer the two
+/// differently. Another execution may lend it meanwhile, and nobody but the process itself lends, seals or gives
+/// away one of its own. No safepoint lies between the second question and the answer.
+///
+/// A wait for a grant has the send issued again from its start, and what is behind the copy isn't done twice
+/// ([`CopyBegun`]). One whose read waits has its destination's admission behind it: to ask again would cost it
+/// the turn of its slot. One that waits at its acceptance holds its storage, filled, and reads no field again.
+///
 /// Its allocation and its fill in mode `M`'s form (ADR-037 F.3; slice WS-Y4, the review RV-Y4's
 /// N3): `::<Plain>` the global path and the stores with no test of `--low-latency`,
 /// `::<PlainLowLatency>` the local route and the engaged stores with none; a shared receiver's
@@ -993,6 +1003,11 @@ pub fn shallow_copy<M: Mode>(
     {
         return ret(receiver);
     }
+    let target = match process.copying.take() {
+        None => interp.copy_target(heap, process, receiver)?,
+        Some(CopyBegun::Admitted) => interp.destination_of_begun_copy(process)?,
+        Some(CopyBegun::Filled(copy)) => return accept_copy(interp, heap, process, copy),
+    };
     // Authority check on the contents before copying (protected receivers fail; every slot
     // of an object with lent ranges, ADR-018 B.4 step 4).
     if let Err(f) = crate::local_grants::resolve_object_of(
@@ -1002,10 +1017,9 @@ pub fn shallow_copy<M: Mode>(
         receiver,
         mt_authority::Access::Read,
     ) {
-        return Ok(fault(interp, heap, process, call, f));
+        return Ok(copy_read_fault(interp, heap, process, call, target, f));
     }
     let len = interp.logical_len(heap, receiver);
-    let target = interp.copy_target(heap, process, receiver)?;
     let rule = interp.fill_rule(target);
     let request = AllocRequest::new(heap.class_index(receiver), heap.format(receiver), len)
         .in_branch(heap.branch(receiver))
@@ -1044,9 +1058,46 @@ pub fn shallow_copy<M: Mode>(
         interp.refund_refused(heap, process, copy);
     }
     match copied? {
+        Ok(()) if target.is_shared() => accept_copy(interp, heap, process, copy),
         Ok(()) => ret(copy),
-        Err(f) => Ok(fault(interp, heap, process, call, f)),
+        Err(f) => Ok(copy_read_fault(interp, heap, process, call, target, f)),
     }
+}
+
+/// The `fault` of [`shallow_copy`]'s read of its receiver (§28.2, step 2). If it waits, `target` has admitted the
+/// copy.
+#[cold]
+fn copy_read_fault(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    target: crate::allocation::AllocTarget,
+    f: AccessFault,
+) -> PrimResult {
+    let answer = fault(interp, heap, process, call, f);
+    if target.is_shared() && process.attempt.is_none() && matches!(answer, PrimResult::Park(_)) {
+        process.copying = Some(CopyBegun::Admitted);
+    }
+    answer
+}
+
+/// The acceptance of [`shallow_copy`] (§28.2, step 4) into the selected shared region, as `new` is accepted there:
+/// `copy`, filled, is the region's from here on, or waits for the grant that excludes it, or is dropped.
+fn accept_copy(interp: &mut Interpreter, heap: &mut Heap, process: &mut Process, copy: Oop) -> Out {
+    let Err(refused) = interp.alloc_target(heap, process) else {
+        return ret(copy);
+    };
+    if let AllocFault::RegionLent(AccessFault::Coordinate(lease)) = refused
+        && process.attempt.is_none()
+    {
+        // Its reads are made, so others need not wait for them. An allocation waits in no order (§4.14.5).
+        interp.release_ticket(process);
+        let answer = interp.park_on_local_grant(heap, process, lease);
+        process.copying = Some(CopyBegun::Filled(copy));
+        return Ok(answer);
+    }
+    Err(refused.into())
 }
 
 /// [`shallow_copy`]'s copy of `len` slots (bytes, words) of `receiver`, owner-only storage, into

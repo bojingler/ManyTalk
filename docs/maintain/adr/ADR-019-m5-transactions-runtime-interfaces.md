@@ -6604,7 +6604,7 @@ slot numbers. After a changed layout these may be others.
 ## Amendment (I: the waiting-access selection, 2027-01-01)
 
 §4.14.5 "Waiting accesses to the objects of a shared region": inside `SharedRegion awaitAccessDuring:` a slot access that an ordinary grant suspends waits
-for the grant. F-34.3-436 to F-34.3-441. The allocation that a grant excludes (F-34.3-442 to -445, and the copies of F-34.3-610 to -614) is a slice of its own.
+for the grant. F-34.3-436 to F-34.3-441. The allocation that a grant excludes, and the copies, are the next amendment.
 
 **The wait is the one of F.3.** Every place that reads or writes a slot can already wait for another transaction's grant and make its access again from
 its start: a bytecode, a primitive that reports its faults through `primitives::fault`, an attempt at its retry point. So nothing of the kind is built a
@@ -6650,3 +6650,34 @@ four on three workers, and no primitive stores before it asks.
 **Rejected:** a list of waiting accesses for each grant, in the order of their slots, which a return would walk: an access that waits on for another grant would
 lose its place. And a frame beneath the re-executed instruction, as I.2's for a `SharedStorage`: the frames of a bytecode's own activation would have to lie
 above it.
+
+## Amendment (J.2: an allocation waits in the selection, and a copy takes four steps, 2027-01-02)
+
+§4.14.5 "Waiting allocation" and §28.2 "The destination at the acceptance". F-34.3-442 to F-34.3-445 and F-34.3-610 to F-34.3-614.
+
+**The allocation.** Inside `SharedRegion awaitAccessDuring:` an allocation into a shared region that an ordinary grant over the whole region excludes waits for
+that grant. `growth_admitted` answers `Coordinate(lease)` where it would answer `Suspended`, for the outermost such grant
+(`AuthorityTables::growth_awaited`), unless the process or a structured ancestor holds one. The rest was there for another transaction's grant:
+`allocation_waits` parks the primitive, which begins again from its start, or has the attempt retry. It waits in the grant's queue alone, without a
+ticket: no allocation conflicts with another. An exception, a block and a value under construction go to the working domain as before, which is asked
+for nothing. And `AllocationDomain admitsAllocation`, a question, waits for no ordinary grant: it answers false, so that a report on a failure goes
+elsewhere at once.
+
+**The copy** (`shallowCopy`) asked for its receiver first and for its destination once. It now asks for the destination before it reads, so that a sealed
+region refuses a copy that would otherwise wait to read, and a second time when every field is read and validated. What it allocates in between
+is storage of the copy. It becomes an object of the region when the second question admits it, with no safepoint between that and the answer, or is
+garbage that nobody has seen. Until now a loan that began while the allocation stopped was overlooked: the copy read after the loan had begun, and
+joined the region all the same. For `new` that was and is no fault, since a fresh object says nothing about when it was made.
+
+**What a wait leaves behind it.** A primitive that waits begins again from its start, and for a copy that would be wrong twice. One whose read waits would
+ask for its destination again: if that is lent meanwhile, the copy waits for it, and a writer that began to wait for the same variable later goes first
+(§4.14.2). And one that waits at its acceptance would read again, which §28.2 rules out. So the process remembers how far the copy has come
+(`Process::copying`, `CopyBegun`): that the destination has admitted it, or the filled storage itself, which a collection then finds there. It is set as
+the copy parks, taken as the send is issued again, and gone with the wait, as the ticket is: after a cancellation, and where the send finds another method.
+At the acceptance the ticket of the variable leaves, since the reads are made. In a transaction nothing is remembered: the attempt begins again as a whole.
+
+**Accesses made to begin again** (`MANYTALK_ACCESS_ASKS`, above) include these allocations. The whole suite passes so with one in two under the reference
+executor and one in four on three workers.
+
+**Rejected:** a buffer for what has been read, from which the object is made at the acceptance. Every copy would be made twice, or the one into a shared region
+in a way of its own; and the buffer would need what the filled storage has already, a root.

@@ -3440,6 +3440,31 @@ impl AuthorityTables {
         }
     }
 
+    /// Which grant an ordinary allocation by `ctx` into the shared region `region`, which a grant over the whole
+    /// region excludes, waits for inside a waiting-access selection (§4.14.5 "Waiting allocation"): as
+    /// [`awaited`](Self::awaited) for a write at the region's root, ranges and subregions left out. `None` where
+    /// the allocation signals at once: the execution or a structured ancestor holds such a grant, or the region
+    /// is not shared.
+    pub fn growth_awaited(
+        &self,
+        ctx: &AuthorityContext,
+        region: RegionId,
+        ancestry: &[Pid],
+    ) -> Option<LeaseIdx> {
+        let no_slot = SlotProbe {
+            target: Oop::NULL,
+            hash: 0,
+            first: 0,
+            len: 0,
+            named: false,
+        };
+        let root = self.region(region)?.root_sub.tag();
+        match self.awaited(ctx, root, Access::Write, &no_slot, ancestry) {
+            Awaited::Grant { lease, .. } => Some(lease),
+            Awaited::AtOnce | Awaited::Nothing => None,
+        }
+    }
+
     /// Visits the ordinary grants that suspend `op` by `ctx` on the slots `probe` of an object of the
     /// shared region whose subdivision `tag` names; none for an object of another region. A grant may be
     /// visited twice. One from which a lease of `ctx` over the object was lent on suspends nothing for it

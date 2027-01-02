@@ -17,8 +17,8 @@ Who may do what:
   a signalled exception records its Context, which no shared object may hold, and a completed
   value leaves the region anyway (§4.14.5 'Sharing') —, and the children of a structured
   operation started while I am selected allocate in their invoker's own domain, not in me. While
-  I am lent as a whole an allocation is refused with AccessSuspended before it is made, whoever
-  makes it, but for the holder of an exclusive borrow (§4.12.2).
+  I am lent as a whole an allocation is refused with AccessSuspended before it is made, or waits
+  (below), whoever makes it, but for the holder of an exclusive borrow (§4.12.2).
 - read and write: every execution holding a reference to one of my objects, each read and each
   write of a slot one shared access (§3.3): linearizable outside a transaction, part of the
   transaction's coherent view inside one (§16.3). A store is validated for repeated sharing
@@ -37,8 +37,8 @@ Who may do what:
   every write, the borrower's own included — AccessSuspended, an OwnershipError. A borrower's
   writes stay ordinary shared writes. grants lists the ordinary grants I lend, for my manager.
 - wait: SharedRegion awaitAccessDuring: has the accesses that a borrow suspends wait for its return
-  instead, for everything the process does meanwhile (§4.14.5 'Waiting accesses'). An allocation into
-  me that a borrow of the whole region excludes signals there as well.
+  instead, for everything the process does meanwhile (§4.14.5 'Waiting accesses'), and an allocation into
+  me that a borrow of the whole region excludes as well.
 
 My objects never become a transfer unit or owned storage (TransferUnit define: refuses me), and
 an image keeps no shared region but the boot one, region 0: saving an image while one of me lives
@@ -88,6 +88,10 @@ SharedRegion class >> awaitAccessDuring: aBlock [
 	wait. AccessSuspended all the same where the process itself or one of its structured ancestors holds the borrow, which
 	can't be returned before the access has ended. at: and at:put: on a SharedStorage don't wait: awaitAt: and
 	awaitAt:put: do.
+
+	An allocation into a shared region that is lent as a whole waits too, in no order: by new, in a constructor, or by
+	shallowCopy. That one waits for its receiver, reads it, and then waits for its region if that is lent meanwhile. It reads
+	nothing again.
 
 	The selection belongs to the process and to the time: a structured child forked meanwhile begins with it, a future
 	doesn't, and a block made meanwhile and run later isn't covered. Inside a transaction the attempt begins again once

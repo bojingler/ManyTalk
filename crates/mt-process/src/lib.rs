@@ -774,6 +774,10 @@ pub struct Process {
     /// the access begins to wait, and kept until it has its verdict, so that nobody who began to wait
     /// later goes first. It leaves as [`pending`](Self::pending) does.
     pub access_ticket: Option<(AccessWaitIdx, u64)>,
+    /// How far the process's field-for-field copy into a shared region has come that waits for a grant, outside an
+    /// attempt (§28.2, [`CopyBegun`]). Set as it parks, taken as its send is issued again, and gone with the
+    /// wait, as [`access_ticket`](Self::access_ticket) is.
+    pub copying: Option<CopyBegun>,
     /// The process's attempt table of restricted Level 0 (ADR-022 C.2; [`level0::Level0Table`]):
     /// allocated at its first candidate send (slice WS-L1.1), `None` before and in every process
     /// of a session without `--level0`. An `Arc`, not C.2's `Box`: the helpers running its
@@ -794,6 +798,19 @@ pub struct Process {
     /// to ADR-019 M's `KEPT_ENTRIES`, taken for the next chain's opening instead of a fresh
     /// allocation. `None` before the first chain and in every session but `--level0=broad`'s.
     pub level0_spare: Option<Box<Attempt>>,
+}
+
+/// What a field-for-field copy into a selected shared region has behind it when it waits for a grant (§28.2, the
+/// four steps; ADR-019's amendment "the waiting allocation"). It is issued again from its start, and what is
+/// behind it is not done twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyBegun {
+    /// Its destination has admitted it, step 1, and a read of its receiver waits. It asks for the destination
+    /// only once it has read, or it would lose the turn of the slot that it waits for (§4.14.2).
+    Admitted,
+    /// Every field is read and validated, steps 2 and 3, and the acceptance waits. This is the object, complete:
+    /// storage that nobody has seen, and no member of the region before the copy answers it.
+    Filled(Oop),
 }
 
 impl Process {
@@ -839,6 +856,7 @@ impl Process {
             access_exit: None,
             pending: None,
             access_ticket: None,
+            copying: None,
             level0: None,
             level0_off: 0,
             level0_spare: None,
@@ -895,6 +913,7 @@ impl Process {
             access_exit,
             pending,
             access_ticket,
+            copying,
             level0,
             level0_off,
             // ADR-028 B.3: a cleared chain record holds no oop and is kept for the next life.
@@ -929,6 +948,7 @@ impl Process {
         *access_exit = None;
         *pending = None;
         *access_ticket = None;
+        *copying = None;
         *level0 = None;
         *level0_off = 0;
     }
@@ -954,6 +974,7 @@ impl Process {
         self.attempt = None;
         self.reserved_failure = Oop::NULL;
         self.kept = None;
+        self.copying = None;
         // Nor a speculative one (ADR-022 C.8): the table goes with its owner, a helper's hand-back
         // the last to let it go.
         self.level0 = None;
@@ -1378,6 +1399,7 @@ impl Process {
     /// forgets [`access_exit`](Self::access_exit), so frames dropped later call nothing again.
     /// The frames themselves stay. Allocates nothing.
     pub fn leave_access_waits(&mut self) {
+        self.copying = None;
         let Some(exit) = self.access_exit.take() else {
             return;
         };
@@ -2553,6 +2575,9 @@ impl Process {
         }
         if let Some(suspended) = &mut self.authority.suspended {
             suspended.trace(visitor);
+        }
+        if let Some(CopyBegun::Filled(copy)) = &mut self.copying {
+            visitor(copy);
         }
         // ADR-022 D.7: the attempt table's snapshots, results and the shells in its slots; a
         // shell a helper runs is that worker's root. A running shell holds its owner's table only

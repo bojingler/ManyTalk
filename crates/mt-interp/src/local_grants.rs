@@ -916,13 +916,14 @@ impl Interpreter {
     /// the count at its retry point. Allocation-free (a cancellation's unwind and a settlement run
     /// it). Nothing while the process registered nowhere.
     pub(crate) fn release_pending(&self, process: &mut Process) {
+        process.copying = None;
         self.release_ticket(process);
         self.release_counts(process);
     }
 
     /// Ends the wait of `process`'s access to a slot of an object of a shared region: its ticket leaves, and the
     /// turn of the slot passes on (§4.14.2).
-    fn release_ticket(&self, process: &mut Process) {
+    pub(crate) fn release_ticket(&self, process: &mut Process) {
         if let Some((queue, ticket)) = process.access_ticket.take() {
             let _zone = mt_core::NoAllocZone::enter();
             let left = self.authority.write().leave_access_queue(queue, ticket);
@@ -955,6 +956,7 @@ impl Interpreter {
         if renewed {
             return;
         }
+        process.copying = None;
         self.release_ticket(process);
         let Some(key) = process.pending else {
             return;
@@ -979,7 +981,7 @@ impl Interpreter {
     /// (ADR-020 I.5): one of an ordinary waiter needs the frame that issues its operation again on
     /// top, a transaction's its boundary frame. For the debug assertion of the run loops.
     pub(crate) fn keeps_no_registration(process: &Process) -> bool {
-        (process.pending.is_none() && process.access_ticket.is_none())
+        (process.pending.is_none() && process.access_ticket.is_none() && process.copying.is_none())
             || matches!(
                 process.frames.last().map(|f| f.kind),
                 Some(FrameKind::Native(

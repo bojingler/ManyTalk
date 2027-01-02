@@ -48,7 +48,7 @@
 //! belong to operations refused inside an attempt (`Forbidden` or `Staged`) and run only outside
 //! one.
 
-use mt_authority::tm::{Decider, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
+use mt_authority::tm::{Decided, Decider, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 use mt_authority::{
     Access, AllocationGrantRequest, AllocationRefusal, AuthorityContext, Domain, FootprintId,
     FreshHolder, GrantRefusal, GrantRequest, Ground, Principal, RegionId, Resolution, Selection,
@@ -569,6 +569,14 @@ impl Interpreter {
         selection: Selection,
     ) -> Result<AllocTarget, AllocFault> {
         let (target, lent) = self.selected_domain(process, selection)?;
+        if target.is_shared()
+            && process.attempt.is_none()
+            && let Some(lease) = mt_authority::growth_asks_again()
+        {
+            return Err(AllocFault::RegionLent(
+                mt_authority::AccessFault::Coordinate(lease),
+            ));
+        }
         if lent {
             self.growth_admitted(heap, process, selection.region)?;
         }
@@ -651,6 +659,11 @@ impl Interpreter {
     /// [`mt_authority::AuthorityTables::growth_verdict`]), asked while there is such a grant. A
     /// closed child's verdict goes the way of an access's (ADR-020 D.3, J.3): one that a position
     /// preceding a candidate decides is its `Turn`, any other enters its witness.
+    ///
+    /// Inside a waiting-access selection an ordinary grant over a shared region is waited for and refuses
+    /// nothing, unless the process or a structured ancestor holds one (§4.14.5 "Waiting allocation"): the
+    /// answer is that of another transaction's grant, `Coordinate`, and
+    /// [`allocation_waits`](Self::allocation_waits) has the primitive wait and begin again.
     #[cold]
     #[inline(never)]
     fn growth_admitted(
@@ -663,7 +676,13 @@ impl Interpreter {
         use mt_authority::tm::{VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
         let (decided, root, ground) = {
             let tables = self.authority.read();
-            let decided = tables.growth_verdict(&process.authority, region);
+            let mut decided = tables.growth_verdict(&process.authority, region);
+            if decided.verdict == Err(AccessFault::Suspended)
+                && let Some(ancestry) = &process.authority.awaits
+                && let Some(lease) = tables.growth_awaited(&process.authority, region, ancestry)
+            {
+                decided = Decided::new(Err(AccessFault::Coordinate(lease)), Decider::External);
+            }
             let root = tables.region(region).map(|r| r.root_sub.tag());
             let ground = match (decided.verdict, decided.decider, root) {
                 (
@@ -788,6 +807,19 @@ impl Interpreter {
         }
         let class = self.class_object(heap, heap.class_index(original))?;
         Ok(self.instance_target(heap, process, class)?)
+    }
+
+    /// The destination of a copy that it has admitted already and whose read has waited since (§28.2, step 1;
+    /// [`mt_process::CopyBegun::Admitted`]): the selected shared region, without the question of a grant, which
+    /// comes once more at the acceptance.
+    #[cold]
+    pub(crate) fn destination_of_begun_copy(
+        &self,
+        process: &mut Process,
+    ) -> Result<AllocTarget, AllocFault> {
+        let selection = (process.authority.alloc_stack.last().copied())
+            .expect("a copy that remembers its destination has one selected");
+        Ok(self.selected_domain(process, selection)?.0)
     }
 
     /// Whether the class object `class` declares values (§1.7): its instances are construction
@@ -1006,7 +1038,8 @@ fn charged_quota(process: &Process, tag: Tag) -> Option<LeaseIdx> {
 
 impl Interpreter {
     /// How the send waits when `error` is no refusal but an allocation into a selected region that
-    /// only another transaction's grant over the whole region excludes (§4.16.6), or that a
+    /// only another transaction's grant over the whole region excludes (§4.16.6), or, inside a
+    /// waiting-access selection, an ordinary one over a shared region (§4.14.5), or that a
     /// position preceding a candidate decides (ADR-020 J.3): the primitive parks or its attempt
     /// retries, as for an access (`primitives::fault`), its receiver and arguments in place, and
     /// is issued again from its start. `None` for every other error, which

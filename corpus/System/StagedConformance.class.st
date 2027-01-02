@@ -135,8 +135,7 @@ StagedConformance class >> initialize [
 		deviations: #(
 			#'contexts of live activations only'
 			#'protected runtime objects'
-			#'direct shared allocation by children'
-			#'waiting-access selection');
+			#'direct shared allocation by children');
 		complete
 ]
 

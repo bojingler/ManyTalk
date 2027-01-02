@@ -293,7 +293,8 @@ region already sealed may be selected.
   there is a grant to ask about. Only then `AuthorityTables::growth_verdict` decides, as for a write
   of the region as a whole: an exclusive borrow excludes everybody but its innermost holder, a
   read-only one everybody. That holds for a shared region too, whoever lent it. Another
-  transaction's grant alone makes the allocation wait like an access (§4.16.6; `allocation_waits`).
+  transaction's grant alone makes the allocation wait like an access (§4.16.6; `allocation_waits`), and so does
+  an ordinary one over a shared region inside `SharedRegion awaitAccessDuring:` (§4.14.5; `growth_awaited`).
   Inside an attempt the answer is placed in the view, refused or not, so that no transaction is
   established whose objects joined a region that is lent.
   Borrows of ranges and subregions exclude no allocation.
@@ -302,6 +303,10 @@ region already sealed may be selected.
   (`alloc_tag`) and a structured operation for its children's default domain (`children_default`),
   before one is accepted. Compiled code has no allocation of its own, and `--low-latency`'s local
   route and Level 0 leave an allocation under a selection to these primitives.
+- **A copy asks twice** (§28.2; `shallow_copy`): before it reads a field, and again once it has read and validated all of them,
+  since a shared region may be lent meanwhile. What it has allocated is no object of the region before the second answer. If it
+  waits for a grant, it begins again, and `Process::copying` says what is behind it: the first answer, or the filled
+  storage.
 - **Where the objects lie** is noted with each allocation into an owned region (`Interpreter::note_allocation`,
   `mt_heap::Stretches`), for the transfer that asks for all of them
   ([the members of a transfer unit](#the-quiescence-handshake)).
