@@ -5844,9 +5844,10 @@ ToolSession >> refusalOf: aBlock [
 
 { #category : #'operations - inspector' }
 ToolSession >> readFailureOf: anObject [
-	"nil when this session's task may read anObject's state, else the OwnershipError — AccessSuspended among them, while a live grant suspends the access — that says it may not (section 28.2: reflection never bypasses an authority rule; ADR-021 D.3). The probe reads one slot through the access barrier and never follows the reference it answers: the first named instance variable when the class declares any (instVarAt:), else the first indexed slot (basicAt:). A runtime-protected object — a Future, a Process, a SharedRegion, compiled code — refuses basicAt: to every reader, its slots being its protocol's (section 28.2), and describes itself through that protocol instead, so an indexed object whose basicAt: is refused is unreadable only when its printString is refused too. A value is readable by every execution (section 1) and an object without slots has no state to protect."
+	"nil when this session's task may read anObject's state, else the OwnershipError — AccessSuspended among them, while a live grant suspends the access — that says it may not (section 28.2: reflection never bypasses an authority rule; ADR-021 D.3). The probe reads one slot through the access barrier and never follows the reference it answers: the first named instance variable when the class declares any (instVarAt:), else the first indexed slot (basicAt:). A runtime-protected object — a Future, a Process, a SharedRegion, compiled code — refuses basicAt: to every reader, its slots being its protocol's (section 28.2), and describes itself through that protocol instead, so an indexed object whose basicAt: is refused is unreadable only when its printString is refused too. A value is readable by every execution (section 1), a class tells everybody what it is, whether or not it has variables of its own, and an object without slots has no state to protect."
 	(self isStandIn: anObject) ifTrue: [ ^ nil ].
 	anObject isValue ifTrue: [ ^ nil ].
+	(Behavior isClass: anObject) ifTrue: [ ^ nil ].
 	(Behavior allInstanceVariableNamesOf: (Behavior classOf: anObject)) isEmpty ifFalse: [ ^ self refusalOf: [ anObject instVarAt: 1 ] ].
 	anObject basicSize = 0 ifTrue: [ ^ nil ].
 	(self refusalOf: [ anObject basicAt: 1 ]) isNil ifTrue: [ ^ nil ].
@@ -5977,6 +5978,8 @@ ToolSession >> inspectFields: args id: id [
 	failure isNil ifFalse: [ ^ self replyNotReadable: id object: object failure: failure ].
 	(self isStandIn: object) ifTrue: [
 		^ self reply: id result: { self describeField: 'oid' value: object oid. self describeField: 'timeline' value: object timeline } ].
+	"Nobody reads a class by its slots, for it is a protected object (section 28.2); the browser shows its variables."
+	(Behavior isClass: object) ifTrue: [ ^ self reply: id result: #() ].
 	slots := object basicNamedSlotsAfter: nil names: true.
 	self
 		reply: id

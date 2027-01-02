@@ -4655,6 +4655,19 @@ ToolSessionTest >> testListsADurableSessionsActorsAndTheTurnsTheyRun [
 	self assert: (kept at: 'ref') isInteger
 ]
 
+{ #category : #tests }
+ToolSessionTest >> testInspectsAClass [
+	"A class, one with variables of its own and a metaclass: what each is, no fields and no elements (section 28.1, 28.2)."
+	| session |
+	session := ToolSession on: connection.
+	#('OrderedCollection' 'ClassSideFormsFixture' 'OrderedCollection class') do: [ :source |
+		| ref |
+		ref := (self evaluate: source in: session) at: 'object'.
+		self assert: { source. 'class' } equals: (#('printString' 'kind') asArray collect: [ :key | ((self ask: session op: 'inspect.object' ref: ref) at: 'result') at: key ]).
+		self assert: #() asArray equals: ((self ask: session op: 'inspect.fields' ref: ref) at: 'result').
+		self assert: 0 equals: (((self ask: session op: 'inspect.elements' args: (self args: { 'ref'. ref })) at: 'result') at: 'size') ]
+]
+
 { #category : #'tests - cuts' }
 ToolSessionTest >> testPagesTheIndexedElements [
 	"inspect.elements { ref, from?, limit? } (ADR-021 D.3; slice WS-E9.2, the paging the owner cut from 0.1): the indexed elements of an inspected object a page at a time through basicSize and basicAt:, under the session's authority — the first page (elementsPageDefault elements from 1), a page past it (from 257: the 44 left of 300), none past the end —, each element described as a field is, an element with state with a handle of its own, an immediate without; a protocol object and an object without indexed slots answer size 0; the refusals — from below 1, a limit beyond elementsPageMaximum — are badRequests, an unknown ref notFound."
