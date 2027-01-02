@@ -3173,8 +3173,15 @@ McpEndpoint >> progressOfWork [
 { #category : #'work beside' }
 McpEndpoint >> lookAtWork [
 	"Whether the work still moves (McpWork >> look). One that has stood still for stillMillis, or goes on for workMillis in all, is no work any more: no ping is answered then, and the supervisor, which asks by one, restarts the image (J.6)."
+	inputEnded ifTrue: [ work ignore: self evaluationsGivenUp ].
 	work lookWithin: stillMillis inAll: workMillis.
 	work stands ifFalse: [ self answerHeldPings ]
+]
+
+{ #category : #'work beside' }
+McpEndpoint >> evaluationsGivenUp [
+	"The pids of the evaluations that run on though their calls were answered, in a cleanup that never ends for instance (§8.3): no work waits for those."
+	^ ((workspaces select: [ :each | each current isNil and: [ each waitingNow isNil ] ]) collect: [ :each | each evaluationPid ]) select: [ :each | each notNil ]
 ]
 
 { #category : #'work beside' }

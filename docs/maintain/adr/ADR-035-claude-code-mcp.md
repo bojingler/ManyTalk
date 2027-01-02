@@ -11001,8 +11001,11 @@ input too, after 250 ms. Then the 5 s began with everything put aside: of 595 sa
   asks for it, and so the phase and the 5 s follow. No primitive more.
 - **The guards stay.** A work that stands still (`still`) counts as none after the end of the input, for the supervisor asks by no ping then. An endpoint that says nothing for 60 s, which it does every 200 ms while it waits, counts
   as stuck. A signal and an output that is gone end the input at once, as before.
-- **Nothing is cut off without a word.** When the image has ended, the supervisor answers each request that got no answer as not completed, a `tools/call` with the tag `stopped`, and standard error names the first ten. That holds for
-  a signal's stop too, which drops what the image hasn't taken.
+- **Nothing is cut off without a word.** When the image has ended, the supervisor answers each request that got no answer, a `tools/call` with the tag `stopped`, and standard error names the first ten. What the image had not been
+  handed, such as the lines behind a signal, was not begun, and the answer says so. Of the rest nobody knows how far it came, for a write may be done and its answer not out: the words ask to look, and not to make the call again.
+- A rewind as the last line is done on the files when the input has ended. The next image is started all the same, and answers it (`Inbox::owes` from the host, until the image speaks).
+- An evaluation that was given up and runs on for ever in a cleanup is no sign that a work moves, once the input has ended (`McpWork >> ignore:`). Evaluations that are still open are: the image waits for them anyway, at most as
+  long as their limits.
 - **An evaluation or a test run from before the end of the input goes to its end too**, within its own limit, and so does one that waits for it in the workspace (`McpEndpoint >> finishCalls`). Until then a stop answered them
   `closed`, and a script that piped one in and closed the input got no result. One that waits at its error has answered its call already, and nobody can choose any more; nor can anybody give an approval. Nobody waits for those.
 - A signal and an output that nobody reads end all of it at once, as before: `stdioReadLine` answers 0 then, and no empty ByteArray. So does Claude Code on macOS, which sends a signal first. On Windows it closes the input

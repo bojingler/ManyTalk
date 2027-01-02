@@ -1991,6 +1991,7 @@ pub(crate) fn mcp(parent: McpParent) -> ExitCode {
         start: parent.start.clone(),
         ever_ready: false,
         watch: Watch::new(limits, Instant::now()),
+        late: Vec::new(),
         restarting: None,
         floor: parent.floor,
         taken: None,
@@ -2003,22 +2004,44 @@ pub(crate) fn mcp(parent: McpParent) -> ExitCode {
         }
     };
     let Ending::Code(code) = state.serve(&mut running, &inbox, &client, parent.termination);
+    // What the reader still hands on, which a signal overtook: a moment, and no longer than it comes.
+    let until = Instant::now() + Duration::from_millis(50);
+    while Instant::now() < until
+        && let Ok(event) = inbox.recv_timeout(Duration::from_millis(5))
+    {
+        if let Event::Client(Read1::Line(line)) = event {
+            state.late.push(line);
+        }
+    }
+    for line in std::mem::take(&mut state.late) {
+        // Under no child's number: a request that no image was handed.
+        let _ = state.tracker.client_line(&line, UNBEGUN, Instant::now());
+    }
     tell_unanswered(&mut state.tracker, &client);
     let _ = client.output.close(Duration::from_millis(500));
     code
 }
 
+/// The number of the child that a request went to which came too late for any.
+const UNBEGUN: u64 = u64::MAX;
+
 /// What a stop cut off is no silent loss: each call that the client sent and the image did not answer
-/// is answered as not completed, and standard error names them.
+/// is answered, and standard error names them.
 fn tell_unanswered(tracker: &mut Tracker, client: &Channel) {
     let unanswered = tracker.take_unanswered();
     if unanswered.is_empty() {
         return;
     }
     for request in &unanswered {
-        let _ = client
-            .output
-            .write_line(&tagged_answer_line(request, "stopped", CUT_OFF));
+        let _ = client.output.write_line(&tagged_answer_line(
+            request,
+            "stopped",
+            if request.generation == UNBEGUN {
+                NOT_BEGUN
+            } else {
+                CUT_OFF
+            },
+        ));
     }
     const NAMED: usize = 10;
     let mut names: Vec<String> = unanswered
@@ -2030,7 +2053,7 @@ fn tell_unanswered(tracker: &mut Tracker, client: &Channel) {
         names.push(format!("and {} more", unanswered.len() - NAMED));
     }
     errln!(
-        "manytalk mcp: {} without an answer when the image stopped, answered as not completed: {}",
+        "manytalk mcp: {} without an answer when the image stopped, and answered as such: {}",
         match unanswered.len() {
             1 => "1 request was".to_string(),
             n => format!("{n} requests were"),
@@ -2040,9 +2063,12 @@ fn tell_unanswered(tracker: &mut Tracker, client: &Channel) {
 }
 
 /// What a request is answered that a stop cut off.
-const CUT_OFF: &str = "The server stopped before this was done: it was not completed, or only a \
-                       part of it. Start the server again and look what is there before you make \
-                       the call again.";
+const CUT_OFF: &str = "The server stopped before it answered this call, and can't say how far it \
+                       came: it may be done, or a part of it, or nothing. Start the server again \
+                       and look what is there before you make the call again.";
+
+/// And one that came when the image was stopping already.
+const NOT_BEGUN: &str = "The server stopped before it took this call: nothing of it was done.";
 
 /// The parent's reader of the client's standard input: each line, at most [`MAX_LINE`] kept, as an
 /// event, traced; the end as one.
@@ -2089,6 +2115,8 @@ struct Parent {
     start: Vec<(String, Value)>,
     ever_ready: bool,
     watch: Watch,
+    /// The client's lines that came once the image was told to stop: nothing took them.
+    late: Vec<Vec<u8>>,
     /// What the last restart was for, until its child is ready.
     restarting: Option<String>,
     /// While the parent serves the project read-only, its watch on the marker (ADR-035 K.7; slice
@@ -2276,7 +2304,9 @@ impl Parent {
             }
             match event {
                 Ok(Event::Client(Read1::Line(line))) => {
-                    if stopping.is_none() {
+                    if stopping.is_some() {
+                        self.late.push(line);
+                    } else {
                         match self.tracker.client_line(&line, running.generation, now) {
                             ClientLine::Child => {
                                 running.tell_requests(&self.tracker);
@@ -2721,6 +2751,7 @@ pub(crate) fn serve_http(
         start,
         ever_ready: false,
         watch: Watch::new(limits, Instant::now()),
+        late: Vec::new(),
         restarting: None,
         floor,
         taken: None,

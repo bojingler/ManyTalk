@@ -1714,8 +1714,9 @@ all the same. After the end of the input the image first answers every line that
 takes, and then begins its stop, from where the 5 s count. So a script may pipe in its calls and close the input. An
 `evaluate` or `run_tests` has its own limit (`timeoutSeconds`, 60 s by default). One that waits at its error
 has answered its call, and nobody can choose any more: for that the image doesn't wait, nor for an approval. A call that stands still for the supervisor's `still`
-(60 s, below) is ended with it. What a stop cuts off is answered as not completed, a `tools/call` with the tag
-`stopped`, and standard error names it. The supervisor waits while the image owes an answer to one of them (or works on the
+(60 s, below) is ended with it. What a stop cuts off is answered too, a `tools/call` with the tag
+`stopped`: that it was not begun, for what the image had not been handed, or else that nobody can say how far it came. Standard
+error names it. A `rewind_image` at the end is answered by the image that it starts, which then stops. The supervisor waits while the image owes an answer to one of them (or works on the
 host's side, or collects) and its health lines say it is alive, with no limit of its own. One left
 idle — every line answered, no host work or collection under way — that has not begun its stop
 within the supervisor's `stop` (5 s, below; slice WS-K63) is killed as a hung one — `manytalk mcp:

@@ -1629,6 +1629,8 @@ pub fn body(config: &Body, channel: &Arc<Channel>, progress: &HostProgress) -> E
                 // The rewind's file work is a start's step: no slice deadline (slice WS-RJ2).
                 progress.enter(Phase::Building);
                 errln!("manytalk mcp: {}", restart(journal, &request));
+                // The next image answers the call, though the input may have ended behind it.
+                channel.input.owes(1);
                 // Slice WS-CC3: the browser opened once; the next image opens nothing.
                 config.open = config.open.after();
                 if let Some(project) = &mut config.project
@@ -1689,8 +1691,16 @@ fn serve_body(
     journal: &mut Option<Arc<crate::journal::Journal>>,
 ) -> Result<Service, String> {
     // The review's m4: the channel's end is read between the start's steps; the build and the
-    // image's load are single steps of the host's and run to their end first (C.3).
-    if let Some(ended) = channel.input.ended() {
+    // image's load are single steps of the host's and run to their end first (C.3). An image that
+    // has a rewind's call to answer is no start that the end of the input overtakes.
+    let owes_answer = channel.input.in_hand() > 0;
+    let overtaken = || {
+        channel
+            .input
+            .ended()
+            .filter(|ended| !owes_answer || *ended != Ended::Input)
+    };
+    if let Some(ended) = overtaken() {
         return Ok(Service::Exit(stopped_before_serving(ended)));
     }
     progress.enter(Phase::Building);
@@ -1730,7 +1740,7 @@ fn serve_body(
         .as_ref()
         .and(config.project.as_ref())
         .map(|_| OwnImage(image.clone()));
-    if let Some(ended) = channel.input.ended() {
+    if let Some(ended) = overtaken() {
         return Ok(Service::Exit(stopped_before_serving(ended)));
     }
     progress.enter(Phase::Loading);
@@ -1744,7 +1754,7 @@ fn serve_body(
     let mut session =
         Session::open_with(&image, false, &options).map_err(|error| error.to_string())?;
     progress.watch_heap(session.heap.shared());
-    if let Some(ended) = channel.input.ended() {
+    if let Some(ended) = overtaken() {
         return Ok(Service::Exit(stopped_before_serving(ended)));
     }
     session.warn_if_pre_boot("mcp");
@@ -1812,7 +1822,7 @@ fn serve_body(
     // The setup in slices, the channel's end read between them (the review's m4).
     let setup_started = Instant::now();
     let pair = loop {
-        if let Some(ended) = channel.input.ended() {
+        if let Some(ended) = overtaken() {
             session.stop_workers();
             return Ok(Service::Exit(stopped_before_serving(ended)));
         }
@@ -1901,8 +1911,8 @@ fn serve_body(
         .executor()
         .readmit(process)
         .map_err(|error| error.to_string())?;
-    // An image before this one, which a rewind replaced, may have left its word.
-    channel.input.owes(0);
+    // What it has in hand from a rewind it says itself from here on.
+    channel.input.excuse();
     progress.enter(Phase::Serving);
     // ADR-021 D.5: from now on an unhandled error's report goes to the Transcript, which the
     // endpoint keeps and standard error shows.

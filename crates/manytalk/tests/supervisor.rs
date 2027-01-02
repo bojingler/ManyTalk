@@ -1021,6 +1021,86 @@ fn a_long_call_before_the_end_of_the_input_is_done_and_those_behind_it() {
     });
 }
 
+/// A rewind as the last line: the files go back, and the image that is built from them answers the
+/// call, though the input has ended behind it, and stops then.
+#[test]
+fn a_rewind_before_the_end_of_the_input_is_answered_by_the_next_image() {
+    let Some(project) = shapes("piped-rewind") else {
+        return;
+    };
+    let source = project.join("src/Shapes/Shape.class.st");
+    let before = std::fs::read_to_string(&source).unwrap();
+    let mut mcp = Mcp::start(&project_args(&project));
+    mcp.initialize();
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let workspace = json_string(&opened, "workspace").expect("a handle");
+    let stdin = mcp.stdin.as_mut().expect("standard input is open");
+    stdin
+        .write_all(queued_saves(&workspace, 1).as_bytes())
+        .unwrap();
+    stdin.flush().unwrap();
+    let saved = mcp.response(100);
+    assert!(saved.contains("\"isError\":false"), "{saved}");
+    assert_ne!(std::fs::read_to_string(&source).unwrap(), before);
+    mcp.send(&call(2, "rewind_image", "{}"));
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(PATIENCE);
+    let answer = lines.iter().find(|line| is_response_to(line, 2));
+    assert!(
+        answer.is_some_and(|answer| answer.contains("\"isError\":false")),
+        "the rewind was answered {answer:?}; standard error:\n{errors}"
+    );
+    assert!(status.success(), "{status:?}\n{errors}");
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), before);
+}
+
+/// A signal right behind many calls: the image takes few, and each of the others that the command has
+/// read is answered too, as one of which nothing was done. What the pipe still holds then nobody has read:
+/// 64 KiB at most, some 250 of these lines.
+#[cfg(unix)]
+#[test]
+fn a_signal_right_behind_many_calls_leaves_none_that_was_read_without_an_answer() {
+    let Some(project) = shapes("signal-behind-many") else {
+        return;
+    };
+    let count = 1_000;
+    let mut mcp = Mcp::start(&project_args(&project));
+    mcp.initialize();
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let workspace = json_string(&opened, "workspace").expect("a handle");
+    let stdin = mcp.stdin.as_mut().expect("standard input is open");
+    stdin
+        .write_all(queued_saves(&workspace, count).as_bytes())
+        .unwrap();
+    stdin.flush().unwrap();
+    signal(mcp.child.id(), "TERM");
+    let (_, lines, errors) = mcp.exit_within(PATIENCE);
+    let source = std::fs::read_to_string(project.join("src/Shapes/Shape.class.st")).unwrap();
+    let mut answered = 0;
+    for n in 0..count {
+        let answers: Vec<&String> = lines
+            .iter()
+            .filter(|line| is_response_to(line, 100 + n))
+            .collect();
+        assert!(answers.len() <= 1, "save {n}: {answers:?}");
+        let Some(answer) = answers.first() else {
+            continue;
+        };
+        answered += 1;
+        if answer.contains("nothing of it was done") {
+            assert!(
+                !source.contains(&format!("k63queued{n} ")),
+                "save {n} is there, and its answer says that nothing was done"
+            );
+        }
+    }
+    println!("{answered} of {count} answered");
+    assert!(
+        answered >= count - 300,
+        "{answered} of {count} answered; standard error:\n{errors}"
+    );
+}
+
 /// Evaluations that a script pipes in before it closes the input are answered, each within its own
 /// limit, also those that wait for one before them: here one that takes longer than the stop may (5 s),
 /// one that never ends, and one behind them. Then the image stops cleanly.
@@ -1093,6 +1173,53 @@ fn a_call_that_stands_still_at_the_end_of_the_input_is_ended_and_named() {
             && errors.contains("and 2 more"),
         "{errors}"
     );
+}
+
+/// The same beside an evaluation that was given up at its limit and runs on for ever in a cleanup: that
+/// is no sign that the call which stands still moves.
+#[test]
+fn a_call_that_stands_still_beside_an_evaluation_without_an_end_is_ended() {
+    let Some(project) = shapes("stands-beside") else {
+        return;
+    };
+    let mut command = manytalk();
+    command.env("MANYTALK_SUPERVISOR_LIMITS", "still=2,stop=5");
+    let mut mcp = Mcp::spawn_with(command, &project_args(&project));
+    mcp.initialize();
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let other = json_string(&opened, "workspace").expect("a handle");
+    let opened = mcp.ask(2, &call(2, "open_workspace", "{}"));
+    let workspace = json_string(&opened, "workspace").expect("a handle");
+    let given_up = mcp.ask(
+        3,
+        &call(
+            3,
+            "evaluate",
+            &format!(
+                r#"{{"workspace":"{other}","source":"[ 1 ] ensure: [ [ true ] whileTrue ]","timeoutSeconds":1}}"#
+            ),
+        ),
+    );
+    assert!(given_up.contains("\"tag\":\"timeout\""), "{given_up}");
+    let delayed = mcp.ask(
+        4,
+        &call(4, "evaluate", &delay_evaluation(&workspace, "stands", 0)),
+    );
+    assert!(delayed.contains("\"isError\":false"), "{delayed}");
+    let stdin = mcp.stdin.as_mut().expect("standard input is open");
+    stdin
+        .write_all(queued_saves(&workspace, 2).as_bytes())
+        .unwrap();
+    stdin.flush().unwrap();
+    mcp.close();
+    let (_, lines, errors) = mcp.exit_within(PATIENCE);
+    for id in [100, 101] {
+        let answer = lines.iter().find(|line| is_response_to(line, id));
+        assert!(
+            answer.is_some_and(|answer| answer.contains("\"tag\":\"stopped\"")),
+            "save {id} was answered {answer:?}; standard error:\n{errors}"
+        );
+    }
 }
 
 /// Slice WS-K63's third review: a signal after the end of the input bounds only the time without

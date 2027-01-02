@@ -6,7 +6,7 @@ The work tells its steps in a storage that both have (newSteps): what is done, o
 Class {
 	#name : #McpWork,
 	#superclass : #IdentityObject,
-	#instVars : [ 'call', 'steps', 'began', 'looked', 'still', 'spent', 'stands', 'pings', 'told' ],
+	#instVars : [ 'call', 'steps', 'began', 'looked', 'still', 'spent', 'stands', 'pings', 'told', 'ignored' ],
 	#classVars : [ 'var Delay', 'var GoesOn' ],
 	#category : 'Mcp-Server'
 }
@@ -92,7 +92,8 @@ McpWork >> setCall: aCallOrNil steps: aStorageOrNil [
 	still := 0.
 	spent := 0.
 	stands := false.
-	pings := OrderedCollection new
+	pings := OrderedCollection new.
+	ignored := #()
 ]
 
 { #category : #accessing }
@@ -164,16 +165,23 @@ McpWork >> lookWithin: someMillis inAll: allMillis [
 ]
 
 { #category : #looking }
+McpWork >> ignore: somePids [
+	"The processes that are no sign of my moving."
+	ignored := somePids
+]
+
+{ #category : #looking }
 McpWork >> anythingMoves [
-	"Whether a process besides the active one runs or could run. The workers are asked first: a look at the processes stops every worker, which one in a long operation does not do before that ends."
+	"Whether a process besides the active one and those ignored runs or could run. The workers are asked first: a look at the processes stops every worker, which one in a long operation does not do before that ends."
 	| workers rows |
 	workers := RuntimeDiagnostics workers.
-	((workers at: 1) == #parallel and: [ (workers at: 3) > 1 ]) ifTrue: [ ^ true ].
+	((workers at: 1) == #parallel and: [ (workers at: 3) > (1 + ignored size) ]) ifTrue: [ ^ true ].
 	"The first row is the active process's."
 	rows := RuntimeDiagnostics processes.
-	2 to: rows size do: [ :index | | state |
-		state := (rows at: index) at: 4.
-		(state == #runnable or: [ state == #running ]) ifTrue: [ ^ true ] ].
+	2 to: rows size do: [ :index | | row state |
+		row := rows at: index.
+		state := row at: 4.
+		((state == #runnable or: [ state == #running ]) and: [ (ignored includes: (row at: 1)) not ]) ifTrue: [ ^ true ] ].
 	^ false
 ]
 
