@@ -1662,8 +1662,15 @@ SourcesWriter >> wordOfKey: aKey [
 ]
 
 { #category : #'disk changes' }
+SourcesWriter >> header: aString says: anotherString [
+	"Whether two class headers, each with its comment, define the same class: by their text, or else as the reader has them (ClassDefinition >> saysTheSameAs:). Compared by the text alone, a header that somebody had written in another form than the image's never counted as taken in."
+	aString trimmed = anotherString trimmed ifTrue: [ ^ true ].
+	^ [ (ClassDefinitionReader read: aString) saysTheSameAs: (ClassDefinitionReader read: anotherString) ] on: Error do: [ :error | error return: false ]
+]
+
+{ #category : #'disk changes' }
 SourcesWriter >> headerTargetOf: aClassOrNil named: aClassName base: baseBytes split: baseSplit disk: diskBytes split: diskSplit [
-	"The class file's header — its comment and definition — as a target when it differs on disk (targetsOfFile:base:disk:), or nil. The image's version is its rendering (headerOf:replacing:); a header the image never wrote may count as changed in both for its formatting alone, which the choice shows."
+	"The class file's header — its comment and definition — as a target when it differs on disk (targetsOfFile:base:disk:), or nil. The image's version is its rendering (headerOf:replacing:); and two headers are the same where they say the same (header:says:): another order, or a category written as a Symbol, is no change."
 	| baseHeader diskHeader image changed |
 	baseHeader := baseSplit ifNotNil: [ :split | baseBytes decodeUtf8From: 1 to: (split at: 1) ].
 	diskHeader := diskSplit ifNotNil: [ :split | diskBytes decodeUtf8From: 1 to: (split at: 1) ].
@@ -1671,10 +1678,10 @@ SourcesWriter >> headerTargetOf: aClassOrNil named: aClassName base: baseBytes s
 	image := aClassOrNil == nil ifTrue: [ nil ] ifFalse: [ self headerOf: aClassOrNil replacing: (diskHeader ifNil: [ baseHeader ifNil: [ '' ] ]) ].
 	(diskHeader isNil
 		ifTrue: [ image isNil ]
-		ifFalse: [ image notNil and: [ image trimmed = diskHeader trimmed ] ]) ifTrue: [ ^ nil ].
+		ifFalse: [ image notNil and: [ self header: image says: diskHeader ] ]) ifTrue: [ ^ nil ].
 	changed := baseHeader isNil
 		ifTrue: [ image notNil ]
-		ifFalse: [ aClassOrNil == nil or: [ (self headerOf: aClassOrNil replacing: baseHeader) trimmed ~= baseHeader trimmed ] ].
+		ifFalse: [ aClassOrNil == nil or: [ (self header: (self headerOf: aClassOrNil replacing: baseHeader) says: baseHeader) not ] ].
 	^ { 'class ', aClassName. #class. aClassName. nil. nil. (changed ifTrue: [ #both ] ifFalse: [ #disk ]). diskHeader. nil. image. baseHeader } asReadOnlyCopy
 ]
 

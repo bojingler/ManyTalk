@@ -875,6 +875,9 @@ them now: rename yours.
 
 ### Fixed
 
+- **A class header that somebody has written in another form can be taken in.** Where the file had its keys in another order, or the category as a Symbol, the header
+  still counted as changed on disk after `adopt_changes` or *Load from disk…* had taken it in, and every save of the class was refused until the image was
+  started anew. Headers are compared by what they say now, as the package files are.
 - **A tool call that takes minutes no longer ends the image.** Under `manytalk mcp` and `serve --project --mcp` a call that took longer than
   a minute, such as `adopt_changes` after a branch with 2,000 changed files was checked out, counted as hung: the image was restarted, and every workspace with its objects
   was gone. Now such a call is at work. Meanwhile pings are answered, other workspaces go on, a cancel is heard, and

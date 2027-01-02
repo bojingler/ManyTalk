@@ -1389,3 +1389,31 @@ SourcesWriterTest >> testTheRemovalOfAClassNamesItsExtensionFilesToo [
 		answer := writer classRemoved: 'OweLower' package: 'Owe-probe'.
 		self assert: #('Owe-probe/OweLower.class.st' 'Owe-other/OweLower.extension.st') asArray equals: ((answer at: 2) collect: [ :each | each copyFrom: 1 to: (each indexOf: $ ) - 1 ]) ]
 ]
+
+{ #category : #'tests - disk changes' }
+SourcesWriterTest >> testAHeaderInAnotherFormIsNoChange [
+	"A class whose header on disk says what the image has in another form, its keys in another order and the category as a Symbol, doesn't differ: after it was taken in from the disk it counted as differing for ever, and every save of the class was refused. One that says something else does."
+	self withProbe: [
+		| other header |
+		header := [ :keys | '"Another comment."
+Class {
+	#category : #''Web-Tools'',
+	#superclass : #IdentityObject,
+', keys, '	#name : #ToolSessionEditFixture
+}' ].
+		other := [ :keys | | text |
+			text := files textAt: self classFile.
+			(header value: keys), (text copyFrom: (text indexOfSubstring: '{ #category : ') - 2 to: text size) ].
+		self assert: (ClassDefinitionReader read: (header value: '')) superclassName equals: #IdentityObject.
+		files at: self classFile put: (other value: '').
+		self assert: #(#disk) asArray equals: ((((writer poll) at: 1) at: 3) collect: [ :each | each at: 6 ]) asArray.
+		self assert: (writer header: (header value: '') says: '"Another comment."
+Class {
+	#name : #ToolSessionEditFixture,
+	#superclass : #IdentityObject,
+	#category : ''Web-Tools''
+}').
+		self deny: (writer header: (header value: '') says: (header value: '	#instVars : [ ''more'' ],
+')).
+		self deny: (writer header: (header value: '') says: 'Class {') ]
+]

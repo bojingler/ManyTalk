@@ -290,3 +290,11 @@ ClassDefinition >> printOn: aStream [
 		ifFalse: [ aStream nextPutAll: ' < '; nextPutAll: (superclassName isNil ifTrue: [ 'nil' ] ifFalse: [ superclassName asString ]); space; print: kind ].
 	aStream nextPut: $)
 ]
+
+{ #category : #testing }
+ClassDefinition >> saysTheSameAs: aClassDefinition [
+	"Whether a header that reads as aClassDefinition defines what I do, however the two are written. = asks more: a value compares
+	the Arrays in its fields by identity."
+	^ #(#headerKind #name #superclassName #kind #type #instanceVariables #classVariables #classInstanceVariables #category #comment #fields #equalityKey #constraints #domain #escapeSchema #exportProjection #extra)
+		allSatisfy: [ :each | (self perform: each) = (aClassDefinition perform: each) ]
+]

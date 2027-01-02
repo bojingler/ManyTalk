@@ -401,8 +401,8 @@ Each method, class header or package record whose version on disk differs from i
 as a change of the writer `disk`. The image has not changed; but whoever shows or depends on that code hears of it. Where
 more than 30 files differ at once, the change is marked as one of many, and a workspace of Claude's gets [one notice for
 all](web-tools-and-mcp.md#notices-the-gate-and-the-users-approval). A file
-whose bytes differ and whose code is the image's becomes its own base. Of a `package.st` the record that it declares is
-compared, so that formatting alone is no change.
+whose bytes differ and whose code is the image's becomes its own base. Of a class's header and of a
+`package.st` what they declare is compared, so that another order or formatting alone is no change.
 
 **The refusal.** Until the file is taken in, or is the image's again, a change to its class or package is refused as
 `conflict`, before any effect.

@@ -532,3 +532,29 @@ ClassDefinitionReaderTest >> testHeaderErrorsNameLineAndColumn [
 	self assert: error messageText equals: '3:3: ''Class'' or ''Extension'' expected, found "Trait"'.
 	self assertError: '"unterminated comment' mentions: 'unterminated comment'
 ]
+
+{ #category : #tests }
+ClassDefinitionReaderTest >> testTwoHeadersSayTheSameHoweverTheyAreWritten [
+	"saysTheSameAs: looks at what a header defines: its keys in another order, a default written out or left out, the category as a Symbol, other spaces. Each thing that it defines counts."
+	| says |
+	says := [ :one :other | (ClassDefinitionReader read: one) saysTheSameAs: (ClassDefinitionReader read: other) ].
+	self assert: (says value: '"A point."
+Class {
+	#name : #HeaderProbe,
+	#superclass : #ValueObject,
+	#kind : #value,
+	#fields : [ #x, #y ],
+	#constraints : { #x : #number },
+	#category : ''Shapes''
+}' value: '"A point."
+Class { #category : #Shapes, #constraints : { #x : #number }, #fields : [ #x, #y ], #kind : #value, #superclass : #ValueObject, #name : #HeaderProbe }').
+	self assert: (says value: 'Class { #name : #HeaderProbe, #superclass : #Object, #instVars : [ ''a'' ], #classVars : [ ''B'' ] }' value: 'Class { #name : #HeaderProbe, #superclass : #Object, #kind : #identity, #classVars : [ ''B'' ], #instVars : [ ''a'' ] }').
+	#('Class { #name : #HeaderProbe, #superclass : #Object, #instVars : [ ''b'' ] }'
+		'Class { #name : #HeaderProbe, #superclass : #Object, #instVars : [ ''a'', ''b'' ] }'
+		'Class { #name : #HeaderProbe, #superclass : #Model, #instVars : [ ''a'' ] }'
+		'Class { #name : #HeaderProbe, #superclass : #Object, #instVars : [ ''a'' ], #type : #variable }'
+		'Class { #name : #HeaderProbe, #superclass : #Object, #instVars : [ ''a'' ], #category : ''Shapes'' }'
+		'Class { #name : #HeaderProbe, #superclass : #Object, #instVars : [ ''a'' ], #classInstVars : [ ''c'' ] }'
+		'"Said." Class { #name : #HeaderProbe, #superclass : #Object, #instVars : [ ''a'' ] }') do: [ :each |
+			self deny: (says value: 'Class { #name : #HeaderProbe, #superclass : #Object, #instVars : [ ''a'' ] }' value: each) description: each ]
+]
