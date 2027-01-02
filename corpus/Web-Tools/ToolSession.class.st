@@ -6864,7 +6864,7 @@ ToolSession >> loadRequestsOf: args id: id [
 { #category : #'operations - disk' }
 ToolSession >> loadFromDisk: args id: id [
 	"code.loadFromDisk { files: [{ path, hash, keep? }] } (ADR-035 K.8; slice WS-MV5): take into the image what changed on disk in those files, as the caller saw them — the page's Load from disk…, the MCP endpoint's adopt_changes once the user approved —: each file polled again, one whose hash is no longer the one named answered changedAgain with nothing taken, one that differs no more inSync; every other target's disk version applied through PackageManager under the writer disk and my rules (B.5's refusals) — since slice WS-K45 a package's record first (adoptPackage:path:application:: its package.st's requirements and comment, a redefinition), then classes defined or changed, then the methods saved, then those removed (not one this load saves in another file), then the classes removed — a class file moved to another package directory one change, its class and the methods its file holds where it went kept (movesIn:) —, but those keep names, changed in both, whose image versions stay and are written over the file; nothing is written for what is taken in, since the files hold it. Then the writer takes each file as its base again (SourcesWriter >> adopted:hash:keep:). Answers { files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings }; state adopted, inSync, changedAgain or remaining — since slice WS-K45b returned for a file back at its base on its own since it differed (SourcesWriter >> returnedOf:), inSync then one that differs no more otherwise. In a process that serves the project read-only nothing can be written, so keep is refused there."
-	| requested headers check readOnly entries states insync toApply homes questions ordered take refused saved moved taken written warnings remaining settled var step gone |
+	| requested headers check readOnly entries states insync var toApply homes questions ordered take refused saved moved taken written warnings remaining settled var step gone twice files |
 	sourcesWriter isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'code.loadFromDisk takes files in from a sources root (manytalk serve --project or --sources-dir, manytalk mcp --project)' ].
 	requested := self loadRequestsOf: args id: id.
 	requested isNil ifTrue: [ ^ self ].
@@ -6898,6 +6898,12 @@ ToolSession >> loadFromDisk: args id: id [
 	refused := OrderedCollection new.
 	saved := Set new.
 	moved := [ self movesIn: toApply ] on: Error do: [ :error | ^ self replyUnanswered: error id: id ].
+	twice := OrderedCollection new.
+	files := [ self classFilesAmong: toApply ] on: Error do: [ :error | ^ self replyUnanswered: error id: id ].
+	toApply := toApply reject: [ :pair | | text |
+		text := self textOfTwoFilesOf: (pair at: 2) in: files.
+		text isNil ifFalse: [ twice add: (Dictionary new at: 'path' put: (pair at: 1); at: 'target' put: ((pair at: 2) at: 1); at: 'text' put: text; yourself) ].
+		text notNil ].
 	taken := Dictionary new.
 	homes := self homesIn: toApply.
 	headers judging: [ :pair | self problemOfMethod: (pair at: 2) path: (pair at: 1) among: homes ].
@@ -6914,7 +6920,8 @@ ToolSession >> loadFromDisk: args id: id [
 			Dictionary new at: 'path' put: (each at: 1); at: 'class' put: (each at: 2); at: 'text' put: (each at: 3); at: 'taken' put: (each at: 4);
 				at: 'removed' put: ((each at: 5) collect: [ :pair | Dictionary new at: 'name' put: (pair at: 1) asString; at: 'objects' put: (pair at: 2); yourself ]) asArray;
 				yourself ]) asArray;
-			at: 'refused' put: ((judged at: 1) collect: [ :each | Dictionary new at: 'path' put: (each at: 1); at: 'target' put: (each at: 2); at: 'text' put: (each at: 3); yourself ]) asArray;
+			at: 'refused' put: twice asArray, ((judged at: 1) collect: [ :each | Dictionary new at: 'path' put: (each at: 1); at: 'target' put: (each at: 2); at: 'text' put: (each at: 3); yourself ]) asArray;
+			at: 'left' put: (self extensionsLeftBy: (self classesGoneIn: toApply moves: moved) in: files);
 			at: 'open' put: ((judged at: 2) collect: [ :each | Dictionary new at: 'path' put: (each at: 1); at: 'target' put: (each at: 2); yourself ]) asArray;
 			at: 'moved' put: (self removalsKeptOf: toApply moves: moved judged: judged);
 			yourself) ].
@@ -6948,6 +6955,7 @@ ToolSession >> loadFromDisk: args id: id [
 	written := OrderedCollection new.
 	warnings := OrderedCollection new.
 	warnings addAll: (self wrongPackagesIn: toApply taken: taken).
+	warnings addAll: (self extensionsLeftBy: (gone select: [ :name | (self boundClassNamed: name) == nil ]) in: files).
 	remaining := OrderedCollection new.
 	settled := (requested reject: [ :each | states includesKey: (each at: 1) ]) asArray.
 	1 to: settled size by: self class filesSettledAtOnce do: [ :start | | portion |
@@ -6973,7 +6981,7 @@ ToolSession >> loadFromDisk: args id: id [
 	self reply: id result: (Dictionary new
 		at: 'reports' put: (headers results collect: [ :result | Dictionary new at: 'class' put: result className asString; at: 'text' put: result report; yourself ]) asArray;
 		at: 'files' put: (requested collect: [ :each | Dictionary new at: 'path' put: (each at: 1); at: 'state' put: (states at: (each at: 1)); yourself ]) asArray;
-		at: 'refused' put: refused asArray;
+		at: 'refused' put: twice asArray, refused asArray;
 		at: 'remaining' put: remaining asArray;
 		at: 'written' put: written asArray;
 		at: 'warnings' put: warnings asArray;
@@ -7090,6 +7098,41 @@ ToolSession >> depthOfClassNamed: aName [
 ]
 
 { #category : #'operations - disk' }
+ToolSession >> classFilesAmong: somePairs [
+	"The name of each class that the targets among somePairs, { path. target } each, belong to -> the paths of its files on disk, of itself and of its extensions, in the folders of whatever package (SourcesWriter >> filesOfClasses:)."
+	| names files |
+	names := Set new.
+	somePairs do: [ :pair | | target |
+		target := pair at: 2.
+		((target at: 2) == #class or: [ (target at: 2) == #method ]) ifTrue: [ names add: (target at: 3) asString ] ].
+	files := Dictionary new.
+	names isEmpty ifTrue: [ ^ files ].
+	(self askSourcesWriter: #filesOfClasses: with: { names asArray asReadOnlyCopy }) do: [ :each | files at: (each at: 1) put: (each at: 2) ].
+	^ files
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> textOfTwoFilesOf: aTarget in: someFiles [
+	"Why nothing of aTarget's class comes in, where it has more than one file by someFiles (classFilesAmong:), or nil. No build takes the project then, and nobody can tell which of them counts: with the methods of one and the class of the other the image would be as no file has it."
+	| paths |
+	((aTarget at: 2) == #class or: [ (aTarget at: 2) == #method ]) ifFalse: [ ^ nil ].
+	paths := (someFiles at: (aTarget at: 3) asString ifAbsent: [ #() ]) select: [ :path | path endsWith: '.class.st' ].
+	paths size < 2 ifTrue: [ ^ nil ].
+	^ (paths inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ' and ', each ] ]), ' have the class ', (aTarget at: 3) asString, ', and no build takes it from two files: nothing of it comes in until one of them is deleted'
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> extensionsLeftBy: someNames in: someFiles [
+	"A sentence for each file that extends a class of someNames, which go with their files gone, and is on disk still."
+	| found |
+	found := OrderedCollection new.
+	(someNames collect: [ :each | each asString ]) asArray sorted do: [ :name |
+		(someFiles at: name ifAbsent: [ #() ]) do: [ :path |
+			(path endsWith: '.extension.st') ifTrue: [ found add: path, ' extends ', name, ', whose file is gone: no build takes the project until it is deleted too' ] ] ].
+	^ found asArray
+]
+
+{ #category : #'operations - disk' }
 ToolSession >> classesGoneIn: somePairs moves: someMoves [
 	"The names of the classes that somePairs remove, with their files gone and not moved: their methods go with them, in one change each, and stay with a class that can't go."
 	^ ((somePairs select: [ :pair |
@@ -7123,16 +7166,6 @@ ToolSession >> definition: aString of: aClassOrNil in: aPackageName [
 	old := aClassOrNil == nil ifTrue: [ nil ] ifFalse: [ Behavior packageOf: aClassOrNil ].
 	((named isNil or: [ named asString = aPackageName ]) and: [ old isNil or: [ old asString = aPackageName ] ]) ifTrue: [ ^ aString ].
 	^ ClassDefinitionReader header: aString inPackage: aPackageName
-]
-
-{ #category : #'operations - disk' }
-ToolSession >> secondFileOf: aClass beside: aPath [
-	"The file in the folder of aClass's package where that is another one than aPath and is there still, or nil: no build takes a class from two files."
-	| old path |
-	old := Behavior packageOf: aClass.
-	(old isNil or: [ old asString = (self packageOfFile: aPath) ]) ifTrue: [ ^ nil ].
-	path := old asString, '/', (Behavior nameOf: aClass) asString, '.class.st'.
-	^ (self askSourcesWriter: #hasFile: with: { path }) ifTrue: [ path ] ifFalse: [ nil ]
 ]
 
 { #category : #'operations - disk' }
@@ -7336,8 +7369,6 @@ ToolSession >> adoptClass: aTarget path: aPath headers: headers [
 	comment := (parts at: 1) ifNil: [ (ClassDefinitionReader read: definition) comment isNil ifTrue: [ '' ] ifFalse: [ nil ] ].
 	bound == nil ifTrue: [
 		^ [ self applyCodeChange: (ClassSave package: package definition: definition comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
-	([ self secondFileOf: bound beside: aPath ] on: Error do: [ :e | ^ self failureText: e ])
-		ifNotNil: [ :path | ^ path, ' has the class ', name, ' too, and no build takes it from two files: delete one of them' ].
 	(headers headerOf: name) ifNotNil: [ :entry |
 		(headers refusalOf: name) ifNotNil: [ :text | ^ text ].
 		(entry at: 6) do: [ :pair | (self adoptTarget: (pair at: 2) path: (pair at: 1) headers: headers) ifNotNil: [ :text | ^ text ] ] ].

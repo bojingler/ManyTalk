@@ -6775,6 +6775,7 @@ McpEndpoint >> messageOfAdopting: someFiles keep: someKeys check: aResult out: s
 	(files > self class filesListed or: [ changes size > self class targetsListed ])
 		ifTrue: [ self tell: changes of: files on: text show: show ]
 		ifFalse: [ self tell: changes byFileOn: text show: show ].
+	(aResult at: 'left' ifAbsent: [ #() ]) do: [ :each | text lf; nextPutAll: '- '; nextPutAll: each ].
 	someTargets isEmpty ifFalse: [
 		text lf; lf; nextPutAll: 'Not taken in, whatever you answer:'; nextPutAll: (self textOfOut: someTargets limit: 20) ].
 	^ text contents

@@ -939,8 +939,9 @@ them now: rename yours.
   removed, and had removed its methods already.
 - **What a build reads, *Load from disk…* and `adopt_changes` take in, and nothing differs afterwards.** A class whose file went to another package's folder by `git mv` alone stayed in its old
   package, and a method without a line for its category, or a comment that was deleted, counted as changed for ever: saves of such classes were refused until the image was started anew.
-  The folder decides which package a class is in, as in a build; a `#package` that names another one is said, and the next save puts it right. A class that is in two folders
-  is refused with both files named, and so is a file that no build reads, `{#category:#x}` for instance, where the colon belongs to the key.
+  The folder decides which package a class is in, as in a build; a `#package` that names another one is said, and the next save puts it right. A file that no build reads is refused, `{#category:#x}` for instance, where the colon belongs to the key.
+- **Nothing of a class that has files in two folders is taken in,** and the question says so before the answer. `adopt_changes` refused the class and took the methods of the second file; when
+  that file was deleted, the image kept them until its next start. It names now, too, a file that extends a class whose own file is gone, for no build takes the project with it.
 - **More class headers are recognized as unchanged:** with the pairs of `#constraints`, `#escapeSchema` or `#exportProjection` in another order, and with the `#tag` and `#package` that
   other Smalltalks write. So are methods whose category stands in quotes, `#'accessing'` or `'accessing'`. Saves of such classes were refused after *Load from disk…*.
 - **The MCP server says what it doesn't know.** Where a part of the image or the host didn't answer, it went on as if there were nothing: files that could not be

@@ -53,7 +53,17 @@ SourcesWriterMovesTest class >> waysOfMovedClasses [
 		('copied, and the old file deleted only later' ('WayMore')
 			(('WayOrder>>a' 'x' 'WayShop.class'))
 			((copyFileOf:from:to: 'WayOrder' 'WayShop' 'WayMore') (load:of: ('WayMore.class') 'WayOrder') (is:inPackage: 'WayOrder' 'WayShop') (deleteFileOf:in: 'WayOrder' 'WayShop') (load:of: ('WayMore.class' 'WayShop.class') 'WayOrder') (save:in: 'WayOrder>>b' 'x'))
-			(('WayOrder>>a' 'WayMore.class') ('WayOrder>>b' 'WayMore.class')) 'delete one of them'))
+			(('WayOrder>>a' 'WayMore.class') ('WayOrder>>b' 'WayMore.class')) 'until one of them is deleted')
+		('copied and changed, and the copy deleted: nothing of it has come in' ('WayMore')
+			(('WayOrder>>a' 'x' 'WayShop.class'))
+			((copyFileOf:from:to: 'WayOrder' 'WayShop' 'WayMore') (put:in:into: 'WayOrder>>c' 'x' 'WayMore.class') (put:in:into: 'WayOrder>>d' '*WayMore' 'WayMore.extension')
+				(load:of: ('WayMore.class' 'WayMore.extension') 'WayOrder') (lacks: 'WayOrder>>c') (lacks: 'WayOrder>>d') (deleteFileOf:in: 'WayOrder' 'WayMore') (load:of: ('WayMore.extension') 'WayOrder') (save:in: 'WayOrder>>b' 'x'))
+			(('WayOrder>>a' 'WayShop.class') ('WayOrder>>b' 'WayShop.class') ('WayOrder>>d' 'WayMore.extension')) 'until one of them is deleted')
+		('copied and changed, and the old one deleted: all of the copy comes in' ('WayMore')
+			(('WayOrder>>a' 'x' 'WayShop.class') ('WayOrder>>e' 'x' 'WayShop.class'))
+			((copyFileOf:from:to: 'WayOrder' 'WayShop' 'WayMore') (put:in:into: 'WayOrder>>c' 'x' 'WayMore.class')
+				(load:of: ('WayMore.class') 'WayOrder') (lacks: 'WayOrder>>c') (deleteFileOf:in: 'WayOrder' 'WayShop') (load:of: ('WayMore.class' 'WayShop.class') 'WayOrder') (save:in: 'WayOrder>>b' 'x'))
+			(('WayOrder>>a' 'WayMore.class') ('WayOrder>>b' 'WayMore.class') ('WayOrder>>c' 'WayMore.class') ('WayOrder>>e' 'WayMore.class')) 'until one of them is deleted'))
 ]
 
 { #category : #running }
@@ -175,6 +185,11 @@ SourcesWriterMovesTest >> says: aPair of: aName in: aPackageName [
 { #category : #steps }
 SourcesWriterMovesTest >> is: aName inPackage: aPackageName [
 	self assert: aPackageName equals: (Behavior packageOf: (Smalltalk at: aName asSymbol)) asString
+]
+
+{ #category : #steps }
+SourcesWriterMovesTest >> lacks: aMethod [
+	self assert: (self methodOf: aMethod) isNil description: aMethod
 ]
 
 { #category : #steps }

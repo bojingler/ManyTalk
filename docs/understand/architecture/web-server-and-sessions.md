@@ -440,6 +440,7 @@ folder. Of the others each goes with its methods in one change, subclasses first
 
 The folder is a part of what is compared, for it decides the package, as in a build: a class whose file was only moved differs, and a `#package` in its header that names another
 package is said and put right by the next save. What a build reads is taken in, and nothing differs afterwards, in whatever form it is written.
+Of a class that has files in two folders nothing comes in until one of them is deleted.
 
 What a header does to the instance variables of a class that exists is a `DiskHeaders`' matter. It classifies each before anything is taken in, has a
 question where values would go or a name is open, and knows the files' versions of the methods that use such a variable, which go

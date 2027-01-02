@@ -10977,5 +10977,6 @@ The others cost no more than the line in the log: the page's lists of workspaces
 - The dictionary before a method is read by the reader of class headers (`ClassDefinitionReader >> readCategory:`): without a category, with other keys, with strings as keys. What the build refuses there makes the file one that doesn't read. `{#category:#x}` is such a one, since a Symbol may contain a colon.
 - A target that was applied is settled with the file's hash, in whatever form it is written. So a key that nobody knows differs until somebody has taken it in, and no longer.
 - A file without a comment takes the class's comment away.
-- A class with a file in two folders is refused, and both are named.
+- Of a class with files in two folders nothing comes in: not the class, nor methods of either file, nor its extensions (`ToolSession >> textOfTwoFilesOf:in:`). The question says so with both paths. At first the class alone was refused, and the methods of the second file came in. Once one of the files is deleted, the next adoption makes the image equal to the other.
+- Where a class goes with its file and a file that extends it is left, the question and the reply name that one (`extensionsLeftBy:in:`): no build takes the project with it.
 - Where the writer fails when it is asked what is on disk or what moved, the load fails as `unavailable` and takes nothing in.

@@ -27,7 +27,7 @@ SourcesWriter class >> actorName [
 { #category : #constants }
 SourcesWriter class >> writerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
-	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollForCall #pollIfDue #divergedFiles #filesOnDisk #diskChangesOf: #refusalForTargets: #classFilesOf: #hasFile: #adopted:hash:keep:taken: #adoptedFiles: #compareNext: #divergedAmong: #writeNewNames: #owedTargets #filesNotRead #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollForCall #pollIfDue #divergedFiles #filesOnDisk #diskChangesOf: #refusalForTargets: #classFilesOf: #filesOfClasses: #hasFile: #adopted:hash:keep:taken: #adoptedFiles: #compareNext: #divergedAmong: #writeNewNames: #owedTargets #filesNotRead #writeOwed #writeOwedAtTheEnd #hostFloor #refloor #yourself #returnedOf:)
 ]
 
 { #category : #'instance creation' }
@@ -2441,6 +2441,14 @@ SourcesWriter >> holdsPackage: aPackageName [
 ]
 
 { #category : #'disk changes' }
+SourcesWriter >> filesOfClasses: someNames [
+	"Of each class among someNames { name. the paths of its files on disk that a build reads, those of its extensions among them }, in order (filesOfAll:)."
+	((self isPlain: someNames) and: [ someNames notEmpty ]) ifFalse: [ ^ #() ].
+	^ ((self filesOfAll: someNames) associations collect: [ :each |
+		{ each key. (each value size < 2 ifTrue: [ each value ] ifFalse: [ each value select: [ :path | (self bytesForABuildAt: path) notNil ] ]) asArray asReadOnlyCopy } asReadOnlyCopy ]) asArray asReadOnlyCopy
+]
+
+{ #category : #'disk changes' }
 SourcesWriter >> classFilesOf: someFiles [
 	"Of someFiles, { className. path } each, class files that are gone, those whose class is on disk at another path: moved to another package's directory (git mv; the review of slice WS-MV5, m2). Each as { className. path. the keys of the methods that its file has there (methodKeysIn:) }. One poll for all of them: a new file is one that differs, or one that was found like the image (likeImage), or it was taken in already and is the one of the package the class is in."
 	| homes found |
@@ -2457,12 +2465,6 @@ SourcesWriter >> classFilesOf: someFiles [
 		elsewhere := paths detect: [ :path | path ~= (each at: 2) and: [ (self read: path) notNil ] ] ifNone: [ nil ].
 		elsewhere isNil ifFalse: [ found add: { each at: 1. each at: 2. self methodKeysIn: elsewhere } asReadOnlyCopy ] ].
 	^ found asArray asReadOnlyCopy
-]
-
-{ #category : #'disk changes' }
-SourcesWriter >> hasFile: aPath [
-	"Whether the file aPath, Package/File, is on disk now."
-	^ (self isPlain: aPath) and: [ aPath notNil and: [ (self read: aPath) notNil ] ]
 ]
 
 { #category : #'disk changes' }

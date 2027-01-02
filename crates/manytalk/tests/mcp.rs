@@ -2039,6 +2039,130 @@ fn what_lies_in_a_folder_without_a_manifest_comes_in_with_its_package() {
     assert!(status.success(), "{errors}");
 }
 
+/// Nothing of a class that has files in two folders comes in, and the question says so before anybody has
+/// said yes (ADR-035 K.8): not the methods of the second file, nor the class's extensions, nor a new class
+/// that came twice. Once one of the two is deleted the image gets to be as the other one says. And where a
+/// class's file is gone and a file that extends it is left, which no build takes, the question and the reply
+/// name that one.
+#[test]
+fn of_a_class_in_two_folders_nothing_comes_in() {
+    let Some(project) = shapes("two-folders") else {
+        return;
+    };
+    let src = project.join("src");
+    std::fs::create_dir(src.join("More")).unwrap();
+    std::fs::write(
+        src.join("More/package.st"),
+        "Package {\n\t#name : #More,\n\t#requires : [ #'Kernel-Objects', #Shapes ]\n}\n",
+    )
+    .unwrap();
+    let class = |name: &str, methods: &str| {
+        format!("Class {{\n\t#name : #{name},\n\t#superclass : #IdentityObject\n}}\n{methods}")
+    };
+    let method = |name: &str, selector: &str, value: u32| {
+        format!("\n{{ #category : #probe }}\n{name} >> {selector} [\n\t^ {value}\n]\n")
+    };
+    let write = |path: &str, text: &str| std::fs::write(src.join(path), text).unwrap();
+    write(
+        "Shapes/Pair.class.st",
+        &class("Pair", &method("Pair", "a", 1)),
+    );
+    write("Shapes/Lone.class.st", &class("Lone", ""));
+    let extension =
+        "Extension { #name : #NAME }\n\n{ #category : #'*More' }\nNAME >> far [\n\t^ 1\n]\n";
+    write("More/Lone.extension.st", &extension.replace("NAME", "Lone"));
+    let kernel = repo_root().join("corpus");
+    let start = || {
+        Mcp::start(&[
+            "--project",
+            project.to_str().unwrap(),
+            "--kernel",
+            kernel.to_str().unwrap(),
+        ])
+    };
+    let finish = |mut mcp: Mcp| {
+        mcp.close();
+        let (status, _, errors) = mcp.exit_within(Duration::from_secs(30));
+        assert!(status.success(), "{errors}");
+    };
+    let export = |mcp: &mut Mcp, id: u32| {
+        ["Shapes", "More"].map(|package| {
+            exported(&mcp.ask(
+                id,
+                &modern_call(id, "export_tonel", &format!(r#"{{"package":"{package}"}}"#)),
+            ))
+        })
+    };
+    let adopt = |mcp: &mut Mcp, w: &str, id: u32| {
+        let arguments = format!(r#"{{"workspace":"{w}"}}"#);
+        let asked = mcp.ask(id, &call_with(id, "adopt_changes", &arguments, ASKING, ""));
+        let state = json_string(&asked, "requestState").unwrap_or_else(|| panic!("{asked}"));
+        let yes = format!(
+            r#""requestState":"{state}","inputResponses":{{"approval":{{"action":"accept","content":{{"decision":"adopt"}}}}}}"#
+        );
+        let adopted = mcp.ask(
+            id + 1,
+            &call_with(id + 1, "adopt_changes", &arguments, ASKING, &yes),
+        );
+        (asked, adopted)
+    };
+    let mut mcp = start();
+    let w = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"two"}"#)));
+    let copy = class("Pair", &(method("Pair", "a", 2) + &method("Pair", "b", 2)));
+    write("More/Pair.class.st", &copy);
+    write("More/Pair.extension.st", &extension.replace("NAME", "Pair"));
+    write(
+        "More/Twice.class.st",
+        &class("Twice", &method("Twice", "a", 1)),
+    );
+    write(
+        "Shapes/Twice.class.st",
+        &class("Twice", &method("Twice", "a", 2)),
+    );
+    write("Shapes/Other.class.st", &class("Other", ""));
+    let (asked, adopted) = adopt(&mut mcp, &w, 2);
+    for name in ["Pair", "Twice"] {
+        let words = format!(
+            "More/{name}.class.st and Shapes/{name}.class.st have the class {name}, and no build takes it from two files"
+        );
+        assert!(asked.contains(&words), "{asked}");
+        assert!(adopted.contains(&words), "{adopted}");
+    }
+    let value = mcp.ask(
+        4,
+        &modern_call(
+            4,
+            "evaluate",
+            &format!(
+                r#"{{"workspace":"{w}","source":"{{ Pair new a. Pair selectors size. Pair package. Smalltalk includesKey: #Twice. Smalltalk includesKey: #Other }}"}}"#
+            ),
+        ),
+    );
+    assert!(value.contains("#(1 1 #Shapes false true)"), "{value}");
+
+    // One of each pair deleted: the older Pair, and the newer Twice.
+    std::fs::remove_file(src.join("Shapes/Pair.class.st")).unwrap();
+    std::fs::remove_file(src.join("More/Twice.class.st")).unwrap();
+    let (_, adopted) = adopt(&mut mcp, &w, 5);
+    assert!(adopted.contains("\"refused\":[]"), "{adopted}");
+    assert!(adopted.contains("\"remaining\":[]"), "{adopted}");
+
+    // Lone's file goes, and its extension is left.
+    std::fs::remove_file(src.join("Shapes/Lone.class.st")).unwrap();
+    let (asked, adopted) = adopt(&mut mcp, &w, 7);
+    let words = "More/Lone.extension.st extends Lone, whose file is gone";
+    assert!(asked.contains(words), "{asked}");
+    assert!(adopted.contains(words), "{adopted}");
+    std::fs::remove_file(src.join("More/Lone.extension.st")).unwrap();
+    let info = mcp.ask(9, &modern_call(9, "image_info", "{}"));
+    assert!(info.contains("\"diverged\":[]"), "{info}");
+    let live = export(&mut mcp, 10);
+    finish(mcp);
+    let mut mcp = start();
+    assert_eq!(live, export(&mut mcp, 1), "as a build has it");
+    finish(mcp);
+}
+
 /// ADR-035 J.7: a host that can't compare the project's files with the last snapshot, here since it may
 /// not read their directory. The files count as changed, so that a save is refused before any effect
 /// and says why; a read is answered with the same; and once the directory can be read a save goes

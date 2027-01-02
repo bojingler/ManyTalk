@@ -7592,7 +7592,8 @@ McpEndpointTest >> testManyClassesThatGoOrMoveAreTakenInByOnePoll [
 		reply := self call: 'save_method' arguments: (Dictionary new at: 'workspace' put: w; at: 'class' put: (names at: count * 2); at: 'side' put: 'instance'; at: 'source' put: 'later ^ 3'; at: 'base' put: 'absent'; yourself).
 		self deny: (reply at: 'isError') description: (self text: reply).
 		self assert: ((files textAt: '/sources/Web-Tools/', (names at: count * 2), '.class.st') includesSubstring: 'later').
-		self deny: (writer hasFile: 'Mcp-Server/', (names at: count * 2), '.class.st').
+		self assert: (((writer filesOfClasses: { names at: count * 2 }) at: 1) at: 2) notEmpty.
+		self deny: ((((writer filesOfClasses: { names at: count * 2 }) at: 1) at: 2) includes: 'Mcp-Server/', (names at: count * 2), '.class.st').
 		writer polls ]
 			ensure: [ names do: [ :name | PackageManager apply: (ClassRemoval className: name asSymbol) ifRefused: [ :refusal | nil ] ] ] ].
 	self assert: polls first equals: polls last
