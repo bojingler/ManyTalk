@@ -1937,7 +1937,7 @@ SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys taken: someTaken
 	entry isNil ifTrue: [
 		"Every difference taken in, which the poll found: the file taken in all the same."
 		(self adopt: aPath hash: aHashOrNil) ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].
-		^ [ :report | { #adopted. report at: 1. report at: 2. #() } asReadOnlyCopy ] value: (self writeOwedIn: aPath) ].
+		^ [ :report | { #adopted. report at: 1. ((report at: 2), (self twinsIn: aPath)) asReadOnlyCopy. #() } asReadOnlyCopy ] value: (self writeOwedIn: aPath) ].
 	(entry at: 1) = aHashOrNil ifFalse: [ ^ { #changedAgain. #(). #(). #() } asReadOnlyCopy ].
 	remaining := ((entry at: 2) reject: [ :target | (someKeys includes: (target at: 1)) or: [ someTakenKeys includes: (target at: 1) ] ]) collect: [ :target | target at: 1 ].
 	remaining isEmpty ifFalse: [ ^ { #remaining. #(). #(). remaining asArray asReadOnlyCopy } asReadOnlyCopy ].
@@ -1953,7 +1953,37 @@ SourcesWriter >> adopted: aPath hash: aHashOrNil keep: someKeys taken: someTaken
 			report := self syncTarget: target.
 			written addAll: (report at: 1).
 			warnings addAll: (report at: 2) ] ].
+	warnings addAll: (self twinsIn: aPath).
 	^ { #adopted. written asArray asReadOnlyCopy. warnings asArray asReadOnlyCopy. #() } asReadOnlyCopy
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> twinsIn: aPath [
+	"A sentence for each file of the same class with methods that aPath has too, which was just taken in: a copy that somebody made by hand. Neither file is touched, and no build takes the project until one of them gives the method up."
+	| class mine sentences |
+	sentences := OrderedCollection new.
+	class := self boundClassNamed: (aPath copyFrom: (aPath indexOf: $/) + 1 to: (aPath indexOf: $.) - 1).
+	(class == nil or: [ aPath endsWith: '/package.st' ]) ifTrue: [ ^ #() ].
+	mine := self keysOfChunks: (self read: aPath).
+	(self filesOf: class) do: [ :path | | both folder |
+		folder := path copyFrom: 1 to: (path indexOf: $/) - 1.
+		both := (path = aPath or: [ (self read: folder, '/package.st') isNil ]) ifTrue: [ #() ] ifFalse: [ ((self keysOfChunks: (self read: path)) select: [ :key | mine includes: key ]) asArray ].
+		both isEmpty ifFalse: [
+			sentences add: (self namesOf: both in: class), (both size = 1 ifTrue: [ ' is' ] ifFalse: [ ' are' ]), ' in two files now, ', aPath, ' and ', path, ', and no build takes that. ', (self whichToKeep: both first of: class among: { aPath. path }) ] ].
+	^ sentences asArray
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> whichToKeep: aKey of: aClass among: twoPaths [
+	"What to delete of a method that is in both files: it stays where its category puts it in the image."
+	| method right |
+	method := self methodNamed: aKey in: aClass.
+	method isNil ifTrue: [ ^ 'Delete it in one of them' ].
+	right := (renderer isExtensionCategory: method category)
+		ifTrue: [ ((PackageManager packageOfCategory: method category) ifNil: [ '' ]) asString, '/', (Behavior nameOf: aClass) asString, '.extension.st' ]
+		ifFalse: [ ((Behavior packageOf: aClass) ifNil: [ '' ]) asString, '/', (Behavior nameOf: aClass) asString, '.class.st' ].
+	(twoPaths includes: right) ifFalse: [ ^ 'Delete it in one of them' ].
+	^ 'Delete it in ', (twoPaths detect: [ :each | each ~= right ]), ': its category', (method category isNil ifTrue: [ '' ] ifFalse: [ ', `', method category asString, '`,' ]), ' puts it in the other'
 ]
 
 { #category : #'disk changes' }
