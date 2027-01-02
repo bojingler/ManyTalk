@@ -7486,8 +7486,10 @@ McpEndpointTest >> testFilesThatNobodyComparedCountAsChanged [
 
 { #category : #'tests - no answer' }
 McpEndpointTest >> testWhoeverDoesNotAnswerIsInTheLogOnce [
-	"A line in the log for each one that doesn't answer, not for each question; and another one when it fails again after it has answered."
-	| asked line text var at var count |
+	"A line in the log for each one that doesn't answer, not for each question; and another one when it fails again after it has answered. Each goes out in one piece: in several, the last ones could be on their way still when the log was read, and another process's output could come between them."
+	| asked line text var at var count pieces |
+	pieces := SharedQueue new.
+	Transcript subscribe: pieces reference.
 	self withoutAnswerFrom: #('somebody').
 	asked := [ endpoint asking: 'somebody' do: [ 1 ] ifFailed: [ :why | why ] ].
 	self assert: 'out of order' equals: asked value.
@@ -7497,6 +7499,12 @@ McpEndpointTest >> testWhoeverDoesNotAnswerIsInTheLogOnce [
 	endpoint silent: #('somebody').
 	asked value.
 	line := 'mcp endpoint: no answer from somebody: out of order'.
+	"Once the service has answered, it has all that this process wrote before, and has given it to the queues."
+	Transcript flush.
+	Transcript unsubscribe: pieces reference.
+	count := 0.
+	[ pieces isEmpty ] whileFalse: [ pieces next = (line, String cr) ifTrue: [ count := count + 1 ] ].
+	self assert: 2 equals: count.
 	text := (self structured: (self call: 'transcript' arguments: Dictionary new)) at: 'text'.
 	count := 0.
 	at := text indexOfSubstring: line.

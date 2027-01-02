@@ -949,6 +949,7 @@ them now: rename yours.
 - **Nothing of a class that has files in two folders is taken in,** and the question says so before the answer. `adopt_changes` refused the class and took the methods of the second file; when
   that file was deleted, the image kept them until its next start. It names now, too, a file that extends a class whose own file is gone, for no build takes the project with it.
 - **A save says what it takes out of a file:** other keys than `#category` before a method, a comment after them, and keys of a class header that the image doesn't keep, such as `#traits`.
+- **A line of a server's log stays in one piece.** The MCP server and the web server wrote some lines in several pieces, between which another process's output could come.
 - **More class headers are recognized as unchanged:** with the pairs of `#constraints`, `#escapeSchema` or `#exportProjection` in another order, and with the `#tag` and `#package` that
   other Smalltalks write. So are methods whose category stands in quotes, `#'accessing'` or `'accessing'`. Saves of such classes were refused after *Load from disk…*.
 - **The MCP server says what it doesn't know.** Where a part of the image or the host didn't answer, it went on as if there were nothing: files that could not be

@@ -254,7 +254,7 @@ HttpServer >> writeOwed [
 	sourcesWriter isNil ifTrue: [ ^ self ].
 	[ | missing |
 	missing := (sourcesWriter request: #writeOwedAtTheEnd) value at: 2.
-	missing do: [ :each | Transcript show: each; cr ].
+	missing do: [ :each | Transcript show: each, String cr ].
 	"The server ends with this turn, and the text is to be out by then."
 	missing isEmpty ifFalse: [ Transcript flush ] ]
 		on: Error
@@ -675,16 +675,14 @@ HttpServer >> reportFailureOf: aServerConnection [
 	outcome := aServerConnection outcome.
 	outcome isFailed ifFalse: [ ^ self ].
 	description := outcome failureDescription.
-	Transcript
-		show: 'connection ', aServerConnection handle printString, ' failed: ', description tag asString;
-		show: (description messageText isNil ifTrue: [ '' ] ifFalse: [ ': ', description messageText ]);
-		cr
+	Transcript show: 'connection ', aServerConnection handle printString, ' failed: ', description tag asString,
+		(description messageText isNil ifTrue: [ '' ] ifFalse: [ ': ', description messageText ]), String cr
 ]
 
 { #category : #serving }
 HttpServer >> reportSliceFailure: anError [
 	"Write one line about a serving slice that failed to the Transcript; the next slice follows."
-	Transcript show: self class listenerName, ': a serving slice failed: ', anError description; cr
+	Transcript show: self class listenerName, ': a serving slice failed: ', anError description, String cr
 ]
 
 { #category : #routing }

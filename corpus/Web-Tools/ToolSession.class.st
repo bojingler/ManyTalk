@@ -967,7 +967,7 @@ ToolSession >> judgeBackstop [
 	suspect isNil ifTrue: [ ^ self ].
 	Processor eventCount = suspect ifTrue: [
 		missedWakes := missedWakes + 1.
-		Transcript show: 'mcp workspace session: a backstop wake found work no signal announced (', missedWakes printString, ' so far)'; cr ].
+		Transcript show: 'mcp workspace session: a backstop wake found work no signal announced (', missedWakes printString, ' so far)', String cr ].
 	suspect := nil
 ]
 

@@ -462,7 +462,7 @@ McpEndpoint >> stop [
 	grants values asArray do: [ :each | self endGrant: each how: #closed ].
 	self awaitClosing.
 	calls := OrderedCollection new.
-	(self writeOwed: #writeOwedAtTheEnd) do: [ :each | Transcript show: 'mcp endpoint: ', each; cr ].
+	(self writeOwed: #writeOwedAtTheEnd) do: [ :each | Transcript show: 'mcp endpoint: ', each, String cr ].
 	self stopJournal.
 	self withdrawBrowserApprovals.
 	Transcript unsubscribe: transcriptQueue reference.
@@ -470,7 +470,7 @@ McpEndpoint >> stop [
 	transcriptQueue unwatchPuts.
 	changeQueue unwatchPuts.
 	browserCancels isNil ifFalse: [ browserCancels unwatchPuts ].
-	missedWakes > 0 ifTrue: [ Transcript show: 'mcp endpoint: ', missedWakes printString, ' backstop wakes found work no signal announced'; cr ].
+	missedWakes > 0 ifTrue: [ Transcript show: 'mcp endpoint: ', missedWakes printString, ' backstop wakes found work no signal announced', String cr ].
 	started := false
 ]
 
@@ -563,7 +563,7 @@ McpEndpoint >> judgeBackstop [
 	suspect isNil ifTrue: [ ^ self ].
 	Processor eventCount = suspect ifTrue: [
 		missedWakes := missedWakes + 1.
-		Transcript show: 'mcp endpoint: a backstop wake found work no signal announced (', missedWakes printString, ' so far)'; cr ].
+		Transcript show: 'mcp endpoint: a backstop wake found work no signal announced (', missedWakes printString, ' so far)', String cr ].
 	suspect := nil
 ]
 
@@ -2818,13 +2818,13 @@ McpEndpoint >> crosses: anObjectOrNil [
 { #category : #asking }
 McpEndpoint >> asking: aString do: aBlock ifFailed: anotherBlock [
 	"aBlock's value, which asks aString for something that I go on with: an actor, a service, the host. If it can't be had, anotherBlock's value with the reason: whoever goes on without the answer says that it doesn't know, and never that there is nothing. A line in the log tells of it, one until the reason is another or the
-	answer is there again."
+	answer is there again. It goes out in one piece, as every line of the log should: another process's output would come between two."
 	| answer |
 	answer := aBlock on: Error do: [ :error | | why |
 		why := (error messageText ifNil: [ error class name ]) asString.
 		(unanswered at: aString ifAbsent: [ nil ]) = why ifFalse: [
 			unanswered at: aString put: why.
-			Transcript show: 'mcp endpoint: no answer from '; show: aString; show: ': '; show: why; cr ].
+			Transcript show: 'mcp endpoint: no answer from ', aString, ': ', why, String cr ].
 		^ anotherBlock value: why ].
 	unanswered isEmpty ifFalse: [ unanswered removeKey: aString ifAbsent: [ nil ] ].
 	^ answer
@@ -3169,7 +3169,7 @@ McpEndpoint >> noteCompleted: aCall structured: aDictionary [
 	| text |
 	text := aCall toolName, ' had begun to write when it was cancelled, and was completed: ', ((self classNameOfDefinition: (aCall argument: 'definition')) ifNil: [ aCall targetWordsIn: aDictionary ]).
 	completed addLast: text.
-	Transcript show: 'mcp endpoint: ', text; cr
+	Transcript show: 'mcp endpoint: ', text, String cr
 ]
 
 { #category : #'work beside' }
@@ -4657,7 +4657,7 @@ McpEndpoint >> noticeOfUnknownFiles: anError [
 	"The notice of many changed files where the sources writer could not say which, and a line in the log: a workspace that hears nothing goes on with what it read."
 	| why |
 	why := (anError messageText ifNil: [ anError class name ]) asString.
-	Transcript show: 'mcp endpoint: the sources writer did not say which files changed on disk: ', why; cr.
+	Transcript show: 'mcp endpoint: the sources writer did not say which files changed on disk: ', why, String cr.
 	^ Dictionary new
 		at: 'kind' put: 'disk';
 		at: 'files' put: nil;

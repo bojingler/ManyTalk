@@ -57,7 +57,7 @@ SessionToken >> announcement: aPort [
 
 { #category : #announcing }
 SessionToken >> announceOn: aTranscript port: aPort [
-	aTranscript show: (self announcement: aPort); cr
+	aTranscript show: (self announcement: aPort), String cr
 ]
 
 { #category : #printing }
