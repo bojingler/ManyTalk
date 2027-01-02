@@ -177,5 +177,6 @@ CodeChangeResult >> printOn: aStream [
 	aStream nextPutAll: 'CodeChangeResult('; print: kind; space; nextPutAll: className asString.
 	side == #class ifTrue: [ aStream nextPutAll: ' class' ].
 	selector isNil ifFalse: [ aStream nextPutAll: ' >> '; print: selector ].
-	aStream nextPutAll: ' epoch '; print: epoch; nextPut: $)
+	aStream nextPutAll: ' epoch '; print: epoch; nextPut: $).
+	warnings do: [ :each | aStream nextPutAll: '. '; nextPutAll: each asString ]
 ]

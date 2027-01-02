@@ -4693,6 +4693,7 @@ ToolSession >> definePackage: args id: id [
 		at: 'name' put: outcome className asString;
 		at: 'epoch' put: outcome epoch;
 		yourself.
+	(sourcesWriter notNil and: [ outcome warnings notEmpty ]) ifTrue: [ result at: 'warnings' put: outcome warnings asArray ].
 	self askSourcesWriter: #syncPackage: with: { outcome className asString } into: result.
 	self journalFilesOfResult: result change: outcome.
 	self reply: id result: result

@@ -127,3 +127,55 @@ PackageCategoryTest >> testAProgramMayDefineItsPackageAgain [
 	self assert: 'the package #''Kernel-Tests-ProbeA'' is already defined' equals: (tool value: nil) ]
 		ensure: [ PackageManager apply: (PackageRemoval name: #'Kernel-Tests-ProbeA') ifRefused: [ :refusal | nil ] ]
 ]
+
+{ #category : #tests }
+PackageCategoryTest >> testAPackageThatTakesMethodsIsRefusedForTheToolsAlone [
+	"*Shop-Core-x is Shop's as long as there is no Shop-Core. Who defines that one in the browser or with Claude is asked to save the method first, since the two can ask. A program is not stopped by it, nor is who defines again what was just removed: the answer says which methods go over."
+	| shop core category define remove save words |
+	shop := 'Kernel-Tests-ProbeA'.
+	core := shop, '-Core'.
+	category := '*', core, '-x'.
+	define := [ :name :tools | | definition |
+		definition := PackageDefinition name: name asSymbol requires: #(#'Kernel-Objects') comment: nil.
+		tools ifTrue: [ PackageManager apply: definition origin: nil filesFollow: false ifRefused: [ :refusal | refusal ] ] ifFalse: [ PackageManager apply: definition ] ].
+	remove := [ :name | PackageManager apply: (PackageRemoval name: name asSymbol) ifRefused: [ :refusal | refusal ] ].
+	save := [ :aCategory | PackageManager apply: (MethodSave className: #SystemChangeFixture side: #instance source: 'categoryProbe ^ 1' category: aCategory epoch: nil) ifRefused: [ :refusal | self fail: refusal text ] ].
+	words := core, ' takes a method from another package, since a category names the longest name of a package that there is: SystemChangeFixture >> categoryProbe in `', category, '`, which `*', shop, '-x` leaves where it is. It stays in its file until a save moves it'.
+	[ | var answer |
+	define value: shop value: false.
+	save value: category.
+	answer := define value: core value: true.
+	self assert: 'a package ', core, ' would take a method from another one, since a category names the longest name of a package that there is. Save first SystemChangeFixture >> categoryProbe under `*', shop, '-x` instead of `', category, '`. What belongs to ', core, ' gets its category back once the package is there' equals: answer text.
+	self deny: (PackageManager includesPackage: core asSymbol).
+	answer := define value: core value: false.
+	self assert: { words } equals: answer warnings asArray.
+	self assert: (answer printString endsWith: words).
+	"Just removed, and defined again with the tools."
+	self deny: (remove value: core) isRefusal.
+	answer := define value: core value: true.
+	self deny: answer isRefusal.
+	self assert: { words } equals: answer warnings asArray.
+	"Nothing to take, nothing to say."
+	save value: '*', shop, '-x'.
+	remove value: core.
+	self assert: #() asArray equals: (define value: core value: true) warnings asArray ]
+		ensure: [ remove value: core. remove value: shop ]
+]
+
+{ #category : #tests }
+PackageCategoryTest >> testAPackageIsJudgedFromTheIndex [
+	"Whether a new package would take methods from another one is asked of the index of extension categories, which each save keeps: no walk over the image's methods for each definition, and no answer of yesterday."
+	| define save var builds |
+	define := [ :name | PackageManager apply: (PackageDefinition name: name requires: #(#'Kernel-Objects') comment: 'A probe.') origin: nil filesFollow: false ifRefused: [ :refusal | refusal ] ].
+	save := [ :category | PackageManager apply: (MethodSave className: #SystemChangeFixture side: #instance source: 'categoryProbe ^ 1' category: category epoch: nil) ifRefused: [ :refusal | self fail: refusal text ] ].
+	[ self deny: (define value: #'Kernel-Tests-ProbeA') isRefusal.
+	builds := PackageManager selectorIndexBuilds.
+	save value: #'*Web-Tools-ProbeB-x'.
+	self deny: (define value: #'Kernel-Tests-ProbeB') isRefusal.
+	self assert: (define value: #'Web-Tools-ProbeB') isRefusal.
+	self assert: ((define value: #'Web-Tools-ProbeB') text includesSubstring: 'SystemChangeFixture >> categoryProbe').
+	save value: #'*Web-Tools-other'.
+	self deny: (define value: #'Web-Tools-ProbeB') isRefusal.
+	self assert: builds equals: PackageManager selectorIndexBuilds ]
+		ensure: [ #(#'Kernel-Tests-ProbeA' #'Kernel-Tests-ProbeB' #'Web-Tools-ProbeB') do: [ :each | PackageManager apply: (PackageRemoval name: each) ifRefused: [ :refusal | nil ] ] ]
+]

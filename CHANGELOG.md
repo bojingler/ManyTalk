@@ -67,6 +67,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   definition again is no refusal for a program.
 - **`image_info`, `checkpoint` and a clean stop name what no start would find:** the methods whose category names no package, or one of the kernel, and what is in a folder without a
   `package.st`. The save alone had said so. What has been put right since is not named.
+- **A new package that would take methods from another one is refused** in the browser and for Claude: Shop has a method in `*Shop-Core-accessing`, and you define Shop-Core. The refusal names each method
+  and the category to save it in first. A program's definition goes through, and so does one of a package that you have just removed; the answer says then which methods go over.
 
 ## [0.11.2] - 2027-01-01
 

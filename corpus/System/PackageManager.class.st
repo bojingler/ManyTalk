@@ -214,7 +214,7 @@ recorder installed — until WS-RJ1 — the seam records nothing and the prior s
 Class {
 	#name : #PackageManager,
 	#superclass : #IdentityObject,
-	#instVars : [ 'packages', 'applied', 'versions', 'instanceImplementors', 'classImplementors', 'indexEpoch', 'indexBuilds', 'journalSequence', 'retired', 'retiredEpoch', 'retiredBuilds', 'retiredReads', 'names', 'starred' ],
+	#instVars : [ 'packages', 'applied', 'versions', 'instanceImplementors', 'classImplementors', 'indexEpoch', 'indexBuilds', 'journalSequence', 'retired', 'retiredEpoch', 'retiredBuilds', 'retiredReads', 'names', 'starred', 'removedNames' ],
 	#classVars : [ 'Service' ],
 	#category : 'System'
 }
@@ -1028,6 +1028,7 @@ PackageManager >> initialize [
 	first query builds each)."
 	packages := Dictionary new.
 	applied := 0.
+	removedNames := Set new.
 	versions := IdentityDictionary new.
 	indexBuilds := 0.
 	retiredBuilds := 0.
@@ -1345,8 +1346,10 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 	name already defined or a requirement the registry does not know is refused. A redefinition
 	is applyPackageRedefinition:'s (slice WS-K42). A program that defines its package at each start
 	finds it there once a class was saved into it, and the same definition again is no change and no
-	refusal for it."
-	| name |
+	refusal for it. A name that takes methods from another package (methodsTakenBy:) is refused where
+	the page or Claude defines it, who can be asked first; a program is not stopped by it, nor is who
+	defines again what was just removed, and the result's warning says it."
+	| name taken |
 	aPackageDefinition redefines ifTrue: [ ^ self applyPackageRedefinition: aPackageDefinition ].
 	name := aPackageDefinition name.
 	(packages includesKey: name) ifTrue: [
@@ -1356,6 +1359,8 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 	aPackageDefinition requires do: [ :each |
 		(packages includesKey: each)
 			ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' requires the unknown package ', each printString ] ].
+	taken := self methodsTakenBy: name.
+	(taken notEmpty and: [ ChangeJournal isThroughTools and: [ (removedNames includes: name) not ] ]) ifTrue: [ ^ self refusalOf: name taking: taken ].
 	names := nil.
 	packages at: name put: (Package
 		name: name
@@ -1364,7 +1369,7 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 		classVariables: aPackageDefinition classVariables
 		comment: aPackageDefinition comment).
 	applied := applied + 1.
-	^ self publish: #packageDefined for: name
+	^ self publish: #packageDefined for: name warnings: (taken isEmpty ifTrue: [ #() ] ifFalse: [ { self wordsOf: name taking: taken } ])
 ]
 
 { #category : #private }
@@ -1460,6 +1465,7 @@ PackageManager >> applyPackageRemoval: aPackageRemoval [
 		ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' is required by ', (dependants collect: [ :each | each name ]) asArray sorted printString ].
 	left := self wordsOfMethodsLeftBy: name.
 	packages removeKey: name.
+	removedNames add: name.
 	names := nil.
 	applied := applied + 1.
 	^ self publish: #packageRemoved for: name warnings: (left isNil ifTrue: [ #() ] ifFalse: [ { left } ])
@@ -2188,6 +2194,42 @@ PackageManager >> packagesOfCategories: someCategories [
 PackageManager >> packageOfCategory: aCategoryOrNil [
 	"A request: the package that an extension category names, *Package or *Package-protocol, the longest of my registry that fits, or nil (Package class >> nameInCategory:known:)."
 	^ Package nameInCategory: aCategoryOrNil known: [ :name | packages includesKey: name asSymbol ]
+]
+
+{ #category : #private }
+PackageManager >> methodsTakenBy: aName [
+	"The methods that a new package aName takes from others, { 'Object >> early'. its category. the category that keeps it where it is } each. A category names the longest name of a package that there is: *Shop-Core-x is Shop's as long as there is no Shop-Core, and lies in Shop's file, and is Shop-Core's from then on. Only a package whose name begins as aName does, up to a hyphen, can have such methods."
+	| known |
+	(self packageOfCategory: '*' , aName asString) isNil ifTrue: [ ^ #() ].
+	known := [ :each | each = aName asString or: [ packages includesKey: each asSymbol ] ].
+	^ ((self methodsUnderStarOf: aName where: [ :category |
+		(Package nameInCategory: category known: known) == aName asSymbol and: [ (self packageOfCategory: category) notNil ] ])
+		collect: [ :each | { each at: 1. each at: 2. Package categoryOf: (self packageOfCategory: (each at: 2)) asString insteadOf: (each at: 2) known: known } ]) asArray
+]
+
+{ #category : #private }
+PackageManager >> refusalOf: aName taking: someMethods [
+	"The refusal for the page and for Claude: who defines a package has not asked for somebody else's methods, and can save them first."
+	| one |
+	one := someMethods size = 1.
+	^ self
+		refused: 'a package ', aName asString, ' would take ', (one ifTrue: [ 'a method' ] ifFalse: [ someMethods size printString, ' methods' ]),
+			' from another one, since a category names the longest name of a package that there is. Save first ',
+			(self listOf: (someMethods collect: [ :each | (each at: 1), ' under `', (each at: 3), '` instead of `', (each at: 2), '`' ])),
+			'. What belongs to ', aName asString, ' gets its category back once the package is there'
+		properties: #(#name)
+]
+
+{ #category : #private }
+PackageManager >> wordsOf: aName taking: someMethods [
+	"The same for a program, whose definition goes through."
+	| one |
+	one := someMethods size = 1.
+	^ aName asString, ' takes ', (one ifTrue: [ 'a method' ] ifFalse: [ someMethods size printString, ' methods' ]),
+		' from another package, since a category names the longest name of a package that there is: ',
+		(self listOf: ((someMethods copyFrom: 1 to: (someMethods size min: 10)) collect: [ :each | (each at: 1), ' in `', (each at: 2), '`, which `', (each at: 3), '` leaves where it is' ])),
+		(someMethods size > 10 ifTrue: [ ' and ', (someMethods size - 10) printString, ' more' ] ifFalse: [ '' ]),
+		'. ', (one ifTrue: [ 'It stays in its file until a save moves it' ] ifFalse: [ 'They stay in their files until a save moves them' ])
 ]
 
 { #category : #private }
