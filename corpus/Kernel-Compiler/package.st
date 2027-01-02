@@ -34,7 +34,8 @@ refusals and positions; and Compiler compile:in:classified:, the browser's save,
 MethodCompiler. Slice WS-B8.1 (ADR-022 J row 3) adds the capture-plan literal: the plan argument of
 an under: form written as a literal array of Symbols compiles, here as in mt-compiler, to the
 CapturePlan its standard form CapturePlan snapshotting: answers, built once and held in the literal
-frame, which Recompiler compares field by field. The package is kernel code (ADR-009 P8): pure or
+frame, which Recompiler compares field by field. SourcePositions with PositionedGenerator answers where
+in its source an activation is (§28.1; Context >> sourceRange). The package is kernel code (ADR-009 P8): pure or
 immutable-read methods, values for what crosses a boundary, the one assembly primitive a reflective
 modification refused inside a transaction; its tests are Kernel-Compiler-Tests."
 Package { #name : #'Kernel-Compiler', #requires : [ #'Kernel-Exceptions', #'Kernel-Text' ] }

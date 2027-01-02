@@ -149,7 +149,8 @@ end of the table, so that no row's index moves.
   copy inside `Transaction atomic:`, and `deepCopy` walks its whole graph inside one.
 - **`contextIsLive`, `contextProcess` and `blockHome`** (§28.1, §6.8.11): whether a context's activation runs, whose it is, and the home
   of a block for the process that made it. `Context` and `BlockClosure` answer a `HomeDescriptor` where there is no home to show. Who walks a
-  stack after an exception was handled, as `TestRunner` does for the cause of another one, asks `isLive` first.
+  stack after an exception was handled, as `TestRunner` does for the cause of another one, asks `isLive` first. Where in its source a context is,
+  the compiler's package answers (`sourceRange`, [part 7](syntax-sources-image.md)).
 - **`exceptionIsNested`**, ANSI's `isNested`, is a handler search that asks the handlers `outer` would
   ask and runs none: it stops where that search stops (an abort boundary; a task scope's for an
   `Error`) and answers whether one takes the exception (ADR-040 C). `exceptionEnclosingSelectors`, which

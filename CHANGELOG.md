@@ -486,7 +486,11 @@ them now: rename yours.
 ### Added
 
 - **A context tells its variables by name** (§28.1): `thisContext variableNames`, `variableNamed: #total`, `isLive` and `process`. And `aBlock home` is the
-  run of the method in which the block stands, or a `HomeDescriptor` for a block of another process.
+  run of the method in which the block stands, or a `HomeDescriptor` for a block of another process. Where several blocks of `ifTrue:` and the like have a
+  variable of the same name, `variableNamed:` answers the one that is meant at the place where the method is.
+- **A context tells where it is in the source** (§28.1): `sourceText` is the expression it evaluates, as it is written, and `sourceRange` the place of its
+  characters in the method's `sourceCode`. For a handler's log: `error signalerContext sourceText`. `nil` where the source isn't the code's.
+  Once the method or block has returned, it is the whole of it.
 - **Accesses to the objects of a `SharedRegion` can wait for a loan** (§4.14.5; ADR-019's amendment). `SharedRegion awaitAccessDuring: [ counter
   increment ]`: inside the block each read and each write of a variable that a loan suspends waits for its return, in whatever method, where it
   signals `AccessSuspended` otherwise. Accesses to one variable go on in the order in which they began to wait. In a transaction the attempt begins

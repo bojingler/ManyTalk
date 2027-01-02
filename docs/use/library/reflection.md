@@ -97,6 +97,7 @@ signalled it:
 | `sender` | the one that has called it, `nil` at the end | `InvalidContextOperation` |
 | `receiver`, `variableNamed: #total` | the receiver; what the variable holds now | `InvalidContextOperation` |
 | `variableNames` | the names of its arguments and temporaries | the same |
+| `sourceText`, `sourceRange` | the expression that it evaluates, as it is written; the place of these characters in the method's `sourceCode` | the whole method or block |
 | `home` | the run of the method in which the block stands; in a child process a `HomeDescriptor`, which only tells the method | `InvalidContextOperation` |
 
 So keep what you need of a context, and not the context: when its method or block has returned, it shows nothing any more.
@@ -109,7 +110,19 @@ kept := block value: 7.
 "=> #(false true InvalidContextOperation)"
 ```
 
-Another process that meets a context learns which run it is, and for everything else gets an `OwnershipError`.
+Another process that meets a context learns which run it is, its whole method or block for `sourceText`, and for everything else gets an `OwnershipError`.
+
+```smalltalk
+[ 3 + (#(1 2) at: 5) ] on: Error do: [ :error |
+    | var context |
+    context := error signalerContext.
+    [ context sourceText includesSubstring: '5' ] whileFalse: [ context := context sender ].
+    { context sourceText. context sourceRange } ]
+"=> #('(#(1 2) at: 5)' (7 to: 20))"
+```
+
+The method is compiled again for each such answer, which takes about a millisecond. Where that doesn't give the code that runs, the answer is `nil` and no
+wrong place: for a method without a source, or one that another version of ManyTalk has compiled.
 
 The block of `ifTrue: [ … ]`, `to: 9 do: [ … ]` and the like is a part of its method and has no context of its own. `[ thisContext ] value` has.
 

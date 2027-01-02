@@ -43,6 +43,18 @@ LayoutChangeTest >> install: aSource in: aClass [
 ]
 
 { #category : #tests }
+LayoutChangeTest >> testTheSourcePositionAfterAChange [
+	"A variable before another one changes the numbers in the code, and the source is the code's still (§28.1)."
+	| class instance |
+	class := self define: (self freshName: 'LayoutPosition') instVars: #(#alpha) classVars: #().
+	self install: 'place ^ { alpha. thisContext sourceText. [ alpha printString -> thisContext sourceText ] value }' in: class.
+	instance := class new instVarNamed: #alpha put: 7; yourself.
+	Behavior primReshape: { #layoutEpoch -> RuntimeDiagnostics layoutEpoch. #classes -> { { class. #(#beta #alpha) } }. #update -> #(). #methods -> #() }.
+	self assert: #(#beta #alpha) asArray equals: class instVarNames asArray.
+	self assert: { 7. 'thisContext sourceText'. '7' -> 'thisContext sourceText' } equals: (instance perform: #place)
+]
+
+{ #category : #tests }
 LayoutChangeTest >> testMethodsAndHeaderComeWithTheLayout [
 	"One event and one advance of the epoch: the variable, a method of each side that uses it or a class
 	variable that the same change adds, comment, category and class variables, an added local one with the

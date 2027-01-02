@@ -81,12 +81,16 @@ Context >> variableNames [
 
 { #category : #accessing }
 Context >> variableNamed: aName [
-	"What the argument or temporary aName holds now; where several blocks that are merged into the method have one of the name, the last of them. InvalidArgument without one."
-	| temps |
+	"What the argument or temporary aName holds now. Where blocks that are merged into the method have several of the name, the one that is meant where the
+	activation is in its source. InvalidArgument without one, and where nobody can tell which."
+	| temps indices |
 	self isLive ifFalse: [ ^ self refuse: 'the activation of this context has ended: what it held can''t be read any more' ].
 	temps := self method temps.
-	temps size to: 1 by: -1 do: [ :i | ((temps at: i) at: 1) == aName asSymbol ifTrue: [ ^ self tempAt: i ] ].
-	^ InvalidArgument signal: self printString , ' has no variable ' , aName asString
+	indices := (1 to: temps size) asArray select: [ :i | ((temps at: i) at: 1) == aName asSymbol ].
+	indices size = 1 ifTrue: [ ^ self tempAt: indices first ].
+	indices isEmpty ifTrue: [ ^ InvalidArgument signal: self printString , ' has no variable ' , aName asString ].
+	^ self tempAt: ((self indexOfVariable: aName asSymbol) ifNil: [
+		^ InvalidArgument signal: self printString , ' has several variables ' , aName asString , ', and none of them here: tempAt: takes ' , indices printString ])
 ]
 
 { #category : #accessing }

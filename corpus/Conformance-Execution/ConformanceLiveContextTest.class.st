@@ -96,7 +96,8 @@ ConformanceLiveContextTest >> testAnActivationThatHasEnded [
 			self assert: context process == Processor activeProcess.
 			self assert: context homeMethod selector equals: context selector.
 			self assert: (context printString endsWith: context selector).
-			self assert: context pc isInteger ].
+			self assert: context pc isInteger.
+			self assert: context sourceText equals: (context isBlockContext ifTrue: [ '[ thisContext ]' ] ifFalse: [ context method sourceCode ]) ].
 		look value.
 		self assert: (self class occupyTheFrameOf: 3 with: 4) first.
 		look value.
@@ -190,7 +191,7 @@ ConformanceLiveContextTest >> testAnotherProcessLearnsWhichActivationItIs [
 				told at: i put: ((ConformanceLiveContextTest namesOf: (ConformanceLiveContextTest readsOf: context) , (ConformanceLiveContextTest changesOf: context)) asReadOnlyCopy).
 				told at: 3 + i put: (ConformanceLiveContextTest nameOf: [ context isLive ]).
 				told at: 6 + i put: context selector.
-				told at: 9 + i put: (context process == owner and: [ context printString notEmpty and: [ context pc isInteger ] ]) ] ]
+				told at: 9 + i put: (context process == owner and: [ context printString notEmpty and: [ context sourceText = (context isBlockContext ifTrue: [ '[ thisContext ]' ] ifFalse: [ context method sourceCode ]) ] ]) ] ]
 			under: (BorrowRequest readOnly: (region registerRangeOf: shelf from: 1 length: 3)) ].
 	1 to: 3 do: [ :i |
 		self assert: #(#OwnershipError) asArray equals: (told at: i) asArray.
@@ -212,6 +213,22 @@ ConformanceLiveContextTest >> testATurnEndsAtItsOwnMethod [
 		assert: #('[] in TurnContextActor>>chainInABlock' 'TurnContextActor>>chainInABlock') asArray
 		equals: ((actor request: #chainInABlock) value select: [ :each | each includesSubstring: 'TurnContextActor' ]) asArray.
 	self assert: 'TurnContextActor>>chainInABlock' equals: (actor request: #chainInABlock) value last
+]
+
+{ #category : #tests }
+ConformanceLiveContextTest >> testVariablesOfOneNameInMergedBlocks [
+	"Two blocks of control messages with a variable of one name each, one in the other, and the method's own beside them: the one that the place in the source means."
+	| answers inner |
+	answers := OrderedCollection new.
+	true ifTrue: [ | x | x := #first. answers add: (thisContext variableNamed: #x) ].
+	true ifTrue: [ | x | x := #second. answers add: (thisContext variableNamed: #x).
+		#(1) isEmpty ifFalse: [ | x | x := #within. answers add: (thisContext variableNamed: #x) ].
+		answers add: (thisContext variableNamed: #x) ].
+	self assert: #(#first #second #within #second) asArray equals: answers asArray.
+	"Here none of them is meant."
+	self should: [ thisContext home variableNamed: #x ] raise: InvalidArgument.
+	inner := [ :y | true ifTrue: [ | z | z := y + 1. thisContext variableNamed: #z ] ifFalse: [ | z | z := y. z ] ].
+	self assert: 4 equals: (inner value: 3)
 ]
 
 { #category : #tests }
