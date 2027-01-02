@@ -66,9 +66,18 @@ pub enum Line {
     Waiting,
     /// The input has ended: nothing more comes.
     End,
-    /// A signal came, or nobody reads the output any more: the image stops at once, whatever it has
-    /// in hand.
-    Stop,
+}
+
+/// How much of what the image has in hand it may still do: the answer to [`Inbox::owes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Haste {
+    /// All of it.
+    None = 0,
+    /// What writes. Evaluations and runs of tests end now: a signal came after the end of the input, or
+    /// nobody reads the answers any more.
+    Evaluations = 1,
+    /// Nothing.
+    AtOnce = 2,
 }
 
 /// How long the image may say nothing of the messages it took and has not done ([`Inbox::owes`])
@@ -106,21 +115,24 @@ pub struct Inbox {
     /// How many messages the image has taken and not done, and since when that is its last word
     /// ([`Inbox::owes`]).
     owed: Mutex<(usize, Instant)>,
+    /// Evaluations end, though what writes goes on ([`Haste::Evaluations`]).
+    hurried: AtomicBool,
     /// Slice WS-K89 (ADR-035's amendment): signals the serving process, which waits for its input
     /// without polling, whenever a line is queued or the reader's input ends.
     waker: Mutex<Option<Waker>>,
 }
 
 impl Inbox {
-    /// The next line, [`Line::Waiting`] when none waits, [`Line::End`] once the reader reached its
-    /// end and the queued lines are taken, or [`Line::Stop`] at once on a signal or a broken output.
+    /// The next line, [`Line::Waiting`] when none waits, or [`Line::End`] once the input ended
+    /// (after the queued lines when the reader reached its end; at once on a signal or a broken
+    /// output).
     pub fn take(&self) -> Line {
         if self
             .termination
             .is_some_and(|flag| flag.load(Ordering::Acquire))
             || self.output_broken.load(Ordering::Acquire)
         {
-            return Line::Stop;
+            return Line::End;
         }
         let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(queued) = lines.pop_front() {
@@ -161,9 +173,25 @@ impl Inbox {
 
     /// The image's word on how many of the messages it took it has not done yet: what it put aside
     /// while a call takes long counts, which the queue no longer shows. None at the end of its work,
-    /// before its stop, and where a call stands still that nothing will end.
-    pub fn owes(&self, count: usize) {
+    /// before its stop, and where a call stands still that nothing will end. Answers how much of it the
+    /// image may still do.
+    pub fn owes(&self, count: usize) -> Haste {
         *self.owed.lock().unwrap_or_else(PoisonError::into_inner) = (count, Instant::now());
+        self.haste()
+    }
+
+    fn haste(&self) -> Haste {
+        if self
+            .termination
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+            || self.output_broken.load(Ordering::Acquire)
+        {
+            Haste::AtOnce
+        } else if self.hurried.load(Ordering::Acquire) {
+            Haste::Evaluations
+        } else {
+            Haste::None
+        }
     }
 
     /// The image could say nothing until now, for the host worked itself or a collection ran: its
@@ -425,6 +453,7 @@ impl Channel {
                 termination,
                 taken: AtomicU64::new(0),
                 owed: Mutex::new((0, Instant::now())),
+                hurried: AtomicBool::new(false),
                 waker: Mutex::new(None),
             },
             output: Outbox {
@@ -473,6 +502,12 @@ impl Feeder {
     /// Ends the input: the reader's end.
     pub fn end(&self) {
         self.channel.input.end();
+    }
+
+    /// Evaluations and runs of tests are to end, and what writes goes on.
+    pub fn hurry(&self) {
+        self.channel.input.hurried.store(true, Ordering::Release);
+        self.channel.input.wake();
     }
 }
 
@@ -745,7 +780,8 @@ mod tests {
         assert_eq!(channel.input.take(), Line::Waiting);
         assert_eq!(channel.input.ended(), None);
         FLAG.store(true, Ordering::Release);
-        assert_eq!(channel.input.take(), Line::Stop);
+        assert_eq!(channel.input.take(), Line::End);
+        assert_eq!(channel.input.haste(), Haste::AtOnce);
         assert_eq!(channel.input.ended(), Some(Ended::Signal));
     }
 
@@ -794,7 +830,8 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
-        assert_eq!(channel.input.take(), Line::Stop);
+        assert_eq!(channel.input.take(), Line::End);
+        assert_eq!(channel.input.haste(), Haste::AtOnce);
         assert_eq!(channel.input.ended(), Some(Ended::Output));
     }
 }

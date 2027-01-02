@@ -52,8 +52,8 @@
 //! | `journalEntry` | seq (SmallInteger) | [`crate::journal::Journal::entry`] | `ByteArray` of JSON, or `nil` |
 //! | `sourcesDiverged` | `nil`, or an Array of paths relative to the sources root; texts (0 or 1) | [`crate::sources::Sources::diverged`] (every sources root; ADR-035 K.8; since slice WS-MV10 with `takingOver`, K.7's take-over) | `ByteArray` of JSON |
 //! | `sourcesRebase` | path relative to the sources root (String), hash (String, or `absent`), journal (0 or 1) | [`crate::sources::Sources::rebase`], and with journal 1 — a file taken in, not one the poll found the image's — the journal's expectation ([`crate::journal::Journal::rebase`]) | SmallInteger 1 when taken in, 0 when the file changed again |
-//! | `stdioReadLine` | — | the line channel's input ([`crate::channel::Inbox::take`]; `manytalk mcp` alone) | `ByteArray` of the next line, `nil` when none waits, a SmallInteger for a line too long that was dropped (its length), an empty `ByteArray` at the end of the input, 0 where the image is to stop at once (a signal, or nobody reads the output) |
-//! | `stdioWriteLine` | message (String or ByteArray, no line end) | the line channel's output ([`crate::channel::Outbox::write_line`]; `manytalk mcp` alone); a SmallInteger is no message but how many of the lines it took the image has not done yet ([`crate::channel::Inbox::owes`]) | `nil` |
+//! | `stdioReadLine` | — | the line channel's input ([`crate::channel::Inbox::take`]; `manytalk mcp` alone) | `ByteArray` of the next line, `nil` when none waits, a SmallInteger for a line too long that was dropped (its length), an empty `ByteArray` at the end of the input |
+//! | `stdioWriteLine` | message (String or ByteArray, no line end) | the line channel's output ([`crate::channel::Outbox::write_line`]; `manytalk mcp` alone); a SmallInteger is no message but how many of the lines it took the image has not done yet ([`crate::channel::Inbox::owes`]) | `nil`; for a SmallInteger how much of it the image may still do, 0 all, 1 what writes but no evaluation, 2 nothing |
 //!
 //! The pool's completion waker is the scheduler's `service_completed`, so a parked process
 //! wakes as soon as its completion is queued; the re-executed primitive then takes it. Only the
@@ -1999,15 +1999,15 @@ impl Host for CliHost {
                 crate::channel::Line::TooLong(length) => small(length as u64),
                 crate::channel::Line::Waiting => Ok(nil),
                 crate::channel::Line::End => self.byte_array(heap, roots, &[]),
-                crate::channel::Line::Stop => small(0),
             },
             "stdioWriteLine" => {
                 // Not a message: how many of the lines that it took the image has not done yet.
                 if let Some(count) = arg(1)?.small_integer_value() {
-                    self.channel()?
+                    let haste = self
+                        .channel()?
                         .input
                         .owes(usize::try_from(count).unwrap_or(0));
-                    return Ok(nil);
+                    return small(haste as u64);
                 }
                 let message = bytes_of(heap, arg(1)?)?;
                 self.channel()?

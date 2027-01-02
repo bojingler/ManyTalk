@@ -1101,6 +1101,145 @@ fn a_signal_right_behind_many_calls_leaves_none_that_was_read_without_an_answer(
     );
 }
 
+/// An evaluation without an end that allocates, so that collections run all the time, with a limit of ten
+/// minutes.
+const ENDLESS: &str = "[ true ] whileTrue: [ Array new: 1000 ]";
+
+/// The command serving the project with one workspace open, its handle, and its image's `McpWork` told to
+/// take `millis` for the first save.
+fn serving_slow_saves(name: &str, millis: u64) -> Option<(Mcp, String)> {
+    let project = shapes(name)?;
+    let mut mcp = Mcp::start(&project_args(&project));
+    mcp.initialize();
+    let opened = mcp.ask(1, &call(1, "open_workspace", "{}"));
+    let workspace = json_string(&opened, "workspace").expect("a handle");
+    let arguments = delay_evaluation(&workspace, "computes", millis);
+    let delayed = mcp.ask(2, &call(2, "evaluate", &arguments));
+    assert!(delayed.contains("\"isError\":false"), "{delayed}");
+    Some((mcp, workspace))
+}
+
+/// An `evaluate` of `source` that may take ten minutes.
+fn long_evaluation(id: u32, workspace: &str, source: &str) -> String {
+    let arguments =
+        format!(r#"{{"workspace":"{workspace}","source":"{source}","timeoutSeconds":600}}"#);
+    call(id, "evaluate", &arguments)
+}
+
+/// A signal after the end of the input ends evaluations at once, whatever they do: here one that never ends
+/// and whose collections would count as progress for as long as it runs, and one that waits for it. The saves
+/// that came before the end are done all the same. A session of Claude Code's that ends leaves nothing
+/// running.
+#[cfg(unix)]
+#[test]
+fn a_signal_after_the_end_of_the_input_ends_evaluations_and_no_save() {
+    let Some((mut mcp, workspace)) = serving_slow_saves("signal-evaluations", 3_000) else {
+        return;
+    };
+    mcp.send(&long_evaluation(50, &workspace, ENDLESS));
+    mcp.send(&long_evaluation(51, &workspace, "1"));
+    mcp.send(queued_saves(&workspace, 3).trim_end());
+    mcp.close();
+    std::thread::sleep(SIGNAL_AFTER_CLOSE);
+    signal(mcp.pid(), "TERM");
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(60));
+    for (id, expected) in [
+        (50, "\"tag\":\"closed\""),
+        (51, "\"tag\":\"closed\""),
+        (100, "\"isError\":false"),
+        (101, "\"isError\":false"),
+        (102, "\"isError\":false"),
+    ] {
+        let answer = lines.iter().find(|line| is_response_to(line, id));
+        assert!(
+            answer.is_some_and(|answer| answer.contains(expected)),
+            "call {id} was answered {answer:?}; standard error:\n{errors}"
+        );
+    }
+    assert!(status.success(), "{status:?}\n{errors}");
+}
+
+/// A second signal ends everything at once. The save under way, which would take ten minutes, and the one
+/// behind it are answered as stopped.
+#[cfg(unix)]
+#[test]
+fn a_second_signal_after_the_end_of_the_input_ends_everything() {
+    let Some((mut mcp, workspace)) = serving_slow_saves("two-signals", 600_000) else {
+        return;
+    };
+    mcp.send(queued_saves(&workspace, 2).trim_end());
+    mcp.close();
+    std::thread::sleep(SIGNAL_AFTER_CLOSE);
+    signal(mcp.pid(), "INT");
+    mcp.stderr_until("a signal after the end of the input");
+    signal(mcp.pid(), "TERM");
+    let (_, lines, errors) = mcp.exit_within(Duration::from_secs(30));
+    assert!(errors.contains("a second signal"), "{errors}");
+    for id in [100, 101] {
+        let answer = lines.iter().find(|line| is_response_to(line, id));
+        assert!(
+            answer.is_some_and(|answer| answer.contains("\"tag\":\"stopped\"")),
+            "save {id} was answered {answer:?}; standard error:\n{errors}"
+        );
+    }
+}
+
+/// A client that is gone without a signal: nothing is written while an evaluation runs, so the supervisor
+/// looks whether anybody reads still. The evaluation ends, and the command with it.
+#[test]
+fn an_evaluation_whose_client_is_gone_ends() {
+    let Some(project) = shapes("client-gone") else {
+        return;
+    };
+    let mut command = manytalk();
+    command.arg("mcp").args(project_args(&project));
+    let mut child = spawned(
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut ask = |id: u32, message: &str| {
+        writeln!(stdin, "{message}").unwrap();
+        let mut line = String::new();
+        while !is_response_to(&line, id) {
+            line.clear();
+            assert!(
+                stdout.read_line(&mut line).unwrap() > 0,
+                "no answer to {id}"
+            );
+        }
+        line
+    };
+    ask(0, INITIALIZE);
+    let opened = ask(1, &call(1, "open_workspace", "{}"));
+    let workspace = json_string(&opened, "workspace").expect("a handle");
+    writeln!(stdin, "{}", long_evaluation(2, &workspace, ENDLESS)).unwrap();
+    drop(stdin);
+    drop(stdout);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            panic!("the command runs on though its client is gone");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut errors = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut errors)
+        .unwrap();
+    assert!(
+        errors.contains("nobody reads the answers any more"),
+        "{errors}"
+    );
+}
+
 /// The image ends at once when its supervisor is killed, whatever it does at that moment: the project's
 /// lock is the supervisor's and is free then, and an image that went on would write beside the next start.
 /// Before the end of the input and after it, when the supervisor has already told the end; while a save, an

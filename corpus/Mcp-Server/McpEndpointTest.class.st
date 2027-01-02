@@ -6662,12 +6662,12 @@ McpEndpointTest >> testWhileAWorkWritesNoEvaluationBegins [
 ]
 
 { #category : #'support - work beside' }
-McpEndpointTest >> serveToTheEnd: someCalls ending: aBlock [
-	"The endpoint's loop over a tool's calls, { tool. arguments. id } each, and the end of the input right behind them; aBlock is asked then whether it is to stop at once. Answers the inbox."
+McpEndpointTest >> serveToTheEnd: someCalls haste: aBlock [
+	"The endpoint's loop over a tool's calls, { tool. arguments. id } each, and the end of the input right behind them; aBlock answers for the number of messages in hand how much of it I may still do (McpScriptedInbox >> haste:). Answers the inbox."
 	| inbox |
 	inbox := McpScriptedInbox new.
 	someCalls do: [ :each | inbox line: (self lineOfCall: (each at: 1) arguments: (each at: 2) id: (each at: 3)) when: [ true ] ].
-	inbox line: McpWorkspace endMark when: [ true ]; ending: aBlock.
+	inbox line: McpWorkspace endMark when: [ true ]; haste: aBlock.
 	endpoint serveInbox: inbox.
 	^ inbox
 ]
@@ -6682,24 +6682,27 @@ McpEndpointTest >> testAnEvaluationBeforeTheEndOfTheInputIsAnswered [
 	McpEndpointFixture hold.
 	[ inbox := self
 		serveToTheEnd: { evaluation value: '[ McpEndpointFixture isHeld ] whileTrue: [ SystemClock sleepMillis: 1 ]. 6 * 7' value: 'held'. evaluation value: '1 + 1' value: 'next' }
-		ending: [
-			McpEndpointFixture releaseHold.
-			false ] ] ensure: [ McpEndpointFixture releaseHold ].
+		haste: [ :count |
+			count = 2 ifTrue: [ McpEndpointFixture releaseHold ].
+			0 ] ] ensure: [ McpEndpointFixture releaseHold ].
 	self assert: '42' equals: ((self structured: ((transport responseTo: 'held') at: 'result')) at: 'printString').
 	self assert: '2' equals: ((self structured: ((transport responseTo: 'next') at: 'result')) at: 'printString').
 	self assert: #(2 1 0) asArray equals: (inbox words last: 3)
 ]
 
 { #category : #'tests - work beside' }
-McpEndpointTest >> testASignalWaitsForNoEvaluation [
-	"Nor does a client that reads no more: a running evaluation is answered closed."
-	| handle |
-	handle := self open: 'signalled'.
-	McpEndpointFixture hold.
-	[ self
-		serveToTheEnd: { { 'evaluate'. Dictionary new at: 'workspace' put: handle; at: 'source' put: '[ McpEndpointFixture isHeld ] whileTrue: [ SystemClock sleepMillis: 1 ]'; yourself. 'held' } }
-		ending: [ true ] ] ensure: [ McpEndpointFixture releaseHold ].
-	self assert: 'closed' equals: (self tagOf: ((transport responseTo: 'held') at: 'result'))
+McpEndpointTest >> testASignalEndsEvaluationsAndNoSave [
+	"After the end of the input, here with two evaluations and a class to save behind them: what evaluates is answered closed, the one that runs, the one that waits and one that comes only then, and what writes is done. A signal that leaves nothing is obeyed too."
+	#(1 2) do: [ :haste | | handle evaluation calls |
+		handle := self open: 'hurried', haste printString.
+		evaluation := [ :id | { 'evaluate'. Dictionary new at: 'workspace' put: handle; at: 'source' put: '[ McpEndpointFixture isHeld ] whileTrue: [ SystemClock sleepMillis: 1 ]. 1'; yourself. id, haste printString } ].
+		calls := { evaluation value: 'runs'. evaluation value: 'waits'. { 'find_class'. Dictionary new at: 'pattern' put: 'McpWork'; yourself. 'find', haste printString }. evaluation value: 'late' }.
+		McpEndpointFixture hold.
+		[ self serveToTheEnd: calls haste: [ :count | (transport responseTo: 'find', haste printString) isNil ifTrue: [ 0 ] ifFalse: [ haste ] ] ] ensure: [ McpEndpointFixture releaseHold ].
+		#('runs' 'waits' 'late') do: [ :each |
+			self assert: 'closed' equals: (self tagOf: ((transport responseTo: each, haste printString) at: 'result')) ].
+		self assert: false equals: (((transport responseTo: 'find', haste printString) at: 'result') at: 'isError').
+		self setUp ]
 ]
 
 { #category : #'tests - work beside' }
@@ -6709,7 +6712,7 @@ McpEndpointTest >> testTheEndOfTheInputWaitsForNoChoice [
 	handle := self open: 'waits'.
 	inbox := self
 		serveToTheEnd: { { 'evaluate'. Dictionary new at: 'workspace' put: handle; at: 'source' put: '[ Error signal: ''halt'' ] withRestart: #skip do: [ 1 ]'; at: 'waitAtError' put: true; yourself. 'waits' } }
-		ending: nil.
+		haste: nil.
 	self assert: ((self structured: ((transport responseTo: 'waits') at: 'result')) includesKey: 'waiting').
 	self assert: 0 equals: inbox words last
 ]

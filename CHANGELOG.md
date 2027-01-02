@@ -719,7 +719,8 @@ them now: rename yours.
 ### Changed
 
 - **An evaluation that a script pipes into `manytalk mcp` is answered, though the input closes right behind it.** So is a test run. Each goes to its end or to its own limit
-  (`timeoutSeconds`, 60 seconds by default), and then the image stops. Before, it was cancelled at the end of the input and answered `closed`. A signal still ends it at once.
+  (`timeoutSeconds`, 60 seconds by default), and then the image stops. Before, it was cancelled at the end of the input and answered `closed`. A signal still ends it at once, and so does a client that
+  is gone. What writes, such as a save, is finished first.
 - **Nothing of a file that no build takes is taken in,** neither by `adopt_changes` nor by *Load from disk…*. Where one method of a file didn't parse, its other changes came in so far. Now they wait until the
   file is mended: the answer has the file, the line and what the build says to it. Other files don't wait.
 - **`list_packages` and `list_classes` answer in pages,** as `implementors` and `senders` do: 100 at a time, or as many as `limit` says, from

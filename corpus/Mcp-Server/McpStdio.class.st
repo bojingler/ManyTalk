@@ -160,15 +160,9 @@ McpStdio >> next [
 ]
 
 { #category : #inbox }
-McpStdio >> stopsAtOnce [
-	"After the end of the input: whether a signal came too, or the client reads no more."
-	^ SystemStdio stopsAtOnce
-]
-
-{ #category : #inbox }
 McpStdio >> owes: anInteger [
-	"The endpoint has taken so many lines that are not done yet: the host's time for the stop begins at none (SystemStdio class >> owes:)."
-	SystemStdio owes: anInteger
+	"The endpoint has taken so many lines that are not done yet: the host's time for the stop begins at none. Answers how much of it the endpoint may still do (SystemStdio class >> owes:)."
+	^ SystemStdio owes: anInteger
 ]
 
 { #category : #carrying }

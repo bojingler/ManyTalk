@@ -198,6 +198,8 @@ pub use dir::{Dir, DirError, EntryKind, FileAccess, Standing};
 // For TESSERA (ADR-T01 F row H7; slice tessera-carrier): one wait for many sockets.
 mod sockets;
 pub use sockets::SocketSet;
+#[cfg(unix)]
+pub use sockets::reader_gone;
 
 #[cfg(windows)]
 mod windows;

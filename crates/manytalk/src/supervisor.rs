@@ -634,11 +634,18 @@ fn demultiplex<R: Read>(
                         let _ = started.send(start.clone());
                     } else if let Some(how) = value.get("stop") {
                         // The parent's word: a signal's stop ends the input at once, the end
-                        // of the client's input after what was queued.
+                        // of the client's input after what was queued, and after that one the
+                        // evaluations may be told to end, which is no stop of its own.
                         told = true;
                         if ignores_stop() {
                             // The test's sign that the parent took what it stops for.
                             errln!("manytalk: the stop line is ignored");
+                            continue;
+                        }
+                        if how.as_str() == Some("evaluations") {
+                            if let Some(feeder) = feeder {
+                                feeder.hurry();
+                            }
                             continue;
                         }
                         if how.as_str() == Some("signal") {
@@ -2057,6 +2064,22 @@ pub(crate) fn mcp(parent: McpParent) -> ExitCode {
     code
 }
 
+/// How often the supervisor looks, after the end of the input, whether anybody reads the answers still.
+const LOOK_FOR_READER: Duration = Duration::from_secs(1);
+
+/// Whether nobody reads any more what the command writes to its standard output.
+fn reader_gone(client: &Channel) -> bool {
+    #[cfg(unix)]
+    return client.output.is_broken() || mt_platform::reader_gone(&std::io::stdout());
+    // There a write alone says so: MCP's `ping`, which each side may send at any time. Its answer can't
+    // come, for the input has ended, and the next look finds what became of it.
+    #[cfg(not(unix))]
+    {
+        const PING: &[u8] = br#"{"jsonrpc":"2.0","id":"manytalk-is-read","method":"ping"}"#;
+        client.output.write_line(PING).is_err() || client.output.is_broken()
+    }
+}
+
 /// The number of the child that a request went to which came too late for any.
 const UNBEGUN: u64 = u64::MAX;
 
@@ -2302,34 +2325,65 @@ impl Parent {
         // Slice WS-K63: after the end of the input, since when the child has been idle without
         // beginning its stop — the moment from which `Limits::stop` bounds that time.
         let mut idle_since: Option<Instant> = None;
-        // Slice WS-K63's third review: whether a termination signal came after the end of the
-        // input, and the deadline its limit sets for the child's next progress.
-        let mut signalled_after_end = false;
+        // Slice WS-K63's third review: whether evaluations were told to end after the end of the input,
+        // for a signal or because nobody reads any more, how many signals came, and the deadline that
+        // the limit sets for the child's next progress from then on.
+        let mut hurried = false;
+        let mut signals = 0;
+        // When to look next whether anybody reads the answers still, after the end of the input.
+        let mut look: Option<Instant> = None;
         let mut no_progress_until: Option<Instant> = None;
         loop {
             let event = inbox.recv_timeout(Duration::from_millis(100));
             let now = Instant::now();
             // An answer of the child's came in this turn: progress (slice WS-K63's third review).
             let mut answered = false;
-            if termination.load(Ordering::Acquire) {
+            if termination.swap(false, Ordering::AcqRel) {
+                signals += 1;
                 match &stopping {
                     None => {
                         running.control(&Value::object([("stop", Value::str("signal"))]));
                         running.close_input();
                         stopping = Some((now + stop_wait(true), true));
                     }
-                    Some((_, false)) if !signalled_after_end => {
+                    Some((_, false)) if signals == 1 => {
                         // Slice WS-K63's third review: after the end of the input a signal bounds
                         // only the time without progress (below), so that a child working through
                         // its queue finishes and stops cleanly, as MCP's shutdown over stdio
-                        // expects of a server whose input was closed.
-                        signalled_after_end = true;
+                        // expects of a server whose input was closed. Evaluations and runs of tests
+                        // end at once: they have no end that anybody could wait for.
                         errln!(
-                            "manytalk mcp: a signal after the end of the input; the image finishes its work, and is told to stop at once after {} ms without progress",
+                            "manytalk mcp: a signal after the end of the input; evaluations end, the image finishes what writes, and is told to stop at once after {} ms without progress",
                             self.limits.progress.as_millis()
                         );
+                        if !hurried {
+                            hurried = true;
+                            running.control(&Value::object([("stop", Value::str("evaluations"))]));
+                        }
                     }
-                    Some(_) => {}
+                    Some((_, false)) => {
+                        errln!("manytalk mcp: a second signal; the image stops at once");
+                        running.control(&Value::object([("stop", Value::str("signal"))]));
+                        running.close_input();
+                        stopping = Some((now + stop_wait(true), true));
+                        idle_since = None;
+                    }
+                    Some((_, true)) => {}
+                }
+            }
+            // After the end of the input nobody may be there any more: a client that died, or that
+            // went without a signal. Nothing else says so until something is written.
+            if matches!(stopping, Some((_, false)))
+                && !hurried
+                && now >= *look.get_or_insert(now + LOOK_FOR_READER)
+            {
+                look = Some(now + LOOK_FOR_READER);
+                if reader_gone(client) {
+                    errln!(
+                        "manytalk mcp: nobody reads the answers any more; evaluations end, and the image finishes what writes"
+                    );
+                    hurried = true;
+                    running.control(&Value::object([("stop", Value::str("evaluations"))]));
                 }
             }
             // The client's reader of standard output went away: a stop, as the end of the input.
@@ -2377,7 +2431,7 @@ impl Parent {
                             // line came yet: from now on its death is a crash, restarted (the
                             // re-check's n).
                             self.ever_ready = true;
-                            answered |= signalled_after_end && is_answer(&message);
+                            answered |= hurried && is_answer(&message);
                             if self.tracker.child_message(&message, now) {
                                 let _ = client.output.write_line(&message);
                             }
@@ -2439,7 +2493,7 @@ impl Parent {
                 // stop and has the signal's limit, as a signal's stop before the end has. A child
                 // still starting, building and loading again, or in its own stop is waited for
                 // under its own limits.
-                if signalled_after_end && !*signal {
+                if hurried && !*signal {
                     if running.ready && self.watch.serving() {
                         if answered
                             || self.watch.host_work
@@ -2450,8 +2504,13 @@ impl Parent {
                         }
                         if no_progress_until.is_some_and(|until| now >= until) {
                             errln!(
-                                "manytalk mcp: no progress for {} ms after the signal; the image stops at once",
-                                self.limits.progress.as_millis()
+                                "manytalk mcp: no progress for {} ms after the {}; the image stops at once",
+                                self.limits.progress.as_millis(),
+                                if signals > 0 {
+                                    "signal"
+                                } else {
+                                    "last reader went"
+                                }
                             );
                             running.control(&Value::object([("stop", Value::str("signal"))]));
                             running.close_input();

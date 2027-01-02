@@ -2,7 +2,7 @@
 Class {
 	#name : #McpScriptedInbox,
 	#superclass : #IdentityObject,
-	#instVars : [ 'lines', 'words', 'ending' ],
+	#instVars : [ 'lines', 'words', 'haste' ],
 	#category : 'Mcp-Server'
 }
 
@@ -24,14 +24,9 @@ McpScriptedInbox >> line: aString when: aBlock [
 ]
 
 { #category : #scripting }
-McpScriptedInbox >> ending: aBlock [
-	"aBlock is asked after the end, whenever the endpoint asks whether it is to stop at once; without one the answer is false."
-	ending := aBlock
-]
-
-{ #category : #inbox }
-McpScriptedInbox >> stopsAtOnce [
-	^ ending notNil and: [ ending value ]
+McpScriptedInbox >> haste: aBlock [
+	"aBlock's value, for the number of messages in hand, is the answer to owes:; without one it is 0, and all of it may be done."
+	haste := aBlock
 ]
 
 { #category : #inbox }
@@ -52,7 +47,8 @@ McpScriptedInbox >> next [
 { #category : #inbox }
 McpScriptedInbox >> owes: anInteger [
 	"The endpoint's word on the messages that it has taken and not done, kept where it says something new."
-	(words isEmpty or: [ words last ~= anInteger ]) ifTrue: [ words addLast: anInteger ]
+	(words isEmpty or: [ words last ~= anInteger ]) ifTrue: [ words addLast: anInteger ].
+	^ haste isNil ifTrue: [ 0 ] ifFalse: [ haste value: anInteger ]
 ]
 
 { #category : #inbox }

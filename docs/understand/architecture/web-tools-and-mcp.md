@@ -454,8 +454,10 @@ and both tokens. The child runs the body over a framed pipe pair:
   more, and an endpoint that says nothing for a minute is stuck. An evaluation of a workspace is among what is not done
   (`McpEndpoint >> finishCalls`). The parent answers what the stop cut off (`tell_unanswered`). One left idle without beginning it —
   every line answered, no host work or collection — is killed as a hung one after the watchdog's
-  `stop` (5 s), so that no idle image outlives its client holding the project's lock; a signal
-  meanwhile stops one that makes no progress for 5 s (WS-K63).
+  `stop` (5 s), so that no idle image outlives its client holding the project's lock. A signal
+  meanwhile ends evaluations and runs of tests at once, and lets what writes go on as long as there is progress within 5 s
+  (WS-K63); the image hears of it as the answer to `owes:` (`Haste`). A second one ends everything. A client that
+  is gone without a signal counts as one: the parent looks every second whether its output is still read (`reader_gone`).
 
 ### Streamable HTTP
 

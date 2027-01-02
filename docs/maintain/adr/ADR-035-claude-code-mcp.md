@@ -11012,8 +11012,13 @@ input too, after 250 ms. Then the 5 s began with everything put aside: of 595 sa
   milliseconds after the supervisor. For those the lock is free and a write under way can still come to its end. A lock of the image's own would close that too, and isn't built.
 - **An evaluation or a test run from before the end of the input goes to its end too**, within its own limit, and so does one that waits for it in the workspace (`McpEndpoint >> finishCalls`). Until then a stop answered them
   `closed`, and a script that piped one in and closed the input got no result. One that waits at its error has answered its call already, and nobody can choose any more; nor can anybody give an approval. Nobody waits for those.
-- A signal and an output that nobody reads end all of it at once, as before: `stdioReadLine` answers 0 then, and no empty ByteArray. So does Claude Code on macOS, which sends a signal first. On Windows it closes the input
-  and ends the process tree 300 ms later: an evaluation that runs at that moment is cut off with the image, as one that took longer for its cancel was before, and the next start recovers the session.
+- **A signal after the end of the input ends evaluations, and no write.** An evaluation without an end had its whole limit otherwise, up to 1,500 s, for its collections counted as progress. What evaluates is answered `closed` at
+  once, what comes later too. The saves and other writes go to their end under the rule of progress of WS-K63, and a second signal ends everything. The image hears of it where it says what it has in hand: the answer to `owes:` says
+  how much of it may still be done (`Haste`).
+- **A client that is gone without a signal counts as one.** While an evaluation runs nothing is written, so nothing met the closed output, and the next start had the project only to read. The supervisor asks the system each second after
+  the end of the input (`mt_platform::reader_gone`, `poll`), which writes nothing. Windows has no such question for a pipe. There it sends MCP's `ping`, and the write fails.
+- A signal before the end of the input ends all at once, as ever. So does Claude Code on macOS. On Windows it closes the input and ends the process tree 300 ms later: what runs at that moment is cut off with the image, and the next
+  start recovers the session.
 
 Turned down: that the host counts the answers by itself, for it reads no message; and an endpoint that leaves the end of the input, or the lines that it can't serve beside, in the host's queue. To know which lines it can serve it
 has to read them, and the host would still not see the one under way.

@@ -1710,26 +1710,29 @@ closed, an evaluation that a signal finds running cancelled, the Transcript drai
 messages handed to the output written, the lock released, exit 0. After a signal the image has 350
 ms for its stop (Claude Code sends `SIGTERM` 100 ms after `SIGINT` and `SIGKILL` 400 ms after that),
 after the end of the input 5 s; a stop the image does not finish in time exits 1, the lock released
-all the same. After the end of the input the image first answers every line that came before it, however long that
-takes, and then begins its stop, from where the 5 s count. So a script may pipe in its calls and close the input. An
-`evaluate` or `run_tests` has its own limit (`timeoutSeconds`, 60 s by default). One that waits at its error
-has answered its call, and nobody can choose any more: for that the image doesn't wait, nor for an approval. A call that stands still for the supervisor's `still`
-(60 s, below) is ended with it. What a stop cuts off is answered too, a `tools/call` with the tag
-`stopped`: that it was not begun, for what the image had not been handed, or else that nobody can say how far it came. Standard
-error names it. A `rewind_image` at the end is answered by the image that it starts, which then stops. The supervisor waits while the image owes an answer to one of them (or works on the
-host's side, or collects) and its health lines say it is alive, with no limit of its own. One left
-idle — every line answered, no host work or collection under way — that has not begun its stop
-within the supervisor's `stop` (5 s, below; slice WS-K63) is killed as a hung one — `manytalk mcp:
-the image hung during its stop (idle after the end of the input, it did not begin its stop within 5
-s)` — and the command exits 1, the lock released, so that an idle image never keeps the project
-after its client closed the input. A signal meanwhile bounds only the time without progress (the
-supervisor's `progress`, 5 s, below), as MCP's shutdown over stdio closes the input first and
-signals later: the queued lines finish as long as each is answered within it, an answer, host work
-or a collection starting it again; once it passes without any, the image gets the signal's stop —
-the lines not yet taken dropped, an image that does not finish within the signal's 350 ms killed,
-exit 1. So a single call that runs longer without an answer, a long synchronous save or compile, is
-stopped: no temporary file is left and the sources stay intact, and the next start offers its write
-again. An image still starting is waited for until it serves. A standard output whose reader went
+all the same.
+
+After the **end of the input** the image first answers every line that came before it, however long that takes,
+and the 5 s count from there. So a script may pipe in its calls and close the input.
+
+- An `evaluate` or `run_tests` has its own limit (`timeoutSeconds`, 60 s by default). For an evaluation that waits at
+  its error, and for an approval, nobody is there any more who could choose: the image doesn't wait for those.
+- A `rewind_image` at the end is answered by the image that it starts, which then stops.
+- A call that stands still for the supervisor's `still` (60 s, below) is ended with the stop.
+- **A signal then** ends evaluations and runs of tests at once (`closed`). What writes, such as a save, is finished, as
+  long as something moves: an answer, host work or a collection every 5 s (the supervisor's `progress`, below).
+  Otherwise the image gets a signal's stop, and so it does at a **second signal**. No temporary file is left, and the next start offers a write again that was cut off.
+- **If nobody reads the answers any more**, because the client is gone without a signal, the supervisor notices it within
+  some seconds, and it is as after a signal. (On Windows it sends MCP's `ping` every second for that.)
+- What a stop cuts off is answered too, a `tools/call` with the tag `stopped`: that it was not begun, or else that
+  nobody can say how far it came. Standard error names it.
+- An image left idle that doesn't begin its stop within `stop` (5 s, below; slice WS-K63) is killed as a hung one, `manytalk
+  mcp: the image hung during its stop (idle after the end of the input, it did not begin its stop within 5 s)`, exit 1, so
+  that it never keeps the project after its client has gone.
+
+If the supervisor itself is killed, its image ends at once, whatever it does.
+
+An image still starting is waited for until it serves. A standard output whose reader went
 away is a stop too. On Windows Claude Code closes standard input and ends the process tree 300 ms
 later; a console's Ctrl-C and Ctrl-Break and its window closed are the clean stop there
 (`SetConsoleCtrlHandler`, D139; slice WS-MC4), exit 0, a closed window's within the 4 s the handler
@@ -1778,7 +1781,7 @@ variable sets):
 | `probe` | 30 s | a browsing call's: the endpoint's answer to the ping |
 | `accept` | 30 s | `serve`: a connection waiting while the image accepts none; the time of a collection or of the host's own work, such as the start's snapshot of the sources, does not count, up to `round` in all, or `work` while it gets on |
 | `stop` | 5 s | `mcp`, after the end of the input or a gone output: an idle image — serving, every line of the client's answered, no host work or collection under way — that has not begun its stop within it is killed as a hung one, exit 1 (slice WS-K63); C.3's 5 s after the end of the input, which then count for the stop itself from its beginning. Only idle time counts: an image still answering the lines queued before the end, starting, or building and loading again is never ended by it |
-| `progress` | 5 s | `mcp`, after a signal that came after the end of the input: how long a serving image may go without progress — an answer, host work, a collection — before it gets the signal's stop (slice WS-K63); each progress starts it again, so queued calls finish as long as each answers within it. The stop's limit after the end of the input, as `stop`'s; a save into a class of 1 500 methods takes about 4 s in a release build and sends nothing meanwhile |
+| `progress` | 5 s | `mcp`, after a signal that came after the end of the input, or once nobody reads the answers any more: how long a serving image may go without progress — an answer, host work, a collection — before it gets the signal's stop (slice WS-K63); each progress starts it again, so queued calls finish as long as each answers within it. The stop's limit after the end of the input, as `stop`'s; a save into a class of 1 500 methods takes about 4 s in a release build and sends nothing meanwhile |
 | `restarts`, `window` | 3, 600 s | J.6: three restarts within ten minutes stop the restarting |
 | `hold` | 660 s | for the tests alone (slice WS-K47): an approval's question lives ten minutes, so one open a minute longer is withdrawn; never tripled. A shorter `hold` changes how approvals behave: a question is withdrawn and its call answered `approvalTimedOut` before the user's ten minutes are up |
 

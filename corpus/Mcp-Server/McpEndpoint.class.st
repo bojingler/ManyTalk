@@ -38,7 +38,7 @@ My four queues are quick ones, for one producer and one consumer. I run in one p
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
-	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'journalSetAside', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits', 'approvalsDue', 'backstop', 'wakes', 'missedWakes', 'suspect', 'backstopEnds', 'lowSpaceSeen', 'lowSpaceStub', 'cancelGrace', 'inbox', 'inputEnded', 'working', 'work', 'serving', 'deferred', 'undrained', 'quietMissed', 'completed', 'stillMillis', 'workMillis', 'breathed', 'unanswered', 'pageDeaf' ],
+	#instVars : [ 'transport', 'profile', 'session', 'capture', 'sourcesWriter', 'listener', 'host', 'workspaces', 'closedHandles', 'calls', 'legacy', 'transcript', 'transcriptQueue', 'changeQueue', 'unwritten', 'unwrittenNew', 'lastRequestId', 'lastNumber', 'quietPoints', 'lastQuiet', 'workspaceLimit', 'idleMillis', 'timeoutMaximum', 'started', 'millisPerSecond', 'progressMillis', 'changeQueueCapacity', 'lostChanges', 'closing', 'browserCancels', 'testsCap', 'journal', 'journalHost', 'previousRecorder', 'unit', 'intents', 'held', 'recovery', 'recoveryReported', 'offered', 'replayed', 'filesState', 'restartRequest', 'journalNote', 'journalSetAside', 'deletions', 'lastWriters', 'approvals', 'tasks', 'watchOn', 'approvalMode', 'handleNumbers', 'serverRequests', 'browserAnswers', 'approvalCount', 'approveIn', 'browserHold', 'approvalBase', 'writerClients', 'grants', 'channelClient', 'writerName', 'requestPrefix', 'floorWords', 'floorBefore', 'floorNote', 'floorChecked', 'closedUnits', 'approvalsDue', 'backstop', 'wakes', 'missedWakes', 'suspect', 'backstopEnds', 'lowSpaceSeen', 'lowSpaceStub', 'cancelGrace', 'inbox', 'inputEnded', 'haste', 'working', 'work', 'serving', 'deferred', 'undrained', 'quietMissed', 'completed', 'stillMillis', 'workMillis', 'breathed', 'unanswered', 'pageDeaf' ],
 	#category : 'Mcp-Server'
 }
 
@@ -259,6 +259,7 @@ McpEndpoint >> setTransport: aTransport [
 	wakes := Array new: 3 withAll: 0.
 	missedWakes := 0.
 	inputEnded := false.
+	haste := 0.
 	serving := false.
 	deferred := OrderedCollection new.
 	undrained := OrderedCollection new.
@@ -1518,19 +1519,27 @@ McpEndpoint >> close: aWorkspace [
 	self withdraw: aWorkspace.
 	closedHandles addLast: aWorkspace handle.
 	closedHandles size > self class closedHandlesLimit ifTrue: [ closedHandles removeFirst ].
-	aWorkspace queue copy do: [ :each |
-		aWorkspace queue remove: each.
-		each cancelling == #client
-			ifTrue: [ self forget: each ]
-			ifFalse: [ self fail: each tag: 'closed' text: 'the workspace ', aWorkspace handle, ' was closed before the call ran' ] ].
-	aWorkspace current ifNotNil: [ :call |
-		aWorkspace current: nil.
-		call cancelling == #client
-			ifTrue: [ self forget: call ]
-			ifFalse: [ self fail: call tag: 'closed' text: 'the workspace ', aWorkspace handle, ' was closed: its running call was cancelled' ] ].
-	aWorkspace cancelEvaluationIn: nil.
+	self endCallsOf: aWorkspace because: 'the workspace ', aWorkspace handle, ' was closed: the call was cancelled'.
 	aWorkspace end.
 	closing addLast: { aWorkspace. SystemClock monotonicMillis + self class closeGraceMillis }
+]
+
+{ #category : #workspaces }
+McpEndpoint >> endCallsOf: aWorkspace because: aText [
+	"The calls that wait for aWorkspace's session, and the one in it, are answered closed, and nothing for one that the client cancelled; what runs in the session is cancelled. What the session still says of them comes too late."
+	aWorkspace queue copy do: [ :each |
+		aWorkspace queue remove: each.
+		self endCall: each because: aText ].
+	aWorkspace current ifNotNil: [ :call |
+		aWorkspace current: nil.
+		self endCall: call because: aText ].
+	aWorkspace cancelEvaluationIn: nil
+]
+
+{ #category : #workspaces }
+McpEndpoint >> endCall: aCall because: aText [
+	aCall cancelling == #client ifTrue: [ ^ self forget: aCall ].
+	self fail: aCall tag: 'closed' text: aText
 ]
 
 { #category : #workspaces }
@@ -1559,6 +1568,7 @@ McpEndpoint >> enqueue: aCall kind: aKind in: aWorkspace [
 	"Queue aCall for its workspace's session, and send it when the session has no call; every call but an evaluation, which names its own, has the default limit (E.4: an inspection whose printOn: never returns is cancelled as an evaluation is)."
 	aCall kind: aKind.
 	aCall limitSeconds isNil ifTrue: [ aCall limitSeconds: self class defaultTimeoutSeconds millis: self class defaultTimeoutSeconds * millisPerSecond ].
+	haste > 0 ifTrue: [ ^ self fail: aCall tag: 'closed' text: self textOfHaste ].
 	aWorkspace queue addLast: aCall.
 	self startNextIn: aWorkspace
 ]
@@ -2939,11 +2949,11 @@ McpEndpoint >> openCalls [
 
 { #category : #serving }
 McpEndpoint >> finishCalls [
-	"After the end of the input: an evaluation or a test run that came before it goes to its end, within its own limit, and is answered, before the workspaces close. Who pipes one in and closes the input wants its answer. An evaluation that waits at its error has answered its call, and nobody can choose any more; nor can anybody give an approval. A signal, a client that reads no more, and a restart wait for none."
+	"After the end of the input: an evaluation or a test run that came before it goes to its end, within its own limit, and is answered, before the workspaces close. Who pipes one in and closes the input wants its answer. An evaluation that waits at its error has answered its call, and nobody can choose any more; nor can anybody give an approval. A signal or a client that reads no more ends them all (owes:), and a restart waits for none."
 	[ | epoch open |
 	epoch := Processor eventCount.
 	open := self openCalls.
-	(open = 0 or: [ restartRequest notNil or: [ (inbox respondsTo: #stopsAtOnce) and: [ inbox stopsAtOnce ] ] ])
+	(open = 0 or: [ restartRequest notNil or: [ haste = 2 ] ])
 		ifTrue: [ false ]
 		ifFalse: [
 			self owes: open.
@@ -2959,8 +2969,18 @@ McpEndpoint >> messagesInHand [
 
 { #category : #serving }
 McpEndpoint >> owes: anInteger [
-	"Tell a carrier that wants to know how many messages I have taken and not done: the host begins to count the time for the stop when the input has ended and there is none. What came before the end is done to its end, as long as that takes, where I have put it aside too, beside a call that takes long. I say it again and again while one does; after the end nobody asks by a ping any more, so for a work that stands still I say none, and the stop ends it."
-	(inbox respondsTo: #owes:) ifTrue: [ inbox owes: anInteger ]
+	"Tell a carrier that wants to know how many messages I have taken and not done: the host begins to count the time for the stop when the input has ended and there is none. What came before the end is done to its end, as long as that takes, where I have put it aside too, beside a call that takes long. I say it again and again while one does; after the end nobody asks by a ping any more, so for a work that stands still I say none, and the stop ends it. The carrier answers how much of it I may still do: 0 all, 1 what writes, 2 nothing."
+	| told |
+	(inbox respondsTo: #owes:) ifFalse: [ ^ self ].
+	told := inbox owes: anInteger.
+	told > haste ifFalse: [ ^ self ].
+	haste := told.
+	haste = 1 ifTrue: [ workspaces copy do: [ :each | self endCallsOf: each because: self textOfHaste ] ]
+]
+
+{ #category : #serving }
+McpEndpoint >> textOfHaste [
+	^ 'the server is stopping: the call was cancelled'
 ]
 
 { #category : #'work beside' }

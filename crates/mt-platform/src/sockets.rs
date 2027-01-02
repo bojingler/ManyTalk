@@ -99,6 +99,11 @@ mod imp {
     const POLLIN: c_short = 0x0001;
     /// Normal data may be written without blocking (4 on every Unix).
     const POLLOUT: c_short = 0x0004;
+    /// An error, or a pipe that nobody reads (8 on every Unix). Reported whatever was asked about.
+    pub(super) const POLLERR: c_short = 0x0008;
+    /// The other end was closed (16 on every Unix). Reported likewise, but on macOS only to one who asks
+    /// about something.
+    pub(super) const POLLHUP: c_short = 0x0010;
 
     /// `nfds_t`: `unsigned long` in Linux's C libraries, `unsigned int` on macOS and the BSDs.
     #[cfg(target_os = "linux")]
@@ -129,6 +134,46 @@ mod imp {
         // and none is: the set borrows its sockets.
         let ready = unsafe { poll(entries.as_mut_ptr(), count, millis) };
         usize::try_from(ready).map_err(|_| io::Error::last_os_error())
+    }
+}
+
+/// Whether nobody can read any more what is written to `output`, a pipe or a socket whose other end was
+/// closed: `poll`, asked about writing, which neither writes nor waits. Not for a file, and not for an end
+/// that only writes no more. On Windows nothing answers that for a pipe but a write.
+#[cfg(unix)]
+pub fn reader_gone(output: &impl std::os::fd::AsFd) -> bool {
+    let mut entries = [imp::entry(output, false, true)];
+    imp::poll_all(&mut entries, 0).is_ok()
+        && entries[0].revents & (imp::POLLERR | imp::POLLHUP) != 0
+}
+
+#[cfg(all(test, unix))]
+mod reader_gone_tests {
+    use super::reader_gone;
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn a_reader_that_went_away_is_seen_without_a_write() {
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        assert!(!reader_gone(&writer));
+        writer.write_all(b"unread").unwrap();
+        assert!(!reader_gone(&writer));
+        drop(reader);
+        assert!(reader_gone(&writer));
+
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        theirs.shutdown(std::net::Shutdown::Write).unwrap();
+        assert!(!reader_gone(&ours), "it reads still");
+        drop(theirs);
+        assert!(reader_gone(&ours));
+
+        let file = mt_scratch_file();
+        assert!(!reader_gone(&file));
+    }
+
+    fn mt_scratch_file() -> std::fs::File {
+        std::fs::File::open(std::env::current_exe().unwrap()).unwrap()
     }
 }
 
