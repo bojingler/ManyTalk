@@ -103,12 +103,14 @@ TransactionAllocationLimitTest >> testPastTheLimitTheTransactionEndsWithAFailure
 { #category : #tests }
 TransactionAllocationLimitTest >> testOneLargeRequestIsRefusedBeforeItIsServed [
 	"Whatever asks for it: a new Array, ByteArray or String longer than the whole heap or than any object may be, a text
-	that doubles, a stream's buffer, the product of large Integers, a shift, a power, a copy and a read-only copy."
+	that doubles, a stream's buffer, the product of large Integers, a shift, a power, a copy and a read-only copy. Each is
+	longer than a chunk, 65536 words: what fits into the chunk in hand is served, and what is left there depends on what
+	ran before."
 	| text bytes array large |
-	text := String new: 200000 withAll: $a.
-	bytes := ByteArray new: 200000.
-	array := Array new: 25000.
-	large := 1 bitShift: 1600000.
+	text := String new: 600000 withAll: $a.
+	bytes := ByteArray new: 600000.
+	array := Array new: 70000.
+	large := 1 bitShift: 4800000.
 	{ [ Array new: 1000000000 ].
 	  [ Array new: (1 bitShift: 50) ].
 	  [ ByteArray new: 1000000000000 ].
@@ -122,7 +124,7 @@ TransactionAllocationLimitTest >> testOneLargeRequestIsRefusedBeforeItIsServed [
 	  [ array copy ].
 	  [ array , array ].
 	  [ array asReadOnlyCopy ].
-	  [ bytes copyFrom: 1 to: 190000 ].
+	  [ bytes copyFrom: 1 to: 590000 ].
 	  [ text asSymbol ].
 	  [ text , 'b' ].
 	  [ text asByteArray ] } doWithIndex: [ :request :index |
