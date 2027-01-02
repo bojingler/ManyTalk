@@ -8211,6 +8211,10 @@ An independent reader took slices 9g0 and 9g1, asking first who gets a right tha
 - **A backup is written in pieces of 1 MiB, each synced** (since 2027-01-02; a record of up to 8 MiB was synced at its end before). The loop syncs its log several times in a pass, and
   a file system may let each of these wait until what others wrote has gone out. Measured beside a file of 64 MiB that is written again and again, on a Linux
   machine with a fast disk: of 100 small syncs, 99 took at most 1.6 ms with pieces of 8 MiB and 0.4 ms with pieces of 1 MiB; on a Mac 9.1 ms with either. How it is on a slow disk was not measured.
+  To write 48 MiB so takes 0.2 s more on that Mac, and no longer on the Linux machine.
+- **Who asks for a registration is answered at once where the channel that carried the question has ended,** or where the question never went out (since 2027-01-02). An answer comes on that channel alone, and the
+  keeper waited out the 10 seconds before. They still count for an authority that is connected and says nothing. The keeper asks twice in a look, and the next look is a minute later: after a lost channel
+  the second question used to find the new one. So a backup may be registered up to a minute later than before.
 - **The authority is not told of a deleted backup.** Its list names every backup that was registered and not destroyed on an operator's word
   (record 121). Only who holds the files knows which are there; a node's word would say no more about the copies that were made of them.
 - **Measured** on a Linux machine, a log of 48 MiB in entries of 8 KiB and a copy of 8 MiB: opening 1.8 s, reading 3.4 s, writing 0.5 s. The longest time in which another

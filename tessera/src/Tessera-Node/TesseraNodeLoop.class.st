@@ -173,7 +173,7 @@ TesseraNodeLoop >> committed: anIndex [
 
 { #category : #backups }
 TesseraNodeLoop class >> registeringMillis [
-	"How long I wait for the identity authority's word on a backup, on whichever channel it was asked."
+	"How long I wait for the identity authority's word on a backup, as long as the channel on which I asked is there."
 	^ 10000
 ]
 
@@ -194,13 +194,21 @@ TesseraNodeLoop >> wordOnBackup: someBytes [
 
 { #category : #backups }
 TesseraNodeLoop >> registerBackup: someBytes reply: aCellReference [
-	"Have the identity authority register the backup that someBytes describe, on my channel to it (§6.5.5, 'Artifacts that outlive their group'). The cell is told #registered, why it was refused, or #unreachable where no answer comes within registeringMillis, as without a channel. One at a time; a refusal that names no request of my voter's is taken for this one's, and whoever asked asks again, since a repeat is answered as the first."
+	"Have the identity authority register the backup that someBytes describe, on my channel to it (§6.5.5, 'Artifacts that outlive their group'). The cell is told #registered, why it was refused, or #unreachable: at once where the question does not go out, since there is no channel, none yet or a crowded one, and once the one that carried the question has ended, since an answer comes on that one alone; else where none comes within registeringMillis. One at a time; a refusal that names no request of my voter's is taken for this one's, and whoever asked asks again, since a repeat is answered as the first."
 	| word |
 	registering isNil ifFalse: [ self registeredWith: #unreachable ].
 	word := self wordOnBackup: someBytes.
 	word isNil ifTrue: [ ^ self reply: #unreachable to: aCellReference ].
-	registering := { TesseraSha384 digestOf: someBytes. aCellReference. self now + self class registeringMillis }.
-	self toAuthority: (TesseraAuthorityWire stepRequest: #register argument: { someBytes } , word key: ByteArray new)
+	registering := { TesseraSha384 digestOf: someBytes. aCellReference. self now + self class registeringMillis. authority link }.
+	(self toAuthority: (TesseraAuthorityWire stepRequest: #register argument: { someBytes } , word key: ByteArray new)) == false ifTrue: [ self registeredWith: #unreachable ]
+]
+
+{ #category : #backups }
+TesseraNodeLoop >> isRegisteringGivenUpAt: aMillis [
+	"Whether nobody will answer the question that registering holds: its time is over, or the channel that carried it is not there any more, or never was."
+	| link |
+	link := registering at: 4.
+	^ aMillis >= (registering at: 3) or: [ link isNil or: [ link isOpen not ] ]
 ]
 
 { #category : #backups }
@@ -582,8 +590,8 @@ TesseraNodeLoop >> proposeInclusion: someFields into: someActions [
 TesseraNodeLoop >> readAuthority [
 	"What the authority sent on my channel to it, at most sixteen answers a pass, never waiting (authorityAnswered:). A channel that ends or carries what cannot be read is closed, to be made again after the backoff."
 	authority isNil ifTrue: [ ^ self ].
-	(registering notNil and: [ self now >= registering last ]) ifTrue: [ self registeredWith: #unreachable ].
-	connections read: authority links do: [ :link :payload | self authorityAnswered: (TesseraAuthorityWire answerFrom: payload) ]
+	connections read: authority links do: [ :link :payload | self authorityAnswered: (TesseraAuthorityWire answerFrom: payload) ].
+	(registering notNil and: [ self isRegisteringGivenUpAt: self now ]) ifTrue: [ self registeredWith: #unreachable ]
 ]
 
 { #category : #lease }
@@ -1064,6 +1072,6 @@ TesseraNodeLoop >> tellTrust [
 
 { #category : #lease }
 TesseraNodeLoop >> toAuthority: aRequest [
-	"Send the bytes on my channel to the identity authority; they are lost where I have none open."
-	authority isNil ifFalse: [ authority write: aRequest ]
+	"Send the bytes on my channel to the identity authority; they are lost where I have none open, or a crowded one. Answers whether they went."
+	^ authority notNil and: [ authority write: aRequest ]
 ]

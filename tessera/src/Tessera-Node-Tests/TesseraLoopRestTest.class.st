@@ -76,7 +76,7 @@ TesseraLoopRestTest >> leaseOf: aDuration [
 
 { #category : #tests }
 TesseraLoopRestTest >> testTheRegistrationOfABackupComesToAnEnd [
-	"Asked of an authority that never answers: whoever waits is told so once registeringMillis have passed, and where another registration is asked for meanwhile. An answer that comes after that is nobody's; neither is one about another backup, or a refusal that names a request of the voter's. Where the voter holds no leases, and where the machine's key cannot sign, the answer comes at once. (TM9's slice 9g2.)"
+	"Asked of an authority that never answers: whoever waits is told so once registeringMillis have passed, where another registration is asked for meanwhile, once the channel that carried the question has ended, and at once where it never went out. An answer that comes after that is nobody's; neither is one about another backup, or a refusal that names a request of the voter's. Where the voter holds no leases, and where the machine's key cannot sign, the answer comes at once. (TM9's slice 9g2.)"
 	| backup digest var asked ask var cells passed |
 	digest := TesseraSha384 digestOf: 'a copy' utf8Encoded.
 	backup := TesseraBackupRecord suite: 0 profile: 'MT' deployment: 'rest' utf8Encoded lineage: 1 group: 1 base: { 0. 0 } position: { 5. 1 } homes: { { 1. 1. 5. 5. digest } } entriesDigest: digest.
@@ -96,8 +96,8 @@ TesseraLoopRestTest >> testTheRegistrationOfABackupComesToAnEnd [
 	loop authorityAnswered: { #refused. #[1 2 3]. 'a lease' }.
 	self assert: cells last isEmpty.
 	passed := loop instVarNamed: 'registering'.
-	self assert: (passed last - loop now between: TesseraNodeLoop registeringMillis - 5000 and: TesseraNodeLoop registeringMillis).
-	loop instVarNamed: 'registering' put: { passed first. passed at: 2. loop now }.
+	self assert: ((passed at: 3) - loop now between: TesseraNodeLoop registeringMillis - 5000 and: TesseraNodeLoop registeringMillis).
+	loop instVarNamed: 'registering' put: { passed first. passed at: 2. loop now. passed last }.
 	loop readAuthority.
 	self assert: cells last next equals: #unreachable.
 	loop authorityAnswered: { #step. #register. backup digest }.
@@ -114,6 +114,15 @@ TesseraLoopRestTest >> testTheRegistrationOfABackupComesToAnEnd [
 	self assert: cells first isEmpty.
 	loop authorityAnswered: { #refused. TesseraAuthorityWire nameOfStep: #register. 'no such group' }.
 	self assert: cells first next equals: 'no such group'.
+	(loop instVarNamed: 'authority') answer: [ false ].
+	self assert: ask value next equals: #unreachable.
+	(loop instVarNamed: 'authority') answer: [ true ].
+	cells := { ask value }.
+	loop readAuthority.
+	self assert: cells first isEmpty.
+	(loop instVarNamed: 'authority') close.
+	loop readAuthority.
+	self assert: cells first next equals: #unreachable.
 	self assert: (loop wordOnBackup: backup bytes) notNil.
 	{ { 'another'. 1. 1 }. { 'rest'. 2. 1 }. { 'rest'. 1. 2 } } do: [ :its |
 		self assert: (loop wordOnBackup: (TesseraBackupRecord suite: 0 profile: 'MT' deployment: its first utf8Encoded lineage: (its at: 2) group: its last base: { 0. 0 } position: { 5. 1 } homes: { { 1. 1. 5. 5. digest } } entriesDigest: digest) bytes) isNil ].

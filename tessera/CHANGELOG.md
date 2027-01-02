@@ -21,6 +21,9 @@ data directory itself stayed. They go now too, by exactly that form of a name.
 A node writes a backup in pieces of 1 MiB now, each synced, where it synced up to 8 MiB at a time. The voter writes its log to the same disk, and waits for less of a backup there. The files are
 the same as before. Nobody has met a group that lost its leader over this; on a slow disk the waits would be longest.
 
+A node whose identity authority goes away while it has a backup registered hears so at once, and no longer after 10 seconds. The project's test of it takes 5 seconds and not 15, which was more
+than `manytalk test --parallel` allows a test unless it is told.
+
 ### A request that could run twice, or end its home (2027-01-01)
 
 Either of two rare things was enough, with a second request to the same home in the same moment, in 0.11.0 and 0.11.1. ManyTalk 0.11.2 has this repair too:

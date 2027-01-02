@@ -156,8 +156,8 @@ TesseraLeasedNodeLoopTest >> descriptionOf: aHome [
 
 { #category : #tests }
 TesseraLeasedNodeLoopTest >> testTheAuthoritysProcessRegistersABackup [
-	"On the channel on which the voter asks for its leases (§6.5.5, 'Artifacts that outlive their group'; TM9's slice 9g2): what the node's machine says of a backup is signed under its credential of now, a repeat is answered as the first, a refusal comes back in words, the leases go on, and with the authority down the answer is that it cannot be reached."
-	| mine others word answers |
+	"On the channel on which the voter asks for its leases (§6.5.5, 'Artifacts that outlive their group'; TM9's slice 9g2): what the node's machine says of a backup is signed under its credential of now, a repeat is answered as the first, a refusal comes back in words, the leases go on, and with the authority down the answer is that it cannot be reached, as soon as the channel to it has ended and not once the time for an answer is over."
+	| mine others word answers began |
 	self assert: (self waitUntil: [ self leases allSatisfy: [ :each | each notNil and: [ each first ] ] ] millis: self patience) description: 'every voter holds a lease'.
 	mine := self descriptionOf: configuration home.
 	others := self descriptionOf: 99.
@@ -171,7 +171,9 @@ TesseraLeasedNodeLoopTest >> testTheAuthoritysProcessRegistersABackup [
 	SystemClock sleepMillis: self leaseMillis.
 	self assert: (self leases allSatisfy: [ :each | each notNil and: [ each first ] ]) description: 'the leases were renewed'.
 	self assert: (self askAuthority: #crash) equals: true.
-	self assert: (self waitUntil: [ (self ask: #registerBackup with: { mine bytes } at: 2) == #unreachable ] millis: self patience) description: 'the authority is down'
+	began := SystemClock monotonicMillis.
+	self assert: (self waitUntil: [ (self ask: #registerBackup with: { mine bytes } at: 2) == #unreachable ] millis: self patience) description: 'the authority is down'.
+	self assert: SystemClock monotonicMillis - began < TesseraNodeLoop registeringMillis description: 'nobody waits for an answer that cannot come'
 ]
 
 { #category : #tests }

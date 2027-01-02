@@ -1,8 +1,8 @@
-"I stand in for a loop's kept channel to the authority (TesseraKeptLink), open for ever: what is written on me is answered by my block (TesseraLoopRestTest)."
+"I stand in for a loop's kept channel to the authority (TesseraKeptLink) and for the link that it holds, open until I am closed: what is written on me is answered by my block (TesseraLoopRestTest)."
 Class {
 	#name : #TesseraOpenLinkStub,
 	#superclass : #IdentityObject,
-	#instVars : [ 'answer', 'written' ],
+	#instVars : [ 'answer', 'written', 'closed' ],
 	#category : 'Tessera-Node-Tests'
 }
 
@@ -17,8 +17,18 @@ TesseraOpenLinkStub >> answer: aBlock [
 ]
 
 { #category : #channel }
+TesseraOpenLinkStub >> close [
+	closed := true
+]
+
+{ #category : #channel }
 TesseraOpenLinkStub >> isOpen [
-	^ true
+	^ closed isNil
+]
+
+{ #category : #channel }
+TesseraOpenLinkStub >> link [
+	^ self
 ]
 
 { #category : #channel }
